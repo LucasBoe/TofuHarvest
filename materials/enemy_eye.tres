@@ -1,0 +1,11 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3 uid="uid://1bgvbxnbc8lv"]
+
+[ext_resource type="Shader" uid="uid://dinex0pt02ggc" path="res://shaders/ps1_models.gdshader" id="1_a56xk"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_a56xk")
+shader_parameter/color_tint = Vector3(7, 0, 0.6)
+shader_parameter/texture_tile = Vector2(1, 1)
+shader_parameter/snap_enabled = true
+shader_parameter/snap_resolution = 150.0

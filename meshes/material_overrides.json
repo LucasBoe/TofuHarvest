@@ -1,0 +1,186 @@
+{
+ "res://meshes/buildings/barn_2x3.glb": {
+  "0": "res://materials/dark_planks.tres",
+  "1": "res://materials/thatched_roof.tres",
+  "2": "res://materials/clay_wall.tres",
+  "3": "res://materials/brick_wall.tres",
+  "4": "res://materials/metal.tres"
+ },
+ "res://meshes/buildings/house_1x2.glb": {
+  "0": "res://materials/dark_planks.tres",
+  "1": "res://materials/thatched_roof.tres",
+  "2": "res://materials/brick_wall.tres",
+  "3": "res://materials/clay_wall.tres",
+  "4": "res://materials/window.tres",
+  "5": "res://materials/metal.tres"
+ },
+ "res://meshes/buildings/house_2x2.glb": {
+  "0": "res://materials/dark_planks.tres",
+  "1": "res://materials/brick_wall.tres",
+  "10": "res://materials/metal.tres",
+  "11": "res://materials/dark_planks.tres",
+  "2": "res://materials/thatched_roof.tres",
+  "3": "res://materials/clay_wall.tres",
+  "4": "res://materials/dark_planks.tres",
+  "5": "res://materials/metal.tres",
+  "7": "res://materials/metal.tres",
+  "8": "res://materials/dark_planks.tres"
+ },
+ "res://meshes/buildings/ruin_2x2.glb": {
+  "0": "res://materials/brick_wall.tres",
+  "1": "res://materials/dark_planks.tres",
+  "2": "res://materials/dark_planks.tres"
+ },
+ "res://meshes/buildings/ruin_2x3.glb": {
+  "0": "res://materials/brick_wall.tres",
+  "1": "res://materials/dark_planks.tres"
+ },
+ "res://meshes/buildings/smith_1x2.glb": {
+  "0": "res://materials/dark_planks.tres",
+  "1": "res://materials/metal.tres",
+  "2": "res://materials/brick_wall.tres",
+  "3": "res://materials/wooden_shingles.tres",
+  "4": "res://materials/clay_wall.tres",
+  "5": "res://materials/window.tres"
+ },
+ "res://meshes/buildings/wagonMaker_1x2.glb": {
+  "0": "res://materials/dark_planks.tres",
+  "1": "res://materials/metal.tres",
+  "2": "res://materials/brick_wall.tres",
+  "3": "res://materials/wooden_shingles.tres",
+  "4": "res://materials/clay_wall.tres",
+  "5": "res://materials/window.tres"
+ },
+ "res://meshes/buildings/wall_1x3.glb": {
+  "0": "res://materials/brick_wall.tres"
+ },
+ "res://meshes/buildings/wall_1x4.glb": {
+  "0": "res://materials/brick_wall.tres"
+ },
+ "res://meshes/buildings/wall_corner_2x2.glb": {
+  "0": "res://materials/brick_wall.tres"
+ },
+ "res://meshes/buildings/well_1x1.glb": {
+  "0": "res://materials/brick_wall.tres",
+  "1": "res://materials/thatched_roof.tres",
+  "2": "res://materials/dark_planks.tres"
+ },
+ "res://meshes/decoration/1_box.glb": {
+  "0": "res://materials/wooden_planks_branches.tres",
+  "1": "res://materials/wooden_planks.tres"
+ },
+ "res://meshes/decoration/1_plank.glb": {
+  "0": "res://materials/wooden_planks.tres"
+ },
+ "res://meshes/decoration/2_box.glb": {
+  "0": "res://materials/wooden_planks_branches.tres",
+  "1": "res://materials/wooden_planks.tres"
+ },
+ "res://meshes/decoration/2_plank.glb": {
+  "0": "res://materials/wooden_planks.tres"
+ },
+ "res://meshes/decoration/amboss.glb": {
+  "0": "res://materials/metal.tres"
+ },
+ "res://meshes/decoration/barrel.glb": {
+  "0": "res://materials/wooden_planks_branches.tres",
+  "1": "res://materials/metal.tres"
+ },
+ "res://meshes/decoration/debris_1.glb": {
+  "0": "res://materials/brick_wall.tres"
+ },
+ "res://meshes/decoration/debris_2.glb": {
+  "0": "res://materials/brick_wall.tres"
+ },
+ "res://meshes/decoration/hammer.glb": {
+  "0": "res://materials/dark_planks.tres",
+  "1": "res://materials/metal.tres"
+ },
+ "res://meshes/decoration/lantern.glb": {
+  "0": "res://materials/metal.tres",
+  "1": "res://materials/window.tres"
+ },
+ "res://meshes/decoration/pike.glb": {
+  "0": "res://materials/fabric_white.tres",
+  "1": "res://materials/wooden_shingles.tres"
+ },
+ "res://meshes/decoration/sack.glb": {
+  "0": "res://materials/fabric_white.tres"
+ },
+ "res://meshes/decoration/wagon_wheel.glb": {
+  "0": "res://materials/wooden_planks.tres",
+  "1": "res://materials/metal.tres"
+ },
+ "res://meshes/foliage/grass/bush_1_large.glb": {
+  "0": "res://materials/foliage/grass.tres"
+ },
+ "res://meshes/foliage/grass/bush_1_medium.glb": {
+  "0": "res://materials/foliage/grass.tres"
+ },
+ "res://meshes/foliage/grass/bush_1_small.glb": {
+  "0": "res://materials/foliage/grass.tres"
+ },
+ "res://meshes/foliage/grass/bush_2_large.glb": {
+  "0": "res://materials/foliage/grass.tres"
+ },
+ "res://meshes/foliage/grass/bush_2_medium.glb": {
+  "0": "res://materials/foliage/grass.tres"
+ },
+ "res://meshes/foliage/grass/bush_2_small.glb": {
+  "0": "res://materials/foliage/grass.tres"
+ },
+ "res://meshes/foliage/grass/bush_3_large.glb": {
+  "0": "res://materials/foliage/grass.tres"
+ },
+ "res://meshes/foliage/grass/bush_3_small.glb": {
+  "0": "res://materials/foliage/grass.tres"
+ },
+ "res://meshes/foliage/rocks/1_rock.glb": {
+  "0": "res://materials/foliage/stone_1.tres"
+ },
+ "res://meshes/foliage/rocks/2_rock.glb": {
+  "0": "res://materials/foliage/stone_1.tres"
+ },
+ "res://meshes/foliage/rocks/large_1_rock.glb": {
+  "0": "res://materials/foliage/stone_1.tres"
+ },
+ "res://meshes/foliage/rocks/large_2_rock.glb": {
+  "0": "res://materials/foliage/stone_1.tres"
+ },
+ "res://meshes/foliage/rocks/large_3_rock.glb": {
+  "0": "res://materials/foliage/stone_1.tres"
+ },
+ "res://meshes/foliage/trees/tree_1_large.glb": {
+  "0": "res://materials/foliage/tree_large_1.tres",
+  "1": "res://materials/foliage/tree_Large_branch.tres"
+ },
+ "res://meshes/foliage/trees/tree_1_slim.glb": {
+  "0": "res://materials/foliage/tree_slim_1.tres",
+  "1": "res://materials/foliage/tree_slim_branch.tres"
+ },
+ "res://meshes/foliage/trees/tree_1_strange.glb": {
+  "0": "res://materials/foliage/tree_strange_1_bark.tres",
+  "1": "res://materials/foliage/tree_strange_1.tres",
+  "2": "res://materials/foliage/tree_strange_branch.tres"
+ },
+ "res://meshes/foliage/trees/tree_2_large.glb": {
+  "0": "res://materials/foliage/tree_large_2.tres",
+  "1": "res://materials/foliage/tree_Large_branch.tres"
+ },
+ "res://meshes/foliage/trees/tree_2_slim.glb": {
+  "0": "res://materials/foliage/tree_slim_1.tres",
+  "1": "res://materials/foliage/tree_slim_branch.tres"
+ },
+ "res://meshes/foliage/trees/tree_3_large.glb": {
+  "0": "res://materials/foliage/tree_large_3.tres",
+  "1": "res://materials/foliage/tree_Large_branch.tres"
+ },
+ "res://meshes/foliage/trees/tree_3_slim.glb": {
+  "0": "res://materials/foliage/tree_slim_1.tres",
+  "1": "res://materials/foliage/tree_slim_branch.tres"
+ },
+ "res://meshes/foliage/trees/tree_4_large.glb": {
+  "0": "res://materials/foliage/tree_large_4.tres",
+  "1": "res://materials/foliage/tree_Large_branch.tres"
+ }
+}

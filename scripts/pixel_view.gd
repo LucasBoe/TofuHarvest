@@ -1,0 +1,206 @@
+class_name PixelView
+extends Node
+## Pixel-perfect low-res 3D rendering without swimming pixels.
+##
+## The 3D world is rendered into a small SubViewport (window / pixel_scale, plus
+## a 1-texel margin) by its own camera. That camera copies the gameplay camera
+## (CameraController) every frame, but its position is snapped to the texel
+## grid of its own view plane, so every static object lands on exactly the same
+## low-res pixels each frame - no shimmering edges, no crawling textures.
+## The fraction removed by the snap is then put back when the low-res image is
+## upscaled (integer factor, nearest) onto the full-res window: the image is
+## shifted by that sub-texel amount, so scrolling stays perfectly smooth.
+## The unsnapped gameplay camera stays in the (3D-disabled) root viewport and
+## still serves mouse picking; what it sees equals the shifted image exactly.
+##
+## Pixel art stays stable while panning. Zooming (texel size changes) and
+## rotating / tilting (the pixel grid turns) necessarily resample; once the
+## motion settles the image is stable again.
+
+## Window pixels per low-res texel (integer upscale). Follows the camera rig's
+## pixel_scale, so zooming changes the upscale factor, not the texel size.
+var pixel_scale: int = 4
+## Extra texels around the image, so the sub-texel shift never shows an edge.
+const MARGIN := 1
+## Quantization of the camera's depth along its view axis (world units).
+const DEPTH_STEP := 64.0
+
+var source: Camera3D
+var rig: CameraController
+
+var _sub: SubViewport
+var _cam: Camera3D
+var _rect: TextureRect
+var _layer: CanvasLayer
+var _low := Vector2i.ZERO
+## Outline mask: own tiny 3D world with silhouette copies of highlighted
+## objects, rendered by a twin of the snapped camera (child of _sub, so it is
+## rendered first each frame - the outline never lags behind the image).
+var _mask_sub: SubViewport
+var _mask_cam: Camera3D
+var _mask_root: Node3D
+var _outline: ColorRect
+var _mask_mats: Array[StandardMaterial3D] = []
+
+
+func setup(p_rig: CameraController) -> void:
+	rig = p_rig
+	source = p_rig.camera
+	pixel_scale = rig.pixel_scale
+	# Run after the camera rig has moved this frame.
+	process_priority = 100
+	var root := get_viewport()
+	# The root only composites the upscaled image (plus UI); it renders no 3D.
+	root.disable_3d = true
+
+	_sub = SubViewport.new()
+	_sub.name = "LowRes"
+	_sub.world_3d = root.find_world_3d()
+	_sub.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_sub.msaa_3d = Viewport.MSAA_DISABLED # crisp texels, no blended edges
+	_sub.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
+	add_child(_sub)
+
+	_cam = Camera3D.new()
+	_cam.name = "SnappedCamera"
+	_cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+	_cam.keep_aspect = Camera3D.KEEP_HEIGHT
+	_cam.current = true
+	_sub.add_child(_cam)
+
+	_mask_sub = SubViewport.new()
+	_mask_sub.name = "OutlineMask"
+	_mask_sub.own_world_3d = true
+	_mask_sub.transparent_bg = true
+	_mask_sub.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_mask_sub.msaa_3d = Viewport.MSAA_DISABLED
+	_mask_sub.positional_shadow_atlas_size = 0
+	_sub.add_child(_mask_sub)
+	_mask_cam = Camera3D.new()
+	_mask_cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+	_mask_cam.keep_aspect = Camera3D.KEEP_HEIGHT
+	_mask_cam.current = true
+	_mask_sub.add_child(_mask_cam)
+	_mask_root = Node3D.new()
+	_mask_sub.add_child(_mask_root)
+	for col in [Color(1, 0, 0), Color(0, 1, 0)]:
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = col
+		m.disable_fog = true
+		_mask_mats.append(m)
+	_outline = ColorRect.new()
+	_outline.name = "Outline"
+	_outline.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var om := ShaderMaterial.new()
+	om.shader = preload("res://shaders/outline.gdshader")
+	om.set_shader_parameter("mask", _mask_sub.get_texture())
+	_outline.material = om
+	_outline.visible = false
+	_sub.add_child(_outline)
+
+	_layer = CanvasLayer.new()
+	_layer.name = "PixelLayer"
+	_layer.layer = -10 # below the vignette and the UI
+	add_child(_layer)
+	_rect = TextureRect.new()
+	_rect.texture = _sub.get_texture()
+	_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_layer.add_child(_rect)
+
+	root.size_changed.connect(_resize)
+	_resize()
+
+
+## The texel-snapped camera that renders the low-res image.
+func render_camera() -> Camera3D:
+	return _cam
+
+
+## Adds a 3D node that follows the render camera (e.g. a screen pass).
+func add_camera_child(node: Node3D) -> void:
+	_cam.add_child(node)
+
+
+## Pixel outlines around 3D objects: `targets` is [[Node3D, selected: bool]].
+## Every MeshInstance3D in a target's subtree is copied as a silhouette.
+func set_outlines(targets: Array) -> void:
+	for c in _mask_root.get_children():
+		c.queue_free()
+	var any := false
+	for t in targets:
+		var node: Node3D = t[0]
+		if not is_instance_valid(node):
+			continue
+		var mat: StandardMaterial3D = _mask_mats[1 if t[1] else 0]
+		var stack: Array[Node] = [node]
+		while not stack.is_empty():
+			var n: Node = stack.pop_back()
+			stack.append_array(n.get_children())
+			var mi := n as MeshInstance3D
+			if mi == null or mi.mesh == null or not mi.is_visible_in_tree() or mi.is_queued_for_deletion():
+				continue
+			var copy := MeshInstance3D.new()
+			copy.mesh = mi.mesh
+			copy.material_override = mat
+			copy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_mask_root.add_child(copy)
+			copy.global_transform = mi.global_transform
+			any = true
+	_outline.visible = any
+
+
+## Adds a 2D node drawn on top of the low-res 3D image, in low-res pixels
+## (moves with the sub-texel shift, so it stays aligned with the world).
+func add_overlay(node: Node) -> void:
+	_sub.add_child(node)
+
+
+func _resize() -> void:
+	var win := get_viewport().get_visible_rect().size
+	_low = Vector2i(ceili(win.x / pixel_scale), ceili(win.y / pixel_scale))
+	_sub.size = _low + Vector2i(MARGIN * 2, MARGIN * 2)
+	_mask_sub.size = _sub.size
+	_outline.size = Vector2(_sub.size)
+	(_outline.material as ShaderMaterial).set_shader_parameter("texel", Vector2.ONE / Vector2(_sub.size))
+	_rect.size = Vector2(_sub.size) * pixel_scale
+
+
+## Runs after the camera rig moved (process_priority is raised in setup).
+func _process(_delta: float) -> void:
+	if source == null or _sub == null:
+		return
+	if rig.pixel_scale != pixel_scale:
+		pixel_scale = rig.pixel_scale
+		_resize()
+	var win_h := get_viewport().get_visible_rect().size.y
+	# World units per low-res texel (the source camera spans its size over the
+	# window height; the low-res image spans the same over win_h / scale texels).
+	var texel := source.size * pixel_scale / maxf(win_h, 1.0)
+	var xf := source.global_transform
+	var right := xf.basis.x.normalized()
+	var up := xf.basis.y.normalized()
+	# Camera position in texels on its own view plane, snapped to the grid.
+	var px := xf.origin.dot(right) / texel
+	var py := xf.origin.dot(up) / texel
+	var fx := px - roundf(px)
+	var fy := py - roundf(py)
+	# Depth along the view axis doesn't change an orthographic image, but it
+	# does move shadow cascades and depth fog - keep it on a coarse grid too.
+	var back := xf.basis.z.normalized()
+	var d := xf.origin.dot(back)
+	var d_snapped := roundf(d / DEPTH_STEP) * DEPTH_STEP
+	var origin := xf.origin - right * fx * texel - up * fy * texel + back * (d_snapped - d)
+	_cam.global_transform = Transform3D(xf.basis, origin)
+	_cam.size = texel * _sub.size.y
+	_cam.near = maxf(source.near - DEPTH_STEP, 0.05)
+	_cam.far = source.far + DEPTH_STEP
+	_mask_cam.global_transform = _cam.global_transform
+	_mask_cam.size = _cam.size
+	_mask_cam.near = _cam.near
+	_mask_cam.far = _cam.far
+	# Put the snapped-off fraction back on screen. The true camera sits
+	# (fx, fy) texels right/up of the snapped one, so the image moves left/down.
+	_rect.position = Vector2(-(MARGIN + fx), -(MARGIN - fy)) * pixel_scale

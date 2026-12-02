@@ -1,0 +1,427 @@
+extends Node3D
+## Entry point: wires the world map, camera, light and audio together. There
+## is no on-screen UI; only the pixel mouse cursor.
+##
+## Controls:
+##   WASD / screen edges: pan   Right-drag: drag map   Middle-drag: rotate + tilt
+##   Q/E: rotate   R/F: tilt   Wheel: zoom to cursor   Shift: fast   Home: reset
+##   B: road tool (click to start, click to build, Shift+click removes,
+##      Esc / right click cancels)
+##   G: grid   H: heat   1-4: speed 1x/2x/4x/8x   Space: pause
+##   V: cycle trees (debug)   N: new map
+##   Left click: villager walks there   C: center on villager
+##
+## Command line (after `--`):
+##   --shot=<path.png>      render a screenshot after load and quit
+##   --view=x,z,yaw,zoom    initial camera view
+##   --seed=<n>             world seed
+##   --roadtest             build a few roads with simulated clicks
+##   --time=0..1            time of day (0 midnight, 0.5 noon); pauses the cycle
+##   --perf                 print frame time / draw calls / triangles and quit
+##   --village[=yaw] --zoom=n  frame the village
+
+@onready var map: WorldMap = $WorldMap
+@onready var cam_rig: CameraController = $CameraRig
+
+var day_night: DayNightCycle
+var villager: PlayerRider
+var audio: AudioManager
+
+
+func _ready() -> void:
+	var args := _user_args()
+	if args.has("seed"):
+		map.settings.world_seed = int(args.seed)
+		map.regenerate()
+	cam_rig.ground_height = map.generator.surface_at
+	# Low-res, texel-snapped 3D rendering, upscaled without jitter.
+	var pixel_view := PixelView.new()
+	pixel_view.name = "PixelView"
+	add_child(pixel_view)
+	pixel_view.setup(cam_rig)
+	# Pixel outline around the hovered / selected building.
+	var outline := func(_b: WorldBuilding) -> void:
+		var t: Array = []
+		if map.selected_building:
+			t.append([map.selected_building.node, true])
+		if map.hovered_building and map.hovered_building != map.selected_building:
+			t.append([map.hovered_building.node, false])
+		pixel_view.set_outlines(t)
+	map.hovered_building_changed.connect(outline)
+	map.selected_building_changed.connect(outline)
+	map.generated.connect(func(_s: Dictionary) -> void: outline.call(null))
+	# Grid outlines as depth-tested 1 px lines (covered by things standing on them).
+	var grid_lines := WorldGridLines.new()
+	grid_lines.name = "GridLines"
+	grid_lines.grid = map.grid_overlay()
+	map.add_child(grid_lines)
+	# Heat as light vs. dark (screen pass on the low-res image).
+	var heat_shade := HeatShade.new()
+	heat_shade.name = "HeatShade"
+	heat_shade.heat = map.heat()
+	pixel_view.add_camera_child(heat_shade)
+	villager = PlayerRider.new()
+	villager.name = "Player"
+	map.add_child(villager)
+	heat_shade.torch = villager
+	heat_shade.villagers = map.villagers()
+	_spawn_villager()
+	map.generated.connect(func(_s: Dictionary) -> void: _spawn_villager())
+	_set_cursor()
+	audio = AudioManager.new()
+	audio.name = "Audio"
+	add_child(audio)
+	audio.setup(map, cam_rig)
+	audio.register_3d(villager.horse_player())
+	map.road_built.connect(func() -> void: audio.play("builder_placing"))
+	day_night = DayNightCycle.new()
+	day_night.name = "DayNight"
+	add_child(day_night)
+	day_night.setup($Sun, ($WorldEnvironment as WorldEnvironment).environment, map)
+	if args.has("time"):
+		day_night.time_of_day = float(args.time)
+		day_night.paused = true
+		day_night._apply()
+	map.generated.connect(func(_s: Dictionary) -> void: _frame_map())
+	_frame_map()
+	cam_rig.set_view(Vector3(0.0, 0.0, map.extent() * 0.1), 0.0, map.extent() * 2.7)
+	if args.has("fire"):
+		var fp := map.fire_position()
+		cam_rig.set_view(Vector3(fp.x, 0.0, fp.z), deg_to_rad(float(args.fire) if args.fire != "" else 30.0), float(args.get("zoom", "22.5")))
+	if args.has("village"):
+		var vc := map.village_center()
+		cam_rig.set_view(Vector3(vc.x, 0.0, vc.y), deg_to_rad(float(args.village) if args.village != "" else 30.0), float(args.get("zoom", "32")))
+	if args.has("wood"):
+		# Dev: look at the woodcutter in the forest.
+		var wp: Vector2 = map.village().clear_spots[0][0]
+		cam_rig.set_view(Vector3(wp.x, 0.0, wp.y), deg_to_rad(30.0), float(args.get("zoom", "16")))
+	if args.has("view"):
+		var v: PackedStringArray = String(args.view).split(",")
+		cam_rig.set_view(Vector3(float(v[0]), 0.0, float(v[1])), deg_to_rad(float(v[2])), float(v[3]))
+		if v.size() > 4:
+			cam_rig.set_pitch_deg(float(v[4])) # optional 5th value: camera tilt in degrees
+	if args.has("select"):
+		var sv: PackedStringArray = String(args.select).split(",")
+		var o := Vector3(float(sv[0]), 50.0, float(sv[1]))
+		map.set_selected(map.pick(o, Vector3.DOWN))
+		map.set_hovered(map.pick(o + Vector3(7, 0, 0), Vector3.DOWN))
+		map.set_cursor(map.raycast_ground(o, Vector3.DOWN))
+	if args.has("selbuilding"):
+		# Dev: select the first building with this id (e.g. cottage, fire).
+		for b in map.village().buildings:
+			if b.def_id == String(args.selbuilding):
+				map.set_selected_building(b)
+				break
+	if args.has("models"):
+		map.set_tree_mode(WorldProps.TreeMode.MODELS) # dev: start with the imported tree models
+	if args.has("simple"):
+		map.set_tree_mode(WorldProps.TreeMode.SIMPLE) # dev: plain stand-ins
+	if args.has("solotree") or args.has("solofir"):
+		# Dev: only the tree at x,z stays (clean single-tree screenshots); with
+		# --solofir the fir nearest to x,z.
+		var st: PackedStringArray = String(args.get("solotree", args.get("solofir"))).split(",")
+		var props: WorldProps = map.find_child("Props", false, false)
+		props.solo = Vector2(float(st[0]), float(st[1]))
+		props.solo_fir = args.has("solofir")
+		props.build(map.generator, map.overlay)
+	if args.has("heat"):
+		map.set_heat_overlay(true)
+	if args.has("grid"):
+		map.set_overlay_visible(true)
+	if args.has("stats"):
+		print("STATS ", map.stats)
+	if args.has("walk"):
+		# Dev: let the villager walk a bit toward +x before the shot.
+		var far := float(args.walk) if args.walk != "" else 6.0
+		villager.walk_to(villager.map_position() + Vector2(far, far * 0.5))
+		for i in int(40 + far * 12):
+			await get_tree().process_frame
+	if args.has("sim"):
+		# Dev: run the settlement at 8x for N game seconds, print the stock.
+		day_night.paused = false
+		Engine.time_scale = 8.0
+		await get_tree().create_timer(float(args.sim) / 8.0, true, false, true).timeout
+		Engine.time_scale = 1.0
+		day_night.paused = true
+		if args.has("follow"):
+			var wp: Variant = map.villagers().worker_position(String(args.follow).to_upper())
+			if wp != null:
+				cam_rig.set_view(Vector3(wp.x, 0.0, wp.y), 0.0, float(args.get("zoom", "8")))
+				for i in 5:
+					await get_tree().process_frame
+		print("SIM t=%.3f stock %s workers %s" % [day_night.time_of_day, map.economy.stock, map.villagers().debug_states()])
+	if args.has("selplayer"):
+		# Dev: put the player on the outline of its cell, select it, center on it.
+		var pc := map.generator.cell_at(villager.map_position())
+		var line: PackedVector3Array = map.grid_overlay().full_lines.get(pc, PackedVector3Array())
+		if not line.is_empty():
+			var q := line[0]
+			for p in line:
+				if Vector2(p.x, p.z).distance_to(villager.map_position()) < Vector2(q.x, q.z).distance_to(villager.map_position()):
+					q = p
+			villager.teleport(Vector2(q.x, q.z))
+			map.set_selected(map.generator.cells[pc])
+			cam_rig.set_view(Vector3(q.x, 0.0, q.z), deg_to_rad(30.0), float(args.get("zoom", "10")))
+		for i in 10:
+			await get_tree().process_frame
+	if args.has("hide"):
+		# Dev: hide map layers by node name for profiling, e.g. --hide=Grass,Props
+		for n in String(args.hide).split(","):
+			var node := map.find_child(n, false, false)
+			if node:
+				node.visible = false
+	if args.has("perf"):
+		await _perf_report()
+	if args.has("roadtest"):
+		await _road_test()
+	if args.has("camtest"):
+		await _camera_test()
+	if args.has("shot"):
+		_take_shot(String(args.shot))
+
+
+## Pixel mouse cursor at 2x (nearest). The OS cursor is in logical points, so
+## HiDPI screens double it already.
+func _set_cursor() -> void:
+	var img: Image = (load("res://sprites/ui/cursor-pixel.png") as Texture2D).get_image()
+	img.resize(img.get_width() * 2, img.get_height() * 2, Image.INTERPOLATE_NEAREST)
+	Input.set_custom_mouse_cursor(ImageTexture.create_from_image(img), Input.CURSOR_ARROW, Vector2.ZERO)
+
+
+## Game speed (1x / 2x / 4x / 8x, 0 = paused): scales the simulation, the
+## day / night cycle and the workers; the camera runs on real time.
+const GAME_SPEEDS := [1.0, 2.0, 4.0, 8.0]
+var _last_speed := 1.0
+
+
+func set_game_speed(s: float) -> void:
+	if s > 0.0:
+		_last_speed = s
+	Engine.time_scale = s
+
+
+func _process(_delta: float) -> void:
+	villager.night = map.heat().night
+	if day_night:
+		map.villagers().time_of_day = day_night.time_of_day
+	map.villagers().night = map.heat().night
+	# Orthographic camera: view size drives the vegetation LOD.
+	var cam := cam_rig.camera
+	var zoom := cam.size if cam.projection == Camera3D.PROJECTION_ORTHOGONAL \
+		else cam.global_position.distance_to(cam_rig.global_position)
+	var aspect := get_viewport().get_visible_rect().size.aspect()
+	# Ground radius covered by the view (oblique view stretches the depth).
+	var radius := zoom * 0.5 * maxf(aspect, 1.0 / maxf(sin(-cam.global_rotation.x), 0.3))
+	map.update_prop_lod(Vector2(cam_rig.global_position.x, cam_rig.global_position.z), radius, zoom)
+
+
+## Place the villager next to the fire.
+func _spawn_villager() -> void:
+	villager.paths = map.player_paths
+	villager.slow = map.overlay.walk_factor
+	villager.setup(map.generator, map.village().spawn_pos)
+
+
+func _frame_map() -> void:
+	var r := map.extent()
+	cam_rig.bounds_radius = r
+	# Don't zoom out much past the playable area.
+	cam_rig.set_max_view_height(r * 1.3)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var k := event as InputEventKey
+		if k.pressed and not k.echo:
+			match k.physical_keycode:
+				KEY_N:
+					map.randomize_seed()
+				KEY_1, KEY_2, KEY_3, KEY_4:
+					set_game_speed(GAME_SPEEDS[k.physical_keycode - KEY_1])
+				KEY_SPACE:
+					set_game_speed(_last_speed if Engine.time_scale == 0.0 else 0.0)
+				KEY_V:
+					map.set_tree_mode((map.tree_mode() + 1) % WorldProps.TreeMode.size())
+				KEY_B:
+					map.set_road_tool(not map.road_tool)
+				KEY_G:
+					map.set_overlay_visible(not map.overlay_visible())
+				KEY_H:
+					map.set_heat_overlay(not map.heat_overlay)
+				KEY_C:
+					var vp := villager.map_position()
+					cam_rig.set_view(Vector3(vp.x, 0.0, vp.y), cam_rig.rotation.y, cam_rig.zoom_for_scale(cam_rig.pixel_scale), false)
+				KEY_ESCAPE:
+					if map.road_tool and map.road_drawing():
+						map.road_cancel()
+					elif map.road_tool:
+						map.set_road_tool(false)
+					else:
+						map.set_selected(null)
+	elif event is InputEventMouseMotion:
+		var hit: Variant = _ground((event as InputEventMouseMotion).position)
+		map.set_cursor(hit)
+		if map.road_tool:
+			map.road_hover(hit)
+		else:
+			# Buildings first: hovering one also hovers the cell it stands in.
+			var b := _pick_building((event as InputEventMouseMotion).position)
+			map.set_hovered_building(b)
+			map.set_hovered(map.cells[b.cell_id] if b else _cell_at(hit))
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if not mb.pressed:
+			return
+		if map.road_tool:
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				map.road_click(mb.shift_pressed)
+			elif mb.button_index == MOUSE_BUTTON_RIGHT and map.road_drawing():
+				map.road_cancel()
+		elif mb.button_index == MOUSE_BUTTON_LEFT:
+			audio.play("plop_high")
+			var b := _pick_building(mb.position)
+			if b:
+				map.set_selected_building(b)
+				return
+			map.set_selected(_pick(mb.position))
+			# The villager walks to the clicked spot.
+			var hit: Variant = _ground(mb.position)
+			if hit != null:
+				var p: Vector3 = hit
+				villager.walk_to(Vector2(p.x, p.z))
+
+
+func _cell_at(hit: Variant) -> WorldCell:
+	if hit == null:
+		return null
+	var p: Vector3 = hit
+	var id := map.generator.cell_at(Vector2(p.x, p.z))
+	return map.cells[id] if id >= 0 and map.cells[id].playable else null
+
+
+func _ground(screen_pos: Vector2) -> Variant:
+	var cam := cam_rig.camera
+	return map.raycast_ground(cam.project_ray_origin(screen_pos), cam.project_ray_normal(screen_pos))
+
+
+func _pick_building(screen_pos: Vector2) -> WorldBuilding:
+	var cam := cam_rig.camera
+	return map.pick_building(cam.project_ray_origin(screen_pos), cam.project_ray_normal(screen_pos))
+
+
+func _pick(screen_pos: Vector2) -> WorldCell:
+	var cam := cam_rig.camera
+	return map.pick(cam.project_ray_origin(screen_pos), cam.project_ray_normal(screen_pos))
+
+
+## Prints frame time and render stats (dev check for --perf).
+func _perf_report() -> void:
+	for i in 60:
+		await get_tree().process_frame
+	var t0 := Time.get_ticks_usec()
+	for i in 120:
+		await get_tree().process_frame
+	var ms := (Time.get_ticks_usec() - t0) / 120000.0
+	print("PERF frame %.1f ms (%.0f fps) draw_calls %d objects %d primitives %d" % [ms, 1000.0 / ms,
+		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+		Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),
+		Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
+	get_tree().quit()
+
+
+## Simulates the road tool with real mouse events (dev check for --roadtest).
+func _road_test() -> void:
+	await get_tree().process_frame
+	var cam := cam_rig.camera
+	map.set_road_tool(true)
+	# Route: start, two waypoints - each click builds the segment to it.
+	var targets := [Vector3(-30, 0, 10), Vector3(10, 0, 25), Vector3(35, 0, -5), Vector3(-5, 0, -30)]
+	for t: Vector3 in targets:
+		var wp := Vector3(t.x, map.generator.surface_at(Vector2(t.x, t.z)), t.z)
+		var screen := cam.unproject_position(wp)
+		var mm := InputEventMouseMotion.new()
+		mm.position = screen
+		Input.parse_input_event(mm)
+		await get_tree().process_frame
+		var click := InputEventMouseButton.new()
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.pressed = true
+		click.position = screen
+		Input.parse_input_event(click)
+		await get_tree().process_frame
+	# Hover somewhere new to show the live preview from the last point.
+	var mm2 := InputEventMouseMotion.new()
+	mm2.position = cam.unproject_position(Vector3(-40, map.generator.surface_at(Vector2(-40, -20)), -20))
+	Input.parse_input_event(mm2)
+	await get_tree().process_frame
+	print("ROADS built edges: ", map.generator.roads.size())
+
+
+## Feeds real input events through the camera (dev check for --camtest).
+func _camera_test() -> void:
+	await get_tree().process_frame
+	var center := get_viewport().get_visible_rect().size * 0.5
+	var target := center + Vector2(300, 120)
+	var before := cam_rig.position
+	for i in 8: # zoom toward a point right of center
+		var wheel := InputEventMouseButton.new()
+		wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+		wheel.pressed = true
+		wheel.position = target
+		Input.parse_input_event(wheel)
+		await get_tree().process_frame
+	for i in 40:
+		await get_tree().process_frame
+	print("CAM zoom-to-cursor moved rig ", before, " -> ", cam_rig.position,
+		" pixel_scale ", cam_rig.pixel_scale, " cam size ", cam_rig.camera.size,
+		" texel ", cam_rig.camera.size * cam_rig.pixel_scale / get_viewport().get_visible_rect().size.y)
+	# Right-drag (grab ground) then middle-drag (rotate + tilt).
+	for btn in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
+		var press := InputEventMouseButton.new()
+		press.button_index = btn
+		press.pressed = true
+		press.position = center
+		Input.parse_input_event(press)
+		for i in 10:
+			var mm := InputEventMouseMotion.new()
+			mm.position = center + Vector2(i * 12, i * 4)
+			mm.relative = Vector2(12, 4)
+			Input.parse_input_event(mm)
+			await get_tree().process_frame
+		var rel := InputEventMouseButton.new()
+		rel.button_index = btn
+		rel.pressed = false
+		Input.parse_input_event(rel)
+		for i in 40:
+			await get_tree().process_frame
+		print("CAM after drag ", btn, ": pos ", cam_rig.position, " yaw ", rad_to_deg(cam_rig.rotation.y))
+
+
+func _take_shot(path: String) -> void:
+	for i in 30:
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	if _user_args().has("lowres"):
+		# Raw low-res render (before upscale) - used to verify texel stability.
+		img = ($PixelView/LowRes as SubViewport).get_texture().get_image()
+		img.save_png(path)
+		print("SHOT ", path)
+		get_tree().quit()
+		return
+	# Low-res pixel viewport: upscale crisply so the shot is easy to inspect.
+	if img.get_width() < 800:
+		var f := int(ceil(1280.0 / img.get_width()))
+		img.resize(img.get_width() * f, img.get_height() * f, Image.INTERPOLATE_NEAREST)
+	img.save_png(path)
+	print("SHOT ", path)
+	get_tree().quit()
+
+
+static func _user_args() -> Dictionary:
+	var out := {}
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--"):
+			var kv := a.substr(2).split("=", true, 1)
+			out[kv[0]] = kv[1] if kv.size() > 1 else ""
+	return out

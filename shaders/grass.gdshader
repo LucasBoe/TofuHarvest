@@ -1,0 +1,77 @@
+shader_type spatial;
+// Wild grass clusters (WorldGrass). Each blade starts in exactly the terrain's
+// own color at its base (terrain_albedo, same code as the ground) and turns
+// into the grass color toward the tip in flat, dithered bands - so the clumps
+// grow out of the ground instead of sitting on it.
+// Vertex color: r = height along the blade (0 base .. 1 tip),
+//               g = per-blade random, b = seed head (1 at the tip).
+render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
+#include "res://shaders/terrain_color.gdshaderinc"
+
+uniform vec3 green_tip : source_color = vec3(0.64, 0.68, 0.28);
+uniform vec3 dry_tip : source_color = vec3(0.74, 0.65, 0.33);
+uniform vec3 seed_color : source_color = vec3(0.70, 0.62, 0.40);
+uniform float wind_strength = 0.10;
+// How far the blade colors are pulled toward the ground color (muting).
+uniform float ground_blend = 0.52;
+// Tweakables (debug panel "Grass"):
+uniform float brightness = 1.06;      // overall value of the blades
+uniform float saturation = 1.0;      // 0 = grey, 1 = as is, >1 = more color
+uniform float dryness = 0.61;         // -1 all green .. +1 all dry
+uniform float shade = 0.22;           // darkening low in the stand
+
+varying vec3 world_pos;
+varying vec3 vcol;
+varying float ground_y;
+varying vec2 origin_xz;
+
+void vertex() {
+	vcol = COLOR.rgb;
+	ground_y = MODEL_MATRIX[3].y;
+	origin_xz = MODEL_MATRIX[3].xz;
+	mat3 inv = inverse(mat3(MODEL_MATRIX));
+	// Wind: tips sway, bases stay put.
+	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	float phase = dot(wp.xz, vec2(0.21, 0.17)) + COLOR.g * 2.0;
+	float sway = sin(TIME * 1.3 + phase) * 0.6 + sin(TIME * 2.9 + phase * 1.7) * 0.4;
+	vec3 offset = vec3(0.8, 0.0, 0.3) * sway * wind_strength * COLOR.r * COLOR.r;
+	VERTEX += inv * offset;
+	world_pos = wp + offset;
+	// Lit like the ground under it (flat up normal), so the base matches.
+	NORMAL = inv * vec3(0.0, 1.0, 0.0);
+}
+
+void fragment() {
+	vec3 ground = terrain_albedo(vec3(world_pos.x, ground_y, world_pos.z), vec3(0.0, 1.0, 0.0));
+	float r = px_hash(vec3(floor(world_pos / PIXEL)) + vec3(5.0));
+	// Dry and green stands in patches, plus a little per-blade variation.
+	float dry = clamp(fbm(origin_xz * 0.06 + 17.0) * 1.6 - 0.45 + (vcol.g - 0.5) * 0.4 + dryness, 0.0, 1.0);
+	vec3 tip = mix(green_tip, dry_tip, px_band(dry, 4.0));
+	tip *= 0.95 + vcol.g * 0.1;
+	// Blade body: darker green low down, light at the tip (flat bands, per
+	// blade - per-pixel dithering would turn thin blades into speckle).
+	float t = vcol.r;
+	vec3 body = mix(tip * 0.9, tip, px_band(smoothstep(0.3, 1.0, t), 3.0));
+	// An extension of the meadow, not a prop on it: blades take the ground's
+	// brightness and only keep a hint of their own hue; slightly darker low
+	// in the stand, the ground's own value at the tips.
+	vec3 hue = body / max(dot(body, vec3(0.333)), 1e-3) * dot(ground, vec3(0.333));
+	body = mix(hue, ground, ground_blend) * mix(1.0 - shade, 1.0, px_band(smoothstep(0.3, 1.0, t), 3.0));
+	body = mix(vec3(dot(body, vec3(0.299, 0.587, 0.114))), body, saturation) * brightness;
+	// Reeds (swamp, river banks): straw / olive stalks that stand out from
+	// the bog instead of melting into it.
+	vec4 wet = texture(biome2, (origin_xz - biome_origin) / biome_size);
+	float reed = max(wet.g, wet.a);
+	vec3 straw = mix(vec3(0.4, 0.37, 0.22), vec3(0.27, 0.3, 0.16), vcol.g);
+	body = mix(body, straw * mix(0.7, 1.05, px_band(smoothstep(0.3, 1.0, t), 3.0)), step(0.4, reed) * 0.85);
+	// Fade into the exact ground color over the lowest third of the blade.
+	float g = px_band(clamp(t * 3.2, 0.0, 1.0), 4.0);
+	vec3 col = mix(ground, body, g);
+	col = mix(col, mix(seed_color, ground * 1.05, ground_blend) * (0.95 + r * 0.05), step(0.6, vcol.b));
+	ALBEDO = col;
+	// Both blade sides lit like the ground (back faces would get a flipped,
+	// downward normal and turn black).
+	NORMAL = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+	ROUGHNESS = 0.92;
+	SPECULAR = 0.25;
+}

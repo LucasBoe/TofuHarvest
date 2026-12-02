@@ -1,0 +1,70 @@
+class_name HeatShade
+extends MeshInstance3D
+## Screen pass (child of the low-res render camera) that shows the fire's heat
+## as light vs. dark: heated cells keep their brightness, everything else is
+## darkened. Deeper contrast while the heat is emphasized (H / hover fire).
+
+const SHADER := preload("res://shaders/heat_shade.gdshader")
+const GLOW_SHADER := preload("res://shaders/heat_glow.gdshader")
+## Brightness outside the heat (day / night), and extra when emphasized.
+const COLD_DAY := 0.96
+const COLD_NIGHT := 0.68
+const EMPHASIS_FACTOR := 0.85
+## Warm glow added inside the heat at night (sRGB, additive).
+const GLOW_NIGHT := Color(0.09, 0.05, 0.02)
+const GLOW_DAY := Color(0.0, 0.0, 0.0)
+
+var heat: WorldHeat
+## The player's torch: lights its own circle at night (optional).
+var torch: Node3D
+const TORCH_RADIUS := 9.0
+const TORCH_STRENGTH := 0.9
+## Workers with torches (optional, WorldVillagers.torch_points).
+var villagers: WorldVillagers
+var _mat: ShaderMaterial
+var _glow: ShaderMaterial
+var _torches := PackedVector4Array()
+var _count := 0
+
+
+func _ready() -> void:
+	var q := QuadMesh.new()
+	q.size = Vector2(1, 1)
+	mesh = q
+	_mat = ShaderMaterial.new()
+	_mat.shader = SHADER
+	_glow = ShaderMaterial.new()
+	_glow.shader = GLOW_SHADER
+	_mat.next_pass = _glow
+	material_override = _mat
+	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Never frustum-culled: it is placed in clip space by the shader.
+	custom_aabb = AABB(Vector3(-1e5, -1e5, -1e5), Vector3(2e5, 2e5, 2e5))
+	position = Vector3(0, 0, -1)
+
+
+func _process(_delta: float) -> void:
+	if heat == null or heat.field_texture == null:
+		visible = false
+		return
+	visible = true
+	_torches = PackedVector4Array()
+	if is_instance_valid(torch):
+		_torches.append(Vector4(torch.global_position.x, torch.global_position.z, TORCH_RADIUS, TORCH_STRENGTH))
+	if is_instance_valid(villagers):
+		for t: Vector4 in villagers.torch_points():
+			if _torches.size() < 12:
+				_torches.append(t)
+	var n := _torches.size()
+	_torches.resize(12) # the uniform array always gets all 12 slots
+	_count = n
+	for m in [_mat, _glow]:
+		m.set_shader_parameter("heat_field", heat.field_texture)
+		m.set_shader_parameter("field_origin", heat.field_origin)
+		m.set_shader_parameter("field_size", heat.field_size)
+		m.set_shader_parameter("torches", _torches)
+		m.set_shader_parameter("torch_count", _count)
+	var e := lerpf(1.0, EMPHASIS_FACTOR, heat.emphasis_strength)
+	_mat.set_shader_parameter("cold", lerpf(COLD_DAY, COLD_NIGHT, heat.night) * e)
+	var g := GLOW_DAY.lerp(GLOW_NIGHT, heat.night) * lerpf(1.0, 1.4, heat.emphasis_strength)
+	_glow.set_shader_parameter("glow", g)

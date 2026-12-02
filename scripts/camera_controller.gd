@@ -1,0 +1,320 @@
+class_name CameraController
+extends Node3D
+## City-builder camera rig. The rig sits on the ground (following the terrain);
+## the camera orbits it.
+##
+##   WASD / arrows / screen edge   pan          (Shift = faster)
+##   Right mouse drag              grab & drag the ground
+##   Middle mouse drag             rotate (horizontal) + tilt (vertical)
+##   Q / E                         rotate        R / F  tilt
+##   Mouse wheel / + -             zoom toward the cursor (in pixel-scale steps)
+##
+## Zoom is tied to the integer pixel scale: one low-res texel always covers
+## TEXEL world units (the texel size of the pixel textures), and zooming only
+## changes how many window pixels a texel is drawn with. The view height in
+## world units is TEXEL * window_height / pixel_scale.
+##   Home                          reset view
+
+@export var pan_speed: float = 1.0           ## Fraction of zoom distance per second.
+@export var fast_multiplier: float = 2.5
+@export var rotate_speed: float = 1.8        ## Radians per second (keys).
+@export var tilt_speed: float = 0.9          ## Radians per second (keys).
+@export var drag_rotate_speed: float = 0.006 ## Radians per pixel.
+@export var drag_tilt_speed: float = 0.004   ## Radians per pixel.
+## World units per low-res texel. Keep equal to PIXEL in pixel.gdshaderinc.
+const TEXEL := 0.09
+## World units per pixel of the sprite art (rider, villagers): same as the
+## world texel, so sprite pixels line up with everything else.
+const SPRITE_PIXEL := TEXEL
+@export_range(1, 16) var scale_min: int = 1
+@export_range(1, 64) var scale_max: int = 22
+## Largest view height allowed when zooming out (set by Main from the map size).
+var max_view_height: float = INF
+## Current integer upscale factor (window pixels per texel). Read by PixelView.
+var pixel_scale: int = 4
+var zoom_min: float = 12.0
+var zoom_max: float = 260.0
+var _wheel_accum := 0.0
+var _scale_floor := 1
+@export var pitch_min_deg: float = 15.0
+@export var pitch_max_deg: float = 85.0
+@export var edge_scroll: bool = true
+@export var edge_margin: float = 6.0
+@export var smoothing: float = 12.0
+## Pan is clamped to this radius around the origin (set by Main).
+@export var bounds_radius: float = 100.0
+
+var camera: Camera3D
+## Terrain height lookup (Callable(Vector2) -> float); the rig rides on it.
+var ground_height: Callable
+
+var _target_pos := Vector3.ZERO
+var _last_tick := 0
+var _target_yaw := 0.0
+var _target_zoom := 120.0
+## Pitch is zoom-driven by default; tilting adds a manual offset.
+var _target_tilt := 0.0
+var _yaw := 0.0
+var _zoom := 120.0
+var _tilt := 0.0
+var _rotating := false
+var _panning := false
+var _home := {}
+
+
+func _ready() -> void:
+	camera = get_node_or_null("Camera3D")
+	if camera == null:
+		camera = Camera3D.new()
+		camera.name = "Camera3D"
+		add_child(camera)
+
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 20.0
+	camera.near = 0.3
+	camera.far = 2000.0
+
+	_target_pos = position
+	_target_yaw = rotation.y
+	_yaw = _target_yaw
+	_update_zoom_range()
+	_target_zoom = zoom_for_scale(pixel_scale)
+	_zoom = _target_zoom
+	get_viewport().size_changed.connect(func() -> void:
+		_update_zoom_range()
+		_target_zoom = zoom_for_scale(pixel_scale))
+	_apply()
+
+
+## View height (world units) at an integer pixel scale.
+func zoom_for_scale(s: int) -> float:
+	return TEXEL * get_viewport().get_visible_rect().size.y / float(s)
+
+
+## Nearest integer pixel scale for a view height.
+func scale_for_zoom(zoom: float) -> int:
+	var s := roundi(TEXEL * get_viewport().get_visible_rect().size.y / maxf(zoom, 0.01))
+	return clampi(s, _scale_floor, scale_max)
+
+
+func _update_zoom_range() -> void:
+	# Farthest allowed zoom: the widest pixel scale whose view still fits
+	# max_view_height (depends on the window height).
+	var h := get_viewport().get_visible_rect().size.y
+	var s_min := scale_min
+	if max_view_height < INF:
+		s_min = maxi(s_min, ceili(TEXEL * h / max_view_height))
+	_scale_floor = mini(s_min, scale_max)
+	zoom_min = zoom_for_scale(scale_max)
+	zoom_max = zoom_for_scale(_scale_floor)
+	if pixel_scale < _scale_floor:
+		pixel_scale = _scale_floor
+		_target_zoom = zoom_for_scale(pixel_scale)
+
+
+## Called by Main when the map size changes.
+func set_max_view_height(h: float) -> void:
+	max_view_height = h
+	_update_zoom_range()
+
+func set_view(pos: Vector3, yaw: float, zoom: float, snap := true) -> void:
+	_target_pos = Vector3(pos.x, 0.0, pos.z)
+	_target_yaw = yaw
+	pixel_scale = scale_for_zoom(zoom)
+	_target_zoom = zoom_for_scale(pixel_scale)
+	_target_tilt = 0.0
+	_home = {"pos": _target_pos, "yaw": yaw, "scale": pixel_scale}
+	if snap:
+		position = _target_pos
+		_yaw = _target_yaw
+		_zoom = _target_zoom
+		_tilt = 0.0
+		_apply()
+
+
+func reset_view() -> void:
+	if _home.is_empty():
+		return
+	_target_pos = _home.pos
+	_target_yaw = _home.yaw
+	_set_scale(_home.scale, get_viewport().get_visible_rect().size * 0.5)
+	_target_tilt = 0.0
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		match mb.button_index:
+			MOUSE_BUTTON_WHEEL_UP:
+				if mb.pressed:
+					_wheel(mb.position, mb.factor if mb.factor > 0.0 else 1.0)
+			MOUSE_BUTTON_WHEEL_DOWN:
+				if mb.pressed:
+					_wheel(mb.position, -(mb.factor if mb.factor > 0.0 else 1.0))
+			MOUSE_BUTTON_MIDDLE:
+				_rotating = mb.pressed
+			MOUSE_BUTTON_RIGHT:
+				_panning = mb.pressed
+	elif event is InputEventMouseMotion:
+		var mm := event as InputEventMouseMotion
+		if _rotating:
+			_target_yaw -= mm.relative.x * drag_rotate_speed
+			_target_tilt += mm.relative.y * drag_tilt_speed
+		elif _panning:
+			# Grab the ground: move exactly as far as the cursor moved on the map.
+			var k := _world_per_pixel()
+			_target_pos += _ground_basis() * Vector3(-mm.relative.x * k, 0.0, -mm.relative.y * k / sin(_pitch()))
+	elif event is InputEventMagnifyGesture:
+		var mg := event as InputEventMagnifyGesture
+		_wheel(mg.position, (mg.factor - 1.0) * 8.0)
+	elif event is InputEventPanGesture:
+		var pg := event as InputEventPanGesture
+		var k := _world_per_pixel() * 8.0
+		_target_pos += _ground_basis() * Vector3(pg.delta.x * k, 0.0, pg.delta.y * k)
+	elif event is InputEventKey:
+		var key := event as InputEventKey
+		if key.pressed and not key.echo:
+			match key.physical_keycode:
+				KEY_HOME:
+					reset_view()
+				KEY_EQUAL, KEY_KP_ADD:
+					_set_scale(pixel_scale + 1, get_viewport().get_visible_rect().size * 0.5)
+				KEY_MINUS, KEY_KP_SUBTRACT:
+					_set_scale(pixel_scale - 1, get_viewport().get_visible_rect().size * 0.5)
+
+
+## Wheel / trackpad input accumulates until it is worth one pixel-scale step.
+func _wheel(screen_pos: Vector2, amount: float) -> void:
+	_wheel_accum += amount
+	while absf(_wheel_accum) >= 1.0:
+		var step := signi(int(signf(_wheel_accum)))
+		_wheel_accum -= step
+		_set_scale(pixel_scale + step, screen_pos)
+
+
+## Switch to another integer pixel scale, keeping the ground point under the
+## cursor in place.
+func _set_scale(s: int, screen_pos: Vector2) -> void:
+	s = clampi(s, _scale_floor, scale_max)
+	if s == pixel_scale:
+		return
+	pixel_scale = s
+	var old_zoom := _target_zoom
+	_target_zoom = zoom_for_scale(s)
+	var hit: Variant = _ground_point(screen_pos)
+	if hit == null:
+		return
+	var p: Vector3 = hit
+	var f := (old_zoom - _target_zoom) / _zoom
+	_target_pos += Vector3(p.x - position.x, 0.0, p.z - position.z) * f
+
+## Cursor ray intersected with the horizontal plane through the rig.
+func _ground_point(screen_pos: Vector2) -> Variant:
+	var o := camera.project_ray_origin(screen_pos)
+	var d := camera.project_ray_normal(screen_pos)
+	if d.y > -1e-3:
+		return null
+	var t := (position.y - o.y) / d.y
+	return o + d * t
+
+
+func _world_per_pixel() -> float:
+	var vh := get_viewport().get_visible_rect().size.y
+	return camera.size / maxf(vh, 1.0)
+
+func _process(_scaled_delta: float) -> void:
+	# Real time: the camera must not speed up (or freeze) with the game speed.
+	var now := Time.get_ticks_usec()
+	var delta := clampf((now - _last_tick) / 1e6, 0.0, 0.1) if _last_tick > 0 else 0.016
+	_last_tick = now
+	var input := Vector2.ZERO
+	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP):
+		input.y -= 1.0
+	if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN):
+		input.y += 1.0
+	if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT):
+		input.x -= 1.0
+	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT):
+		input.x += 1.0
+	if edge_scroll and not _panning and not _rotating and _window_has_mouse():
+		var mp := get_viewport().get_mouse_position()
+		var sz := get_viewport().get_visible_rect().size
+		if mp.x <= edge_margin:
+			input.x -= 1.0
+		elif mp.x >= sz.x - edge_margin:
+			input.x += 1.0
+		if mp.y <= edge_margin:
+			input.y -= 1.0
+		elif mp.y >= sz.y - edge_margin:
+			input.y += 1.0
+	var fast := fast_multiplier if Input.is_physical_key_pressed(KEY_SHIFT) else 1.0
+	if Input.is_physical_key_pressed(KEY_Q):
+		_target_yaw += rotate_speed * delta
+	if Input.is_physical_key_pressed(KEY_E):
+		_target_yaw -= rotate_speed * delta
+	if Input.is_physical_key_pressed(KEY_R):
+		_target_tilt += tilt_speed * delta
+	if Input.is_physical_key_pressed(KEY_F):
+		_target_tilt -= tilt_speed * delta
+	if input != Vector2.ZERO:
+		input = input.normalized() * _zoom * pan_speed * fast * delta
+		_target_pos += _ground_basis() * Vector3(input.x, 0.0, input.y)
+
+	var flat := Vector2(_target_pos.x, _target_pos.z)
+	if flat.length() > bounds_radius:
+		flat = flat.normalized() * bounds_radius
+		_target_pos = Vector3(flat.x, 0.0, flat.y)
+	# Keep the tilt offset inside the allowed pitch range.
+	var base := _base_pitch(_target_zoom)
+	# Ease into the new zoom level, then land exactly on it (pixel-perfect).
+	if absf(_zoom - _target_zoom) < _target_zoom * 0.002:
+		_zoom = _target_zoom
+	_target_tilt = clampf(_target_tilt, deg_to_rad(pitch_min_deg) - base, deg_to_rad(pitch_max_deg) - base)
+
+	var w := 1.0 - exp(-smoothing * delta)
+	var ground_y := position.y
+	if ground_height.is_valid():
+		ground_y = maxf(ground_height.call(Vector2(position.x, position.z)), 0.0)
+	var goal := Vector3(_target_pos.x, ground_y, _target_pos.z)
+	position = position.lerp(goal, w)
+	_yaw = lerp_angle(_yaw, _target_yaw, w)
+	_zoom = lerpf(_zoom, _target_zoom, w)
+	_tilt = lerpf(_tilt, _target_tilt, w)
+	_apply()
+
+
+func _window_has_mouse() -> bool:
+	if not DisplayServer.window_is_focused():
+		return false
+	var mp := get_viewport().get_mouse_position()
+	return get_viewport().get_visible_rect().has_point(mp)
+
+
+func _ground_basis() -> Basis:
+	return Basis(Vector3.UP, _yaw)
+
+
+## Default pitch for a zoom level: low and cinematic up close, map-like far out.
+## Screenshots / dev: tilt the camera to `deg` above the ground at the
+## current zoom, as if tilted with R/F.
+func set_pitch_deg(deg: float) -> void:
+	_target_tilt = deg_to_rad(deg) - _base_pitch(_target_zoom)
+	_tilt = _target_tilt
+	_apply()
+
+
+func _base_pitch(zoom: float) -> float:
+	var t := clampf(inverse_lerp(zoom_min, zoom_max, zoom), 0.0, 1.0)
+	return deg_to_rad(lerpf(28.0, 55.0, sqrt(t)))
+
+
+func _pitch() -> float:
+	return clampf(_base_pitch(_zoom) + _tilt, deg_to_rad(pitch_min_deg), deg_to_rad(pitch_max_deg))
+
+
+func _apply() -> void:
+	rotation = Vector3(0.0, _yaw, 0.0)
+	var pitch := _pitch()
+	camera.position = Vector3(0.0, sin(pitch), cos(pitch)) * 300.0
+	camera.rotation = Vector3(-pitch, 0.0, 0.0)
+	camera.size = _zoom

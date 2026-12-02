@@ -1,0 +1,130 @@
+class_name DayNightCycle
+extends Node
+## Day/night cycle around the central fire. The sun circles the map center:
+## its azimuth turns once per day and its elevation follows the time of day
+## (rises at 0.25, highest at 0.5, sets at 0.75). At night a dim, cool moon
+## takes over (from the opposite side) and the fire becomes the main light.
+## Sky, ambient light, fog and the mist follow along.
+##
+##   T: fast-forward time (x30) while held.
+
+## Real seconds per in-game day (day + night).
+@export var day_length: float = 240.0
+## Share of the real cycle spent in daylight: the clock runs slower while the
+## sun is up and faster at night, so days feel long and nights pass quickly
+## (0.75 of 240 s: 180 s of day, 60 s of night). 0.5 = even.
+@export_range(0.3, 0.9, 0.01) var day_share: float = 0.75
+## 0 = midnight, 0.25 = sunrise, 0.5 = noon, 0.75 = sunset.
+@export_range(0.0, 1.0, 0.001) var time_of_day: float = 0.35
+@export var max_sun_elevation_deg: float = 42.0
+@export var paused := false
+
+var sun: DirectionalLight3D
+var moon: DirectionalLight3D
+var env: Environment
+var sky: ProceduralSkyMaterial
+var map: WorldMap
+
+## 0 = day, 1 = night (for things like the fire and the mist).
+var night := 0.0
+
+# Palette (sRGB).
+const SUN_LOW := Color(1.0, 0.74, 0.5)
+const SUN_HIGH := Color(1.0, 0.87, 0.7)
+const MOON := Color(0.55, 0.66, 1.0)
+const AMB_DAY := Color(0.5, 0.56, 0.68)
+const AMB_NIGHT := Color(0.30, 0.36, 0.58)
+const SKY_TOP_DAY := Color(0.26, 0.31, 0.36)
+const SKY_TOP_NIGHT := Color(0.02, 0.03, 0.07)
+const HORIZON_DAY := Color(0.52, 0.50, 0.44)
+const HORIZON_DUSK := Color(0.78, 0.46, 0.30)
+const HORIZON_NIGHT := Color(0.06, 0.07, 0.12)
+const FOG_DAY := Color(0.52, 0.6, 0.64)
+const FOG_DUSK := Color(0.45, 0.32, 0.26)
+const FOG_NIGHT := Color(0.05, 0.06, 0.10)
+
+
+func setup(p_sun: DirectionalLight3D, p_env: Environment, p_map: WorldMap) -> void:
+	sun = p_sun
+	env = p_env
+	map = p_map
+	sky = (env.sky.sky_material as ProceduralSkyMaterial) if env.sky else null
+	moon = DirectionalLight3D.new()
+	moon.name = "Moon"
+	moon.light_color = MOON
+	moon.shadow_enabled = false
+	moon.light_energy = 0.0
+	moon.tree_entered.connect(_apply)
+	sun.get_parent().add_child.call_deferred(moon)
+	_apply()
+
+
+## How fast the clock runs right now (1 = even): slower by day, faster at
+## night, blended over dawn and dusk.
+func clock_rate() -> float:
+	var h := -cos(time_of_day * TAU)
+	var day := smoothstep(-0.12, 0.12, h)
+	return lerpf(0.5 / (1.0 - day_share), 0.5 / day_share, day)
+
+
+func _process(delta: float) -> void:
+	if paused or sun == null:
+		return
+	var speed := 30.0 if Input.is_physical_key_pressed(KEY_T) else 1.0
+	time_of_day = fmod(time_of_day + delta * speed * clock_rate() / day_length, 1.0)
+	_apply()
+
+
+func _apply() -> void:
+	if sun == null:
+		return
+	var t := time_of_day
+	# Sun height: -1 at midnight, +1 at noon.
+	var h := -cos(t * TAU)
+	var elev := h * deg_to_rad(max_sun_elevation_deg)
+	# The sun circles the center once per day.
+	var az := t * TAU + PI * 0.25
+	var sun_dir := Vector3(cos(az) * cos(elev), sin(elev), sin(az) * cos(elev))
+	_point(sun, sun_dir)
+	if moon.is_inside_tree():
+		_point(moon, Vector3(-sun_dir.x * 0.6, maxf(-sun_dir.y, 0.9), -sun_dir.z * 0.6))
+
+	var day := smoothstep(-0.2, 0.15, h)         # 0 night .. 1 day
+	var low := 1.0 - smoothstep(0.05, 0.45, absf(h)) # near the horizon (dawn / dusk)
+	night = 1.0 - smoothstep(-0.3, 0.05, h)
+	# The fire is lit ahead of the dark (from late afternoon, while the light
+	# still fades) and burns on into the morning, well after sunrise.
+	var firelight := 1.0 - smoothstep(-0.05, 0.4, h)
+
+	sun.light_energy = 1.55 * smoothstep(-0.04, 0.1, h)
+	sun.light_color = SUN_LOW.lerp(SUN_HIGH, smoothstep(0.1, 0.55, h))
+	sun.visible = sun.light_energy > 0.001
+	if is_instance_valid(moon) and moon.is_inside_tree():
+		moon.light_energy = 0.8 * night
+		moon.visible = night > 0.01
+
+	env.ambient_light_color = AMB_NIGHT.lerp(AMB_DAY, day)
+	env.ambient_light_energy = lerpf(0.34, 0.52, day)
+	var dusk := low * (1.0 - night * 0.6)
+	env.fog_light_color = FOG_NIGHT.lerp(FOG_DAY, day).lerp(FOG_DUSK, dusk * 0.6)
+	if sky:
+		sky.sky_top_color = SKY_TOP_NIGHT.lerp(SKY_TOP_DAY, day)
+		var hz := HORIZON_NIGHT.lerp(HORIZON_DAY, day).lerp(HORIZON_DUSK, dusk * 0.7)
+		sky.sky_horizon_color = hz
+		sky.ground_horizon_color = hz
+	if map:
+		map.set_light_level(lerpf(0.15, 1.0, day), night, firelight)
+		# Shafts in the low sun of morning and evening.
+		map.set_sun(sun_dir, smoothstep(0.0, 0.15, h) * (1.0 - smoothstep(0.45, 0.8, h)))
+	# Tree leaf highlights follow the sun (and vanish at night).
+	TreeCards.material().set_shader_parameter("sun_dir", sun_dir.normalized())
+	TreeCards.material().set_shader_parameter("sun_amount", smoothstep(-0.04, 0.1, h))
+
+
+## Orient a directional light so it shines from `from_dir` toward the center.
+static func _point(light: DirectionalLight3D, from_dir: Vector3) -> void:
+	if light == null:
+		return
+	var d := -from_dir.normalized()
+	var up := Vector3.UP if absf(d.y) < 0.98 else Vector3.FORWARD
+	light.global_basis = Basis.looking_at(d, up)

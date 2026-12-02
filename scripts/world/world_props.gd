@@ -1,0 +1,941 @@
+@tool
+class_name WorldProps
+extends Node3D
+## Vegetation and rocks on the terrain, driven by the generator's biome masks,
+## using the imported models (res://meshes/foliage): large and slim trees in
+## the woods, bushes at forest edges and on meadows, rock outcrops and pebbles
+## along the rivers. One MultiMesh per model; textures are drawn unfiltered
+## (pixel look). Cells listed in `blocked_cells` (e.g. the village) stay clear
+## of trees and rocks.
+##
+## Performance: the tree models are heavy (1k-17k triangles each), so props are
+## split into spatial chunks. When zoomed in (view size below HI_ZOOM), chunks
+## inside the view show the real tree models; everything else shows cheap
+## low-poly stand-ins sized and colored to match each model. The camera is
+## orthographic, so this is driven by zoom and view center (update_lod), not by
+## camera distance.
+
+const TREES_LARGE := [
+	"res://meshes/foliage/trees/tree_1_large.glb", "res://meshes/foliage/trees/tree_2_large.glb",
+	"res://meshes/foliage/trees/tree_3_large.glb", "res://meshes/foliage/trees/tree_4_large.glb",
+]
+const TREES_SLIM := [
+	"res://meshes/foliage/trees/tree_1_slim.glb", "res://meshes/foliage/trees/tree_2_slim.glb",
+	"res://meshes/foliage/trees/tree_3_slim.glb",
+]
+## Dead / bare trees for the swamps (always the real model).
+const TREES_DEAD := ["res://meshes/foliage/trees/tree_1_strange.glb"]
+## Procedural bare dead trees (TreeCards.dead_meshes), placed in swamps.
+const DEAD_GEN := "gen://dead_tree"
+## Procedural fallen logs and stumps (TreeCards.log_meshes).
+const LOG_GEN := "gen://log"
+const BUSHES := [
+	"res://meshes/foliage/grass/bush_1_large.glb", "res://meshes/foliage/grass/bush_1_medium.glb",
+	"res://meshes/foliage/grass/bush_2_large.glb", "res://meshes/foliage/grass/bush_2_medium.glb",
+	"res://meshes/foliage/grass/bush_3_large.glb", "res://meshes/foliage/grass/bush_1_small.glb",
+]
+const ROCKS_LARGE := [
+	"res://meshes/foliage/rocks/large_1_rock.glb", "res://meshes/foliage/rocks/large_2_rock.glb",
+	"res://meshes/foliage/rocks/large_3_rock.glb",
+]
+const ROCKS_SMALL := ["res://meshes/foliage/rocks/1_rock.glb", "res://meshes/foliage/rocks/2_rock.glb"]
+
+## Model scale relative to cell_size / 6 (models are authored ~1 unit per tile).
+const SCALE_TREE_LARGE := 0.6
+const SCALE_TREE_SLIM := 0.9
+const SCALE_BUSH := 2.6
+const SCALE_ROCK_LARGE := 0.55
+const SCALE_ROCK_SMALL := 0.6
+
+## Cell ids that get no trees / rocks (only a few bushes).
+var blocked_cells: Dictionary = {}
+## [[Vector2 center, radius], ...] kept free of props (e.g. around buildings).
+var clear_spots: Array = []
+
+## Chunk edge length in world units; view size (ortho) below which real
+## models are shown.
+const CHUNK := 56.0
+const HI_ZOOM := 75.0
+## Debug toggle (V cycles):
+##   CARDS    - leaf-cluster card trees (TreeCards): 3D, leafy silhouettes
+##   STYLIZED - pixel-art stand-ins (lumpy variants, leaf texture, toon bands)
+##   SIMPLE   - the plain low-poly stand-ins
+##   MODELS   - the imported tree models with the normal zoom LOD
+## The stand-in modes are scaled up by TEST_TREE_SCALE and thinned.
+enum TreeMode { CARDS, STYLIZED, SIMPLE, MODELS }
+var tree_mode: int = TreeMode.CARDS
+## Dev (overpaint bases): keep only the tree standing at this point (with
+## solo_fir: the fir nearest to it).
+var solo := Vector2(INF, INF)
+var solo_fir := false
+var low_trees: bool:
+	get: return tree_mode != TreeMode.MODELS
+const TEST_TREE_SCALE := 1.0
+## TEST: share of trees kept (thins the forests for the bigger stand-ins).
+const TEST_TREE_KEEP := 1.0
+
+## Per chunk: [center (Vector2), hi nodes, lo nodes].
+var _chunks: Array = []
+var _lod_state := {}
+var _rows: Array = []
+var _gen: WorldGenerator
+var _overlay: WorldOverlay
+var _origin := Vector2.ZERO
+var _step := 1.0
+var _side := 0
+
+static var _mesh_cache: Dictionary = {}
+static var _lo_cache: Dictionary = {} # tree path -> [lo mesh, lo scale (Vector3), crown color]
+static var _overrides: Dictionary = {}
+
+## Per-model surface materials (ported from the asset's source project, where
+## they were set on wrapper scenes): {glb path: {surface index: material path}}.
+const OVERRIDES_PATH := "res://meshes/material_overrides.json"
+
+
+func build(gen: WorldGenerator, overlay: WorldOverlay) -> void:
+	_gen = gen
+	_overlay = overlay
+	var s := gen.settings
+	var r := gen.terrain_radius() * 0.92
+	_step = 1.0 / sqrt(maxf(s.tree_density, 0.05)) * s.cell_size / 6.0
+	_side = int(ceil(r * 2.0 / _step))
+	_origin = Vector2(-r, -r)
+	_rows.clear()
+	_rows.resize(_side)
+	var task := WorkerThreadPool.add_group_task(_scatter_row, _side)
+	WorkerThreadPool.wait_for_group_task_completion(task)
+
+	# Bucket instances by chunk, then by model.
+	# Cheap models (bushes, rocks) go into one MultiMesh per model; only the
+	# heavy trees are chunked for LOD.
+	var chunks: Dictionary = {}
+	var cheap: Dictionary = {}
+	var fir_d := INF
+	var fir := []
+	for row: Dictionary in _rows:
+		for path: String in row:
+			if solo.x < INF:
+				for sxf: Transform3D in row[path]:
+					var d := Vector2(sxf.origin.x, sxf.origin.z).distance_to(solo)
+					if solo_fir:
+						if TREES_SLIM.has(path) and d < fir_d:
+							fir_d = d
+							fir = [path, sxf]
+					elif TREES_LARGE.has(path) and d < 1.0:
+						var key0 := Vector2i(floori(sxf.origin.x / CHUNK), floori(sxf.origin.z / CHUNK))
+						chunks.get_or_add(key0, {}).get_or_add(path, []).append(sxf)
+				continue
+			if not (TREES_LARGE.has(path) or TREES_SLIM.has(path)):
+				cheap.get_or_add(path, []).append_array(row[path])
+				continue
+			for xf: Transform3D in row[path]:
+				if low_trees and _keep_hash(xf.origin) > TEST_TREE_KEEP:
+					continue
+				var key := Vector2i(floori(xf.origin.x / CHUNK), floori(xf.origin.z / CHUNK))
+				var chunk: Dictionary = chunks.get_or_add(key, {})
+				chunk.get_or_add(path, []).append(xf)
+	if not fir.is_empty():
+		var fxf: Transform3D = fir[1]
+		chunks.get_or_add(Vector2i(floori(fxf.origin.x / CHUNK), floori(fxf.origin.z / CHUNK)), {}).get_or_add(fir[0], []).append(fxf)
+		print("SOLO_FIR %.2f,%.2f scale %.2f" % [fxf.origin.x, fxf.origin.z, fxf.basis.get_scale().x])
+	_rows.clear()
+	for c in get_children():
+		c.queue_free()
+	_chunks.clear()
+	_lod_state.clear()
+	for path: String in cheap:
+		if path == DEAD_GEN or path == LOG_GEN:
+			# Procedural dead trees / logs: one MultiMesh per variant.
+			var dead := path == DEAD_GEN
+			var variants := TreeCards.dead_meshes() if dead else TreeCards.log_meshes()
+			var buckets := []
+			for v in variants:
+				buckets.append([])
+			for xf: Transform3D in cheap[path]:
+				buckets[int(_keep_hash(xf.origin) * variants.size()) % variants.size()].append(xf)
+			for i in variants.size():
+				if buckets[i].is_empty():
+					continue
+				var dm := _mmi(variants[i], buckets[i], [])
+				dm.material_override = TreeCards.dead_material() if dead else TreeCards.log_material()
+				dm.name = ("DeadTrees_%d" if dead else "Logs_%d") % i
+				add_child(dm)
+			continue
+		var mmi := _mmi(model_mesh(path), cheap[path], [])
+		mmi.name = path.get_file().get_basename()
+		add_child(mmi)
+	for key: Vector2i in chunks:
+		_build_chunk(key, chunks[key])
+
+
+## Stable 0..1 value per position (deterministic thinning).
+static func _keep_hash(p: Vector3) -> float:
+	var h := hash(Vector2i(roundi(p.x * 16.0), roundi(p.z * 16.0)))
+	return float(h & 0xFFFF) / 65535.0
+
+
+func _build_chunk(key: Vector2i, models: Dictionary) -> void:
+	var node := Node3D.new()
+	node.name = "Chunk_%d_%d" % [key.x, key.y]
+	add_child(node)
+	var lo_items := {} # lo mesh -> [[Transform3D, Color]]
+	var hi_nodes := []
+	var lo_nodes := []
+	for path: String in models:
+		var xforms: Array = models[path]
+		var is_tree := TREES_LARGE.has(path) or TREES_SLIM.has(path)
+		if not (is_tree and low_trees):
+			var mmi := _mmi(model_mesh(path), xforms, [])
+			node.add_child(mmi)
+			if not is_tree:
+				continue
+			mmi.visible = false
+			hi_nodes.append(mmi)
+		var cards := tree_mode == TreeMode.CARDS
+		var stylized := tree_mode == TreeMode.STYLIZED or cards
+		var lo: Array = stylized_tree(path) if stylized else lo_tree(path)
+		var lo_scale: Vector3 = lo[1] * (TEST_TREE_SCALE if low_trees else 1.0)
+		var variants: Array = lo[0] if stylized else [lo[0]]
+		if cards:
+			# Uniform scale (leaves never stretched); cards sized so one atlas
+			# pixel is about one world texel on an average tree of this model.
+			var conifer := TREES_SLIM.has(path)
+			var w: float = (lo[1] as Vector3).x
+			var avg := (SCALE_TREE_SLIM if conifer else SCALE_TREE_LARGE) * _gen.settings.cell_size / 6.0 * TEST_TREE_SCALE
+			var card := TreeCards.TILE * CameraController.TEXEL / (w * avg)
+			variants = TreeCards.meshes(conifer, (lo[1] as Vector3).y / w, card)
+			lo_scale = Vector3.ONE * w * TEST_TREE_SCALE
+		for xf: Transform3D in xforms:
+			var h := _keep_hash(xf.origin + Vector3(7.3, 0, 1.9))
+			var vi := int(h * variants.size()) % variants.size()
+			var conifer := TREES_SLIM.has(path)
+			if cards and not conifer:
+				# Inside dense dark forest trees grow tall and slim toward the
+				# light; on open ground and at the edges they spread wide. In a
+				# stand, half the trees are its dominant kind.
+				var q := Vector2(xf.origin.x, xf.origin.z)
+				var dense := _overlay.sample_biome(q).r > 0.8 and _overlay.sample_biome2(q).r < 0.3
+				var h2 := _keep_hash(xf.origin + Vector3(1.7, 0, 9.1))
+				var pool: Array = TreeCards.TALL_VARIANTS if dense and h2 < 0.75 else TreeCards.OPEN_VARIANTS
+				var pick := int(h * pool.size()) % pool.size()
+				if _keep_hash(xf.origin + Vector3(4.4, 0, 6.6)) < STAND_SHARE:
+					pick = int(_stand(xf.origin) * pool.size()) % pool.size()
+				vi = pool[pick]
+			var mesh: Mesh = variants[vi]
+			var col: Color = lo[2]
+			var bark := Color(0, 0, 0, 0)
+			if cards:
+				var sp := _species_colors(_species(conifer, TreeCards.VARIANTS[vi] if not conifer else "", xf.origin), xf.origin)
+				col = sp[0]
+				bark = sp[1]
+			elif stylized:
+				col = _tree_tint(lo[2], xf.origin, conifer)
+			if stylized:
+				# Lush forest: lighter, fresher greens (each tree keeps its own hue).
+				var lush := _overlay.sample_biome2(Vector2(xf.origin.x, xf.origin.z)).r
+				col = col.lerp(col * Color(1.32, 1.67, 1.31), 0.55 * lush)
+			lo_items.get_or_add(mesh, []).append([xf * Transform3D(Basis.from_scale(lo_scale), Vector3.ZERO), col, bark])
+	for mesh: Mesh in lo_items:
+		var items: Array = lo_items[mesh]
+		var xfs := []
+		var cols := []
+		var barks := []
+		for it: Array in items:
+			xfs.append(it[0])
+			cols.append(it[1])
+			barks.append(it[2])
+		var lo_mmi := _mmi(mesh, xfs, cols, barks if tree_mode == TreeMode.CARDS else [])
+		match tree_mode:
+			TreeMode.CARDS: lo_mmi.material_override = TreeCards.material()
+			TreeMode.STYLIZED: lo_mmi.material_override = _stylized_material()
+			_: lo_mmi.material_override = _lo_material()
+		node.add_child(lo_mmi)
+		lo_nodes.append(lo_mmi)
+	_chunks.append([(Vector2(key) + Vector2(0.5, 0.5)) * CHUNK, hi_nodes, lo_nodes])
+
+
+## Show real trees in chunks within `radius` of `center` when `zoom` (view
+## size) is small enough; stand-ins everywhere else. Cheap: only toggles nodes
+## whose state changed.
+func update_lod(center: Vector2, radius: float, zoom: float) -> void:
+	var allow := zoom < HI_ZOOM and not low_trees
+	var r := radius + CHUNK * 0.75
+	for i in _chunks.size():
+		var ch: Array = _chunks[i]
+		var hi: bool = allow and (ch[0] as Vector2).distance_to(center) < r
+		if _lod_state.get(i, false) == hi and _lod_state.has(i):
+			continue
+		_lod_state[i] = hi
+		for n: Node3D in ch[1]:
+			n.visible = hi
+		for n: Node3D in ch[2]:
+			n.visible = not hi
+
+
+## `customs`: optional per-instance custom data (card trees: bark color).
+static func _mmi(mesh: Mesh, xforms: Array, colors: Array, customs: Array = []) -> MultiMeshInstance3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = not colors.is_empty()
+	mm.use_custom_data = not customs.is_empty()
+	mm.mesh = mesh
+	mm.instance_count = xforms.size()
+	for i in xforms.size():
+		mm.set_instance_transform(i, xforms[i])
+		if mm.use_colors:
+			mm.set_instance_color(i, colors[i])
+		if mm.use_custom_data:
+			mm.set_instance_custom_data(i, customs[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	return mmi
+
+
+static var _lo_mat: ShaderMaterial
+
+
+static func _lo_material() -> ShaderMaterial:
+	if _lo_mat == null:
+		_lo_mat = ShaderMaterial.new()
+		_lo_mat.shader = preload("res://shaders/props.gdshader")
+	return _lo_mat
+
+
+static var _stylized_mat: ShaderMaterial
+static var _stylized_cache: Dictionary = {}
+
+
+static func _stylized_material() -> ShaderMaterial:
+	if _stylized_mat == null:
+		_stylized_mat = ShaderMaterial.new()
+		_stylized_mat.shader = preload("res://shaders/tree_stylized.gdshader")
+		_stylized_mat.set_shader_parameter("leaf_tex", leaf_texture(64, 6.4, 3.3, 7))
+		_stylized_mat.set_shader_parameter("needle_tex", leaf_texture(64, 7.6, 1.8, 11))
+	return _stylized_mat
+
+
+## Tileable pixel-art foliage tile (grayscale tone, 1 texel = 1 world texel):
+## overlapping small leaves, each with a lit upper edge, a darker underside
+## and a one-texel drop shadow; dark gaps between them. Long thin "leaves"
+## make a needle tile for the firs. Tones are stored / 1.25 (shader scales).
+static func leaf_texture(size: int, length: float, width: float, seed: int) -> ImageTexture:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed
+	var tone := PackedFloat32Array()
+	tone.resize(size * size)
+	tone.fill(0.42) # gaps
+	var count := int(size * size / (length * width) * 1.6)
+	for _i in count:
+		var c := Vector2(rng.randf() * size, rng.randf() * size)
+		var a := rng.randf() * TAU
+		var hl := rng.randf_range(0.8, 1.2) * length * 0.5
+		var hw := rng.randf_range(0.8, 1.2) * width * 0.5
+		var leaf := rng.randf_range(0.76, 0.88)
+		var ax := Vector2(cos(a), sin(a))
+		var ay := Vector2(-ax.y, ax.x)
+		# The "upper" side is the one facing up-left (light from the top).
+		if ay.dot(Vector2(-0.6, -0.8)) < 0.0:
+			ay = -ay
+		var r := int(ceil(hl)) + 2
+		for pass_i in 2: # 0 = drop shadow, 1 = leaf
+			var off := Vector2(1, 1) if pass_i == 0 else Vector2.ZERO
+			for dy in range(-r, r + 1):
+				for dx in range(-r, r + 1):
+					var q := Vector2(dx + 0.5, dy + 0.5) - (c - c.floor()) - off
+					var u := q.dot(ax) / hl
+					var v := q.dot(ay) / hw
+					if u * u + v * v > 1.0:
+						continue
+					var x := posmod(int(floor(c.x)) + dx, size)
+					var y := posmod(int(floor(c.y)) + dy, size)
+					var t := 0.5
+					if pass_i == 1:
+						t = leaf
+						if v > 0.35:
+							t = leaf + 0.18 # lit upper edge
+						elif v < -0.45:
+							t = leaf - 0.12 # underside
+					tone[y * size + x] = t
+	var bytes := PackedByteArray()
+	bytes.resize(size * size)
+	for i in size * size:
+		bytes[i] = clampi(int(tone[i] / 1.25 * 255.0), 0, 255)
+	return ImageTexture.create_from_image(Image.create_from_data(size, size, false, Image.FORMAT_L8, bytes))
+
+
+## Stylized stand-ins for a tree model: [variant meshes, scale, base color].
+static func stylized_tree(path: String) -> Array:
+	if _stylized_cache.has(path):
+		return _stylized_cache[path]
+	var lo := lo_tree(path)
+	var conifer := TREES_SLIM.has(path)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(path)
+	var meshes := []
+	for i in (3 if conifer else 5):
+		meshes.append(_stylized_conifer(rng) if conifer else _stylized_broadleaf(rng))
+	var base: Color = lo[2]
+	if conifer:
+		base = Color(base.r * 0.75, base.g * 0.85, base.b * 0.95) # darker, cooler
+	var out := [meshes, lo[1], base]
+	_stylized_cache[path] = out
+	return out
+
+
+## Card trees (TreeMode.CARDS) as species: [leaf tint, bark color]. Broadleaf
+## species follow the crown shape (TreeCards.VARIANTS); firs are spruce or
+## pine. Tints average out near the old shared olive (0.27, 0.28, 0.14).
+const SPECIES := {
+	"oak": [Color(0.262, 0.248, 0.098), Color(0.25, 0.2, 0.16)],       # round: deep olive-brown
+	"beech": [Color(0.318, 0.342, 0.108), Color(0.4, 0.39, 0.35)],     # oval: bright yellow-green, smooth grey bark
+	"birch": [Color(0.345, 0.36, 0.158), Color(0.82, 0.8, 0.74)],      # oval / young: light green, white bark
+	"chestnut": [Color(0.33, 0.28, 0.09), Color(0.3, 0.21, 0.15)],     # spread: warm ochre-green
+	"sapling": [Color(0.285, 0.35, 0.125), Color(0.32, 0.25, 0.19)],   # young: fresh green
+	"hornbeam": [Color(0.238, 0.282, 0.155), Color(0.34, 0.32, 0.28)], # tall forest tree: cool dark green
+	"spruce": [Color(0.19, 0.252, 0.178), Color(0.27, 0.21, 0.17)],    # dark blue-green
+	"pine": [Color(0.29, 0.29, 0.175), Color(0.5, 0.28, 0.16)],        # light grey-olive, reddish bark
+}
+## Broadleaves turning early: golden, orange, rust.
+const AUTUMN := [Color(0.46, 0.39, 0.12), Color(0.54, 0.31, 0.11), Color(0.47, 0.21, 0.1)]
+const AUTUMN_SHARE := 0.03
+## Share of trees in a stand that are its dominant kind; stand size (world units).
+const STAND_SHARE := 0.5
+const STAND_SIZE := 16.0
+
+
+## The species of a card tree.
+static func _species(conifer: bool, shape: String, p: Vector3) -> String:
+	var h := _keep_hash(p + Vector3(8.2, 0, 3.3))
+	if conifer:
+		# Pine stands among the spruce.
+		return "pine" if h < (0.7 if _stand(p + Vector3(31.0, 0, 17.0)) < 0.3 else 0.12) else "spruce"
+	match shape:
+		"round": return "oak"
+		"oval": return "birch" if h < 0.4 else "beech"
+		"spread": return "chestnut"
+		"young": return "birch" if h < 0.3 else "sapling"
+	return "hornbeam"
+
+
+## [leaf tint, bark color] of one tree: its species' colors, varied per
+## individual (brightness, a warmer or cooler cast, saturation), and the odd
+## broadleaf turning early.
+static func _species_colors(species: String, p: Vector3) -> Array:
+	var sp: Array = SPECIES[species]
+	var c: Color = sp[0]
+	var h1 := _keep_hash(p + Vector3(3.1, 0, 0))
+	var h2 := _keep_hash(p + Vector3(0, 0, 5.7))
+	var h3 := _keep_hash(p + Vector3(9.4, 0, 2.2))
+	var h4 := _keep_hash(p + Vector3(5.5, 0, 8.8))
+	c *= 0.82 + h1 * 0.36
+	var warm := h2 * 2.0 - 1.0
+	c = Color(c.r * (1.0 + warm * 0.1), c.g, c.b * (1.0 - warm * 0.2))
+	var l := c.get_luminance()
+	c = Color(l, l, l).lerp(c, 0.7 + h3 * 0.6)
+	if species != "spruce" and species != "pine" and h4 < AUTUMN_SHARE:
+		c = c.lerp(AUTUMN[int(h4 / AUTUMN_SHARE * AUTUMN.size()) % AUTUMN.size()], 0.8)
+	c.a = 1.0
+	var bark: Color = sp[1] * (0.9 + h3 * 0.2)
+	bark.a = 1.0
+	return [c, bark]
+
+
+## Stable 0..1 value per stand: cells of a jittered grid (STAND_SIZE), each
+## point belonging to the nearest cell center.
+static func _stand(p: Vector3) -> float:
+	var g := Vector2(p.x, p.z) / STAND_SIZE
+	var best := INF
+	var id := Vector2i.ZERO
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var cell := Vector2i(floori(g.x) + dx, floori(g.y) + dz)
+			var hh := hash(cell)
+			var ctr := Vector2(cell) + Vector2(float(hh & 0xFF) / 255.0, float((hh >> 8) & 0xFF) / 255.0)
+			var d := g.distance_squared_to(ctr)
+			if d < best:
+				best = d
+				id = cell
+	return float(hash(id + Vector2i(977, 131)) & 0xFFFF) / 65535.0
+
+
+## Per-tree color: brightness / hue jitter, large-scale patches, and the odd
+## autumn-colored broadleaf.
+static func _tree_tint(base: Color, p: Vector3, conifer: bool) -> Color:
+	var h1 := _keep_hash(p + Vector3(3.1, 0, 0))
+	var h2 := _keep_hash(p + Vector3(0, 0, 5.7))
+	var patch := sin(p.x * 0.07 + 1.3) * sin(p.z * 0.06 + 0.4) # -1..1, large scale
+	# Olive green rather than the averaged texture's brown.
+	var c := base.lerp(Color(0.24, 0.29, 0.13), 0.55) * (0.85 + h1 * 0.3)
+	c = c.lerp(Color(c.r * 1.1, c.g * 0.95, c.b * 0.8), clampf(patch * 0.5 + 0.5, 0.0, 1.0) * 0.5)
+	if not conifer and h2 > 0.965:
+		c = c.lerp(Color(0.62, 0.34, 0.12), 0.65) # autumn
+	c.a = 1.0
+	return c
+
+
+## Lumpy broadleaf: trunk + 6-9 jittered blobs, surface displaced. Unit size.
+static func _stylized_broadleaf(rng: RandomNumberGenerator) -> Mesh:
+	var st := SurfaceTool.new()
+	var lean := Vector3(rng.randf_range(-0.06, 0.06), 0, rng.randf_range(-0.06, 0.06))
+	var trunk := CylinderMesh.new()
+	trunk.top_radius = 0.035
+	trunk.bottom_radius = 0.06
+	trunk.height = 0.5
+	trunk.radial_segments = 5
+	trunk.rings = 1
+	st.append_from(_crown_part(trunk, Color(0.62, 0.5, 0.42, 0.0), rng, 0.0), 0,
+		Transform3D(Basis(), Vector3(0, 0.25, 0) + lean * 0.5))
+	var center := Vector3(0, 0.66, 0) + lean
+	for i in rng.randi_range(6, 9):
+		var dir := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.5, 0.8), rng.randf_range(-1, 1)).normalized()
+		var r := rng.randf_range(0.13, 0.24) if i > 0 else 0.27
+		var pos := center + Vector3(dir.x * 0.24, dir.y * 0.16, dir.z * 0.24) * (0.0 if i == 0 else rng.randf_range(0.6, 1.1))
+		var sp := SphereMesh.new()
+		sp.radius = r
+		sp.height = r * 1.7
+		sp.radial_segments = 8
+		sp.rings = 5
+		st.append_from(_crown_part(sp, Color(1, 1, 1, 1), rng, r * 0.18), 0, Transform3D(Basis(), pos))
+	return st.commit()
+
+
+## Fir: trunk + 4-6 jagged, slightly offset tiers. Unit size.
+static func _stylized_conifer(rng: RandomNumberGenerator) -> Mesh:
+	var st := SurfaceTool.new()
+	var trunk := CylinderMesh.new()
+	trunk.top_radius = 0.03
+	trunk.bottom_radius = 0.05
+	trunk.height = 0.22
+	trunk.radial_segments = 5
+	trunk.rings = 1
+	st.append_from(_crown_part(trunk, Color(0.62, 0.5, 0.42, 0.0), rng, 0.0), 0, Transform3D(Basis(), Vector3(0, 0.11, 0)))
+	var tiers := rng.randi_range(4, 6)
+	var y := 0.12
+	for i in tiers:
+		var f := float(i) / tiers
+		var rad := lerpf(0.5, 0.14, f) * rng.randf_range(0.88, 1.08)
+		var hgt := lerpf(0.34, 0.24, f)
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.0
+		cone.bottom_radius = rad
+		cone.height = hgt
+		cone.radial_segments = 9
+		cone.rings = 1
+		var off := Vector3(rng.randf_range(-0.03, 0.03), 0, rng.randf_range(-0.03, 0.03))
+		var b := Basis(Vector3.UP, rng.randf() * TAU)
+		st.append_from(_crown_part(cone, Color(1, 1, 1, 0.75), rng, rad * 0.16, true), 0,
+			Transform3D(b, Vector3(0, y + hgt * 0.5, 0) + off))
+		y += hgt * 0.62
+	return st.commit()
+
+
+## Primitive -> ArrayMesh with vertex color, its surface jittered for an
+## irregular outline (`jagged`: only the cone's rim spikes in and out).
+static func _crown_part(m: PrimitiveMesh, col: Color, rng: RandomNumberGenerator, amount: float, jagged := false) -> ArrayMesh:
+	var arrays := m.get_mesh_arrays()
+	var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var nrm: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	# Same offset for coincident vertices (UV seams), so no cracks.
+	var offsets := {}
+	for i in v.size():
+		var key := Vector3i((v[i] * 1000.0).round())
+		if not offsets.has(key):
+			if jagged:
+				var rim := v[i].y < -0.001 and Vector2(v[i].x, v[i].z).length() > 0.01
+				offsets[key] = Vector3(v[i].x, 0, v[i].z).normalized() * rng.randf_range(-amount, amount) if rim else Vector3.ZERO
+			else:
+				offsets[key] = nrm[i] * rng.randf_range(-amount, amount)
+		v[i] += offsets[key]
+	arrays[Mesh.ARRAY_VERTEX] = v
+	var cols := PackedColorArray()
+	cols.resize(v.size())
+	cols.fill(col)
+	arrays[Mesh.ARRAY_COLOR] = cols
+	var out := ArrayMesh.new()
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return out
+
+
+## Low-poly stand-in for a tree model: [mesh (unit size), scale to match the
+## model's bounds, average crown color of its textures].
+static func lo_tree(path: String) -> Array:
+	if _lo_cache.has(path):
+		return _lo_cache[path]
+	var hi := model_mesh(path)
+	var bb := hi.get_aabb()
+	var conical := TREES_SLIM.has(path)
+	var mesh := _unit_conifer() if conical else _unit_broadleaf()
+	var scale := Vector3(maxf(bb.size.x, bb.size.z), bb.size.y, maxf(bb.size.x, bb.size.z))
+	var out := [mesh, scale, _crown_color(hi)]
+	_lo_cache[path] = out
+	return out
+
+
+## Average opaque texel color of the model's foliage, weighted by triangles.
+static func _crown_color(mesh: Mesh) -> Color:
+	var acc := Color(0, 0, 0, 0)
+	var weight := 0.0
+	for si in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(si)
+		var tex: Texture2D
+		var tint := Color.WHITE
+		if mat is ShaderMaterial:
+			tex = (mat as ShaderMaterial).get_shader_parameter("texture_albedo")
+			var a: Variant = (mat as ShaderMaterial).get_shader_parameter("albedo")
+			if a is Color:
+				tint = a
+		elif mat is BaseMaterial3D:
+			tex = (mat as BaseMaterial3D).albedo_texture
+			tint = (mat as BaseMaterial3D).albedo_color
+		var c := tint
+		if tex:
+			var img := tex.get_image()
+			if img.is_compressed():
+				img.decompress()
+			img.resize(16, 16, Image.INTERPOLATE_NEAREST)
+			var sum := Color(0, 0, 0, 0)
+			var n := 0
+			for y in 16:
+				for x in 16:
+					var px := img.get_pixel(x, y)
+					if px.a > 0.5:
+						sum += px
+						n += 1
+			if n > 0:
+				c = Color(sum.r / n * tint.r, sum.g / n * tint.g, sum.b / n * tint.b)
+		var a2 := mesh.surface_get_arrays(si)
+		var idx: PackedInt32Array = a2[Mesh.ARRAY_INDEX]
+		var w := float(idx.size()) if idx.size() > 0 else float((a2[Mesh.ARRAY_VERTEX] as PackedVector3Array).size())
+		acc += c * w
+		weight += w
+	if weight <= 0.0:
+		return Color(0.3, 0.35, 0.2)
+	# Texels are sRGB; the props shader expects linear instance colors.
+	# The averaged texels read washed-out and pinkish on the flat stand-ins;
+	# pull them toward the olive-brown the real crowns show on screen.
+	var avg := Color(acc.r / weight, acc.g / weight, acc.b / weight)
+	return avg.lerp(Color(0.30, 0.28, 0.15), 0.65)
+
+
+## Unit-size (1 x 1 x 1, base at y=0) stand-ins.
+static func _unit_conifer() -> Mesh:
+	var st := SurfaceTool.new()
+	var trunk := CylinderMesh.new()
+	trunk.top_radius = 0.04
+	trunk.bottom_radius = 0.06
+	trunk.height = 0.2
+	trunk.radial_segments = 5
+	trunk.rings = 1
+	st.append_from(_tinted(trunk, Color(0.45, 0.35, 0.28)), 0, Transform3D(Basis(), Vector3(0, 0.1, 0)))
+	var tiers := [[0.5, 0.45, 0.12], [0.38, 0.4, 0.38], [0.25, 0.35, 0.62]]
+	for t in tiers:
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.0
+		cone.bottom_radius = t[0]
+		cone.height = t[1]
+		cone.radial_segments = 7
+		cone.rings = 1
+		st.append_from(_tinted(cone, Color.WHITE), 0, Transform3D(Basis(), Vector3(0, t[2] + t[1] * 0.5, 0)))
+	return st.commit()
+
+
+static func _unit_broadleaf() -> Mesh:
+	var st := SurfaceTool.new()
+	var trunk := CylinderMesh.new()
+	trunk.top_radius = 0.03
+	trunk.bottom_radius = 0.05
+	trunk.height = 0.45
+	trunk.radial_segments = 5
+	trunk.rings = 1
+	st.append_from(_tinted(trunk, Color(0.45, 0.35, 0.28)), 0, Transform3D(Basis(), Vector3(0, 0.22, 0)))
+	var blobs := [[Vector3(0, 0.62, 0), 0.3], [Vector3(0.18, 0.55, 0.06), 0.22], [Vector3(-0.17, 0.57, -0.08), 0.22], [Vector3(0.02, 0.8, 0.04), 0.19]]
+	for bl in blobs:
+		var sp := SphereMesh.new()
+		sp.radius = bl[1]
+		sp.height = bl[1] * 2.0
+		sp.radial_segments = 7
+		sp.rings = 4
+		st.append_from(_tinted(sp, Color.WHITE), 0, Transform3D(Basis(), bl[0]))
+	return st.commit()
+
+
+## Copies a primitive with a constant vertex color (multiplied by the
+## per-instance color in the material).
+static func _tinted(m: PrimitiveMesh, col: Color) -> ArrayMesh:
+	var arrays := m.get_mesh_arrays()
+	var n: int = (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+	var cols := PackedColorArray()
+	cols.resize(n)
+	cols.fill(col)
+	arrays[Mesh.ARRAY_COLOR] = cols
+	var out := ArrayMesh.new()
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return out
+
+
+## One raster row of jittered sample points -> {model path: [Transform3D]}.
+func _scatter_row(zi: int) -> void:
+	var gen := _gen
+	var s := gen.settings
+	var sc := s.cell_size / 6.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector2i(s.world_seed, zi))
+	var out := {}
+	var road_clear := s.road_width * 0.5 + 0.7 * sc
+	var r2 := pow(_side * _step * 0.5, 2.0)
+	for xi in _side:
+		var p := _origin + (Vector2(xi, zi) + Vector2(rng.randf(), rng.randf())) * _step
+		if p.length_squared() > r2:
+			continue
+		var b := _overlay.sample_biome(p)
+		var y := gen.surface_at(p)
+		if y < s.water_level + 0.05:
+			continue
+		if y < s.water_level + 0.3 and rng.randf() < 0.05 and gen.water_at(p) == -INF:
+			# Stones lining the banks.
+			_add(out, _pick(ROCKS_SMALL, rng), Basis(Vector3.UP, rng.randf() * TAU), Vector3(p.x, y - 0.05, p.y), SCALE_ROCK_SMALL * sc * rng.randf_range(0.6, 1.3))
+			continue
+		# Steep ground stays bare.
+		var slope := absf(gen.surface_at(p + Vector2(0.6, 0)) - y) + absf(gen.surface_at(p + Vector2(0, 0.6)) - y)
+		var roll := rng.randf()
+		if not gen.roads.is_empty() and gen.road_distance(p) < road_clear:
+			continue
+		var blocked := false
+		var cleared := false
+		for cs: Array in clear_spots:
+			if p.distance_to(cs[0]) < cs[1]:
+				cleared = true
+				break
+		if cleared:
+			continue
+		if not blocked_cells.is_empty():
+			var id := gen.cell_at(p)
+			blocked = id >= 0 and blocked_cells.has(id)
+		var pos := Vector3(p.x, y - 0.05, p.y)
+		var yaw := Basis(Vector3.UP, rng.randf() * TAU)
+		if blocked:
+			# Village ground: just the odd bush.
+			if roll < 0.03:
+				_add(out, _pick(BUSHES, rng), yaw, pos, SCALE_BUSH * sc * rng.randf_range(0.8, 1.3))
+			continue
+		if b.a > 0.4:
+			# Rock outcrop / river bank pebbles.
+			if gen.water_at(p) > -INF:
+				if roll < 0.35:
+					_add(out, _pick(ROCKS_SMALL, rng), yaw, pos, SCALE_ROCK_SMALL * sc * rng.randf_range(0.5, 1.0))
+			elif roll < 0.18 * b.a:
+				_add(out, _pick(ROCKS_LARGE, rng), yaw, pos - Vector3(0, 0.2, 0), SCALE_ROCK_LARGE * sc * rng.randf_range(0.6, 1.1))
+			elif roll < 0.5 * b.a:
+				_add(out, _pick(ROCKS_SMALL, rng), yaw, pos, SCALE_ROCK_SMALL * sc * rng.randf_range(0.8, 1.6))
+		elif _overlay.sample_biome2(p).g > 0.35:
+			# Swampland: reeds come from the grass; dead trees, the odd bush.
+			var core := _overlay.sample_biome2(p).g
+			if roll < 0.1 * core:
+				# Bare dead trees standing in the bog (unit mesh: scale = size).
+				_add(out, DEAD_GEN, yaw, pos - Vector3(0, 0.15, 0), sc * rng.randf_range(2.2, 3.4))
+			elif roll < 0.11 * core:
+				_add(out, _pick(TREES_DEAD, rng), yaw, pos - Vector3(0, 0.1, 0), SCALE_TREE_SLIM * sc * rng.randf_range(0.7, 1.1))
+			elif roll < 0.11 * core + 0.025:
+				_add(out, LOG_GEN, yaw, pos - Vector3(0, 0.05, 0), sc * rng.randf_range(1.2, 2.0))
+			elif roll < 0.15:
+				_add(out, _pick(BUSHES, rng), yaw, pos, SCALE_BUSH * sc * rng.randf_range(0.7, 1.1))
+		elif _overlay.sample_biome2(p).r > 0.35 and slope < 1.2:
+			# Lush forest: a looser broadleaf canopy over thick undergrowth.
+			if roll < 0.14:
+				_add(out, _pick(TREES_LARGE, rng), yaw, pos, SCALE_TREE_LARGE * sc * rng.randf_range(0.85, 1.2))
+			elif roll < 0.5:
+				_add(out, _pick(BUSHES, rng), yaw, pos, SCALE_BUSH * sc * rng.randf_range(0.9, 1.5))
+		elif b.r > 0.35 and slope < 1.2:
+			# Woodland: big crowns with slim trees in between, a little undergrowth.
+			if roll < 0.24 * b.r:
+				_add(out, _pick(TREES_LARGE, rng), yaw, pos, SCALE_TREE_LARGE * sc * rng.randf_range(0.8, 1.15))
+			elif roll < 0.64 * b.r:
+				_add(out, _pick(TREES_SLIM, rng), yaw, pos, SCALE_TREE_SLIM * sc * rng.randf_range(0.8, 1.25))
+			elif roll < 0.8:
+				_add(out, _pick(BUSHES, rng), yaw, pos, SCALE_BUSH * sc * rng.randf_range(0.8, 1.4))
+			elif roll < 0.82:
+				_add(out, LOG_GEN, yaw, pos - Vector3(0, 0.05, 0), sc * rng.randf_range(1.3, 2.2))
+		elif b.r > 0.12 and slope < 1.0:
+			# Forest edge: bushes and young slim trees.
+			if roll < 0.3:
+				_add(out, _pick(BUSHES, rng), yaw, pos, SCALE_BUSH * sc * rng.randf_range(0.8, 1.4))
+			elif roll < 0.42:
+				_add(out, _pick(TREES_SLIM, rng), yaw, pos, SCALE_TREE_SLIM * sc * rng.randf_range(0.6, 0.95))
+			elif roll < 0.45:
+				_add(out, LOG_GEN, yaw, pos - Vector3(0, 0.05, 0), sc * rng.randf_range(1.0, 1.8))
+		elif b.g < 0.2 and roll > 0.996 and _overlay.sample_biome2(p).b < 0.3:
+			# Small groups of stones in the meadows.
+			for j in rng.randi_range(2, 4):
+				var off := Vector3(rng.randf_range(-0.6, 0.6), 0, rng.randf_range(-0.6, 0.6)) * sc
+				_add(out, _pick(ROCKS_SMALL, rng), Basis(Vector3.UP, rng.randf() * TAU), pos + off, SCALE_ROCK_SMALL * sc * rng.randf_range(0.5, 1.1))
+		elif b.g < 0.2 and slope < 0.8 and roll < 0.006:
+			# Lone trees on the open meadows (parkland).
+			_add(out, _pick(TREES_LARGE, rng), yaw, pos, SCALE_TREE_LARGE * sc * rng.randf_range(0.85, 1.2))
+		elif b.g < 0.2 and slope < 0.8 and roll < 0.055:
+			# Grass tufts and bushes on the meadows.
+			for j in rng.randi_range(1, 3):
+				var off := Vector3(rng.randf_range(-0.8, 0.8), 0, rng.randf_range(-0.8, 0.8)) * sc
+				_add(out, _pick(BUSHES, rng), yaw, pos + off, SCALE_BUSH * sc * rng.randf_range(0.7, 1.2))
+	_rows[zi] = out
+
+
+static func _pick(list: Array, rng: RandomNumberGenerator) -> String:
+	return list[rng.randi() % list.size()]
+
+
+static func _add(out: Dictionary, path: String, yaw: Basis, pos: Vector3, k: float) -> void:
+	if not out.has(path):
+		out[path] = []
+	out[path].append(Transform3D(yaw.scaled(Vector3(k, k, k)), pos))
+
+
+## The model's mesh (transform of the imported node baked in) with its
+## materials switched to unfiltered textures for the pixel look.
+static func model_mesh(path: String) -> Mesh:
+	if _mesh_cache.has(path):
+		return _mesh_cache[path]
+	if path.begins_with("gen://"):
+		# Procedural building (BuildingGen), e.g. "gen://cottage/2".
+		var gm := BuildingGen.mesh(path.trim_prefix("gen://"))
+		_mesh_cache[path] = gm
+		return gm
+	var res: Resource = load(path)
+	var root: Node = null
+	var src: Mesh
+	var xf := Transform3D()
+	if res is Mesh:
+		# Plain mesh files (OBJ): centered on their footprint, base at y = 0,
+		# like the glTF models placement and collision assume.
+		src = res
+		var bb := src.get_aabb()
+		xf.origin = -Vector3(bb.position.x + bb.size.x * 0.5, bb.position.y, bb.position.z + bb.size.z * 0.5)
+	else:
+		root = (res as PackedScene).instantiate()
+		var mi: MeshInstance3D = root if root is MeshInstance3D \
+			else root.find_children("*", "MeshInstance3D", true, false)[0]
+		src = mi.mesh
+		xf = Transform3D() if mi == root else mi.transform
+	var st := SurfaceTool.new()
+	var mesh := ArrayMesh.new()
+	var ov: Dictionary = _material_overrides().get(path, {})
+	for si in src.get_surface_count():
+		st.clear()
+		st.append_from(src, si, xf)
+		if root == null:
+			# OBJ exports (PixelPoly3D) carry no normals and mixed winding:
+			# rebuild as flat triangles, each oriented away from the building's
+			# core, with Godot's clockwise front face and a matching normal.
+			var arr := _outward_flat(st.commit_to_arrays())
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		else:
+			st.commit(mesh)
+		var mat := src.surface_get_material(si)
+		if ov.has(str(si)):
+			mat = load(ov[str(si)])
+		mat = pixelate_material(mat)
+		if path.contains("/rocks/") and mat is BaseMaterial3D:
+			# The stone texture is near-black (albedo > 1 is clamped, so the
+			# texture itself is brightened, once).
+			var bm := mat as BaseMaterial3D
+			if bm.albedo_texture:
+				bm.albedo_texture = _brightened(bm.albedo_texture, 2.2, 0.13)
+		if root == null and mat is BaseMaterial3D:
+			# Their winding is mixed: draw both sides (back faces are lit
+			# with the flipped normal, so walls read correctly from outside).
+			(mat as BaseMaterial3D).cull_mode = BaseMaterial3D.CULL_DISABLED
+		mesh.surface_set_material(si, mat)
+	if root:
+		root.free()
+	_mesh_cache[path] = mesh
+	return mesh
+
+
+static var _bright_cache: Dictionary = {}
+
+
+## Copy of a texture with its colors lifted: lift + c * k (cached).
+static func _brightened(tex: Texture2D, k: float, lift := 0.0) -> Texture2D:
+	var key := "%s|%.2f|%.2f" % [tex.resource_path, k, lift]
+	if _bright_cache.has(key):
+		return _bright_cache[key]
+	var img := tex.get_image()
+	if img.is_compressed():
+		img.decompress()
+	img.convert(Image.FORMAT_RGBA8)
+	for y in img.get_height():
+		for x in img.get_width():
+			var c := img.get_pixel(x, y)
+			img.set_pixel(x, y, Color(minf(lift + c.r * k, 1.0), minf(lift + c.g * k, 1.0), minf(lift * 0.97 + c.b * k, 1.0), c.a))
+	var out := ImageTexture.create_from_image(img)
+	_bright_cache[key] = out
+	return out
+
+
+static func _material_overrides() -> Dictionary:
+	if _overrides.is_empty() and FileAccess.file_exists(OVERRIDES_PATH):
+		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(OVERRIDES_PATH))
+		if data is Dictionary:
+			_overrides = data
+	return _overrides
+
+
+## Flat-shaded copy of a triangle mesh with every face turned outward
+## (away from a core axis at 40% height), front faces clockwise.
+static func _outward_flat(src: Array) -> Array:
+	var sv: PackedVector3Array = src[Mesh.ARRAY_VERTEX]
+	var suv: PackedVector2Array = src[Mesh.ARRAY_TEX_UV] if src[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+	var idx: PackedInt32Array = src[Mesh.ARRAY_INDEX] if src[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	if idx.is_empty():
+		idx.resize(sv.size())
+		for i in idx.size():
+			idx[i] = i
+	var lo := Vector3(INF, INF, INF)
+	var hi := -lo
+	for q in sv:
+		lo = lo.min(q)
+		hi = hi.max(q)
+	var core := (lo + hi) * 0.5
+	core.y = lerpf(lo.y, hi.y, 0.4)
+	var v := PackedVector3Array()
+	var n := PackedVector3Array()
+	var uv := PackedVector2Array()
+	for t in range(0, idx.size() - 2, 3):
+		var ia := idx[t]
+		var ib := idx[t + 1]
+		var ic := idx[t + 2]
+		var a := sv[ia]
+		var b := sv[ib]
+		var c := sv[ic]
+		var nn := (c - a).cross(b - a)
+		if nn.length_squared() < 1e-12:
+			continue
+		nn = nn.normalized()
+		var out := (a + b + c) / 3.0 - core
+		out.y *= 2.0 # roofs and floors lean on the vertical
+		if nn.dot(out) < 0.0:
+			var tmp := ib
+			ib = ic
+			ic = tmp
+			nn = -nn
+		for k: int in [ia, ib, ic]:
+			v.append(sv[k])
+			n.append(nn)
+			if not suv.is_empty():
+				uv.append(suv[k])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = v
+	arr[Mesh.ARRAY_NORMAL] = n
+	if not uv.is_empty():
+		arr[Mesh.ARRAY_TEX_UV] = uv
+	return arr
+
+
+## Copy of a material with nearest (unfiltered, no mipmap) texture sampling.
+static func pixelate_material(mat: Material) -> Material:
+	if mat is BaseMaterial3D:
+		var m := (mat as BaseMaterial3D).duplicate() as BaseMaterial3D
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		return m
+	return mat

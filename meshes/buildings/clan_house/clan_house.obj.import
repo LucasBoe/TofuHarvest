@@ -1,0 +1,25 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://dims1v6lbqofk"
+path="res://.godot/imported/clan_house.obj-a58b5519fab6b552d43f8c2fbdf385b1.mesh"
+
+[deps]
+
+files=["res://.godot/imported/clan_house.obj-a58b5519fab6b552d43f8c2fbdf385b1.mesh"]
+
+source_file="res://meshes/buildings/clan_house/clan_house.obj"
+dest_files=["res://.godot/imported/clan_house.obj-a58b5519fab6b552d43f8c2fbdf385b1.mesh", "res://.godot/imported/clan_house.obj-a58b5519fab6b552d43f8c2fbdf385b1.mesh"]
+
+[params]
+
+generate_tangents=true
+generate_lods=true
+generate_shadow_mesh=true
+generate_lightmap_uv2=false
+generate_lightmap_uv2_texel_size=0.2
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+force_disable_mesh_compression=false

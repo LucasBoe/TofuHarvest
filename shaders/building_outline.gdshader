@@ -1,0 +1,37 @@
+shader_type spatial;
+// Dark 1-texel outline for procedural buildings (next pass of building.gdshader):
+// an inverted hull - the mesh pushed outward along its smoothed normals (stored
+// in TANGENT by BuildingGen) by one world texel, back faces only. It is normal
+// depth-tested geometry, so anything standing in front covers the outline,
+// and it also lines overlaps inside the silhouette (eaves over walls, posts).
+render_mode unshaded, cull_front, depth_draw_opaque, shadows_disabled, fog_disabled;
+#include "res://shaders/pixel.gdshaderinc"
+
+uniform vec4 outline_color : source_color = vec4(0.2, 0.15, 0.11, 1.0);
+// World units (1 = one low-res texel).
+uniform float thickness = 1.0;
+
+varying float scale;
+
+float h21(vec2 p) {
+	return px_hash(vec3(p, 11.0));
+}
+
+void vertex() {
+	scale = length(MODEL_MATRIX[0].xyz);
+	VERTEX += TANGENT * (PIXEL * thickness / max(scale, 0.001));
+}
+
+void fragment() {
+	// Same frayed edges as the surfaces (building.gdshader): no dark hull
+	// showing through the gaps of ragged thatch, turf, shingles and hide.
+	int mat = int(COLOR.a * 16.0);
+	vec2 T = floor(UV * scale / PIXEL);
+	vec2 U = (T + 0.5) * PIXEL;
+	float rag = h21(vec2(T.x, 3.0));
+	if ((mat == 3 && U.y < rag * 0.15) || (mat == 5 && U.y < rag * 0.12)
+			|| (mat == 4 && U.y < rag * 0.05) || (mat == 12 && U.y < rag * 0.05)) {
+		discard;
+	}
+	ALBEDO = outline_color.rgb;
+}

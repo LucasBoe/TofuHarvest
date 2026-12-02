@@ -1,0 +1,83 @@
+[gd_scene load_steps=11 format=3 uid="uid://dwgx5py5758cr"]
+
+[ext_resource type="Script" uid="uid://bfv6wj0oy147p" path="res://scripts/main.gd" id="1_main"]
+[ext_resource type="Script" uid="uid://6m38kn8cvaii" path="res://scripts/world/world_map.gd" id="2_map"]
+[ext_resource type="Script" uid="uid://ddls87qgwqs2v" path="res://scripts/world/world_gen_settings.gd" id="3_settings"]
+[ext_resource type="Script" uid="uid://cfgwtlq604bhs" path="res://scripts/camera_controller.gd" id="4_cam"]
+[ext_resource type="Shader" path="res://shaders/vignette.gdshader" id="6_vig"]
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_1"]
+sky_top_color = Color(0.26, 0.31, 0.36, 1)
+sky_horizon_color = Color(0.52, 0.5, 0.44, 1)
+ground_bottom_color = Color(0.18, 0.17, 0.12, 1)
+ground_horizon_color = Color(0.6, 0.56, 0.44, 1)
+
+[sub_resource type="Sky" id="Sky_1"]
+sky_material = SubResource("ProceduralSkyMaterial_1")
+
+[sub_resource type="Environment" id="Environment_1"]
+background_mode = 2
+sky = SubResource("Sky_1")
+ambient_light_source = 3
+ambient_light_color = Color(0.48, 0.54, 0.6, 1)
+ambient_light_sky_contribution = 0.6
+ambient_light_energy = 0.42
+tonemap_mode = 4
+tonemap_exposure = 1.0
+fog_enabled = true
+fog_mode = 1
+fog_light_color = Color(0.36, 0.38, 0.38, 1)
+fog_density = 0.4
+fog_sky_affect = 0.4
+fog_depth_begin = 260.0
+fog_depth_end = 900.0
+adjustment_enabled = true
+adjustment_contrast = 1.12
+adjustment_saturation = 0.72
+
+[sub_resource type="Resource" id="Resource_settings"]
+script = ExtResource("3_settings")
+
+[sub_resource type="ShaderMaterial" id="Mat_vignette"]
+shader = ExtResource("6_vig")
+shader_parameter/strength = 0.42
+shader_parameter/tint = Color(0.04, 0.05, 0.06, 1)
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1_main")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_1")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+transform = Transform3D(-0.642788, -0.45027, 0.619743, 0, 0.809017, 0.587785, -0.766044, 0.377821, -0.520026, 0, 40, 0)
+light_color = Color(1, 0.84, 0.62, 1)
+light_energy = 1.4
+shadow_enabled = true
+shadow_bias = 0.04
+shadow_normal_bias = 1.2
+shadow_opacity = 0.62
+shadow_blur = 1.0
+directional_shadow_max_distance = 400.0
+
+[node name="WorldMap" type="Node3D" parent="."]
+script = ExtResource("2_map")
+settings = SubResource("Resource_settings")
+
+[node name="CameraRig" type="Node3D" parent="."]
+script = ExtResource("4_cam")
+
+[node name="Camera3D" type="Camera3D" parent="CameraRig"]
+
+[node name="Vignette" type="CanvasLayer" parent="."]
+layer = 0
+
+[node name="Rect" type="ColorRect" parent="Vignette"]
+material = SubResource("Mat_vignette")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
