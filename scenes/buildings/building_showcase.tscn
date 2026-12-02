@@ -1,0 +1,255 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/building_model.gd" id="1_model"]
+[ext_resource type="Shader" path="res://shaders/showcase_ground.gdshader" id="90_ground"]
+
+[sub_resource type="ProceduralSkyMaterial" id="SkyMat"]
+sky_top_color = Color(0.26, 0.31, 0.36, 1)
+sky_horizon_color = Color(0.52, 0.5, 0.44, 1)
+ground_bottom_color = Color(0.18, 0.17, 0.12, 1)
+ground_horizon_color = Color(0.6, 0.56, 0.44, 1)
+
+[sub_resource type="Sky" id="Sky"]
+sky_material = SubResource("SkyMat")
+
+[sub_resource type="Environment" id="Env"]
+background_mode = 2
+sky = SubResource("Sky")
+ambient_light_source = 3
+ambient_light_color = Color(0.48, 0.54, 0.6, 1)
+ambient_light_sky_contribution = 0.6
+ambient_light_energy = 0.42
+tonemap_mode = 4
+adjustment_enabled = true
+adjustment_contrast = 1.12
+adjustment_saturation = 0.72
+
+[sub_resource type="PlaneMesh" id="GroundMesh"]
+size = Vector2(80, 80)
+
+[sub_resource type="ShaderMaterial" id="GroundMat"]
+shader = ExtResource("90_ground")
+shader_parameter/holes = PackedVector3Array(9, 9, 1.120, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+[node name="BuildingShowcase" type="Node3D"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Env")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+transform = Transform3D(-0.642788, -0.45027, 0.619743, 0, 0.809017, 0.587785, -0.766044, 0.377821, -0.520026, 0, 40, 0)
+light_color = Color(1, 0.84, 0.62, 1)
+light_energy = 1.4
+shadow_enabled = true
+shadow_bias = 0.04
+shadow_normal_bias = 1.2
+shadow_opacity = 0.62
+shadow_blur = 1.0
+
+[node name="Ground" type="MeshInstance3D" parent="."]
+mesh = SubResource("GroundMesh")
+surface_material_override/0 = SubResource("GroundMat")
+
+[node name="ClanHall" type="Node3D" parent="."]
+transform = Transform3D(0.921061, 0, 0.389418, 0, 1, 0, -0.389418, 0, 0.921061, -9, 0, -9)
+
+[node name="Base" type="MeshInstance3D" parent="ClanHall"]
+script = ExtResource("1_model")
+kind = "clan_hall"
+
+[node name="Attached" type="MeshInstance3D" parent="ClanHall"]
+script = ExtResource("1_model")
+kind = "clan_hall"
+attached = true
+
+[node name="ClanHallLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 0.4, -5.00)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 40
+outline_size = 10
+text = "Clan Hall"
+
+[node name="Farm" type="Node3D" parent="."]
+transform = Transform3D(0.921061, 0, -0.389418, 0, 1, 0, 0.389418, 0, 0.921061, 0, 0, -9)
+
+[node name="Base" type="MeshInstance3D" parent="Farm"]
+script = ExtResource("1_model")
+kind = "farm"
+
+[node name="Attached" type="MeshInstance3D" parent="Farm"]
+script = ExtResource("1_model")
+kind = "farm"
+attached = true
+
+[node name="FarmLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.4, -5.70)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 40
+outline_size = 10
+text = "Farm"
+
+[node name="Woodcamp" type="Node3D" parent="."]
+transform = Transform3D(0.900447, 0, 0.434966, 0, 1, 0, -0.434966, 0, 0.900447, 9, 0, -9)
+
+[node name="Base" type="MeshInstance3D" parent="Woodcamp"]
+script = ExtResource("1_model")
+kind = "woodcamp"
+
+[node name="Attached" type="MeshInstance3D" parent="Woodcamp"]
+script = ExtResource("1_model")
+kind = "woodcamp"
+attached = true
+
+[node name="WoodcampLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0.4, -5.70)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 40
+outline_size = 10
+text = "Woodcamp"
+
+[node name="Hut" type="Node3D" parent="."]
+transform = Transform3D(0.900447, 0, 0.434966, 0, 1, 0, -0.434966, 0, 0.900447, -9, 0, 0)
+
+[node name="Base" type="MeshInstance3D" parent="Hut"]
+script = ExtResource("1_model")
+kind = "hut/0"
+
+[node name="Attached" type="MeshInstance3D" parent="Hut"]
+script = ExtResource("1_model")
+kind = "hut/0"
+attached = true
+
+[node name="HutLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 0.4, 3.30)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 40
+outline_size = 10
+text = "Hut"
+
+[node name="HutOnStilts" type="Node3D" parent="."]
+transform = Transform3D(0.900447, 0, -0.434966, 0, 1, 0, 0.434966, 0, 0.900447, 0, 0, 0)
+
+[node name="Base" type="MeshInstance3D" parent="HutOnStilts"]
+script = ExtResource("1_model")
+kind = "hut/2"
+
+[node name="Attached" type="MeshInstance3D" parent="HutOnStilts"]
+script = ExtResource("1_model")
+kind = "hut/2"
+attached = true
+
+[node name="HutOnStiltsLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.4, 3.30)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 40
+outline_size = 10
+text = "Hut on Stilts"
+
+[node name="GatherersHut" type="Node3D" parent="."]
+transform = Transform3D(0.955336, 0, 0.295520, 0, 1, 0, -0.295520, 0, 0.955336, 9, 0, 0)
+
+[node name="Base" type="MeshInstance3D" parent="GatherersHut"]
+script = ExtResource("1_model")
+kind = "gatherers"
+
+[node name="Attached" type="MeshInstance3D" parent="GatherersHut"]
+script = ExtResource("1_model")
+kind = "gatherers"
+attached = true
+
+[node name="GatherersHutLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0.4, 3.30)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 40
+outline_size = 10
+text = "Gatherers Hut"
+
+[node name="Reedcamp" type="Node3D" parent="."]
+transform = Transform3D(0.900447, 0, 0.434966, 0, 1, 0, -0.434966, 0, 0.900447, -9, 0, 9)
+
+[node name="Base" type="MeshInstance3D" parent="Reedcamp"]
+script = ExtResource("1_model")
+kind = "reedcamp"
+
+[node name="Attached" type="MeshInstance3D" parent="Reedcamp"]
+script = ExtResource("1_model")
+kind = "reedcamp"
+attached = true
+
+[node name="ReedcampLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 0.4, 12.30)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 40
+outline_size = 10
+text = "Reedcamp"
+
+[node name="FishersHut" type="Node3D" parent="."]
+transform = Transform3D(0.900447, 0, -0.434966, 0, 1, 0, 0.434966, 0, 0.900447, 0, 0, 9)
+
+[node name="Base" type="MeshInstance3D" parent="FishersHut"]
+script = ExtResource("1_model")
+kind = "fishers"
+
+[node name="Attached" type="MeshInstance3D" parent="FishersHut"]
+script = ExtResource("1_model")
+kind = "fishers"
+attached = true
+
+[node name="FishersHutLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.4, 12.30)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 40
+outline_size = 10
+text = "Fishers Hut"
+
+[node name="Digpit" type="Node3D" parent="."]
+transform = Transform3D(0.921061, 0, 0.389418, 0, 1, 0, -0.389418, 0, 0.921061, 9, 0, 9)
+
+[node name="Base" type="MeshInstance3D" parent="Digpit"]
+script = ExtResource("1_model")
+kind = "digpit"
+
+[node name="Attached" type="MeshInstance3D" parent="Digpit"]
+script = ExtResource("1_model")
+kind = "digpit"
+attached = true
+
+[node name="DigpitLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0.4, 12.30)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 40
+outline_size = 10
+text = "Digpit"
+
+[node name="Camera3D" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.766044, 0.642788, 0, -0.642788, 0.766044, 0, 39.567, 47.463)
+projection = 1
+current = true
+size = 26.0

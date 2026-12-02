@@ -1,0 +1,40 @@
+[gd_resource type="Resource" script_class="FarmStyle" load_steps=9 format=3 uid="uid://bdmuame77ixsc"]
+
+[ext_resource type="Script" uid="uid://c6tfqcqs8tgp2" path="res://scripts/world/styles/deco_entry.gd" id="1_uiniu"]
+[ext_resource type="Script" uid="uid://cynmwddjmrsej" path="res://scripts/world/styles/farm_style.gd" id="2_3uwe5"]
+
+[sub_resource type="Resource" id="Resource_xekt4"]
+script = ExtResource("1_uiniu")
+item = "garden"
+
+[sub_resource type="Resource" id="Resource_fmqvq"]
+script = ExtResource("1_uiniu")
+item = "haystack"
+
+[sub_resource type="Resource" id="Resource_xq3g4"]
+script = ExtResource("1_uiniu")
+item = "sacks"
+chance = 0.8
+
+[sub_resource type="Resource" id="Resource_4xeur"]
+script = ExtResource("1_uiniu")
+item = "baskets_produce"
+chance = 0.7
+
+[sub_resource type="Resource" id="Resource_kyoib"]
+script = ExtResource("1_uiniu")
+item = "haystack"
+chance = 0.5
+
+[sub_resource type="Resource" id="Resource_o02i2"]
+script = ExtResource("1_uiniu")
+chance = 0.4
+
+[resource]
+script = ExtResource("2_3uwe5")
+width = 1.75
+depth = 1.0
+wall_height = 0.6
+roof_overhang = 0.2
+open_ridge = 0.4
+deco = Array[ExtResource("1_uiniu")]([SubResource("Resource_xekt4"), SubResource("Resource_fmqvq"), SubResource("Resource_xq3g4"), SubResource("Resource_4xeur"), SubResource("Resource_kyoib"), SubResource("Resource_o02i2")])

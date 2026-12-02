@@ -95,6 +95,7 @@ func regenerate() -> void:
 	_grid.build(generator)
 	# The village picks the central (hearth) cell; fire and heat need it.
 	_village.build(generator)
+	_terrain_mat.set_shader_parameter("holes", _village.terrain_holes())
 	economy.reset()
 	_villagers.build(generator, _village, economy, overlay)
 	_fire.build(generator, _village.hearth_cell, _village.fire_pos)

@@ -4,7 +4,7 @@ extends RefCounted
 ## Gameplay data: cell types with their building slots, and the building
 ## definitions (name + which imported model represents it).
 
-enum CellType { NONE, SETTLEMENT, AGRICULTURE, WOODLAND, FIELDS }
+enum CellType { NONE, SETTLEMENT, AGRICULTURE, WOODLAND, FIELDS, SHORE }
 
 const TYPE_NAMES := {
 	CellType.NONE: "Wilderness",
@@ -12,11 +12,12 @@ const TYPE_NAMES := {
 	CellType.AGRICULTURE: "Agriculture",
 	CellType.WOODLAND: "Woodland",
 	CellType.FIELDS: "Fields",
+	CellType.SHORE: "Shore",
 }
 ## Building slots per cell type.
 const SLOTS := {
 	CellType.NONE: 0, CellType.SETTLEMENT: 3, CellType.AGRICULTURE: 1,
-	CellType.WOODLAND: 1, CellType.FIELDS: 0,
+	CellType.WOODLAND: 1, CellType.FIELDS: 0, CellType.SHORE: 2,
 }
 
 const PROP := {
@@ -31,19 +32,20 @@ const PROP := {
 ## Readability at low resolution comes from the roof (the biggest surface seen
 ## from above): every type gets its own roof color, plus size and a few props.
 const DEFS := {
-	# Procedural clan buildings (BuildingGen, "gen://kind/variant"): each type
-	# has its own roof, footprint, walls, clutter, silhouette and quality.
-	# `variants`: random variations picked per placement.
+	# Procedural clan buildings (BuildingGen, "gen://kind/variant"); `variants`:
+	# random variations picked per placement. Their look, size in the village,
+	# three-quarter turn and deco pool are tweakable styles in res://buildings/
+	# (scripts/world/styles/).
 	# (The PixelPoly3D clan house is still in meshes/buildings/clan_house/:
 	# mesh "res://meshes/buildings/clan_house/clan_house.obj", scale 0.13.)
-	"lords_hall": {"name": "Lord's Hall", "mesh": "gen://hall", "scale": 0.95, "roof": [], "props": []},
-	"cottage": {"name": "Cottage", "mesh": "gen://cottage", "variants": 4, "scale": 1.0, "roof": [], "props": []},
-	"well": {"name": "Well", "mesh": "gen://well", "scale": 1.0, "roof": [], "props": []},
-	"storehouse": {"name": "Granary", "mesh": "gen://granary", "variants": 2, "scale": 1.0, "roof": [], "props": []},
-	"carpenter": {"name": "Carpenter's Workshop", "mesh": "gen://carpenter", "scale": 1.0, "roof": [], "props": []},
-	"farmhouse": {"name": "Farmhouse", "mesh": "gen://farmhouse", "variants": 2, "scale": 1.0,
-		"roof": [], "props": [PROP["hay"]]},
-	"woodcutter": {"name": "Woodcutter's Hut", "mesh": "gen://woodcutter", "scale": 1.0, "roof": [], "props": []},
+	"clan_hall": {"name": "Clan Hall", "mesh": "gen://clan_hall", "roof": [], "props": []},
+	"hut": {"name": "Hut", "mesh": "gen://hut", "variants": 4, "roof": [], "props": []},
+	"gatherers": {"name": "Gatherers Hut", "mesh": "gen://gatherers", "roof": [], "props": []},
+	"digpit": {"name": "Digpit", "mesh": "gen://digpit", "roof": [], "props": []},
+	"farm": {"name": "Farm", "mesh": "gen://farm", "roof": [], "props": []},
+	"woodcamp": {"name": "Woodcamp", "mesh": "gen://woodcamp", "roof": [], "props": []},
+	"fishers": {"name": "Fishers Hut", "mesh": "gen://fishers", "roof": [], "props": []},
+	"reedcamp": {"name": "Reedcamp", "mesh": "gen://reedcamp", "roof": [], "props": []},
 }
 ## Which surface of each building model is its roof.
 const ROOF_SURFACE := {
@@ -74,14 +76,17 @@ static func roof_material(id: String) -> Material:
 	return m
 
 
-## The starting settlement (cell 1 is the central fire cell).
+## The starting settlement, in the order WorldVillage.plan picks the cells:
+## the central fire cell (clan hall), three settlement cells around it, the
+## farm, the woodland and the shore (by the water).
 const START := [
-	{"type": CellType.SETTLEMENT, "buildings": ["lords_hall"]},
-	{"type": CellType.SETTLEMENT, "buildings": ["cottage", "cottage", "well"]},
-	{"type": CellType.SETTLEMENT, "buildings": ["cottage", "storehouse", "carpenter"]},
-	{"type": CellType.SETTLEMENT, "buildings": ["cottage", "cottage"]},
-	{"type": CellType.AGRICULTURE, "buildings": ["farmhouse"]},
-	{"type": CellType.WOODLAND, "buildings": ["woodcutter"]},
+	{"type": CellType.SETTLEMENT, "buildings": ["clan_hall"]},
+	{"type": CellType.SETTLEMENT, "buildings": ["hut", "hut", "gatherers"]},
+	{"type": CellType.SETTLEMENT, "buildings": ["hut", "hut", "digpit"]},
+	{"type": CellType.SETTLEMENT, "buildings": ["hut", "hut"]},
+	{"type": CellType.AGRICULTURE, "buildings": ["farm"]},
+	{"type": CellType.WOODLAND, "buildings": ["woodcamp"]},
+	{"type": CellType.SHORE, "buildings": ["fishers", "reedcamp"]},
 ]
 ## Extra field cells around the farm.
 const START_FIELDS := 3

@@ -1,0 +1,462 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/building_model.gd" id="1_model"]
+[ext_resource type="Shader" path="res://shaders/showcase_ground.gdshader" id="90_ground"]
+
+[sub_resource type="ProceduralSkyMaterial" id="SkyMat"]
+sky_top_color = Color(0.26, 0.31, 0.36, 1)
+sky_horizon_color = Color(0.52, 0.5, 0.44, 1)
+ground_bottom_color = Color(0.18, 0.17, 0.12, 1)
+ground_horizon_color = Color(0.6, 0.56, 0.44, 1)
+
+[sub_resource type="Sky" id="Sky"]
+sky_material = SubResource("SkyMat")
+
+[sub_resource type="Environment" id="Env"]
+background_mode = 2
+sky = SubResource("Sky")
+ambient_light_source = 3
+ambient_light_color = Color(0.48, 0.54, 0.6, 1)
+ambient_light_sky_contribution = 0.6
+ambient_light_energy = 0.42
+tonemap_mode = 4
+adjustment_enabled = true
+adjustment_contrast = 1.12
+adjustment_saturation = 0.72
+
+[sub_resource type="PlaneMesh" id="GroundMesh"]
+size = Vector2(80, 80)
+
+[sub_resource type="ShaderMaterial" id="GroundMat"]
+shader = ExtResource("90_ground")
+shader_parameter/holes = PackedVector3Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+[node name="DecoItems" type="Node3D"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Env")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+transform = Transform3D(-0.642788, -0.45027, 0.619743, 0, 0.809017, 0.587785, -0.766044, 0.377821, -0.520026, 0, 40, 0)
+light_color = Color(1, 0.84, 0.62, 1)
+light_energy = 1.4
+shadow_enabled = true
+shadow_bias = 0.04
+shadow_normal_bias = 1.2
+shadow_opacity = 0.62
+shadow_blur = 1.0
+
+[node name="Ground" type="MeshInstance3D" parent="."]
+mesh = SubResource("GroundMesh")
+surface_material_override/0 = SubResource("GroundMat")
+
+[node name="BellTower" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 0, -4.8)
+script = ExtResource("1_model")
+item = "bell_tower"
+
+[node name="BellTowerLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 0.4, -3.65)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "bell tower"
+
+[node name="Barrel" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 0, -4.8)
+script = ExtResource("1_model")
+item = "barrel"
+
+[node name="BarrelLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 0.4, -3.65)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "barrel"
+
+[node name="Barrels" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, -4.8)
+script = ExtResource("1_model")
+item = "barrels"
+
+[node name="BarrelsLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0.4, -3.65)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "barrels"
+
+[node name="Bucket" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -4.8)
+script = ExtResource("1_model")
+item = "bucket"
+
+[node name="BucketLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.4, -3.65)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "bucket"
+
+[node name="Firewood" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, -4.8)
+script = ExtResource("1_model")
+item = "firewood"
+
+[node name="FirewoodLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0.4, -3.65)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "firewood"
+
+[node name="LogPyramid" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6, 0, -4.8)
+script = ExtResource("1_model")
+item = "log_pyramid"
+
+[node name="LogPyramidLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6, 0.4, -3.65)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "log pyramid"
+
+[node name="HideRack" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0, -4.8)
+script = ExtResource("1_model")
+item = "hide_rack"
+
+[node name="HideRackLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0.4, -3.65)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "hide rack"
+
+[node name="ReedStack" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 0, -1.6)
+script = ExtResource("1_model")
+item = "reed_stack"
+
+[node name="ReedStackLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 0.4, -0.45)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "reed stack"
+
+[node name="Sacks" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 0, -1.6)
+script = ExtResource("1_model")
+item = "sacks"
+
+[node name="SacksLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 0.4, -0.45)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "sacks"
+
+[node name="Haystack" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, -1.6)
+script = ExtResource("1_model")
+item = "haystack"
+
+[node name="HaystackLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0.4, -0.45)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "haystack"
+
+[node name="Garden" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -1.6)
+script = ExtResource("1_model")
+item = "garden"
+
+[node name="GardenLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.4, -0.45)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "garden"
+
+[node name="BasketsProduce" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, -1.6)
+script = ExtResource("1_model")
+item = "baskets_produce"
+
+[node name="BasketsProduceLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0.4, -0.45)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "baskets produce"
+
+[node name="DryingRack" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6, 0, -1.6)
+script = ExtResource("1_model")
+item = "drying_rack"
+
+[node name="DryingRackLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6, 0.4, -0.45)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "drying rack"
+
+[node name="BasketBerries" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0, -1.6)
+script = ExtResource("1_model")
+item = "basket_berries"
+
+[node name="BasketBerriesLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0.4, -0.45)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "basket berries"
+
+[node name="BasketMushrooms" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 0, 1.6)
+script = ExtResource("1_model")
+item = "basket_mushrooms"
+
+[node name="BasketMushroomsLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 0.4, 2.75)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "basket mushrooms"
+
+[node name="BasketRoots" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 0, 1.6)
+script = ExtResource("1_model")
+item = "basket_roots"
+
+[node name="BasketRootsLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 0.4, 2.75)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "basket roots"
+
+[node name="BasketFish" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, 1.6)
+script = ExtResource("1_model")
+item = "basket_fish"
+
+[node name="BasketFishLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0.4, 2.75)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "basket fish"
+
+[node name="FishRack" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1.6)
+script = ExtResource("1_model")
+item = "fish_rack"
+
+[node name="FishRackLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.4, 2.75)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "fish rack"
+
+[node name="NetRack" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, 1.6)
+script = ExtResource("1_model")
+item = "net_rack"
+
+[node name="NetRackLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0.4, 2.75)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "net rack"
+
+[node name="ChoppingBlock" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6, 0, 1.6)
+script = ExtResource("1_model")
+item = "chopping_block"
+
+[node name="ChoppingBlockLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6, 0.4, 2.75)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "chopping block"
+
+[node name="Sawhorse" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0, 1.6)
+script = ExtResource("1_model")
+item = "sawhorse"
+
+[node name="SawhorseLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0.4, 2.75)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "sawhorse"
+
+[node name="Tarp" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 0, 4.8)
+script = ExtResource("1_model")
+item = "tarp"
+
+[node name="TarpLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9, 0.4, 5.95)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "tarp"
+
+[node name="SpoilHeap" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 0, 4.8)
+script = ExtResource("1_model")
+item = "spoil_heap"
+
+[node name="SpoilHeapLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 0.4, 5.95)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "spoil heap"
+
+[node name="Shade" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, 4.8)
+script = ExtResource("1_model")
+item = "shade"
+
+[node name="ShadeLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0.4, 5.95)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "shade"
+
+[node name="Barrow" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 4.8)
+script = ExtResource("1_model")
+item = "barrow"
+
+[node name="BarrowLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.4, 5.95)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "barrow"
+
+[node name="Shovels" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, 4.8)
+script = ExtResource("1_model")
+item = "shovels"
+
+[node name="ShovelsLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0.4, 5.95)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "shovels"
+
+[node name="Stones" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6, 0, 4.8)
+script = ExtResource("1_model")
+item = "stones"
+
+[node name="StonesLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6, 0.4, 5.95)
+billboard = 1
+no_depth_test = true
+render_priority = 1
+pixel_size = 0.012
+font_size = 28
+outline_size = 10
+text = "stones"
+
+[node name="Camera3D" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.766044, 0.642788, 0, -0.642788, 0.766044, 0, 39.567, 46.563)
+projection = 1
+current = true
+size = 15.0

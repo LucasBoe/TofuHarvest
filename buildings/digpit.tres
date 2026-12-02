@@ -1,0 +1,37 @@
+[gd_resource type="Resource" script_class="DigpitStyle" load_steps=9 format=3 uid="uid://bbqass88eprwo"]
+
+[ext_resource type="Script" uid="uid://c6tfqcqs8tgp2" path="res://scripts/world/styles/deco_entry.gd" id="1_qrepo"]
+[ext_resource type="Script" uid="uid://csl14ax1s5edd" path="res://scripts/world/styles/digpit_style.gd" id="2_4wrj4"]
+
+[sub_resource type="Resource" id="Resource_10gn0"]
+script = ExtResource("1_qrepo")
+item = "spoil_heap"
+
+[sub_resource type="Resource" id="Resource_clb3c"]
+script = ExtResource("1_qrepo")
+item = "shade"
+chance = 0.9
+
+[sub_resource type="Resource" id="Resource_axq3h"]
+script = ExtResource("1_qrepo")
+item = "barrow"
+chance = 0.8
+
+[sub_resource type="Resource" id="Resource_drtdi"]
+script = ExtResource("1_qrepo")
+item = "spoil_heap"
+chance = 0.7
+
+[sub_resource type="Resource" id="Resource_atsba"]
+script = ExtResource("1_qrepo")
+item = "shovels"
+chance = 0.7
+
+[sub_resource type="Resource" id="Resource_au74s"]
+script = ExtResource("1_qrepo")
+item = "stones"
+chance = 0.6
+
+[resource]
+script = ExtResource("2_4wrj4")
+deco = Array[ExtResource("1_qrepo")]([SubResource("Resource_10gn0"), SubResource("Resource_clb3c"), SubResource("Resource_axq3h"), SubResource("Resource_drtdi"), SubResource("Resource_atsba"), SubResource("Resource_au74s")])

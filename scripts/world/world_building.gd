@@ -3,7 +3,7 @@ extends RefCounted
 ## One placed building: its own selectable object, standing in (and sharing
 ## the base location of) a cell. Picked by a ray against its model's box.
 
-## Key into Buildings.DEFS ("cottage", "lords_hall", ...) or "fire".
+## Key into Buildings.DEFS ("hut", "clan_hall", ...) or "fire".
 var def_id := ""
 var cell_id := -1
 var node: Node3D

@@ -2,7 +2,7 @@ class_name WorldPaths
 extends RefCounted
 ## Walking paths on an A* grid (workers: the settlement area; the player:
 ## the whole playable map with forests blocked too).
-## Blocked: water (rivers, ponds), building footprints and the fire ring;
+## Blocked: water (rivers, ponds), building and deco footprints and the fire ring;
 ## optionally forest and everything outside the playable cells.
 ## Built roads are cheaper to walk, so workers prefer them. Found paths are
 ## smoothed (string pulling over the grid), so walkers go straight wherever
@@ -63,6 +63,8 @@ func build(gen: WorldGenerator, village: WorldVillage, bounds: Rect2, step := ST
 		var grown := Geometry2D.offset_polygon(b.footprint, 0.2)
 		if not grown.is_empty():
 			_fill_poly(grown[0])
+	for fp in village.deco_footprints:
+		_fill_poly(fp)
 	# Roads: cheaper (and never blocked).
 	var half := gen.settings.road_width * 0.5
 	for e: int in gen.roads:

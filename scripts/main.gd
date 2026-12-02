@@ -93,7 +93,7 @@ func _ready() -> void:
 		var vc := map.village_center()
 		cam_rig.set_view(Vector3(vc.x, 0.0, vc.y), deg_to_rad(float(args.village) if args.village != "" else 30.0), float(args.get("zoom", "32")))
 	if args.has("wood"):
-		# Dev: look at the woodcutter in the forest.
+		# Dev: look at the woodcamp in the forest.
 		var wp: Vector2 = map.village().clear_spots[0][0]
 		cam_rig.set_view(Vector3(wp.x, 0.0, wp.y), deg_to_rad(30.0), float(args.get("zoom", "16")))
 	if args.has("view"):
@@ -108,7 +108,7 @@ func _ready() -> void:
 		map.set_hovered(map.pick(o + Vector3(7, 0, 0), Vector3.DOWN))
 		map.set_cursor(map.raycast_ground(o, Vector3.DOWN))
 	if args.has("selbuilding"):
-		# Dev: select the first building with this id (e.g. cottage, fire).
+		# Dev: select the first building with this id (e.g. hut, fire).
 		for b in map.village().buildings:
 			if b.def_id == String(args.selbuilding):
 				map.set_selected_building(b)
@@ -131,6 +131,8 @@ func _ready() -> void:
 		map.set_overlay_visible(true)
 	if args.has("stats"):
 		print("STATS ", map.stats)
+		for b in map.village().buildings:
+			print("BUILDING %s %.1f,%.1f" % [b.def_id, b.node.position.x, b.node.position.z])
 	if args.has("walk"):
 		# Dev: let the villager walk a bit toward +x before the shot.
 		var far := float(args.walk) if args.walk != "" else 6.0

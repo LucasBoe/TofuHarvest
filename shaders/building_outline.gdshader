@@ -25,12 +25,16 @@ void vertex() {
 void fragment() {
 	// Same frayed edges as the surfaces (building.gdshader): no dark hull
 	// showing through the gaps of ragged thatch, turf, shingles and hide.
-	int mat = int(COLOR.a * 16.0);
+	int mat = int(COLOR.a * 32.0); // BuildingGen.MAT_SLOTS
 	vec2 T = floor(UV * scale / PIXEL);
 	vec2 U = (T + 0.5) * PIXEL;
 	float rag = h21(vec2(T.x, 3.0));
 	if ((mat == 3 && U.y < rag * 0.15) || (mat == 5 && U.y < rag * 0.12)
-			|| (mat == 4 && U.y < rag * 0.05) || (mat == 12 && U.y < rag * 0.05)) {
+			|| (mat == 4 && U.y < rag * 0.05) || ((mat == 12 || mat == 16) && U.y < rag * 0.05)) {
+		discard;
+	}
+	// No dark hull around water or nets.
+	if (mat == 18 || mat == 19) {
 		discard;
 	}
 	ALBEDO = outline_color.rgb;
