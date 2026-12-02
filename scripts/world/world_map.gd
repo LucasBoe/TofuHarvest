@@ -110,6 +110,8 @@ func regenerate() -> void:
 	_props.build(generator, overlay)
 	_grass.build(generator, overlay, _village)
 	_rebuild_player_paths()
+	if _village.hearth_cell >= 0:
+		_village.spawn_pos = player_paths.walkable_position(_village.spawn_pos)
 	_rebuild_roads()
 	_build_mist()
 	_build_shafts()

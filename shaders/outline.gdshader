@@ -4,7 +4,7 @@ shader_type canvas_item;
 // is outside every silhouette but touches one (4-neighborhood).
 // Mask channels: red = hovered, green = selected.
 
-uniform sampler2D mask : filter_nearest;
+uniform sampler2D mask : filter_nearest, repeat_disable;
 uniform vec2 texel = vec2(0.001);
 uniform vec4 hover_color : source_color = vec4(1.0, 0.94, 0.80, 1.0);
 uniform vec4 select_color : source_color = vec4(1.0, 0.62, 0.12, 1.0);

@@ -66,10 +66,9 @@ enum SeedPattern { HEX_JITTER, POISSON }
 @export_range(0.25, 4.0, 0.05) var terrain_resolution: float = 0.6
 
 @export_group("Rivers")
-## Rivers are generated on the terrain before the grid: each runs continuously
-## from the map edge down to a lake.
-@export_range(0, 8) var river_count: int = 2
-@export_range(0.2, 6.0, 0.05) var river_width: float = 2.0
+## Number of river sources to try before laying out the grid.
+@export_range(0, 8) var river_count: int = 4
+@export_range(0.2, 6.0, 0.05) var river_width: float = 0.5
 ## How deep the river bed is carved into the terrain.
 @export_range(0.05, 3.0, 0.05) var river_depth: float = 0.6
 ## How much rivers meander.
@@ -87,7 +86,7 @@ enum SeedPattern { HEX_JITTER, POISSON }
 @export_range(0.0, 1.0, 0.01) var forest_amount: float = 0.46
 ## Share of the meadows bordering dark forest that become lush forest.
 @export_range(0.0, 1.0, 0.01) var lush_amount: float = 0.6
-## Share of the low, wet ground (near rivers and ponds) that is swampland.
+## Swampland coverage on low ground and in meadows around rivers, ponds, and swamps.
 @export_range(0.0, 1.0, 0.01) var swamp_amount: float = 0.55
 ## Share of the land that are golden fields.
 @export_range(0.0, 1.0, 0.01) var field_amount: float = 0.16

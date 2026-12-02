@@ -7,13 +7,12 @@ extends Node3D
 ##   Right mouse drag              grab & drag the ground
 ##   Middle mouse drag             rotate (horizontal) + tilt (vertical)
 ##   Q / E                         rotate        R / F  tilt
-##   Mouse wheel / + -             zoom toward the cursor (in pixel-scale steps)
-##
-## Zoom is tied to the integer pixel scale: one low-res texel always covers
-## TEXEL world units (the texel size of the pixel textures), and zooming only
-## changes how many window pixels a texel is drawn with. The view height in
-## world units is TEXEL * window_height / pixel_scale.
+##   Mouse wheel / + -             zoom toward the cursor in steps
 ##   Home                          reset view
+##
+## Regular zoom steps keep a low-res texel at TEXEL world units and change
+## the integer upscale. The last step keeps the widest pixel scale and
+## covers more world units per texel.
 
 @export var pan_speed: float = 1.0           ## Fraction of zoom distance per second.
 @export var fast_multiplier: float = 2.5
@@ -26,16 +25,30 @@ const TEXEL := 0.09
 ## World units per pixel of the sprite art (rider, villagers): same as the
 ## world texel, so sprite pixels line up with everything else.
 const SPRITE_PIXEL := TEXEL
+const FAR_ZOOM_MULTIPLIER := 1.3
+const FAR_ZOOM_FADE_RATE := 6.0
 @export_range(1, 16) var scale_min: int = 1
 @export_range(1, 64) var scale_max: int = 22
-## Largest view height allowed when zooming out (set by Main from the map size).
+## View height limit for regular steps (set by Main from the map size).
 var max_view_height: float = INF
 ## Current integer upscale factor (window pixels per texel). Read by PixelView.
-var pixel_scale: int = 4
+var pixel_scale: int:
+	get:
+		return maxi(_zoom_step, _scale_floor)
+## View height of the widest regular step.
+var overview_zoom: float:
+	get:
+		return zoom_for_scale(_scale_floor)
+var target_zoom: float:
+	get:
+		return _target_zoom
 var zoom_min: float = 12.0
 var zoom_max: float = 260.0
 var _wheel_accum := 0.0
 var _scale_floor := 1
+## The extra-wide step sits one below the smallest regular pixel scale.
+var _zoom_step := 4
+var _far_zoom_blend := 0.0
 @export var pitch_min_deg: float = 15.0
 @export var pitch_max_deg: float = 85.0
 @export var edge_scroll: bool = true
@@ -78,17 +91,32 @@ func _ready() -> void:
 	_target_yaw = rotation.y
 	_yaw = _target_yaw
 	_update_zoom_range()
-	_target_zoom = zoom_for_scale(pixel_scale)
 	_zoom = _target_zoom
-	get_viewport().size_changed.connect(func() -> void:
-		_update_zoom_range()
-		_target_zoom = zoom_for_scale(pixel_scale))
+	_far_zoom_blend = _far_zoom_target()
+	get_viewport().size_changed.connect(_update_zoom_range)
 	_apply()
 
 
 ## View height (world units) at an integer pixel scale.
 func zoom_for_scale(s: int) -> float:
 	return TEXEL * get_viewport().get_visible_rect().size.y / float(s)
+
+
+## Shared amount for the clouds and wind at distant zooms.
+func far_zoom_blend() -> float:
+	return _far_zoom_blend
+
+
+## Zoom fraction within the regular steps, from close-up to overview.
+func regular_zoom_fraction(zoom: float) -> float:
+	if _scale_floor == scale_max:
+		return 1.0
+	return clampf(inverse_lerp(zoom_min, overview_zoom, zoom), 0.0, 1.0)
+
+
+func _far_zoom_target() -> float:
+	var fade_start := zoom_for_scale(mini(_scale_floor + 1, scale_max))
+	return smoothstep(fade_start, zoom_max, _zoom)
 
 
 ## Nearest integer pixel scale for a view height.
@@ -98,18 +126,22 @@ func scale_for_zoom(zoom: float) -> int:
 
 
 func _update_zoom_range() -> void:
-	# Farthest allowed zoom: the widest pixel scale whose view still fits
+	# Widest regular step: the smallest pixel scale whose view still fits
 	# max_view_height (depends on the window height).
+	var at_extra_step := _zoom_step < _scale_floor
 	var h := get_viewport().get_visible_rect().size.y
 	var s_min := scale_min
 	if max_view_height < INF:
 		s_min = maxi(s_min, ceili(TEXEL * h / max_view_height))
 	_scale_floor = mini(s_min, scale_max)
 	zoom_min = zoom_for_scale(scale_max)
-	zoom_max = zoom_for_scale(_scale_floor)
-	if pixel_scale < _scale_floor:
-		pixel_scale = _scale_floor
-		_target_zoom = zoom_for_scale(pixel_scale)
+	zoom_max = overview_zoom * FAR_ZOOM_MULTIPLIER
+	_zoom_step = _scale_floor - 1 if at_extra_step else clampi(_zoom_step, _scale_floor, scale_max)
+	_target_zoom = _zoom_for_step(_zoom_step)
+
+
+func _zoom_for_step(step: int) -> float:
+	return zoom_max if step < _scale_floor else zoom_for_scale(step)
 
 
 ## Called by Main when the map size changes.
@@ -117,17 +149,20 @@ func set_max_view_height(h: float) -> void:
 	max_view_height = h
 	_update_zoom_range()
 
+
 func set_view(pos: Vector3, yaw: float, zoom: float, snap := true) -> void:
 	_target_pos = Vector3(pos.x, 0.0, pos.z)
 	_target_yaw = yaw
-	pixel_scale = scale_for_zoom(zoom)
-	_target_zoom = zoom_for_scale(pixel_scale)
+	var extra_wide := zoom > (overview_zoom + zoom_max) * 0.5
+	_zoom_step = _scale_floor - 1 if extra_wide else scale_for_zoom(zoom)
+	_target_zoom = _zoom_for_step(_zoom_step)
 	_target_tilt = 0.0
-	_home = {"pos": _target_pos, "yaw": yaw, "scale": pixel_scale}
+	_home = {"pos": _target_pos, "yaw": yaw, "scale": pixel_scale, "extra_wide": extra_wide}
 	if snap:
 		position = _target_pos
 		_yaw = _target_yaw
 		_zoom = _target_zoom
+		_far_zoom_blend = _far_zoom_target()
 		_tilt = 0.0
 		_apply()
 
@@ -137,7 +172,8 @@ func reset_view() -> void:
 		return
 	_target_pos = _home.pos
 	_target_yaw = _home.yaw
-	_set_scale(_home.scale, get_viewport().get_visible_rect().size * 0.5)
+	var step: int = _scale_floor - 1 if _home.extra_wide else maxi(_home.scale, _scale_floor)
+	_set_zoom_step(step, get_viewport().get_visible_rect().size * 0.5)
 	_target_tilt = 0.0
 
 
@@ -178,29 +214,28 @@ func _unhandled_input(event: InputEvent) -> void:
 				KEY_HOME:
 					reset_view()
 				KEY_EQUAL, KEY_KP_ADD:
-					_set_scale(pixel_scale + 1, get_viewport().get_visible_rect().size * 0.5)
+					_set_zoom_step(_zoom_step + 1, get_viewport().get_visible_rect().size * 0.5)
 				KEY_MINUS, KEY_KP_SUBTRACT:
-					_set_scale(pixel_scale - 1, get_viewport().get_visible_rect().size * 0.5)
+					_set_zoom_step(_zoom_step - 1, get_viewport().get_visible_rect().size * 0.5)
 
 
-## Wheel / trackpad input accumulates until it is worth one pixel-scale step.
+## Wheel / trackpad input accumulates until it is worth one zoom step.
 func _wheel(screen_pos: Vector2, amount: float) -> void:
 	_wheel_accum += amount
 	while absf(_wheel_accum) >= 1.0:
 		var step := signi(int(signf(_wheel_accum)))
 		_wheel_accum -= step
-		_set_scale(pixel_scale + step, screen_pos)
+		_set_zoom_step(_zoom_step + step, screen_pos)
 
 
-## Switch to another integer pixel scale, keeping the ground point under the
-## cursor in place.
-func _set_scale(s: int, screen_pos: Vector2) -> void:
-	s = clampi(s, _scale_floor, scale_max)
-	if s == pixel_scale:
+## Switch zoom steps, keeping the ground point under the cursor in place.
+func _set_zoom_step(step: int, screen_pos: Vector2) -> void:
+	step = clampi(step, _scale_floor - 1, scale_max)
+	if step == _zoom_step:
 		return
-	pixel_scale = s
+	_zoom_step = step
 	var old_zoom := _target_zoom
-	_target_zoom = zoom_for_scale(s)
+	_target_zoom = _zoom_for_step(step)
 	var hit: Variant = _ground_point(screen_pos)
 	if hit == null:
 		return
@@ -279,6 +314,10 @@ func _process(_scaled_delta: float) -> void:
 	position = position.lerp(goal, w)
 	_yaw = lerp_angle(_yaw, _target_yaw, w)
 	_zoom = lerpf(_zoom, _target_zoom, w)
+	var far_zoom_target := _far_zoom_target()
+	_far_zoom_blend = lerpf(_far_zoom_blend, far_zoom_target, 1.0 - exp(-FAR_ZOOM_FADE_RATE * delta))
+	if absf(_far_zoom_blend - far_zoom_target) < 0.001:
+		_far_zoom_blend = far_zoom_target
 	_tilt = lerpf(_tilt, _target_tilt, w)
 	_apply()
 
@@ -304,7 +343,7 @@ func set_pitch_deg(deg: float) -> void:
 
 
 func _base_pitch(zoom: float) -> float:
-	var t := clampf(inverse_lerp(zoom_min, zoom_max, zoom), 0.0, 1.0)
+	var t := regular_zoom_fraction(zoom)
 	return deg_to_rad(lerpf(28.0, 55.0, sqrt(t)))
 
 

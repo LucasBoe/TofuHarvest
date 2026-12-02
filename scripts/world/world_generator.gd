@@ -112,8 +112,8 @@ func generate(p_settings: WorldGenSettings) -> Array[WorldCell]:
 	_build_outlines()
 	# 4. Classification.
 	_assign_elevation()
-	_assign_terrain()
 	_mark_river_cells()
+	_assign_terrain()
 	# 5. Roads: graph along the cell borders; the player builds on it.
 	_build_road_graph()
 	roads.clear()
@@ -722,23 +722,24 @@ func _assign_terrain() -> void:
 	_build_type_borders()
 
 
-## Swampland on low, wet open ground (by rivers and ponds); lush forest as a
-## belt of the open cells around the dark forests.
+## Swampland on low ground and by ponds, lush forest around dark forests,
+## and additional swampland in low meadows and along wetland edges.
 func _assign_wild_biomes() -> void:
 	var open := [WorldCell.Terrain.MEADOW, WorldCell.Terrain.FLOWERS, WorldCell.Terrain.FIELD]
 	var s := settings.cell_size
+	var lowland_height := settings.water_level + settings.terrain_amplitude * 0.6
 	for c in cells:
 		if pinned[c.id] or not c.playable or not open.has(c.terrain):
 			continue
-		var wet := c.has_river
+		var by_pond := false
 		for nb in c.neighbors:
-			wet = wet or cells[nb].terrain == WorldCell.Terrain.LAKE
-		var low := height_at(c.centroid) < settings.water_level + settings.terrain_amplitude * 0.6
+			by_pond = by_pond or cells[nb].terrain == WorldCell.Terrain.LAKE
+		var low := height_at(c.centroid) < lowland_height
 		var q := c.centroid / s
-		if (wet or low) and _cover(_swamp_noise.get_noise_2d(q.x, q.y), settings.swamp_amount, 0.0) > 0.5:
+		if (by_pond or low) and _cover(_swamp_noise.get_noise_2d(q.x, q.y), settings.swamp_amount, 0.0) > 0.5:
 			c.terrain = WorldCell.Terrain.SWAMP
 	# Swamps spread one ring into the open cells around them.
-	var core_swamp := []
+	var core_swamp: Array[int] = []
 	for c in cells:
 		if c.terrain == WorldCell.Terrain.SWAMP:
 			core_swamp.append(c.id)
@@ -748,19 +749,60 @@ func _assign_wild_biomes() -> void:
 			var roll := float(hash(Vector2i(settings.world_seed + 5, nb)) % 1000) / 1000.0
 			if not pinned[nb] and o.playable and open.has(o.terrain) and roll < 0.35:
 				o.terrain = WorldCell.Terrain.SWAMP
-	var dark := {}
+	# Give water and existing swamps a band of damp ground before converting meadows.
+	var wetland_edges := {}
 	for c in cells:
-		if c.terrain == WorldCell.Terrain.FOREST:
-			dark[c.id] = true
+		if c.has_river or c.terrain == WorldCell.Terrain.SWAMP or c.terrain == WorldCell.Terrain.LAKE:
+			wetland_edges[c.id] = true
+			for nb in c.neighbors:
+				wetland_edges[nb] = true
+	var meadow_swamp_amount := 1.0 - pow(1.0 - settings.swamp_amount, 3.0)
 	for c in cells:
 		if pinned[c.id] or not c.playable or not (open.has(c.terrain)):
 			continue
 		var by_forest := false
+		var near_wetland := wetland_edges.has(c.id)
 		for nb in c.neighbors:
-			by_forest = by_forest or dark.has(nb)
+			by_forest = by_forest or cells[nb].terrain == WorldCell.Terrain.FOREST
+			near_wetland = near_wetland or wetland_edges.has(nb)
 		var roll := float(hash(Vector2i(settings.world_seed, c.id)) % 1000) / 1000.0
 		if by_forest and roll < settings.lush_amount:
 			c.terrain = WorldCell.Terrain.LUSH_FOREST
+		elif c.terrain == WorldCell.Terrain.MEADOW and (near_wetland or height_at(c.centroid) < lowland_height):
+			var q := c.centroid / s
+			if _cover(_swamp_noise.get_noise_2d(q.x, q.y), meadow_swamp_amount, 0.0) > 0.5:
+				c.terrain = WorldCell.Terrain.SWAMP
+
+
+## The settlement sits on the floor of a broad wetland, with woods on the slopes.
+func shape_starting_wetland(hearth: WorldCell) -> void:
+	var s := settings.cell_size
+	var radius := 3.0 + settings.swamp_amount * 2.5
+	var relief := maxf(settings.terrain_amplitude, 1.0)
+	var nearby_heights := PackedFloat32Array()
+	for c in cells:
+		if c.playable and not c.has_river and c.terrain != WorldCell.Terrain.LAKE \
+				and c.centroid.distance_to(hearth.centroid) <= s * radius * 0.8:
+			nearby_heights.append(c.height)
+	nearby_heights.sort()
+	# Use local relief so a high, flat hearth site still has wooded slopes nearby.
+	var upland_height := nearby_heights[floori((nearby_heights.size() - 1) * 0.75)]
+	for c in cells:
+		if not c.playable or c.terrain == WorldCell.Terrain.LAKE:
+			continue
+		var distance := c.centroid.distance_to(hearth.centroid) / s
+		if distance > radius + 1.0:
+			continue
+		var q := c.centroid / s
+		var wobble := _swamp_noise.get_noise_2d(q.x, q.y)
+		if distance > radius + wobble:
+			continue
+		var slope := smoothstep(1.0, radius, distance)
+		var wetland_height := minf(hearth.height + relief * lerpf(0.27, 0.12, slope), upland_height)
+		if c == hearth or c.has_river or c.height <= wetland_height + relief * wobble * 0.1:
+			c.terrain = WorldCell.Terrain.SWAMP
+		else:
+			c.terrain = WorldCell.Terrain.FOREST
 
 
 ## Per cell: outline segments that border a cell of another type. Borders

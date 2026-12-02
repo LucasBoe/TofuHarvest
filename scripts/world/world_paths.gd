@@ -75,6 +75,13 @@ func build(gen: WorldGenerator, village: WorldVillage, bounds: Rect2, step := ST
 				_mark_road(a.lerp(bb, float(i) / n), half)
 
 
+## Keep a position on walkable ground, snapping only when its grid cell is blocked.
+func walkable_position(p: Vector2) -> Vector2:
+	var cell := _cell(p)
+	var free := _free_near(cell)
+	return _world(free) if free.x >= 0 and free != cell else p
+
+
 ## Waypoints from a to b (excluding a, ending exactly at b). Falls back to a
 ## straight line when no path exists.
 func path(a: Vector2, b: Vector2) -> PackedVector2Array:

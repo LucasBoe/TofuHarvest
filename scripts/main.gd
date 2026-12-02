@@ -68,23 +68,24 @@ func _ready() -> void:
 	_spawn_villager()
 	map.generated.connect(func(_s: Dictionary) -> void: _spawn_villager())
 	_set_cursor()
-	audio = AudioManager.new()
-	audio.name = "Audio"
-	add_child(audio)
-	audio.setup(map, cam_rig)
-	audio.register_3d(villager.horse_player())
-	map.road_built.connect(func() -> void: audio.play("builder_placing"))
 	day_night = DayNightCycle.new()
 	day_night.name = "DayNight"
+	pixel_view.day_night = day_night
 	add_child(day_night)
 	day_night.setup($Sun, ($WorldEnvironment as WorldEnvironment).environment, map)
 	if args.has("time"):
 		day_night.time_of_day = float(args.time)
 		day_night.paused = true
 		day_night._apply()
+	audio = AudioManager.new()
+	audio.name = "Audio"
+	add_child(audio)
+	audio.setup(map, cam_rig, day_night)
+	audio.register_3d(villager.horse_player())
+	map.road_built.connect(func() -> void: audio.play("builder_placing"))
 	map.generated.connect(func(_s: Dictionary) -> void: _frame_map())
 	_frame_map()
-	cam_rig.set_view(Vector3(0.0, 0.0, map.extent() * 0.1), 0.0, map.extent() * 2.7)
+	cam_rig.set_view(Vector3(0.0, 0.0, map.extent() * 0.1), 0.0, cam_rig.overview_zoom)
 	if args.has("fire"):
 		var fp := map.fire_position()
 		cam_rig.set_view(Vector3(fp.x, 0.0, fp.z), deg_to_rad(float(args.fire) if args.fire != "" else 30.0), float(args.get("zoom", "22.5")))
@@ -225,7 +226,7 @@ func _spawn_villager() -> void:
 func _frame_map() -> void:
 	var r := map.extent()
 	cam_rig.bounds_radius = r
-	# Don't zoom out much past the playable area.
+	# Size the regular overview to the playable area.
 	cam_rig.set_max_view_height(r * 1.3)
 
 
@@ -250,7 +251,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					map.set_heat_overlay(not map.heat_overlay)
 				KEY_C:
 					var vp := villager.map_position()
-					cam_rig.set_view(Vector3(vp.x, 0.0, vp.y), cam_rig.rotation.y, cam_rig.zoom_for_scale(cam_rig.pixel_scale), false)
+					cam_rig.set_view(Vector3(vp.x, 0.0, vp.y), cam_rig.rotation.y, cam_rig.target_zoom, false)
 				KEY_ESCAPE:
 					if map.road_tool and map.road_drawing():
 						map.road_cancel()

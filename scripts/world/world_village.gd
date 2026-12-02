@@ -7,7 +7,7 @@ extends Node3D
 ##
 ## Two phases:
 ##   plan(gen)  - picks the cells, sets their gameplay type, buildings and the
-##                terrain they show (meadow / fields / forest). Runs before the
+##                terrain they show. Runs before the
 ##                vegetation is baked, so the painting follows the plan.
 ##   build(gen) - places the building models (+ clutter) inside their cells.
 
@@ -55,15 +55,29 @@ func plan(p_gen: WorldGenerator) -> void:
 		c.buildings.clear()
 	var taken := {}
 
-	# 1: the suitable cell nearest the map center.
+	# 1: a dry hearth close to the map center, with room for the settlement.
+	var wetland_start := gen.settings.swamp_amount > 0.0
 	var hearth := -1
 	var best := INF
 	for c in gen.cells:
-		if _suitable(c, false) and c.centroid.length() < best:
-			best = c.centroid.length()
+		var score := c.centroid.length()
+		if score >= best or not _suitable(c, false):
+			continue
+		if wetland_start:
+			var room := 0
+			for nb in c.neighbors:
+				if _suitable(gen.cells[nb], true):
+					room += 1
+			score += maxi(0, 3 - room) * gen.settings.cell_size * 2.0
+		elif c.terrain != WorldCell.Terrain.MEADOW and c.terrain != WorldCell.Terrain.FLOWERS:
+			continue
+		if score < best:
+			best = score
 			hearth = c.id
 	if hearth < 0:
 		return
+	if wetland_start:
+		gen.shape_starting_wetland(gen.cells[hearth])
 	taken[hearth] = true
 	var ids: Array[int] = [hearth]
 	# 2-4: settlement cells around the fire (closest first, flat ones preferred).
@@ -102,7 +116,8 @@ func plan(p_gen: WorldGenerator) -> void:
 		if def.type == Buildings.CellType.WOODLAND:
 			c.terrain = WorldCell.Terrain.FOREST
 		else:
-			c.terrain = WorldCell.Terrain.MEADOW
+			if c.id != hearth or not wetland_start:
+				c.terrain = WorldCell.Terrain.MEADOW
 			cells[c.id] = true
 			settlement_cells.append(c.id)
 	hearth_cell = hearth
@@ -122,6 +137,8 @@ func plan(p_gen: WorldGenerator) -> void:
 			c.terrain = WorldCell.Terrain.FIELD
 			field_ids.append(nb)
 			cells[nb] = true
+	if wetland_start:
+		_add_meadow_clearings(taken)
 	# Repaint borders between the (changed) cell types.
 	# Trampled paths from the fire cell to every other village cell (before
 	# the vegetation bake, so the ground and grass follow them).
@@ -148,8 +165,6 @@ func plan(p_gen: WorldGenerator) -> void:
 func _suitable(c: WorldCell, relaxed: bool) -> bool:
 	if not c.playable or c.has_river or c.terrain == WorldCell.Terrain.LAKE:
 		return false
-	if not relaxed and c.terrain != WorldCell.Terrain.MEADOW and c.terrain != WorldCell.Terrain.FLOWERS:
-		return false
 	var lo := INF
 	var hi := -INF
 	for p in c.outline:
@@ -157,6 +172,27 @@ func _suitable(c: WorldCell, relaxed: bool) -> bool:
 		lo = minf(lo, h)
 		hi = maxf(hi, h)
 	return lo > gen.settings.water_level + 0.3 and hi - lo < gen.settings.cell_size * (0.25 if relaxed else 0.18)
+
+
+func _add_meadow_clearings(taken: Dictionary) -> void:
+	var origins: Array[int] = []
+	for id in settlement_cells:
+		origins.append(id)
+	var clearings: Array[int] = []
+	for i in 3:
+		var meadow := _pick_adjacent(origins, taken, func(c: WorldCell) -> float:
+			if not _suitable(c, false):
+				return -1.0
+			var score := 0.5 if c.terrain == WorldCell.Terrain.FOREST else 1.0
+			for nb in c.neighbors:
+				if clearings.has(nb):
+					return score - 0.25
+			return score)
+		if meadow < 0:
+			break
+		taken[meadow] = true
+		clearings.append(meadow)
+		gen.cells[meadow].terrain = WorldCell.Terrain.MEADOW
 
 
 func _by_distance(ids: PackedInt32Array, from: Vector2) -> Array:

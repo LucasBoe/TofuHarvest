@@ -18,7 +18,7 @@ extends Node
 ## motion settles the image is stable again.
 
 ## Window pixels per low-res texel (integer upscale). Follows the camera rig's
-## pixel_scale, so zooming changes the upscale factor, not the texel size.
+## pixel_scale, including at the extra-wide zoom where the texel size grows.
 var pixel_scale: int = 4
 ## Extra texels around the image, so the sub-texel shift never shows an edge.
 const MARGIN := 1
@@ -27,11 +27,13 @@ const DEPTH_STEP := 64.0
 
 var source: Camera3D
 var rig: CameraController
+var day_night: DayNightCycle
 
 var _sub: SubViewport
 var _cam: Camera3D
 var _rect: TextureRect
 var _layer: CanvasLayer
+var _cloud_material: ShaderMaterial
 var _low := Vector2i.ZERO
 ## Outline mask: own tiny 3D world with silhouette copies of highlighted
 ## objects, rendered by a twin of the snapped camera (child of _sub, so it is
@@ -97,7 +99,6 @@ func setup(p_rig: CameraController) -> void:
 	om.set_shader_parameter("mask", _mask_sub.get_texture())
 	_outline.material = om
 	_outline.visible = false
-	_sub.add_child(_outline)
 
 	_layer = CanvasLayer.new()
 	_layer.name = "PixelLayer"
@@ -109,6 +110,11 @@ func setup(p_rig: CameraController) -> void:
 	_rect.stretch_mode = TextureRect.STRETCH_SCALE
 	_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_layer.add_child(_rect)
+	# Composite the outlines above the world so the clouds leave them legible.
+	_layer.add_child(_outline)
+	_cloud_material = ShaderMaterial.new()
+	_cloud_material.shader = preload("res://shaders/zoom_clouds.gdshader")
+	_cloud_material.set_shader_parameter("cloud_noise", FbmTexture.texture())
 
 	root.size_changed.connect(_resize)
 	_resize()
@@ -163,9 +169,9 @@ func _resize() -> void:
 	_low = Vector2i(ceili(win.x / pixel_scale), ceili(win.y / pixel_scale))
 	_sub.size = _low + Vector2i(MARGIN * 2, MARGIN * 2)
 	_mask_sub.size = _sub.size
-	_outline.size = Vector2(_sub.size)
 	(_outline.material as ShaderMaterial).set_shader_parameter("texel", Vector2.ONE / Vector2(_sub.size))
 	_rect.size = Vector2(_sub.size) * pixel_scale
+	_outline.size = _rect.size
 
 
 ## Runs after the camera rig moved (process_priority is raised in setup).
@@ -204,3 +210,22 @@ func _process(_delta: float) -> void:
 	# Put the snapped-off fraction back on screen. The true camera sits
 	# (fx, fy) texels right/up of the snapped one, so the image moves left/down.
 	_rect.position = Vector2(-(MARGIN + fx), -(MARGIN - fy)) * pixel_scale
+	_outline.position = _rect.position
+
+	var cloud_amount := rig.far_zoom_blend()
+	var material := _cloud_material if cloud_amount > 0.0 else null
+	if _rect.material != material:
+		_rect.material = material
+	if material:
+		# The shader projects the snapped view onto cloud layers at several heights.
+		var slope := Vector2(back.x, back.z) / back.y
+		var ground_center := Vector2(origin.x, origin.z) - slope * origin.y
+		# Anchor the dither pattern to the snapped view plane when panning.
+		var pixel_origin := Vector2(roundf(px), -roundf(py)) - Vector2(_sub.size) * 0.5
+		_cloud_material.set_shader_parameter("amount", cloud_amount)
+		_cloud_material.set_shader_parameter("night", day_night.night if day_night else 0.0)
+		_cloud_material.set_shader_parameter("pixel_origin", pixel_origin)
+		_cloud_material.set_shader_parameter("ground_center", ground_center)
+		_cloud_material.set_shader_parameter("height_slope", slope)
+		_cloud_material.set_shader_parameter("cloud_right", Vector2(right.x, right.z) * texel * _sub.size.x)
+		_cloud_material.set_shader_parameter("cloud_down", (slope * up.y - Vector2(up.x, up.z)) * _cam.size)
