@@ -1,0 +1,30 @@
+[gd_resource type="Resource" script_class="ReedcampStyle" load_steps=7 format=3 uid="uid://51gbbgx4qats"]
+
+[ext_resource type="Script" uid="uid://c6tfqcqs8tgp2" path="res://scripts/world/styles/deco_entry.gd" id="1_4oa8v"]
+[ext_resource type="Script" uid="uid://b7k3nkn7s5alg" path="res://scripts/world/styles/reedcamp_style.gd" id="2_jjf17"]
+
+[sub_resource type="Resource" id="Resource_s3wof"]
+script = ExtResource("1_4oa8v")
+item = "reed_stack"
+
+[sub_resource type="Resource" id="Resource_khfnd"]
+script = ExtResource("1_4oa8v")
+item = "reed_stack"
+chance = 0.8
+
+[sub_resource type="Resource" id="Resource_s5n6c"]
+script = ExtResource("1_4oa8v")
+item = "reed_stack"
+chance = 0.5
+
+[sub_resource type="Resource" id="Resource_0ogbn"]
+script = ExtResource("1_4oa8v")
+chance = 0.4
+
+[resource]
+script = ExtResource("2_jjf17")
+width = 0.6
+deck_height = 0.2
+roof_overhang = 0.1
+yaw = 0.45
+deco = Array[ExtResource("1_4oa8v")]([SubResource("Resource_s3wof"), SubResource("Resource_khfnd"), SubResource("Resource_s5n6c"), SubResource("Resource_0ogbn")])

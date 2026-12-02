@@ -1,0 +1,39 @@
+[gd_resource type="Resource" script_class="WoodcampStyle" load_steps=9 format=3 uid="uid://b68r8unsyegt1"]
+
+[ext_resource type="Script" uid="uid://c6tfqcqs8tgp2" path="res://scripts/world/styles/deco_entry.gd" id="1_21msh"]
+[ext_resource type="Script" uid="uid://gs3e12v1042f" path="res://scripts/world/styles/woodcamp_style.gd" id="2_a67qn"]
+
+[sub_resource type="Resource" id="Resource_27oj1"]
+script = ExtResource("1_21msh")
+item = "log_pyramid"
+
+[sub_resource type="Resource" id="Resource_3qwca"]
+script = ExtResource("1_21msh")
+item = "chopping_block"
+
+[sub_resource type="Resource" id="Resource_6roa4"]
+script = ExtResource("1_21msh")
+item = "sawhorse"
+chance = 0.9
+
+[sub_resource type="Resource" id="Resource_iwha4"]
+script = ExtResource("1_21msh")
+item = "log_pyramid"
+chance = 0.8
+
+[sub_resource type="Resource" id="Resource_jflpx"]
+script = ExtResource("1_21msh")
+item = "tarp"
+chance = 0.6
+
+[sub_resource type="Resource" id="Resource_5vais"]
+script = ExtResource("1_21msh")
+item = "firewood"
+chance = 0.5
+
+[resource]
+script = ExtResource("2_a67qn")
+width = 1.25
+front_height = 0.8
+yaw = 0.45
+deco = Array[ExtResource("1_21msh")]([SubResource("Resource_27oj1"), SubResource("Resource_3qwca"), SubResource("Resource_6roa4"), SubResource("Resource_iwha4"), SubResource("Resource_jflpx"), SubResource("Resource_5vais")])

@@ -5,11 +5,13 @@ extends Node3D
 ## day - gather at a source, carry the goods (visible in their hands) to
 ## where they are delivered, which adds to the stock - and go home at dusk.
 ##
-##   woodcutter  trees near the hut  -> log    -> woodcutter hut  +2 wood
-##   farmer      field cells         -> sheaf  -> granary         +2 grain
-##   carpenter   wood at the hut (-2 wood) -> log -> workshop, works,
-##               then planks -> granary                           +1 planks
-##   water       well                -> bucket -> Lord's Hall     +1 water
+##   woodcutter  trees near the camp -> log    -> woodcamp        +2 wood
+##   farmer      field cells         -> sheaf  -> clan hall       +2 grain
+##   carpenter   wood at the camp (-2 wood) -> log -> workshop, works,
+##               then planks -> clan hall                         +1 planks
+##   water       well                -> bucket -> clan hall       +1 water
+## (Carpenter and water carrier only work if their workshop / well exists;
+## the starter buildings have neither.)
 ##
 ## Carried goods are drawn into copies of the NPC sprite sheet (pixel exact,
 ## at the arms of each walk frame). They walk A* paths (WorldPaths) around
@@ -29,11 +31,11 @@ enum St { HOME, TO_SOURCE, GATHER, TO_WORKSHOP, CRAFT, TO_DROP, WAIT, TO_HOME }
 
 ## Workers per job and the building they work at.
 const STAFF := [
-	[Job.WOODCUTTER, "woodcutter", 2], [Job.FARMER, "farmhouse", 2],
+	[Job.WOODCUTTER, "woodcamp", 2], [Job.FARMER, "farm", 2],
 	[Job.CARPENTER, "carpenter", 1], [Job.WATER, "well", 1],
 ]
 ## Housing: building id -> beds.
-const BEDS := {"cottage": 2, "farmhouse": 2, "lords_hall": 2, "woodcutter": 1}
+const BEDS := {"hut": 2, "farm": 2, "clan_hall": 2, "woodcamp": 1, "gatherers": 1, "fishers": 1, "reedcamp": 1}
 ## Work hours (time of day): out in the morning, home at dusk.
 const WORK_START := 0.27
 const WORK_END := 0.74
@@ -180,7 +182,7 @@ func _next_cycle(w: Worker) -> void:
 		Job.FARMER:
 			_go(w, St.TO_SOURCE, _pick(_fields, w.work))
 		Job.CARPENTER:
-			_go(w, St.TO_SOURCE, _doors.get("woodcutter", w.work))
+			_go(w, St.TO_SOURCE, _doors.get("woodcamp", w.work))
 		Job.WATER:
 			_go(w, St.TO_SOURCE, _doors.get("well", w.work))
 
@@ -223,16 +225,16 @@ func _done_working(w: Worker) -> void:
 			match w.job:
 				Job.WOODCUTTER:
 					w.carry = "log"
-					_go(w, St.TO_DROP, _doors["woodcutter"])
+					_go(w, St.TO_DROP, _doors["woodcamp"])
 				Job.FARMER:
 					w.carry = "sheaf"
-					_go(w, St.TO_DROP, _doors.get("storehouse", w.work))
+					_go(w, St.TO_DROP, _doors.get("clan_hall", w.work))
 				Job.WATER:
 					w.carry = "bucket"
-					_go(w, St.TO_DROP, _doors.get("lords_hall", w.work))
+					_go(w, St.TO_DROP, _doors.get("clan_hall", w.work))
 		St.CRAFT:
 			w.carry = "planks"
-			_go(w, St.TO_DROP, _doors.get("storehouse", w.work))
+			_go(w, St.TO_DROP, _doors.get("clan_hall", w.work))
 
 
 func _go(w: Worker, state: int, to: Vector2) -> void:
@@ -448,12 +450,12 @@ func _spots_in(cell_ids: PackedInt32Array, n: int) -> PackedVector2Array:
 	return out
 
 
-## Forest ground around the woodcutter's hut (where the trees are).
+## Forest ground around the woodcamp (where the trees are).
 func _forest_spots(overlay: WorldOverlay) -> PackedVector2Array:
 	var out := PackedVector2Array()
-	if not _doors.has("woodcutter"):
+	if not _doors.has("woodcamp"):
 		return out
-	var hut: Vector2 = _doors["woodcutter"]
+	var hut: Vector2 = _doors["woodcamp"]
 	var cs := gen.settings.cell_size
 	for _t in 400:
 		var a := _rng.randf() * TAU

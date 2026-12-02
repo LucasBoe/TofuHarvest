@@ -19,6 +19,11 @@ uniform vec3 glass : source_color = vec3(0.14, 0.12, 0.10);
 uniform vec3 wattle : source_color = vec3(0.56, 0.44, 0.29);
 uniform vec3 hide : source_color = vec3(0.47, 0.21, 0.19);
 uniform vec3 log_end : source_color = vec3(0.70, 0.56, 0.38);
+uniform vec3 cloth : source_color = vec3(0.78, 0.71, 0.56);
+uniform vec3 soil : source_color = vec3(0.42, 0.31, 0.21);
+uniform vec3 water : source_color = vec3(0.15, 0.2, 0.22);
+uniform vec3 rope : source_color = vec3(0.3, 0.24, 0.16);
+uniform vec3 metal : source_color = vec3(0.4, 0.36, 0.32);
 // 0..1: windows glow warm (set with the firelight, evening / night).
 uniform float glow = 0.0;
 // Wrap lighting: walls turned away from the sun stay readable.
@@ -37,7 +42,7 @@ float h21(vec2 p) {
 }
 
 void fragment() {
-	int mat = int(COLOR.a * 16.0);
+	int mat = int(COLOR.a * 32.0); // BuildingGen.MAT_SLOTS
 	vec2 S = UV2 * scale;
 	vec2 T = floor(UV * scale / PIXEL);       // texel ids on the surface
 	vec2 U = (T + 0.5) * PIXEL;               // texel centers (world units)
@@ -77,15 +82,17 @@ void fragment() {
 		if (mod(U.y, 0.28) < PIXEL * 1.5) col *= 0.72;
 		if (U.y < 0.12) col *= 0.85;
 	} else if (mat == 4) {
-		// Split shingles: uneven staggered rows, the odd mossy one.
-		float rh = 0.15;
+		// Split shingles: big uneven staggered rows (a few texels each), each
+		// shingle lighter at its lower edge, the odd mossy one.
+		float rh = 0.27;
 		float row = floor(U.y / rh);
-		float cw = 0.11 + h21(vec2(row, 5.0)) * 0.05;
+		float cw = 0.2 + h21(vec2(row, 5.0)) * 0.1;
 		float x = U.x + h21(vec2(row, 9.0)) * cw;
 		float id = floor(x / cw);
-		col = shingles * (0.8 + h21(vec2(id, row)) * 0.32);
-		if (h21(vec2(id, row) + 31.0) > 0.88) col = mix(col, turf, 0.5);
-		if (mod(U.y, rh) < PIXEL || mod(x, cw) < PIXEL) col *= 0.6;
+		col = shingles * (0.78 + h21(vec2(id, row)) * 0.34);
+		if (mod(U.y, rh) < PIXEL * 1.5) col *= 1.18;
+		if (h21(vec2(id, row) + 31.0) > 0.9) col = mix(col, turf, 0.5);
+		if (mod(U.y, rh) > rh - PIXEL || mod(x, cw) < PIXEL) col *= 0.55;
 		if (U.y < rag * 0.05) discard;
 	} else if (mat == 5) {
 		// Turf: grassy, soil at the ragged edge.
@@ -131,10 +138,34 @@ void fragment() {
 	} else if (mat == 15) {
 		col = vec3(1.0, 0.62, 0.22);
 		emit = vec3(1.0, 0.55, 0.18) * 2.0;
+	} else if (mat == 16) {
+		// Canvas cloth: soft vertical folds, a few patches, frayed lower edge.
+		if (U.y < rag * 0.05) discard;
+		col = cloth * (mod(T.x, 5.0) < 1.0 ? 0.84 : 1.0) * (0.94 + h21(T) * 0.08);
+		if (h21(floor(U / 0.22) + 3.0) > 0.86) col *= 0.86;
+	} else if (mat == 17) {
+		// Dug soil: clods, the odd pebble.
+		float clod = h21(floor(U / 0.12)) * 0.6 + h21(T + 9.0) * 0.4;
+		col = soil * (0.76 + clod * 0.36);
+		if (h21(T + 21.0) > 0.95) col = stone * 0.9;
+	} else if (mat == 18) {
+		// Open water: dark, slow light streaks drifting across.
+		col = water;
+		float streak = h21(vec2(floor((U.x + TIME * 0.04) / 0.3), T.y));
+		if (streak > 0.92) col = mix(water, vec3(0.52, 0.57, 0.58), 0.55);
+	} else if (mat == 19) {
+		// Net: rope strands every third texel, open in between.
+		if (mod(T.x, 3.0) > 0.5 && mod(T.y, 3.0) > 0.5) discard;
+		col = rope;
+	} else if (mat == 20) {
+		// Metal (bell, hoops, blades): a bright streak across.
+		col = metal * (0.78 + 0.42 * step(0.72, fract(U.x * 2.3 + U.y * 0.7)));
 	}
 	// Contact darkening at the foot of walls and posts (near model y = 0).
 	float foot = smoothstep(0.0, 0.22, model_y);
-	col *= mix(0.62, 1.0, foot);
+	if (mat != 18) {
+		col *= mix(0.62, 1.0, foot);
+	}
 	ALBEDO = col * COLOR.rgb;
 	EMISSION = emit;
 	ROUGHNESS = 0.9;

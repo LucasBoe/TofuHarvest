@@ -1,0 +1,33 @@
+[gd_resource type="Resource" script_class="ClanHallStyle" load_steps=7 format=3 uid="uid://b8afsusbhs5gy"]
+
+[ext_resource type="Script" uid="uid://c6tfqcqs8tgp2" path="res://scripts/world/styles/deco_entry.gd" id="1_2dgb1"]
+[ext_resource type="Script" uid="uid://bpyoavpvbds04" path="res://scripts/world/styles/clan_hall_style.gd" id="2_bwq8k"]
+
+[sub_resource type="Resource" id="Resource_ippl5"]
+script = ExtResource("1_2dgb1")
+item = "bell_tower"
+
+[sub_resource type="Resource" id="Resource_mvwar"]
+script = ExtResource("1_2dgb1")
+item = "barrels"
+chance = 0.9
+
+[sub_resource type="Resource" id="Resource_e6jmk"]
+script = ExtResource("1_2dgb1")
+item = "firewood"
+chance = 0.8
+
+[sub_resource type="Resource" id="Resource_0dksn"]
+script = ExtResource("1_2dgb1")
+item = "sacks"
+chance = 0.6
+
+[resource]
+script = ExtResource("2_bwq8k")
+main_wall_height = 1.2000000000000002
+wing_length = 0.5
+wing_wall_height = 2.0
+platform_height = 0.3
+roof_overhang = 0.15
+horn_length = 0.3
+deco = Array[ExtResource("1_2dgb1")]([SubResource("Resource_ippl5"), SubResource("Resource_mvwar"), SubResource("Resource_e6jmk"), SubResource("Resource_0dksn")])

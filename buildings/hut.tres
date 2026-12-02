@@ -1,0 +1,29 @@
+[gd_resource type="Resource" script_class="HutStyle" load_steps=7 format=3 uid="uid://8jua73c7ucj3"]
+
+[ext_resource type="Script" uid="uid://c6tfqcqs8tgp2" path="res://scripts/world/styles/deco_entry.gd" id="1_rxwfq"]
+[ext_resource type="Script" uid="uid://boi2cnsjtjbg1" path="res://scripts/world/styles/hut_style.gd" id="2_qtbyl"]
+
+[sub_resource type="Resource" id="Resource_iasvf"]
+script = ExtResource("1_rxwfq")
+item = "firewood"
+chance = 0.8
+
+[sub_resource type="Resource" id="Resource_1g6fn"]
+script = ExtResource("1_rxwfq")
+chance = 0.6
+
+[sub_resource type="Resource" id="Resource_k1m6a"]
+script = ExtResource("1_rxwfq")
+item = "bucket"
+chance = 0.5
+
+[sub_resource type="Resource" id="Resource_l453v"]
+script = ExtResource("1_rxwfq")
+item = "hide_rack"
+chance = 0.4
+
+[resource]
+script = ExtResource("2_qtbyl")
+horn_length = 0.4
+yaw = 0.45
+deco = Array[ExtResource("1_rxwfq")]([SubResource("Resource_iasvf"), SubResource("Resource_1g6fn"), SubResource("Resource_k1m6a"), SubResource("Resource_l453v")])

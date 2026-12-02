@@ -1,0 +1,15 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/building_model.gd" id="1_model"]
+
+[node name="Digpit" type="Node3D"]
+
+[node name="Base" type="MeshInstance3D" parent="."]
+script = ExtResource("1_model")
+kind = "digpit"
+show_pool = true
+
+[node name="Attached" type="MeshInstance3D" parent="."]
+script = ExtResource("1_model")
+kind = "digpit"
+attached = true

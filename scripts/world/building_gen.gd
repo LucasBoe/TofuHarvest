@@ -1,3 +1,4 @@
+@tool
 class_name BuildingGen
 extends RefCounted
 ## Procedural clan buildings. Each type differs in roof shape, footprint, wall
@@ -6,284 +7,594 @@ extends RefCounted
 ## turf, split shingles, hide.
 ##
 ## Meshes are built from flat surfaces. Each vertex carries:
-##   COLOR.a  material id (Mat / 16), COLOR.rgb a tint,
+##   COLOR.a  material id ((Mat + 0.5) / MAT_SLOTS), COLOR.rgb a tint,
 ##   UV       position on its surface in model units (y = 0 at a roof's eave),
 ##   UV2      the surface size - building.gdshader lays out logs, courses,
 ##            weave and ragged thatch edges from these, at world texel size.
-## Keys: "kind/variant", e.g. "cottage/2" (WorldProps.model_mesh "gen://...").
+## Keys: "kind/variant", e.g. "hut/2" (WorldProps.model_mesh "gen://...").
 ## Models face +Z (entrance side), base at y = 0, centered on their core.
 ## Each mesh has meta "footprint" (Vector2, the core without clutter) for
 ## placement collision.
 
 enum Mat { DAUB, PLANKS, LOGS_V, THATCH, SHINGLES, TURF, STONE, TIMBER, DARK, WINDOW, DOOR,
-	WATTLE, HIDE, LOGS_H, LOG_END, FLAME }
+	WATTLE, HIDE, LOGS_H, LOG_END, FLAME, CLOTH, SOIL, WATER, NET, METAL }
+## Material id in COLOR.a as (id + 0.5) / MAT_SLOTS (keep equal in the shaders).
+const MAT_SLOTS := 32.0
 
 const SHADER := preload("res://shaders/building.gdshader")
 
 static var _cache: Dictionary = {}
 static var _material: ShaderMaterial
+static var _styles: Dictionary = {}
+## Tweakable styles, one per building type (scripts/world/styles/).
+const STYLE_DIR := "res://buildings/"
+## The building material (colors of every material, glow, wrap light) -
+## edit it in the inspector.
+const MATERIAL := "res://materials/building_material.tres"
 
 
 static func material() -> ShaderMaterial:
 	if _material == null:
-		_material = ShaderMaterial.new()
-		_material.shader = SHADER
-		# Dark pixel outline (inverted hull, depth-tested).
-		var outline := ShaderMaterial.new()
-		outline.shader = preload("res://shaders/building_outline.gdshader")
-		_material.next_pass = outline
+		if ResourceLoader.exists(MATERIAL):
+			_material = load(MATERIAL)
+		else:
+			_material = ShaderMaterial.new()
+			_material.shader = SHADER
+			# Dark pixel outline (inverted hull, depth-tested).
+			var outline := ShaderMaterial.new()
+			outline.shader = preload("res://shaders/building_outline.gdshader")
+			_material.next_pass = outline
 	return _material
 
 
+## The tweakable style of a building type (res://buildings/<kind>.tres; the
+## class's defaults if there is no file yet). Shared with the editor, so its
+## inspector edits show up live.
+static func style(kind: String) -> Resource:
+	var k := kind.split("/")[0]
+	if _styles.has(k):
+		return _styles[k]
+	var st: Resource = null
+	var path := STYLE_DIR + k + ".tres"
+	if ResourceLoader.exists(path):
+		st = load(path)
+	else:
+		var script_path := "res://scripts/world/styles/%s_style.gd" % k
+		if ResourceLoader.exists(script_path):
+			st = (load(script_path) as GDScript).new()
+	_styles[k] = st
+	return st
+
+
+## Forget built models (after editing the recipes; BuildingModel's Rebuild).
+static func clear_cache() -> void:
+	_cache.clear()
+
+
+## A building's base shape: walls, roofs, platforms (what gets selected).
 static func mesh(key: String) -> ArrayMesh:
+	return _built(key)[0]
+
+
+## The parts fixed to a building but not its shape - an awning over the door,
+## the pool under stilts, the digpit's winch, the boat at the pier ... -
+## placed with it; null if it has none. Free-standing deco comes from the
+## building's deco pool instead (item(), the deco entries of its style).
+static func attached(key: String) -> ArrayMesh:
+	return _built(key)[1]
+
+
+## A digpit's base shape fitted to the ground: `rim` = the ground height
+## around the pit (one per side of the digpit style, model units relative to
+## its base).
+## Not cached: one per placed pit.
+static func pit_mesh(rim: PackedFloat32Array) -> ArrayMesh:
+	var b := _B.new()
+	b.rng.seed = hash("digpit")
+	_digpit(b, rim)
+	return b.commit(material())
+
+
+static func _built(key: String) -> Array:
 	if _cache.has(key):
 		return _cache[key]
-	var kind := key.split("/")[0]
+	var parts := key.split("/")
+	var kind := parts[0]
+	var variant := int(parts[1]) if parts.size() > 1 else 0
 	var b := _B.new()
 	b.rng.seed = hash(key)
 	match kind:
-		"hall": _hall(b)
-		"cottage": _cottage(b)
-		"granary": _granary(b)
-		"carpenter": _carpenter(b)
-		"woodcutter": _woodcutter(b)
-		"farmhouse": _farmhouse(b)
-		"well": _well(b)
+		"clan_hall": _clan_hall(b)
+		"hut": _hut(b, variant)
+		"reedcamp": _reedcamp(b)
+		"farm": _farm(b)
+		"gatherers": _gatherers(b)
+		"fishers": _fishers(b)
+		"woodcamp": _woodcamp(b)
+		"digpit": _digpit(b, PackedFloat32Array())
 		"hay": _hay(b)
 		"bench": _bench(b)
-		_: _cottage(b)
-	var m := b.commit(material())
-	_cache[key] = m
-	return m
+		_: _hut(b, variant)
+	var out := [b.commit(material()), b.commit(material(), true)]
+	_cache[key] = out
+	return out
 
 
 # ---------------------------------------------------------------------------
-# Recipes
+# Recipes: the starter buildings
 # ---------------------------------------------------------------------------
+# Rough and exaggerated: big roofs, long crossed ridge horns, chunky leaning
+# posts. Each type keeps its own materials: slate-grey split shingles and a
+# stone platform (clan hall), reed thatch (huts, camps, farm), wooden
+# shingles (gatherers), rough boards (woodcamp), dug soil (digpit).
+# Parts fixed to a building but not its shape (awnings, pools under stilts,
+# winches, boats at the pier ...) are drawn with `b.attached = true`: a
+# separate mesh placed with it. Free-standing deco is no part of a building:
+# each type has a pool of deco items (its style's deco entries, recipes below)
+# that WorldVillage places wherever its cell still has room.
 
-## Lord's Hall: long log hall, steep shingle roof with a ridge beam and big
-## crossed horns, a front deck with torches and banners, a bell post.
-static func _hall(b: _B) -> void:
-	var w := 2.0
-	var d := 1.25
-	var h := 0.86
-	var y0 := 0.14
-	var pitch := deg_to_rad(50)
-	b.box(Vector3.ZERO, Vector3(w + 0.1, y0, d + 0.1), Mat.STONE)
-	_walls(b, Vector3.ZERO, w, d, y0, h, Mat.LOGS_V)
-	_gable_fill(b, Vector3.ZERO, w, d, y0, h, pitch, Mat.PLANKS)
-	_corner_posts(b, w, d, h + 0.04, 0.06)
-	var x1 := w * 0.5 + 0.24
-	var ridge := _gable(b, Vector3(0, h, 0), -x1, x1, d, pitch, 0.22, Mat.SHINGLES, Mat.TIMBER, 0.08)
-	b.beam(Vector3(-x1 - 0.06, ridge + 0.03, 0), Vector3(x1 + 0.06, ridge + 0.03, 0), 0.045, 6, Mat.TIMBER, Mat.LOG_END)
+const SLATE := Color(0.6, 0.76, 1.0) # slate-grey split shingles
+const WOOD := Color(1.0, 0.86, 0.7) # warm brown wooden shingles
+const BRONZE := Color(1.0, 0.66, 0.34) # on METAL
+const BONE := Color(0.96, 0.9, 0.78) # on CLOTH
+const BURLAP := Color(0.92, 0.8, 0.62) # on CLOTH
+
+
+## Clan Hall: the clan's big L-shaped hall on a raised stone platform - a long
+## main wing at the back and a side wing reaching forward on the right, around
+## the yard with the fire; walls of heavy horizontal logs, steep roofs of
+## slate-grey split shingles with ridge beams and long crossed horns, a gabled
+## porch with lanterns over the main door, antlers on the side wing's gable,
+## a stone chimney. (The bell tower comes from its deco pool.)
+static func _clan_hall(b: _B) -> void:
+	var st: Resource = style("clan_hall")
+	var y0: float = st.platform_height
+	var pitch := deg_to_rad(st.roof_pitch)
+	var mw: float = st.main_length
+	var md: float = st.main_depth
+	var lw: float = minf(st.wing_width, mw * 0.8)
+	var ll: float = st.wing_length
+	var mh: float = st.main_wall_height
+	var lh: float = minf(st.wing_wall_height, mh)
+	# Centered: the main wing at the back, the side wing at its right end.
+	var mx0 := -mw * 0.5
+	var mx1 := mw * 0.5
+	var mz0 := -(md + ll) * 0.5
+	var mz1 := mz0 + md
+	var lx1 := mx1
+	var lx0 := lx1 - lw
+	var lz1 := mz1 + ll
+	var mc := Vector3((mx0 + mx1) * 0.5, 0, (mz0 + mz1) * 0.5)
+	var lc := Vector3((lx0 + lx1) * 0.5, 0, (mz1 + lz1) * 0.5)
+	var m: float = st.platform_margin
+	# Stone platform under both wings, steps down into the yard.
+	b.box(mc, Vector3(mw + m * 2.0, y0, md + m * 2.0), Mat.STONE)
+	b.box(Vector3(lc.x, 0, (mz1 + lz1 + m) * 0.5), Vector3(lw + m * 2.0, y0, lz1 + m - mz1), Mat.STONE)
+	var pcx := (mx0 + lx0) * 0.5 + 0.05
+	b.box(Vector3(pcx, 0, mz1 + m + 0.14), Vector3(0.8, y0 * 0.62, 0.28), Mat.STONE)
+	b.box(Vector3(pcx, 0, mz1 + m + 0.36), Vector3(0.66, y0 * 0.3, 0.2), Mat.STONE)
+	# Main wing: log walls, plank gables, posts.
+	_walls(b, mc, mw, md, y0, mh, Mat.LOGS_H)
+	_gable_fill(b, mc, mw, md, y0, mh, pitch, Mat.PLANKS)
+	for x: float in [mx0, mx1]:
+		for z: float in [mz0, mz1]:
+			b.beam(Vector3(x, 0, z), Vector3(x, mh + 0.05, z), 0.08, 4, Mat.TIMBER)
+	for x: float in [mx0 + mw / 3.0, mx0 + mw * 2.0 / 3.0]:
+		b.beam(Vector3(x, y0, mz1 + 0.02), Vector3(x, mh, mz1 + 0.02), 0.055, 4, Mat.TIMBER)
+	b.tint = st.roof_tint
+	var mr := _gable(b, Vector3(mc.x, mh, mc.z), -mw * 0.5 - 0.3, mw * 0.5 + 0.3, md, pitch, st.roof_overhang, Mat.SHINGLES, Mat.TIMBER, 0.11)
+	b.tint = Color.WHITE
+	b.beam(Vector3(mx0 - 0.38, mr + 0.04, mc.z), Vector3(mx1 + 0.38, mr + 0.04, mc.z), 0.06, 6, Mat.TIMBER, Mat.LOG_END)
 	for e: float in [-1.0, 1.0]:
-		_horns(b, Vector3(0, h, 0), (x1 + 0.03) * e, d, pitch, 0.42, 0.5, 0.04)
-	# Front deck, steps, wide glowing entrance, torches, banners.
-	var fz := d * 0.5
-	b.box(Vector3(0, 0, fz + 0.22), Vector3(1.3, y0, 0.44), Mat.PLANKS)
-	b.box(Vector3(0, 0, fz + 0.52), Vector3(0.5, y0 * 0.5, 0.18), Mat.PLANKS)
-	_rect_on(b, Vector3(0, y0, fz + 0.012), Vector3.RIGHT, Vector3.BACK, 0.5, 0.52, Mat.WINDOW)
-	b.beam(Vector3(-0.3, y0, fz + 0.03), Vector3(-0.3, y0 + 0.6, fz + 0.03), 0.04, 4, Mat.TIMBER)
-	b.beam(Vector3(0.3, y0, fz + 0.03), Vector3(0.3, y0 + 0.6, fz + 0.03), 0.04, 4, Mat.TIMBER)
-	b.beam(Vector3(-0.36, y0 + 0.6, fz + 0.04), Vector3(0.36, y0 + 0.6, fz + 0.04), 0.04, 4, Mat.TIMBER)
-	for x: float in [-0.6, 0.6]:
-		_torch(b, Vector3(x, y0, fz + 0.38), 0.55)
-		_rect_on(b, Vector3(x * 1.2, h - 0.36, fz + 0.02), Vector3.RIGHT, Vector3.BACK, 0.16, 0.34, Mat.HIDE)
-	for x: float in [-0.75, 0.75]:
-		_rect_on(b, Vector3(x * 0.72, y0 + 0.32, fz + 0.012), Vector3.RIGHT, Vector3.BACK, 0.14, 0.14, Mat.WINDOW)
-	# Bell post at the back corner: the tallest thing in the village.
-	var bx := -w * 0.5 - 0.22
-	var bz := -d * 0.5 + 0.1
-	for dz: float in [-0.13, 0.13]:
-		b.beam(Vector3(bx, 0, bz + dz), Vector3(bx, 1.75, bz + dz), 0.035, 4, Mat.TIMBER)
-	b.beam(Vector3(bx, 1.5, bz - 0.17), Vector3(bx, 1.5, bz + 0.17), 0.03, 4, Mat.TIMBER)
-	b.frustum(Vector3(bx, 1.3, bz), 0.08, 0.04, 0.16, 8, Mat.DARK)
-	_gable(b, Vector3(bx, 1.75, bz), -0.14, 0.14, 0.36, deg_to_rad(45), 0.06, Mat.SHINGLES, Mat.TIMBER, 0.04)
-	b.footprint = Vector2(w + 0.1, d + 0.55)
+		_horns(b, Vector3(mc.x, mh, mc.z), (mw * 0.5 + 0.34) * e, md, pitch, 0.5, st.horn_length, 0.055)
+	# Side wing (ridge along Z), its gable to the front.
+	b.xf = Transform3D(Basis(Vector3.UP, PI * 0.5), lc)
+	_walls(b, Vector3.ZERO, ll, lw, y0, lh, Mat.LOGS_H)
+	_gable_fill(b, Vector3.ZERO, ll, lw, y0, lh, pitch, Mat.PLANKS)
+	b.tint = st.roof_tint
+	_gable(b, Vector3(0, lh, 0), -ll * 0.5 - 0.28, ll * 0.5 + 0.3, lw, pitch, maxf(st.roof_overhang - 0.02, 0.0), Mat.SHINGLES, Mat.TIMBER, 0.1)
+	b.tint = Color.WHITE
+	_horns(b, Vector3(0, lh, 0), -ll * 0.5 - 0.31, lw, pitch, 0.5, st.horn_length + 0.04, 0.05)
+	b.xf = Transform3D.IDENTITY
+	for x: float in [lx0, lx1]:
+		b.beam(Vector3(x, 0, lz1), Vector3(x, lh + 0.05, lz1), 0.075, 4, Mat.TIMBER)
+	var lrh := lw * 0.5 * tan(pitch)
+	var lf := lz1 + 0.025
+	_rect_on(b, Vector3(lc.x, y0, lf), Vector3.RIGHT, Vector3.BACK, 0.34, 0.46, Mat.DOOR)
+	_rect_on(b, Vector3(lc.x, lh + lrh * 0.25, lf), Vector3.RIGHT, Vector3.BACK, 0.14, 0.14, Mat.WINDOW)
+	b.tint = BONE
+	_antlers(b, Vector3(lc.x, lh + lrh + 0.08, lf + 0.02), 0.26)
+	b.tint = Color.WHITE
+	for z: float in [mz1 + ll * 0.35, mz1 + ll * 0.72]:
+		_rect_on(b, Vector3(lx0 - 0.025, y0 + 0.32, z), Vector3.FORWARD, Vector3.LEFT, 0.16, 0.2, Mat.WINDOW)
+	# Main wing front (to the yard): windows, banners, porch over the door.
+	var fz := mz1 + 0.025
+	for x: float in [mx0 + 0.32, lx0 - 0.25]:
+		_rect_on(b, Vector3(x, y0 + 0.34, fz), Vector3.RIGHT, Vector3.BACK, 0.16, 0.2, Mat.WINDOW)
+	for x: float in [mx0 + 0.62, lx0 - 0.5]:
+		_rect_on(b, Vector3(x, mh - 0.46, fz + 0.01), Vector3.RIGHT, Vector3.BACK, 0.15, 0.4, Mat.HIDE)
+	_rect_on(b, Vector3(pcx, y0, fz), Vector3.RIGHT, Vector3.BACK, 0.46, 0.54, Mat.DOOR)
+	var pw := 0.86
+	var ze := mz1 + 0.5
+	var py := mh - 0.04
+	var pp := deg_to_rad(48)
+	b.xf = Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(pcx, 0, 0))
+	b.tint = st.roof_tint
+	_gable(b, Vector3(0, py, 0), -ze, -mz1 + 0.1, pw, pp, 0.12, Mat.SHINGLES, Mat.TIMBER, 0.08)
+	b.tint = Color.WHITE
+	_horns(b, Vector3(0, py, 0), -ze - 0.03, pw, pp, 0.35, 0.6, 0.035)
+	b.xf = Transform3D.IDENTITY
+	var prh := pw * 0.5 * tan(pp)
+	var gz := ze - 0.03
+	b.poly([Vector3(pcx - pw * 0.5, py, gz), Vector3(pcx + pw * 0.5, py, gz), Vector3(pcx, py + prh, gz)],
+		[Vector2(0, 0), Vector2(pw, 0), Vector2(pw * 0.5, prh)], Vector3.BACK, Vector2(pw, prh), Mat.PLANKS)
+	for x: float in [-pw * 0.5 + 0.05, pw * 0.5 - 0.05]:
+		b.beam(Vector3(pcx + x, y0, gz - 0.02), Vector3(pcx + x, py, gz - 0.02), 0.048, 4, Mat.TIMBER, Mat.LOG_END)
+		var br := Vector3(pcx + x * 1.3, py - 0.1, gz + 0.05)
+		b.beam(Vector3(pcx + x, py - 0.1, gz - 0.02), br, 0.014, 4, Mat.TIMBER)
+		_lantern(b, br - Vector3(0, 0.2, 0))
+	b.beam(Vector3(pcx - pw * 0.5 - 0.05, py, gz - 0.02), Vector3(pcx + pw * 0.5 + 0.05, py, gz - 0.02), 0.042, 4, Mat.TIMBER)
+	# Stone chimney through the main roof.
+	var ch := Vector3(mx0 + 0.65, 0, mc.z - 0.22)
+	b.box(ch, Vector3(0.26, mr + 0.3, 0.26), Mat.STONE)
+	b.box(ch + Vector3(0, mr + 0.3, 0), Vector3(0.32, 0.05, 0.32), Mat.STONE)
+	b.meta["yard"] = Vector2((mx0 + lx0) * 0.5 - 0.05, lz1 - 0.15)
+	var e := lx1 + m
+	b.footprint_poly = PackedVector2Array([Vector2(mx0 - m, mz0 - m), Vector2(e, mz0 - m), Vector2(e, lz1 + m),
+		Vector2(lx0 - m, lz1 + m), Vector2(lx0 - m, mz1 + m), Vector2(mx0 - m, mz1 + m)])
+	b.footprint = Vector2(e - (mx0 - m), lz1 - mz0 + m * 2.0)
 
 
-## Cottage: tiny, square, steep A-frame of reed thatch almost to the ground,
-## daub walls, crossed ridge sticks; gable front with a step.
-static func _cottage(b: _B) -> void:
-	var w := b.rng.randf_range(1.0, 1.15) # ridge length (turns into depth)
-	var d := b.rng.randf_range(0.95, 1.05)
-	var h := 0.42
-	var y0 := 0.07
-	var pitch := deg_to_rad(b.rng.randf_range(58, 63))
-	# Built with the ridge along X, then turned so the gable faces +Z.
-	b.xf = Transform3D(Basis(Vector3.UP, -PI * 0.5))
-	b.box(Vector3.ZERO, Vector3(w + 0.06, y0, d + 0.06), Mat.STONE)
-	_walls(b, Vector3.ZERO, w, d, y0, h, Mat.DAUB)
-	_gable_fill(b, Vector3.ZERO, w, d, y0, h, pitch, Mat.DAUB)
-	_corner_posts(b, w, d, h, 0.04)
-	var x1 := w * 0.5 + 0.13
-	_gable(b, Vector3(0, h, 0), -x1, x1, d, pitch, 0.18, Mat.THATCH, Mat.THATCH, 0.09)
-	for e: float in [-1.0, 1.0]:
-		_horns(b, Vector3(0, h, 0), (x1 + 0.02) * e, d, pitch, 0.25, 0.3, 0.025)
-	var fx := w * 0.5 + 0.012
-	_rect_on(b, Vector3(fx, y0, 0), Vector3.FORWARD, Vector3.RIGHT, 0.26, 0.5, Mat.DOOR)
-	_rect_on(b, Vector3(fx, h + 0.22, 0), Vector3.FORWARD, Vector3.RIGHT, 0.12, 0.12, Mat.WINDOW)
-	b.box(Vector3(w * 0.5 + 0.1, 0, 0), Vector3(0.16, 0.05, 0.34), Mat.PLANKS)
-	if b.rng.randf() < 0.7:
-		var cz := d * b.rng.randf_range(-0.2, 0.2)
-		b.box(Vector3(-w * 0.2, 0, cz), Vector3(0.16, h + d * 0.5 * tan(pitch) * 0.85, 0.16), Mat.STONE)
-	# Firewood along one side, a bucket by the door.
-	var sz := d * 0.5 + 0.11
-	_log_pile(b, Vector3(-0.05, 0, sz), Vector3.RIGHT, 0.5, 0.045, 3)
-	b.frustum(Vector3(w * 0.5 + 0.16, 0, -0.28), 0.05, 0.065, 0.1, 7, Mat.PLANKS)
-	b.footprint = Vector2(d + 0.06, w + 0.2)
-
-
-## Granary: round wattle drum on stilts under a cone of thatch, ramp, baskets.
-static func _granary(b: _B) -> void:
-	var r := b.rng.randf_range(0.48, 0.53)
-	var sh := 0.3
-	for i in 6:
-		var a := TAU * i / 6.0 + 0.3
-		var p := Vector3(cos(a), 0, sin(a)) * r * 0.78
-		b.beam(p, p + Vector3(0, sh + 0.02, 0), 0.04, 4, Mat.TIMBER)
-	b.prism(Vector3(0, sh, 0), r + 0.06, 0.05, 12, Mat.PLANKS)
-	b.frustum(Vector3(0, sh + 0.05, 0), r, r * 1.04, 0.52, 12, Mat.WATTLE)
-	b.frustum(Vector3(0, sh + 0.55, 0), r * 1.06, r * 1.06, 0.05, 12, Mat.TIMBER)
-	b.frustum(Vector3(0, sh + 0.56, 0), r + 0.3, 0.0, 0.74, 12, Mat.THATCH)
-	b.beam(Vector3(0, sh + 1.2, 0), Vector3(0, sh + 1.42, 0), 0.03, 4, Mat.TIMBER)
-	_rect_on(b, Vector3(0, sh + 0.07, r + 0.02), Vector3.RIGHT, Vector3.BACK, 0.22, 0.3, Mat.DOOR)
-	b.beam(Vector3(0, 0.02, r + 0.6), Vector3(0, sh + 0.02, r + 0.06), 0.09, 4, Mat.PLANKS)
-	b.frustum(Vector3(r + 0.15, 0, r * 0.5), 0.08, 0.11, 0.16, 8, Mat.WATTLE)
-	b.frustum(Vector3(r + 0.05, 0, r * 0.85), 0.06, 0.09, 0.13, 8, Mat.WATTLE)
-	b.footprint = Vector2(r * 2.0 + 0.1, r * 2.0 + 0.1)
-
-
-## Carpenter: wide open shed on posts, roof half shingles / half hide tarp,
-## workbench, sawhorse and plank stack, a tall crane gantry with a hook.
-static func _carpenter(b: _B) -> void:
-	var w := 1.5
-	var d := 0.95
-	var h := 0.78
-	var pitch := deg_to_rad(28)
-	b.box(Vector3.ZERO, Vector3(w, 0.05, d), Mat.PLANKS)
-	for x: float in [-w * 0.5, 0.0, w * 0.5]:
-		for z: float in [-d * 0.5, d * 0.5]:
-			b.beam(Vector3(x, 0, z), Vector3(x, h, z), 0.035, 4, Mat.TIMBER)
+## The clan's bell: a stone base, four leaning posts with braces, a bronze
+## bell under a little pyramid roof of slate shingles.
+static func _bell_tower(b: _B, at: Vector3) -> void:
+	b.box(at, Vector3(0.5, 0.2, 0.5), Mat.STONE)
+	var top := 1.3
+	for dx: float in [-0.16, 0.16]:
+		for dz: float in [-0.16, 0.16]:
+			b.beam(at + Vector3(dx, 0.2, dz), at + Vector3(dx * 0.8, top, dz * 0.8), 0.035, 4, Mat.TIMBER)
 	for s: float in [-1.0, 1.0]:
-		b.beam(Vector3(-w * 0.5, h, d * 0.5 * s), Vector3(w * 0.5, h, d * 0.5 * s), 0.03, 4, Mat.TIMBER)
-	# Low plank wall at the back (both sides visible).
-	_rect_on(b, Vector3(0, 0.05, -d * 0.5 + 0.01), Vector3.RIGHT, Vector3.BACK, w, h * 0.55, Mat.PLANKS)
-	_rect_on(b, Vector3(0, 0.05, -d * 0.5 - 0.01), Vector3.LEFT, Vector3.FORWARD, w, h * 0.55, Mat.PLANKS)
-	_gable(b, Vector3(0, h, 0), -w * 0.5 - 0.12, 0.04, d, pitch, 0.12, Mat.SHINGLES, Mat.TIMBER, 0.05)
-	_gable(b, Vector3(0, h - 0.015, 0), 0.04, w * 0.5 + 0.14, d, pitch, 0.16, Mat.HIDE, Mat.HIDE, 0.015)
-	# Workbench and sawhorse.
-	b.box(Vector3(-0.3, 0.24, -0.12), Vector3(0.62, 0.05, 0.24), Mat.PLANKS)
-	for x: float in [-0.56, -0.04]:
-		for z: float in [-0.21, -0.03]:
-			b.beam(Vector3(x, 0.05, z), Vector3(x, 0.24, z), 0.02, 4, Mat.TIMBER)
-	b.beam(Vector3(0.2, 0.2, d * 0.5 + 0.22), Vector3(0.62, 0.2, d * 0.5 + 0.22), 0.03, 4, Mat.TIMBER)
-	for x: float in [0.26, 0.56]:
-		b.beam(Vector3(x, 0, d * 0.5 + 0.13), Vector3(x, 0.2, d * 0.5 + 0.22), 0.016, 4, Mat.TIMBER)
-		b.beam(Vector3(x, 0, d * 0.5 + 0.31), Vector3(x, 0.2, d * 0.5 + 0.22), 0.016, 4, Mat.TIMBER)
-	# Plank stack.
-	for i in 4:
-		var y := 0.03 * i
-		b.box(Vector3(w * 0.5 + 0.22, y, 0.0), Vector3(0.14, 0.03, 0.7) if i % 2 == 0 else Vector3(0.18, 0.03, 0.66), Mat.PLANKS)
-	# Crane gantry with rope and hook.
-	var gx := -w * 0.5 - 0.22
-	for z: float in [-0.25, 0.25]:
-		b.beam(Vector3(gx, 0, z), Vector3(gx, 1.45, z), 0.035, 4, Mat.TIMBER)
-	b.beam(Vector3(gx, 1.45, -0.3), Vector3(gx, 1.45, 0.3), 0.035, 4, Mat.TIMBER)
-	b.beam(Vector3(gx, 1.45, 0.0), Vector3(gx + 0.55, 1.45, 0.0), 0.035, 4, Mat.TIMBER)
-	b.beam(Vector3(gx + 0.5, 1.45, 0.0), Vector3(gx + 0.5, 1.05, 0.0), 0.008, 4, Mat.DARK)
-	b.box(Vector3(gx + 0.5, 0.98, 0.0), Vector3(0.07, 0.07, 0.07), Mat.TIMBER)
-	_torch(b, Vector3(w * 0.5 + 0.06, 0, d * 0.5 + 0.06), 0.62)
-	b.footprint = Vector2(w + 0.1, d + 0.1)
+		b.beam(at + Vector3(-0.15 * s, 0.4, 0.17), at + Vector3(0.13 * s, 0.85, 0.15), 0.02, 4, Mat.TIMBER)
+	b.beam(at + Vector3(-0.17, top - 0.12, 0), at + Vector3(0.17, top - 0.12, 0), 0.025, 4, Mat.TIMBER)
+	b.tint = BRONZE
+	b.frustum(at + Vector3(0, top - 0.34, 0), 0.11, 0.055, 0.18, 8, Mat.METAL)
+	b.prism(at + Vector3(0, top - 0.16, 0), 0.055, 0.035, 8, Mat.METAL)
+	b.tint = Color.WHITE
+	b.xf = Transform3D(Basis(Vector3.UP, PI * 0.25), at + Vector3(0, top - 0.02, 0))
+	b.tint = SLATE
+	b.frustum(Vector3.ZERO, 0.34, 0.0, 0.32, 4, Mat.SHINGLES)
+	b.tint = Color.WHITE
+	b.xf = Transform3D.IDENTITY
+	b.beam(at + Vector3(0, top + 0.28, 0), at + Vector3(0, top + 0.42, 0), 0.02, 4, Mat.TIMBER)
 
 
-## Woodcutter: low lean-to of horizontal logs, open front, log pyramids,
-## a chopping block with an axe.
-static func _woodcutter(b: _B) -> void:
-	var w := 1.25
-	var d := 0.85
-	var hb := 0.92
-	var hf := 0.55
+## Hut: an A-frame of thick reed thatch reaching down to the ground (the roof
+## is the walls), a plank gable front with a low door, long crossed ridge
+## sticks; variants 2-3 stand on stilts with a deck, stairs and a railing.
+static func _hut(b: _B, variant: int) -> void:
+	var st: Resource = style("hut")
+	var stilts := variant >= 2
+	var vr: float = st.variation
+	var w: float = st.length * (1.0 + b.rng.randf_range(-vr, vr)) # ridge length (becomes the depth)
+	var d: float = st.width * (1.0 + b.rng.randf_range(-vr, vr) * 0.7) # width at the eaves line
+	var pitch := deg_to_rad(st.roof_pitch + b.rng.randf_range(-2.0, 2.0) * vr / 0.07)
+	var sh: float = st.stilt_height if stilts else 0.0
+	var dw: float = d + st.deck_margin
+	var dd := w + 0.42
+	var dz := 0.06
+	if stilts:
+		b.box(Vector3(0, sh - 0.05, dz), Vector3(dw, 0.05, dd), Mat.PLANKS)
+		for x: float in [-dw * 0.5 + 0.05, dw * 0.5 - 0.05]:
+			for z: float in [dz - dd * 0.5 + 0.06, dz, dz + dd * 0.5 - 0.05]:
+				_post(b, Vector3(x, 0, z), maxf(sh - 0.05, 0.01), 0.032, 0.02)
+		var z0 := dz + dd * 0.5
+		_stairs(b, Vector3(dw * 0.3, sh - 0.04, z0 - 0.02), Vector3(dw * 0.3, 0.0, z0 + 0.4), 0.2)
+		_fence(b, Vector3(-dw * 0.5 + 0.04, sh, z0 - 0.04), Vector3(dw * 0.05, sh, z0 - 0.04), 0.15)
+	# The A-frame, built with its ridge along X, then turned: gable to +Z.
+	b.xf = Transform3D(Basis(Vector3.UP, -PI * 0.5), Vector3(0, sh, 0))
+	var over: float = st.eave_overhang
+	var tk: float = st.thatch_thickness
+	var ay := 0.05 + over * tan(pitch) # eaves end just above the floor
+	var x1 := w * 0.5 + 0.08
+	var ridge := _gable(b, Vector3(0, ay, 0), -x1, x1, d, pitch, over, Mat.THATCH, Mat.THATCH, tk)
+	for e: float in [-1.0, 1.0]:
+		_horns(b, Vector3(0, ay, 0), (x1 + 0.02) * e, d, pitch, 0.22, st.horn_length, 0.03)
+	var zo := d * 0.5 + over * 0.5
+	var yz := maxf(ay - over * 0.5 * tan(pitch) - tk, 0.02)
+	var yt := ridge - tk / cos(pitch) - 0.02
+	for s: float in [1.0, -1.0]:
+		var x := w * 0.5 * s
+		b.poly([Vector3(x, 0, zo), Vector3(x, 0, -zo), Vector3(x, yz, -zo), Vector3(x, yt, 0), Vector3(x, yz, zo)],
+			[Vector2(0, 0), Vector2(zo * 2.0, 0), Vector2(zo * 2.0, yz), Vector2(zo, yt), Vector2(0, yz)],
+			Vector3(s, 0, 0), Vector2(zo * 2.0, yt), Mat.PLANKS)
+	var fx := w * 0.5 + 0.012
+	_rect_on(b, Vector3(fx, 0.0, 0.0), Vector3.FORWARD, Vector3.RIGHT, 0.26, 0.44, Mat.DOOR)
+	_rect_on(b, Vector3(fx, yt * 0.62, 0.0), Vector3.FORWARD, Vector3.RIGHT, 0.12, 0.11, Mat.WINDOW)
+	b.xf = Transform3D.IDENTITY
+	if not stilts:
+		b.box(Vector3(0, 0, w * 0.5 + 0.1), Vector3(0.34, 0.05, 0.16), Mat.PLANKS)
+	b.footprint = Vector2(dw + 0.1, dd + 0.5) if stilts else Vector2(d + 0.3, w + 0.35)
+
+
+## Reedcamp: a plank deck on stilts over a reedy pool, an open shelter under a
+## low, flat thatch roof with crossed horns, a wattle back wall. Attached:
+## the pool with lily pads and cattails, cut reed and a barrel on the deck, a
+## ladder.
+static func _reedcamp(b: _B) -> void:
+	var st: Resource = style("reedcamp")
+	var w: float = st.width
+	var d: float = st.depth
+	var sh: float = st.deck_height
+	var ps: float = st.pool_size
+	var dw := w + 0.24
+	var dd := d + 0.24
+	b.box(Vector3(0, sh - 0.05, 0), Vector3(dw, 0.05, dd), Mat.PLANKS)
+	for x: float in [-dw * 0.5 + 0.05, 0.0, dw * 0.5 - 0.05]:
+		for z: float in [-dd * 0.5 + 0.05, dd * 0.5 - 0.05]:
+			_post(b, Vector3(x, 0, z), maxf(sh - 0.05, 0.01), 0.03, 0.02)
+	var ph: float = st.post_height
+	for x: float in [-w * 0.5, w * 0.5]:
+		for z: float in [-d * 0.5, d * 0.5]:
+			_post(b, Vector3(x, sh, z), ph, 0.035, 0.03)
+	var pitch := deg_to_rad(st.roof_pitch)
+	var x1 := w * 0.5 + 0.26
+	_gable(b, Vector3(0, sh + ph, 0), -x1, x1, d, pitch, st.roof_overhang, Mat.THATCH, Mat.THATCH, 0.12)
+	for e: float in [-1.0, 1.0]:
+		_horns(b, Vector3(0, sh + ph, 0), (x1 + 0.02) * e, d, pitch, 0.3, st.horn_length, 0.03)
+	_sheet(b, Vector3(0, sh, -d * 0.5), Vector3.RIGHT, Vector3.BACK, w, 0.24, Mat.WATTLE)
+	b.attached = true
+	_water(b, Vector3(0.05, 0, 0.2), ps, ps * 0.78, 4)
+	for i in 6:
+		_bundle(b, Vector3(-w * 0.42 + i * w * 0.168, sh, -d * 0.5 + 0.09), 0.05, b.rng.randf_range(0.32, 0.4))
+	for i in 3:
+		var z := d * 0.5 - 0.02 - i * 0.06
+		b.beam(Vector3(-0.42, sh + 0.04 + i * 0.05, z), Vector3(0.08, sh + 0.04 + i * 0.05, z + 0.03), 0.045, 6, Mat.THATCH, Mat.THATCH)
+	_barrel(b, Vector3(w * 0.3, sh, d * 0.22), 0.07, 0.16)
+	_ladder(b, Vector3(-dw * 0.5 - 0.05, 0.0, 0.25), Vector3(-dw * 0.5 + 0.02, sh + 0.08, 0.25), 0.12)
+	for i in 16:
+		var a := b.rng.randf() * TAU
+		var k := b.rng.randf_range(0.82, 1.02)
+		_cattail(b, Vector3(0.05 + cos(a) * ps * k, 0, 0.2 + sin(a) * ps * 0.78 * k), b.rng.randf_range(0.24, 0.4))
+	b.attached = false
+	b.footprint = Vector2(dw + 0.3, dd + 0.25)
+
+
+## Farm: a big barn with dry-stone walls under a huge thatched hip roof whose
+## ridge is cut open (the dark barn and its rafters show through), a wide
+## dark barn door. Attached: a cart wheel and a pitchfork against the wall.
+static func _farm(b: _B) -> void:
+	var st: Resource = style("farm")
+	var w: float = st.width
+	var d: float = st.depth
+	var h: float = st.wall_height
+	var sw: float = minf(st.stone_height, h)
+	_walls(b, Vector3.ZERO, w, d, 0.0, sw, Mat.STONE)
+	_walls(b, Vector3.ZERO, w, d, sw, h, Mat.PLANKS)
+	_corner_posts(b, w, d, h + 0.03, 0.055)
+	for x: float in [-w * 0.25, w * 0.25]:
+		b.beam(Vector3(x, sw, d * 0.5 + 0.02), Vector3(x, h, d * 0.5 + 0.02), 0.04, 4, Mat.TIMBER)
+	var cut := _hip(b, Vector3(0, h, 0), w, d, deg_to_rad(st.roof_pitch), st.roof_overhang, Mat.THATCH, Mat.THATCH, 0.15, st.open_ridge)
+	# Through the open ridge: the dark barn inside, ridge beam and rafters.
+	var cy: float = cut[0]
+	var cx: float = cut[1]
+	var cz: float = cut[2]
+	if st.open_ridge > 0.01:
+		b.box(Vector3(0, h - 0.02, 0), Vector3(w - 0.04, 0.02, d - 0.04), Mat.DARK)
+		b.beam(Vector3(-cx - 0.06, cy + 0.02, 0), Vector3(cx + 0.06, cy + 0.02, 0), 0.035, 4, Mat.TIMBER)
+		for i in 5:
+			var x := -cx + 0.12 + i * (cx * 2.0 - 0.24) / 4.0
+			b.beam(Vector3(x, cy - 0.12, -cz - 0.1), Vector3(x, cy + 0.03, 0), 0.022, 4, Mat.TIMBER)
+			b.beam(Vector3(x, cy - 0.12, cz + 0.1), Vector3(x, cy + 0.03, 0), 0.022, 4, Mat.TIMBER)
+	var fz := d * 0.5 + 0.022
+	var dx := -0.18
+	_rect_on(b, Vector3(dx, 0, fz), Vector3.RIGHT, Vector3.BACK, 0.62, 0.5, Mat.DARK)
+	for x: float in [dx - 0.33, dx + 0.33]:
+		b.beam(Vector3(x, 0, fz + 0.01), Vector3(x, 0.53, fz + 0.01), 0.035, 4, Mat.TIMBER)
+	b.beam(Vector3(dx - 0.38, 0.53, fz + 0.01), Vector3(dx + 0.38, 0.53, fz + 0.01), 0.035, 4, Mat.TIMBER)
+	_rect_on(b, Vector3(0.6, 0.36, fz), Vector3.RIGHT, Vector3.BACK, 0.14, 0.12, Mat.WINDOW)
+	b.attached = true
+	_wheel(b, Vector3(-0.82, 0.2, fz + 0.05), 0.2, Vector3(0, 0.15, 1).normalized())
+	b.beam(Vector3(0.32, 0, fz + 0.14), Vector3(0.38, 0.6, fz + 0.03), 0.012, 4, Mat.TIMBER)
+	for k in 3:
+		b.beam(Vector3(0.36 + (k - 1) * 0.025, 0.58, fz + 0.04), Vector3(0.375 + (k - 1) * 0.03, 0.7, fz + 0.02), 0.006, 3, Mat.METAL)
+	b.attached = false
+	b.footprint = Vector2(w + 0.58, d + 0.62)
+
+
+## Gatherers Hut: a small round hut of woven wattle under a low, flat cone of
+## wooden shingles with a wooden cap. Attached: a canvas awning on two poles
+## over the door, herbs hanging under the eaves.
+static func _gatherers(b: _B) -> void:
+	var st: Resource = style("gatherers")
+	var r: float = st.wall_radius
+	var wh: float = st.wall_height
+	b.prism(Vector3.ZERO, r + 0.05, 0.05, 12, Mat.STONE)
+	b.frustum(Vector3(0, 0.05, 0), r, r * 0.97, wh, 12, Mat.WATTLE)
+	var ry := 0.05 + wh
+	var top: float = ry - 0.05 + st.roof_height
+	b.tint = st.roof_tint
+	b.frustum(Vector3(0, ry - 0.05, 0), r + st.roof_overhang, 0.06, st.roof_height, 14, Mat.SHINGLES)
+	b.tint = Color.WHITE
+	b.prism(Vector3(0, top - 0.02, 0), 0.08, 0.06, 8, Mat.TIMBER)
+	b.beam(Vector3(0, top + 0.04, 0), Vector3(0.02, top + 0.18, 0.01), 0.022, 5, Mat.TIMBER, Mat.LOG_END)
+	_rect_on(b, Vector3(0, 0.05, r * 0.98 + 0.012), Vector3.RIGHT, Vector3.BACK, 0.22, 0.36, Mat.DOOR)
+	b.attached = true
+	var az := r + 0.38
+	for x: float in [-0.25, 0.25]:
+		b.beam(Vector3(x, 0, az), Vector3(x, 0.44, az), 0.016, 4, Mat.TIMBER)
+	_sheet_quad(b, [Vector3(-0.3, 0.42, az + 0.05), Vector3(0.3, 0.42, az + 0.05),
+		Vector3(0.27, ry - 0.04, r * 0.85), Vector3(-0.27, ry - 0.04, r * 0.85)], Mat.CLOTH)
+	for i in 7:
+		var a := PI * 0.5 + (i - 3) * 0.32
+		var p: Vector3 = Vector3(cos(a), 0, sin(a)) * (r + float(st.roof_overhang) * 0.55) + Vector3(0, ry - 0.19, 0)
+		b.tint = Color(0.7, 1.0, 0.55) if i % 2 == 0 else Color(1.0, 0.9, 0.7)
+		b.box(p, Vector3(0.04, 0.12, 0.04), Mat.TURF if i % 2 == 0 else Mat.THATCH)
+	b.tint = Color.WHITE
+	b.attached = false
+	b.footprint = Vector2((r + 0.12) * 2.0, (r + 0.12) * 2.0 + 0.5)
+
+
+## Fishers Hut: a long plank pier on stilts out over the water and on it a
+## long open shed under a curved roof of thatch, a plank back wall. Attached:
+## the water, a net drying between poles and fish on a rack on the pier, a
+## little boat moored alongside, reed bundles, a basket and a barrel.
+static func _fishers(b: _B) -> void:
+	var st: Resource = style("fishers")
+	var sh: float = st.deck_height
+	var w: float = st.length
+	var z0 := -0.62
+	var z1: float = z0 + st.pier_length
+	var zc := (z0 + z1) * 0.5
+	var ps: float = st.pool_size
+	b.box(Vector3(0, sh - 0.045, (z0 + z1) * 0.5), Vector3(w, 0.045, z1 - z0), Mat.PLANKS)
+	for x: float in [-w * 0.5 + 0.05, 0.0, w * 0.5 - 0.05]:
+		for z: float in [z0 + 0.05, (z0 + z1) * 0.5, z1 - 0.04]:
+			_post(b, Vector3(x, 0, z), maxf(sh, 0.02) + (0.14 if z > z1 - 0.3 else 0.0), 0.03, 0.02)
+	var sd: float = st.shed_depth
+	var sz := z0 + sd * 0.5 + 0.04
+	var ph: float = st.post_height
+	for x: float in [-w * 0.5 + 0.1, -w * 0.17, w * 0.17, w * 0.5 - 0.1]:
+		for z: float in [sz - sd * 0.5, sz + sd * 0.5]:
+			_post(b, Vector3(x, sh, z), ph, 0.032, 0.02)
+	_sheet(b, Vector3(0, sh, sz - sd * 0.5), Vector3.RIGHT, Vector3.BACK, w - 0.2, ph, Mat.PLANKS)
+	# The vault meets the post tops (its height there: rise * k).
+	var k := sqrt(maxf(1.0 - pow(sd * 0.5 / (sd * 0.5 + 0.12), 2.0), 0.0))
+	_arch(b, Vector3(0, sh + ph + 0.1 - st.roof_rise * k, sz), -w * 0.5 - 0.16, w * 0.5 + 0.16, sd, st.roof_rise, 0.12, 7,
+		Mat.THATCH, Mat.THATCH, 0.1)
+	b.attached = true
+	_water(b, Vector3(0.15, 0, zc + 0.26), (w * 0.5 + 0.55) * ps, 0.95 * ps, 3)
+	var np := Vector3(-w * 0.5 + 0.12, sh, z1 - 0.22)
+	b.beam(np, np + Vector3(0, 0.55, 0), 0.02, 4, Mat.TIMBER)
+	b.beam(np + Vector3(0.5, 0, -0.04), np + Vector3(0.5, 0.5, -0.04), 0.02, 4, Mat.TIMBER)
+	_sheet_quad(b, [np + Vector3(0.02, 0.1, 0.0), np + Vector3(0.48, 0.08, -0.04),
+		np + Vector3(0.48, 0.48, -0.04), np + Vector3(0.02, 0.53, 0.0)], Mat.NET)
+	var fr := Vector3(w * 0.5 - 0.35, sh, z1 - 0.16)
+	for x: float in [-0.24, 0.24]:
+		b.beam(fr + Vector3(x, 0, 0), fr + Vector3(x, 0.44, 0), 0.018, 4, Mat.TIMBER)
+	b.beam(fr + Vector3(-0.28, 0.42, 0), fr + Vector3(0.28, 0.42, 0), 0.014, 4, Mat.TIMBER)
+	b.tint = Color(0.82, 0.88, 0.92)
+	for i in 6:
+		b.box(fr + Vector3(-0.19 + i * 0.075, 0.27, 0.0), Vector3(0.035, 0.13, 0.018), Mat.CLOTH)
+	b.tint = Color.WHITE
+	_boat(b, Vector3(w * 0.5 + 0.3, 0, zc + 0.23), 0.85)
+	for i in 3:
+		_bundle(b, Vector3(-w * 0.5 + 0.16 + i * 0.1, sh, sz - sd * 0.5 + 0.1), 0.045, b.rng.randf_range(0.42, 0.52))
+	_basket(b, Vector3(0.1, sh, zc + 0.25), 0.08, 0.08, Color(0.82, 0.88, 0.92))
+	_barrel(b, Vector3(-0.3, sh, sz + 0.05), 0.07, 0.15)
+	b.attached = false
+	b.footprint = Vector2(w + 0.55, z1 - z0 + 0.1)
+
+
+## Woodcamp: an open shed of rough boards on leaning posts (one long sloping
+## roof with loose boards askew), a back wall of logs on a trodden floor.
+## Attached: split firewood stacked inside.
+static func _woodcamp(b: _B) -> void:
+	var st: Resource = style("woodcamp")
+	var w: float = st.width
+	var d: float = st.depth
+	var hb: float = st.back_height
+	var hf: float = minf(st.front_height, hb)
 	var zb := -d * 0.5
 	var zf := d * 0.5
-	b.box(Vector3.ZERO, Vector3(w, 0.04, d), Mat.PLANKS)
-	_rect_on(b, Vector3(0, 0.04, zb + 0.01), Vector3.RIGHT, Vector3.BACK, w, hb - 0.04, Mat.LOGS_H)
-	_rect_on(b, Vector3(0, 0.04, zb - 0.01), Vector3.LEFT, Vector3.FORWARD, w, hb - 0.04, Mat.LOGS_H)
-	# Left side wall (trapezoid), both faces.
-	for s: float in [1.0, -1.0]:
-		var x := -w * 0.5 + 0.01 * s
-		b.poly([Vector3(x, 0.04, zb), Vector3(x, 0.04, zf), Vector3(x, hf, zf), Vector3(x, hb, zb)],
-			[Vector2(0, 0), Vector2(d, 0), Vector2(d, hf), Vector2(0, hb)], Vector3(s, 0, 0), Vector2(d, hb), Mat.LOGS_H)
-	for x: float in [-w * 0.5, w * 0.5]:
-		b.beam(Vector3(x, 0, zf), Vector3(x, hf, zf), 0.04, 5, Mat.TIMBER, Mat.LOG_END)
-	_lean(b, -w * 0.5 - 0.12, w * 0.5 + 0.12, zb - 0.1, hb + 0.06, zf + 0.2, hf - 0.05, Mat.SHINGLES, Mat.TIMBER)
-	# Log pyramids on both sides, a pile inside, chopping block + axe.
-	_log_pile(b, Vector3(w * 0.5 + 0.2, 0, 0.0), Vector3.BACK, 0.75, 0.06, 3)
-	_log_pile(b, Vector3(-w * 0.5 - 0.18, 0, 0.15), Vector3.BACK, 0.55, 0.05, 2)
-	_log_pile(b, Vector3(0.0, 0.04, zb + 0.15), Vector3.RIGHT, 0.9, 0.05, 3)
-	var cb := Vector3(0.25, 0, zf + 0.3)
-	b.prism(cb, 0.1, 0.14, 8, Mat.TIMBER)
-	b.prism(cb + Vector3(0, 0.14, 0), 0.1, 0.005, 8, Mat.LOG_END)
-	b.beam(cb + Vector3(0.0, 0.14, 0.0), cb + Vector3(0.12, 0.36, 0.06), 0.012, 4, Mat.TIMBER)
-	b.box(cb + Vector3(0.0, 0.13, 0.0), Vector3(0.09, 0.05, 0.02), Mat.DARK)
-	b.footprint = Vector2(w + 0.1, d + 0.2)
-
-
-## Farmhouse: long and low, daub between timber posts, heavy turf roof,
-## stone chimney, clay oven dome at one end, vegetable bed in front.
-static func _farmhouse(b: _B) -> void:
-	var w := b.rng.randf_range(1.8, 1.95)
-	var d := 1.05
-	var h := 0.58
-	var y0 := 0.1
-	var pitch := deg_to_rad(33)
-	b.box(Vector3.ZERO, Vector3(w + 0.08, y0, d + 0.08), Mat.STONE)
-	_walls(b, Vector3.ZERO, w, d, y0, h, Mat.DAUB)
-	_gable_fill(b, Vector3.ZERO, w, d, y0, h, pitch, Mat.DAUB)
-	_corner_posts(b, w, d, h, 0.045)
-	for x: float in [-w / 6.0, w / 6.0]:
-		for s: float in [-1.0, 1.0]:
-			b.beam(Vector3(x, y0, (d * 0.5 + 0.01) * s), Vector3(x, h, (d * 0.5 + 0.01) * s), 0.03, 4, Mat.TIMBER)
-	var x1 := w * 0.5 + 0.16
-	var ridge := _gable(b, Vector3(0, h, 0), -x1, x1, d, pitch, 0.17, Mat.TURF, Mat.TURF, 0.12)
-	b.box(Vector3(-w * 0.32, 0, -0.1), Vector3(0.2, ridge + 0.22, 0.2), Mat.STONE)
-	var fz := d * 0.5 + 0.012
-	_rect_on(b, Vector3(-w * 0.15, y0, fz), Vector3.RIGHT, Vector3.BACK, 0.26, 0.42, Mat.DOOR)
-	_rect_on(b, Vector3(w * 0.2, y0 + 0.17, fz), Vector3.RIGHT, Vector3.BACK, 0.16, 0.14, Mat.WINDOW)
-	_rect_on(b, Vector3(-w * 0.38, y0 + 0.17, fz), Vector3.RIGHT, Vector3.BACK, 0.14, 0.14, Mat.WINDOW)
-	# Clay oven dome against the east gable.
-	var ov := Vector3(w * 0.5 + 0.3, 0, 0.1)
-	var rings := [[0.26, 0.0], [0.26, 0.1], [0.21, 0.22], [0.12, 0.3], [0.0, 0.34]]
-	for i in rings.size() - 1:
-		b.frustum(ov + Vector3(0, rings[i][1], 0), rings[i][0], rings[i + 1][0], rings[i + 1][1] - rings[i][1], 9, Mat.DAUB)
-	_rect_on(b, ov + Vector3(0, 0.02, 0.255), Vector3.RIGHT, Vector3.BACK, 0.13, 0.12, Mat.DARK)
-	# Vegetable bed: soil strip with rows of greens.
-	var gz := d * 0.5 + 0.3
-	b.tint = Color(0.55, 0.42, 0.32)
-	b.box(Vector3(w * 0.12, 0, gz), Vector3(1.1, 0.035, 0.32), Mat.DAUB)
+	b.tint = Color(0.85, 0.75, 0.62)
+	b.box(Vector3.ZERO, Vector3(w + 0.12, 0.03, d + 0.12), Mat.SOIL)
 	b.tint = Color.WHITE
-	for row in 2:
-		for i in 6:
-			var p := Vector3(w * 0.12 - 0.45 + i * 0.18 + b.rng.randf_range(-0.02, 0.02), 0.03, gz - 0.07 + row * 0.14)
-			b.box(p, Vector3(0.07, b.rng.randf_range(0.04, 0.08), 0.07), Mat.TURF)
-	b.footprint = Vector2(w + 0.1, d + 0.1)
+	_sheet(b, Vector3(0, 0.03, zb), Vector3.RIGHT, Vector3.BACK, w, hb * 0.62, Mat.LOGS_H)
+	for x: float in [-w * 0.5, 0.0, w * 0.5]:
+		_post(b, Vector3(x, 0, zf), hf, 0.04, 0.03)
+		_post(b, Vector3(x, 0, zb), hb, 0.04, 0.015)
+	var yh := hb + 0.08
+	var yl := hf - 0.08
+	var zh := zb - 0.14
+	var zl := zf + 0.26
+	_lean(b, -w * 0.5 - 0.18, w * 0.5 + 0.18, zh, yh, zl, yl, Mat.PLANKS, Mat.TIMBER, 0.05)
+	var slope := atan2(yh - yl, zl - zh)
+	for i in int(st.loose_boards):
+		var t := b.rng.randf_range(0.25, 0.7)
+		var p := Vector3(b.rng.randf_range(-w * 0.42, w * 0.42), lerpf(yh, yl, t) + 0.035, lerpf(zh, zl, t))
+		b.xf = Transform3D(Basis.from_euler(Vector3(slope, b.rng.randf_range(-0.4, 0.4), 0)), p)
+		b.box(Vector3.ZERO, Vector3(0.11, 0.025, 0.52), Mat.PLANKS)
+	b.xf = Transform3D.IDENTITY
+	b.attached = true
+	_log_pile(b, Vector3(-0.3, 0.03, zb + 0.2), Vector3.BACK, 0.28, 0.042, 4)
+	_log_pile(b, Vector3(0.14, 0.03, zb + 0.2), Vector3.BACK, 0.28, 0.042, 3)
+	b.attached = false
+	b.footprint = Vector2(w + 0.5, d + 0.62)
 
 
-## Well: stone ring with a shadoof (counterweighted sweep beam) and bucket.
-static func _well(b: _B) -> void:
-	var r := 0.3
-	b.prism(Vector3.ZERO, r, 0.3, 9, Mat.STONE)
-	b.prism(Vector3(0, 0.3, 0), r * 0.75, 0.005, 9, Mat.DARK)
-	b.box(Vector3(0, 0, r + 0.12), Vector3(0.5, 0.03, 0.2), Mat.PLANKS)
-	var px := -r - 0.18
-	b.beam(Vector3(px, 0, 0), Vector3(px, 0.85, 0), 0.04, 5, Mat.TIMBER, Mat.LOG_END)
-	var tip := Vector3(0.35, 1.15, 0.0)
-	var tail := Vector3(-0.95, 0.42, 0.0)
-	b.beam(tail, tip, 0.025, 4, Mat.TIMBER)
-	b.box(tail + Vector3(0, -0.12, 0), Vector3(0.12, 0.12, 0.12), Mat.STONE)
-	b.beam(tip, Vector3(0.12, 0.45, 0.0), 0.006, 4, Mat.DARK)
-	b.frustum(Vector3(0.12, 0.36, 0.0), 0.05, 0.065, 0.09, 7, Mat.PLANKS)
-	b.footprint = Vector2(r * 2.0 + 0.1, r * 2.0 + 0.1)
+## Digpit: a round hole dug into the ground (the terrain is cut away above
+## it, see WorldVillage): soil walls braced with planks at the top, a ring of
+## logs around the rim, a ledge half way down, a puddle on the floor. `rim`:
+## the ground height around the pit (one per side, model units relative
+## to the base; empty = flat), so the walls meet the ground on slopes.
+## Attached: a ladder down, a windlass over the pit with rope and bucket.
+static func _digpit(b: _B, rim: PackedFloat32Array) -> void:
+	var st: Resource = style("digpit")
+	var r: float = st.radius
+	var fl: float = -st.depth
+	var n: int = st.sides
+	var tops := PackedFloat32Array()
+	for i in n:
+		tops.append((rim[i] if rim.size() == n else 0.0) + 0.015)
+	var seg := TAU * r / n
+	var sy := -0.17 # planks from here up to the rim
+	var ledge := fl + minf(0.2, st.depth * 0.45)
+	for i in n:
+		var a0 := TAU * i / n
+		var a1 := TAU * (i + 1) / n
+		var d0 := Vector3(cos(a0), 0, sin(a0))
+		var d1 := Vector3(cos(a1), 0, sin(a1))
+		var t0: float = tops[i]
+		var t1: float = tops[(i + 1) % n]
+		var nrm := -((d0 + d1) * 0.5).normalized()
+		var u := Vector2(seg * i, 0)
+		b.tint = Color(0.82, 0.76, 0.7)
+		b.quad([d0 * r + Vector3(0, fl, 0), d1 * r + Vector3(0, fl, 0), d1 * r + Vector3(0, sy, 0), d0 * r + Vector3(0, sy, 0)],
+			[u, u + Vector2(seg, 0), u + Vector2(seg, sy - fl), Vector2(u.x, sy - fl)], nrm, Vector2(TAU * r, sy - fl), Mat.SOIL)
+		b.tint = Color.WHITE
+		b.quad([d0 * r + Vector3(0, sy, 0), d1 * r + Vector3(0, sy, 0), d1 * r + Vector3(0, t1, 0), d0 * r + Vector3(0, t0, 0)],
+			[u, u + Vector2(seg, 0), u + Vector2(seg, t1 - sy), Vector2(u.x, t0 - sy)], nrm, Vector2(TAU * r, maxf(t0, t1) - sy), Mat.PLANKS)
+		# A ledge along the back half, a step down into the pit.
+		var mid := (a0 + a1) * 0.5
+		if st.ledge and sin(mid) < -0.25:
+			var ri := r - 0.15
+			b.tint = Color(0.9, 0.84, 0.78)
+			b.quad([d0 * r + Vector3(0, ledge, 0), d1 * r + Vector3(0, ledge, 0), d1 * ri + Vector3(0, ledge, 0), d0 * ri + Vector3(0, ledge, 0)],
+				[Vector2(0, 0), Vector2(seg, 0), Vector2(seg, 0.15), Vector2(0, 0.15)], Vector3.UP, Vector2(seg, 0.15), Mat.SOIL)
+			b.quad([d0 * ri + Vector3(0, fl, 0), d1 * ri + Vector3(0, fl, 0), d1 * ri + Vector3(0, ledge, 0), d0 * ri + Vector3(0, ledge, 0)],
+				[u, u + Vector2(seg, 0), u + Vector2(seg, ledge - fl), Vector2(u.x, ledge - fl)], nrm, Vector2(TAU * r, ledge - fl), Mat.SOIL)
+			b.tint = Color.WHITE
+		# Logs around the rim.
+		b.beam(d0 * (r + 0.035) + Vector3(0, t0 + 0.03, 0), d1 * (r + 0.035) + Vector3(0, t1 + 0.03, 0), 0.032, 5, Mat.LOGS_H, Mat.LOG_END)
+	# Floor (darker, damp) with a puddle; bracing posts.
+	b.tint = Color(0.62, 0.58, 0.54)
+	for i in n:
+		var a0 := TAU * i / n
+		var a1 := TAU * (i + 1) / n
+		var p0 := Vector3(cos(a0) * r, fl, sin(a0) * r)
+		var p1 := Vector3(cos(a1) * r, fl, sin(a1) * r)
+		b.tri(Vector3(0, fl, 0), p0, p1, Vector2(r, r), Vector2(r + p0.x, r + p0.z), Vector2(r + p1.x, r + p1.z),
+			Vector3.UP, Vector2(r * 2.0, r * 2.0), Mat.SOIL)
+	b.tint = Color.WHITE
+	_water(b, Vector3(0.12, fl, 0.16), 0.2, 0.15, 0)
+	for k in 6:
+		var a := TAU * (k + 0.5) / 6.0
+		var dd := Vector3(cos(a), 0, sin(a)) * (r - 0.03)
+		var ti := int(round(a / TAU * n)) % n
+		b.beam(dd + Vector3(0, fl, 0), dd + Vector3(0, tops[ti] + 0.07, 0), 0.03, 4, Mat.TIMBER, Mat.LOG_END)
+	b.attached = true
+	_ladder(b, Vector3(-0.22, fl + 0.01, 0.2), Vector3(-0.3, 0.32, r + 0.1), 0.13)
+	var ay := 0.6
+	var az := -0.05
+	for x: float in [-r - 0.1, r + 0.1]:
+		b.beam(Vector3(x, 0, az - 0.26), Vector3(x, ay, az), 0.025, 4, Mat.TIMBER)
+		b.beam(Vector3(x, 0, az + 0.26), Vector3(x, ay, az), 0.025, 4, Mat.TIMBER)
+	b.beam(Vector3(-r - 0.16, ay, az), Vector3(r + 0.18, ay, az), 0.035, 6, Mat.TIMBER, Mat.LOG_END)
+	b.beam(Vector3(r + 0.18, ay, az), Vector3(r + 0.18, ay - 0.12, az + 0.05), 0.014, 4, Mat.TIMBER)
+	b.beam(Vector3(0.1, ay, az), Vector3(0.1, fl + 0.3, az), 0.007, 3, Mat.DARK)
+	b.frustum(Vector3(0.1, fl + 0.17, az), 0.055, 0.07, 0.12, 7, Mat.PLANKS)
+	b.attached = false
+	b.footprint = Vector2((r + 0.25) * 2.0, (r + 0.32) * 2.0)
 
 
 ## A split-log bench on two stumps.
@@ -295,10 +606,269 @@ static func _bench(b: _B) -> void:
 
 
 static func _hay(b: _B) -> void:
-	var rings := [[0.32, 0.0], [0.34, 0.16], [0.26, 0.34], [0.0, 0.5]]
-	for i in rings.size() - 1:
-		b.frustum(Vector3(0, rings[i][1], 0), rings[i][0], rings[i + 1][0], rings[i + 1][1] - rings[i][1], 9, Mat.THATCH)
+	_haystack(b, Vector3.ZERO, 1.0)
 	b.footprint = Vector2(0.6, 0.6)
+
+
+# ---------------------------------------------------------------------------
+# Deco items: the free-standing objects of the buildings' deco pools
+# (the deco entries of their styles), placed by WorldVillage wherever a cell still has
+# room. Each is built around its own center, base at y = 0, with its own
+# footprint.
+# ---------------------------------------------------------------------------
+
+const ITEMS := ["bell_tower", "barrel", "barrels", "bucket", "firewood", "log_pyramid", "hide_rack",
+	"reed_stack", "sacks", "haystack", "garden", "baskets_produce", "drying_rack", "basket_berries",
+	"basket_mushrooms", "basket_roots", "basket_fish", "fish_rack", "net_rack", "chopping_block",
+	"sawhorse", "tarp", "spoil_heap", "shade", "barrow", "shovels", "stones"]
+
+
+## A deco item's mesh (cached).
+static func item(key: String) -> ArrayMesh:
+	var ck := "item:" + key
+	if _cache.has(ck):
+		return _cache[ck][0]
+	var b := _B.new()
+	b.rng.seed = hash(ck)
+	match key:
+		"bell_tower": _i_bell_tower(b)
+		"barrel": _i_barrel(b)
+		"barrels": _i_barrels(b)
+		"bucket": _i_bucket(b)
+		"firewood": _i_logs(b, 0.55, 0.045)
+		"log_pyramid": _i_logs(b, 0.82, 0.066)
+		"hide_rack": _i_hide_rack(b)
+		"reed_stack": _i_reed_stack(b)
+		"sacks": _i_sacks(b)
+		"haystack": _i_haystack(b)
+		"garden": _i_garden(b)
+		"baskets_produce": _i_baskets_produce(b)
+		"drying_rack": _i_drying_rack(b)
+		"basket_berries": _i_basket(b, Color(0.9, 0.2, 0.25))
+		"basket_mushrooms": _i_basket(b, Color(1.0, 0.92, 0.78))
+		"basket_roots": _i_basket(b, Color(0.55, 0.3, 0.75))
+		"basket_fish": _i_basket(b, Color(0.82, 0.88, 0.92))
+		"fish_rack": _i_fish_rack(b)
+		"net_rack": _i_net_rack(b)
+		"chopping_block": _i_chopping_block(b)
+		"sawhorse": _i_sawhorse(b)
+		"tarp": _i_tarp(b)
+		"spoil_heap": _i_spoil_heap(b)
+		"shade": _i_shade(b)
+		"barrow": _i_barrow(b)
+		"shovels": _i_shovels(b)
+		"stones": _i_stones(b)
+		_: _i_barrel(b)
+	var m := b.commit(material())
+	_cache[ck] = [m, null]
+	return m
+
+
+static func _i_bell_tower(b: _B) -> void:
+	_bell_tower(b, Vector3.ZERO)
+	b.footprint = Vector2(0.62, 0.62)
+
+
+static func _i_barrel(b: _B) -> void:
+	_barrel(b, Vector3.ZERO, 0.075, 0.17)
+	b.footprint = Vector2(0.2, 0.2)
+
+
+static func _i_barrels(b: _B) -> void:
+	_barrel(b, Vector3(-0.09, 0, 0.02), 0.075, 0.17)
+	_barrel(b, Vector3(0.1, 0, -0.04), 0.07, 0.15)
+	_barrel(b, Vector3(0.02, 0, 0.13), 0.065, 0.14)
+	b.footprint = Vector2(0.4, 0.38)
+
+
+static func _i_bucket(b: _B) -> void:
+	b.frustum(Vector3.ZERO, 0.045, 0.06, 0.08, 7, Mat.PLANKS)
+	b.frustum(Vector3(0, 0.07, 0), 0.062, 0.062, 0.012, 7, Mat.METAL)
+	b.footprint = Vector2(0.16, 0.16)
+
+
+## A pile of logs, ends to the front.
+static func _i_logs(b: _B, length: float, r: float) -> void:
+	_log_pile(b, Vector3.ZERO, Vector3.BACK, length, r, 3)
+	b.footprint = Vector2(r * 6.5, length + 0.06)
+
+
+## Hides and a cloth drying on a line between two poles.
+static func _i_hide_rack(b: _B) -> void:
+	for x: float in [-0.27, 0.27]:
+		b.beam(Vector3(x, 0, 0), Vector3(x, 0.5, 0), 0.018, 4, Mat.TIMBER)
+	b.beam(Vector3(-0.27, 0.48, 0), Vector3(0.27, 0.46, 0), 0.007, 3, Mat.DARK)
+	_sheet(b, Vector3(-0.1, 0.22, 0), Vector3.RIGHT, Vector3.BACK, 0.17, 0.25, Mat.HIDE)
+	b.tint = Color(0.95, 0.85, 0.7)
+	_sheet(b, Vector3(0.12, 0.26, 0), Vector3.RIGHT, Vector3.BACK, 0.15, 0.2, Mat.CLOTH)
+	b.tint = Color.WHITE
+	b.footprint = Vector2(0.62, 0.14)
+
+
+## Bundles of cut reed standing together.
+static func _i_reed_stack(b: _B) -> void:
+	for i in 4:
+		var a := TAU * i / 4.0 + 0.4
+		_bundle(b, Vector3(cos(a), 0, sin(a)) * 0.075, 0.05, b.rng.randf_range(0.46, 0.62))
+	b.footprint = Vector2(0.32, 0.32)
+
+
+static func _i_sacks(b: _B) -> void:
+	_sack(b, Vector3(-0.07, 0, 0.02), 0.075, 0.18)
+	_sack(b, Vector3(0.08, 0, -0.02), 0.07, 0.16)
+	b.footprint = Vector2(0.34, 0.22)
+
+
+static func _i_haystack(b: _B) -> void:
+	_haystack(b, Vector3.ZERO, 0.85)
+	b.footprint = Vector2(0.62, 0.62)
+
+
+## A raised vegetable bed in a plank border, rows of greens and pumpkins, a
+## crooked fence around it with a gap.
+static func _i_garden(b: _B) -> void:
+	var gw := 1.0
+	var gd := 0.52
+	b.box(Vector3.ZERO, Vector3(gw, 0.07, gd), Mat.SOIL)
+	for x: float in [-gw * 0.5, gw * 0.5]:
+		b.box(Vector3(x, 0, 0), Vector3(0.03, 0.08, gd), Mat.PLANKS)
+	for z: float in [-gd * 0.5, gd * 0.5]:
+		b.box(Vector3(0, 0, z), Vector3(gw, 0.08, 0.03), Mat.PLANKS)
+	for row in 3:
+		for i in 7:
+			var p := Vector3(-gw * 0.5 + 0.1 + i * (gw - 0.2) / 6.0 + b.rng.randf_range(-0.015, 0.015), 0.07,
+				-gd * 0.5 + 0.11 + row * 0.17)
+			if row == 1 and i % 3 == 1:
+				b.tint = Color(1.0, 0.56, 0.2)
+				b.prism(p, 0.045, 0.05, 7, Mat.CLOTH)
+			else:
+				b.tint = Color(0.8, 1.0, 0.62) if row != 2 else Color(0.6, 0.85, 0.45)
+				b.prism(p, b.rng.randf_range(0.03, 0.042), b.rng.randf_range(0.04, 0.075), 5, Mat.TURF)
+	b.tint = Color.WHITE
+	var gx := gw * 0.5 + 0.05
+	var gz := gd * 0.5 + 0.05
+	_fence(b, Vector3(-gx, 0, -gz), Vector3(gx, 0, -gz), 0.15)
+	_fence(b, Vector3(gx, 0, -gz), Vector3(gx, 0, gz), 0.15)
+	_fence(b, Vector3(gx, 0, gz), Vector3(-gx + 0.3, 0, gz), 0.15)
+	_fence(b, Vector3(-gx, 0, gz), Vector3(-gx, 0, -gz), 0.15)
+	b.footprint = Vector2(gw + 0.14, gd + 0.14)
+
+
+static func _i_baskets_produce(b: _B) -> void:
+	_basket(b, Vector3(-0.07, 0, 0.0), 0.07, 0.07, Color(1.0, 0.45, 0.25))
+	_basket(b, Vector3(0.09, 0, 0.03), 0.065, 0.07, Color(0.75, 0.95, 0.5))
+	b.footprint = Vector2(0.32, 0.2)
+
+
+## A hanger for the gatherers' plants: an A-frame with a pole, bundles of
+## herbs and roots drying on it.
+static func _i_drying_rack(b: _B) -> void:
+	for z: float in [-0.22, 0.22]:
+		b.beam(Vector3(-0.08, 0, z), Vector3(0, 0.42, z), 0.014, 4, Mat.TIMBER)
+		b.beam(Vector3(0.08, 0, z), Vector3(0, 0.42, z), 0.014, 4, Mat.TIMBER)
+	b.beam(Vector3(0, 0.42, -0.26), Vector3(0, 0.42, 0.26), 0.014, 4, Mat.TIMBER)
+	for i in 5:
+		b.tint = Color(0.7, 1.0, 0.55) if i % 2 == 1 else Color(1.0, 0.9, 0.7)
+		b.box(Vector3(0, 0.3, -0.18 + i * 0.09), Vector3(0.04, 0.11, 0.04), Mat.TURF if i % 2 == 1 else Mat.THATCH)
+	b.tint = Color.WHITE
+	b.footprint = Vector2(0.24, 0.6)
+
+
+static func _i_basket(b: _B, fill: Color) -> void:
+	_basket(b, Vector3.ZERO, 0.075, 0.075, fill)
+	b.footprint = Vector2(0.18, 0.18)
+
+
+## Fish drying on a rack.
+static func _i_fish_rack(b: _B) -> void:
+	for x: float in [-0.25, 0.25]:
+		b.beam(Vector3(x, 0, 0), Vector3(x, 0.44, 0), 0.018, 4, Mat.TIMBER)
+	b.beam(Vector3(-0.29, 0.42, 0), Vector3(0.29, 0.42, 0), 0.014, 4, Mat.TIMBER)
+	b.tint = Color(0.82, 0.88, 0.92)
+	for i in 6:
+		b.box(Vector3(-0.19 + i * 0.075, 0.27, 0), Vector3(0.035, 0.13, 0.018), Mat.CLOTH)
+	b.tint = Color.WHITE
+	b.footprint = Vector2(0.62, 0.12)
+
+
+## A net drying between two poles.
+static func _i_net_rack(b: _B) -> void:
+	b.beam(Vector3(-0.24, 0, 0), Vector3(-0.24, 0.55, 0), 0.02, 4, Mat.TIMBER)
+	b.beam(Vector3(0.24, 0, 0), Vector3(0.24, 0.5, 0), 0.02, 4, Mat.TIMBER)
+	_sheet_quad(b, [Vector3(-0.22, 0.1, 0), Vector3(0.22, 0.08, 0), Vector3(0.22, 0.48, 0), Vector3(-0.22, 0.53, 0)], Mat.NET)
+	b.footprint = Vector2(0.56, 0.1)
+
+
+static func _i_chopping_block(b: _B) -> void:
+	b.prism(Vector3.ZERO, 0.1, 0.15, 8, Mat.TIMBER)
+	b.prism(Vector3(0, 0.15, 0), 0.1, 0.005, 8, Mat.LOG_END)
+	b.beam(Vector3(0, 0.15, 0), Vector3(0.1, 0.4, 0.08), 0.014, 4, Mat.TIMBER)
+	b.box(Vector3(0, 0.125, 0), Vector3(0.1, 0.06, 0.025), Mat.METAL)
+	b.footprint = Vector2(0.24, 0.24)
+
+
+## A sawhorse with a log on it, a saw leaning against it.
+static func _i_sawhorse(b: _B) -> void:
+	for x: float in [-0.18, 0.18]:
+		b.beam(Vector3(x, 0, -0.09), Vector3(x, 0.22, 0), 0.016, 4, Mat.TIMBER)
+		b.beam(Vector3(x, 0, 0.09), Vector3(x, 0.22, 0), 0.016, 4, Mat.TIMBER)
+	b.beam(Vector3(-0.34, 0.27, 0), Vector3(0.34, 0.27, 0), 0.055, 6, Mat.LOGS_H, Mat.LOG_END)
+	b.xf = Transform3D(Basis.from_euler(Vector3(-0.3, 0, 0.1)), Vector3(0.05, 0, 0.13))
+	b.box(Vector3.ZERO, Vector3(0.34, 0.07, 0.01), Mat.METAL)
+	b.xf = Transform3D.IDENTITY
+	b.footprint = Vector2(0.76, 0.32)
+
+
+## A canvas tarp sloping off two poles over a few logs.
+static func _i_tarp(b: _B) -> void:
+	for z: float in [-0.32, 0.32]:
+		b.beam(Vector3(-0.24, 0, z), Vector3(-0.24, 0.44, z), 0.018, 4, Mat.TIMBER)
+		b.beam(Vector3(0.24, 0, z), Vector3(0.24, 0.24, z), 0.018, 4, Mat.TIMBER)
+	_sheet_quad(b, [Vector3(0.27, 0.22, 0.36), Vector3(0.27, 0.22, -0.36), Vector3(-0.27, 0.46, -0.36), Vector3(-0.27, 0.46, 0.36)], Mat.CLOTH)
+	_log_pile(b, Vector3.ZERO, Vector3.BACK, 0.5, 0.04, 2)
+	b.footprint = Vector2(0.6, 0.8)
+
+
+static func _i_spoil_heap(b: _B) -> void:
+	b.frustum(Vector3.ZERO, 0.26, 0.04, 0.22, 8, Mat.SOIL)
+	b.footprint = Vector2(0.52, 0.52)
+
+
+## Canvas shade on four poles.
+static func _i_shade(b: _B) -> void:
+	for p: Vector3 in [Vector3(-0.27, 0, -0.25), Vector3(0.27, 0, -0.25), Vector3(-0.27, 0, 0.25), Vector3(0.27, 0, 0.25)]:
+		b.beam(p, p + Vector3(0, 0.5 if p.z > 0.0 else 0.6, 0), 0.016, 4, Mat.TIMBER)
+	_sheet_quad(b, [Vector3(-0.28, 0.5, 0.27), Vector3(0.28, 0.5, 0.27), Vector3(0.28, 0.6, -0.27), Vector3(-0.28, 0.6, -0.27)], Mat.CLOTH)
+	b.footprint = Vector2(0.6, 0.56)
+
+
+## A wheelbarrow full of earth.
+static func _i_barrow(b: _B) -> void:
+	b.box(Vector3(0, 0.08, 0.05), Vector3(0.22, 0.09, 0.3), Mat.PLANKS)
+	b.tint = Color(0.9, 0.85, 0.8)
+	b.box(Vector3(0, 0.17, 0.05), Vector3(0.18, 0.03, 0.26), Mat.SOIL)
+	b.tint = Color.WHITE
+	_wheel(b, Vector3(0, 0.07, 0.25), 0.07, Vector3.RIGHT)
+	b.beam(Vector3(-0.08, 0.1, -0.07), Vector3(-0.1, 0.06, -0.33), 0.012, 4, Mat.TIMBER)
+	b.beam(Vector3(0.08, 0.1, -0.07), Vector3(0.1, 0.06, -0.33), 0.012, 4, Mat.TIMBER)
+	b.footprint = Vector2(0.26, 0.66)
+
+
+## Two shovels stuck in a small mound.
+static func _i_shovels(b: _B) -> void:
+	b.frustum(Vector3.ZERO, 0.1, 0.02, 0.05, 7, Mat.SOIL)
+	for k in 2:
+		var sp := Vector3(-0.04 + k * 0.08, 0.02, 0)
+		b.beam(sp, sp + Vector3(0.04, 0.5, -0.06), 0.011, 4, Mat.TIMBER)
+		b.box(sp + Vector3(-0.005, -0.02, 0.01), Vector3(0.07, 0.09, 0.012), Mat.METAL)
+	b.footprint = Vector2(0.22, 0.16)
+
+
+static func _i_stones(b: _B) -> void:
+	for i in 4:
+		b.box(Vector3(b.rng.randf_range(-0.12, 0.12), 0, b.rng.randf_range(-0.1, 0.1)),
+			Vector3(0.07, 0.05, 0.06) * b.rng.randf_range(0.8, 1.3), Mat.STONE)
+	b.footprint = Vector2(0.36, 0.3)
 
 
 # ---------------------------------------------------------------------------
@@ -407,9 +977,283 @@ static func _log_pile(b: _B, at: Vector3, axis: Vector3, length: float, r: float
 			b.beam(at + off + jit - axis * length * 0.5, at + off + jit + axis * length * 0.5, r, 6, Mat.LOGS_H, Mat.LOG_END)
 
 
-static func _torch(b: _B, at: Vector3, h: float) -> void:
-	b.beam(at, at + Vector3(0, h, 0), 0.02, 4, Mat.TIMBER)
-	b.box(at + Vector3(0, h, 0), Vector3(0.05, 0.07, 0.05), Mat.FLAME)
+## Hip roof over a w x d body (ridge along X): all four slopes at `pitch`,
+## eaves `over` past the walls (at.y = wall top), `t` thick, with underside
+## and edges. `open` > 0 leaves that share of the slopes' height open at the
+## top (an open ridge, its inner edges shown). Returns [height, half x,
+## half z] of the top: the ridge of a closed roof, else the opening.
+static func _hip(b: _B, at: Vector3, w: float, d: float, pitch: float, over: float,
+		mat: int, under: int, t := 0.08, open := 0.0) -> Array:
+	var hx := w * 0.5 + over
+	var hz := d * 0.5 + over
+	var ye := at.y - over * tan(pitch)
+	var rh := hz * tan(pitch)
+	var rx := maxf(hx - hz, 0.0)
+	var cx := rx + hz * open
+	var cz := hz * open
+	var yc := ye + rh * (1.0 - open)
+	var c := Vector3(at.x, 0, at.z)
+	var e0 := c + Vector3(-hx, ye, hz)
+	var e1 := c + Vector3(hx, ye, hz)
+	var e2 := c + Vector3(hx, ye, -hz)
+	var e3 := c + Vector3(-hx, ye, -hz)
+	var k0 := c + Vector3(-cx, yc, cz)
+	var k1 := c + Vector3(cx, yc, cz)
+	var k2 := c + Vector3(cx, yc, -cz)
+	var k3 := c + Vector3(-cx, yc, -cz)
+	var sl := Vector2(hz, rh).length()
+	var v := sl * (1.0 - open)
+	var down := Vector3(0, -t, 0)
+	# Front and back slopes, then the hip ends: eave edge up to the top edge.
+	var faces := [
+		[[e0, e1, k1, k0], Vector3(0, hz, rh), 2.0 * hx, hx - cx],
+		[[e2, e3, k3, k2], Vector3(0, hz, -rh), 2.0 * hx, hx - cx],
+		[[e1, e2, k2, k1], Vector3(rh, hz, 0), 2.0 * hz, hz - cz],
+		[[e3, e0, k0, k3], Vector3(-rh, hz, 0), 2.0 * hz, hz - cz],
+	]
+	for fc: Array in faces:
+		var q: Array = fc[0]
+		var nrm: Vector3 = (fc[1] as Vector3).normalized()
+		var l: float = fc[2]
+		var inset: float = fc[3]
+		var uv := [Vector2(0, 0), Vector2(l, 0), Vector2(l - inset, v), Vector2(inset, v)]
+		b.quad(q, uv, nrm, Vector2(l, sl), mat)
+		b.quad([q[0] + down, q[1] + down, q[2] + down, q[3] + down], uv, -nrm, Vector2(l, sl), under)
+	var ring := [e0, e1, e2, e3]
+	for i in 4:
+		var a: Vector3 = ring[i]
+		var e: Vector3 = ring[(i + 1) % 4]
+		var l := a.distance_to(e)
+		var out := (a + e) * 0.5 - c
+		out.y = 0.0
+		b.quad([a + down, e + down, e, a], [Vector2(0, 0), Vector2(l, 0), Vector2(l, t), Vector2(0, t)],
+			out.normalized(), Vector2(l, t), under)
+	if open > 0.0:
+		var top := [k0, k1, k2, k3]
+		for i in 4:
+			var a: Vector3 = top[i]
+			var e: Vector3 = top[(i + 1) % 4]
+			var l := a.distance_to(e)
+			var inward := c - (a + e) * 0.5
+			inward.y = 0.0
+			b.quad([a + down, e + down, e, a], [Vector2(0, 0), Vector2(l, 0), Vector2(l, t), Vector2(0, t)],
+				inward.normalized(), Vector2(l, t), under)
+	return [yc, cx, cz]
+
+
+## Curved (barrel) roof along X from x0 to x1: a half-ellipse vault over a span
+## `d` (centered on at.z), `rise` above at.y (the eaves' height), eaves `over`
+## past the span, `segs` strips, `t` thick. UV.y runs up from both eaves, so
+## thatch frays at both. Returns the crown height.
+static func _arch(b: _B, at: Vector3, x0: float, x1: float, d: float, rise: float, over: float,
+		segs: int, mat: int, under: int, t := 0.07) -> float:
+	var hz := d * 0.5 + over
+	var pts: Array[Vector2] = [] # (z, y)
+	for i in segs + 1:
+		var a := PI * float(i) / segs
+		pts.append(Vector2(cos(a) * hz, at.y + sin(a) * rise))
+	var acc: Array[float] = [0.0]
+	for i in segs:
+		acc.append(acc[i] + pts[i].distance_to(pts[i + 1]))
+	var total: float = acc[segs]
+	var l := x1 - x0
+	var down := Vector3(0, -t, 0)
+	for i in segs:
+		var p0 := pts[i]
+		var p1 := pts[i + 1]
+		var v0 := minf(acc[i], total - acc[i])
+		var v1 := minf(acc[i + 1], total - acc[i + 1])
+		var mid := (p0 + p1) * 0.5
+		var nrm := Vector3(0, (mid.y - at.y) / (rise * rise), mid.x / (hz * hz)).normalized()
+		var q := [Vector3(x0, p0.y, at.z + p0.x), Vector3(x1, p0.y, at.z + p0.x),
+			Vector3(x1, p1.y, at.z + p1.x), Vector3(x0, p1.y, at.z + p1.x)]
+		var uv := [Vector2(0, v0), Vector2(l, v0), Vector2(l, v1), Vector2(0, v1)]
+		b.quad(q, uv, nrm, Vector2(l, total), mat)
+		b.quad([q[0] + down, q[1] + down, q[2] + down, q[3] + down], uv, -nrm, Vector2(l, total), under)
+	for s: float in [1.0, -1.0]:
+		var ez := at.z + hz * s
+		b.quad([Vector3(x0, at.y - t, ez), Vector3(x1, at.y - t, ez), Vector3(x1, at.y, ez), Vector3(x0, at.y, ez)],
+			[Vector2(0, 0), Vector2(l, 0), Vector2(l, t), Vector2(0, t)], Vector3(0, 0, s), Vector2(l, t), under)
+	return at.y + rise
+
+
+## A post from `base` up `h`, leaning a little at random (hand-built).
+static func _post(b: _B, base: Vector3, h: float, r: float, lean := 0.03) -> Vector3:
+	var top := base + Vector3(b.rng.randf_range(-lean, lean), h, b.rng.randf_range(-lean, lean))
+	b.beam(base, top, r, 5, Mat.TIMBER, Mat.LOG_END)
+	return top
+
+
+## Both faces of an upright rectangle (cloth, wattle, boards seen from both
+## sides), centered on `bottom`.
+static func _sheet(b: _B, bottom: Vector3, along: Vector3, nn: Vector3, w: float, h: float, mat: int) -> void:
+	_rect_on(b, bottom + nn * 0.004, along, nn, w, h, mat)
+	_rect_on(b, bottom - nn * 0.004, -along, -nn, w, h, mat)
+
+
+## Both faces of a quad p0..p3 (p0 - p1 is the lower, free edge: cloth frays
+## there).
+static func _sheet_quad(b: _B, p: Array, mat: int) -> void:
+	var p0: Vector3 = p[0]
+	var w := p0.distance_to(p[1])
+	var h := p0.distance_to(p[3])
+	var n := ((p[1] as Vector3) - p0).cross((p[3] as Vector3) - p0).normalized()
+	var uv := [Vector2(0, 0), Vector2(w, 0), Vector2(w, h), Vector2(0, h)]
+	b.quad(p, uv, n, Vector2(w, h), mat)
+	b.quad(p, uv, -n, Vector2(w, h), mat)
+
+
+## Stairs (along Z) from a top edge down to the ground: two stringers, treads.
+static func _stairs(b: _B, top: Vector3, bottom: Vector3, width: float) -> void:
+	var side := Vector3.RIGHT * width * 0.5
+	for s: float in [-1.0, 1.0]:
+		b.beam(top + side * s, bottom + side * s, 0.018, 4, Mat.TIMBER)
+	var n := maxi(2, int(top.y / 0.08))
+	for i in range(1, n + 1):
+		var p := top.lerp(bottom, float(i) / (n + 1))
+		b.box(p - Vector3(0, 0.012, 0), Vector3(width, 0.024, 0.07), Mat.PLANKS)
+
+
+static func _ladder(b: _B, a: Vector3, e: Vector3, w: float) -> void:
+	var dir := (e - a).normalized()
+	var side := dir.cross(Vector3.UP).normalized() if absf(dir.y) < 0.99 else Vector3.RIGHT
+	for s: float in [-0.5, 0.5]:
+		b.beam(a + side * w * s, e + side * w * s, 0.014, 4, Mat.TIMBER)
+	var n := maxi(2, int(a.distance_to(e) / 0.09))
+	for i in range(1, n):
+		var p := a.lerp(e, float(i) / n)
+		b.beam(p - side * w * 0.5, p + side * w * 0.5, 0.01, 4, Mat.TIMBER)
+
+
+## Post-and-rail fence from a to e, slightly crooked.
+static func _fence(b: _B, a: Vector3, e: Vector3, h := 0.16) -> void:
+	var n := maxi(1, int(ceil(a.distance_to(e) / 0.28)))
+	for i in n + 1:
+		var p := a.lerp(e, float(i) / n)
+		b.beam(p, p + Vector3(b.rng.randf_range(-0.012, 0.012), h + b.rng.randf_range(-0.02, 0.02), 0), 0.014, 4, Mat.TIMBER)
+	for y: float in [h * 0.45, h * 0.85]:
+		b.beam(a + Vector3(0, y, 0), e + Vector3(0, y + b.rng.randf_range(-0.015, 0.015), 0), 0.01, 4, Mat.TIMBER)
+
+
+static func _barrel(b: _B, at: Vector3, r: float, h: float) -> void:
+	b.frustum(at, r * 0.86, r, h * 0.5, 8, Mat.PLANKS)
+	b.frustum(at + Vector3(0, h * 0.5, 0), r, r * 0.86, h * 0.5, 8, Mat.PLANKS)
+	b.prism(at + Vector3(0, h - 0.004, 0), r * 0.86, 0.004, 8, Mat.LOG_END)
+	for y: float in [0.2, 0.8]:
+		b.frustum(at + Vector3(0, h * y - 0.008, 0), r * 0.95 + 0.004, r * 0.95 + 0.004, 0.016, 8, Mat.METAL)
+
+
+## Wicker basket heaped with `fill` (berries, roots, fish ...).
+static func _basket(b: _B, at: Vector3, r: float, h: float, fill: Color) -> void:
+	b.frustum(at, r * 0.78, r, h, 8, Mat.WATTLE)
+	b.tint = fill
+	b.frustum(at + Vector3(0, h, 0), r * 0.96, r * 0.25, h * 0.45, 8, Mat.CLOTH)
+	b.tint = Color.WHITE
+
+
+static func _sack(b: _B, at: Vector3, r: float, h: float) -> void:
+	b.tint = BURLAP
+	b.frustum(at, r, r * 1.06, h * 0.62, 7, Mat.CLOTH)
+	b.frustum(at + Vector3(0, h * 0.62, 0), r * 1.06, r * 0.28, h * 0.38, 7, Mat.CLOTH)
+	b.tint = Color.WHITE
+
+
+## An upright bundle of cut reed, tied a little below the middle.
+static func _bundle(b: _B, at: Vector3, r: float, h: float) -> void:
+	var top := at + Vector3(b.rng.randf_range(-0.05, 0.05), h, b.rng.randf_range(-0.05, 0.05))
+	b.beam(at, top, r, 6, Mat.THATCH, Mat.THATCH)
+	var dir := (top - at).normalized()
+	var m := at.lerp(top, 0.42)
+	b.beam(m - dir * 0.016, m + dir * 0.016, r * 1.15, 6, Mat.TIMBER)
+
+
+static func _cattail(b: _B, at: Vector3, h: float) -> void:
+	var top := at + Vector3(b.rng.randf_range(-0.04, 0.04), h, b.rng.randf_range(-0.04, 0.04))
+	var dir := (top - at).normalized()
+	b.tint = Color(0.62, 0.8, 0.45)
+	b.beam(at, top, 0.012, 3, Mat.TURF)
+	b.tint = Color.WHITE
+	b.beam(top - dir * 0.09, top - dir * 0.01, 0.022, 4, Mat.TIMBER)
+
+
+## Cart wheel: a disc of boards (spokes) around a metal hub, facing `axis`.
+static func _wheel(b: _B, at: Vector3, r: float, axis: Vector3) -> void:
+	b.beam(at - axis * 0.018, at + axis * 0.018, r, 10, Mat.TIMBER, Mat.PLANKS)
+	b.beam(at - axis * 0.04, at + axis * 0.04, r * 0.22, 6, Mat.METAL)
+
+
+## A patch of open water at ground level (irregular oval) with lily pads.
+static func _water(b: _B, c: Vector3, rx: float, rz: float, pads: int) -> void:
+	var n := 16
+	var ring: Array[Vector3] = []
+	for i in n:
+		var a := TAU * i / n
+		var k := b.rng.randf_range(0.82, 1.08)
+		ring.append(Vector3(c.x + cos(a) * rx * k, c.y + 0.012, c.z + sin(a) * rz * k))
+	var mid := Vector3(c.x, c.y + 0.012, c.z)
+	var size := Vector2(rx * 2.0, rz * 2.0)
+	var uc := Vector2(rx, rz)
+	for i in n:
+		var p0 := ring[i]
+		var p1 := ring[(i + 1) % n]
+		b.tri(mid, p0, p1, uc, uc + Vector2(p0.x - c.x, p0.z - c.z), uc + Vector2(p1.x - c.x, p1.z - c.z),
+			Vector3.UP, size, Mat.WATER)
+	b.tint = Color(0.7, 0.95, 0.55)
+	for i in pads:
+		var a := b.rng.randf() * TAU
+		var k := b.rng.randf_range(0.35, 0.75)
+		b.prism(Vector3(c.x + cos(a) * rx * k, c.y + 0.014, c.z + sin(a) * rz * k), b.rng.randf_range(0.035, 0.05), 0.004, 7, Mat.TURF)
+	b.tint = Color.WHITE
+
+
+## A small plank boat on the water, bow toward +Z: hull sides around a dark
+## inside, a thwart across.
+static func _boat(b: _B, at: Vector3, l: float) -> void:
+	var n := 12
+	var hw := 0.14
+	var rim: Array[Vector3] = []
+	var keel: Array[Vector3] = []
+	for i in n:
+		var a := TAU * i / n
+		var x := sin(a) * hw * (1.0 - 0.35 * absf(cos(a)))
+		var z := cos(a) * l * 0.5
+		rim.append(at + Vector3(x, 0.1, z))
+		keel.append(at + Vector3(x * 0.6, 0.015, z * 0.88))
+	for i in n:
+		var j := (i + 1) % n
+		var mid := (rim[i] + rim[j]) * 0.5 - at
+		mid.y = 0.0
+		b.quad([keel[i], keel[j], rim[j], rim[i]], [Vector2(0, 0), Vector2(0.1, 0), Vector2(0.1, 0.09), Vector2(0, 0.09)],
+			(mid.normalized() + Vector3(0, -0.3, 0)).normalized(), Vector2(0.1, 0.09), Mat.PLANKS)
+		b.tri(at + Vector3(0, 0.04, 0), rim[j] - Vector3(0, 0.02, 0), rim[i] - Vector3(0, 0.02, 0),
+			Vector2(0, 0), Vector2(0.1, 0), Vector2(0, 0.1), Vector3.UP, Vector2(0.2, 0.2), Mat.DARK)
+	b.box(at + Vector3(0, 0.06, 0.05), Vector3(hw * 1.7, 0.02, 0.06), Mat.PLANKS)
+	b.beam(at + Vector3(-0.05, 0.1, -0.1), at + Vector3(0.2, 0.06, -0.55), 0.01, 4, Mat.TIMBER) # oar
+
+
+static func _lantern(b: _B, at: Vector3) -> void:
+	b.box(at, Vector3(0.07, 0.09, 0.07), Mat.FLAME)
+	b.box(at + Vector3(0, 0.09, 0), Vector3(0.09, 0.025, 0.09), Mat.TIMBER)
+	b.beam(at + Vector3(0, 0.115, 0), at + Vector3(0, 0.2, 0), 0.008, 3, Mat.DARK)
+
+
+## A pair of antlers on a skull (tint them with BONE).
+static func _antlers(b: _B, at: Vector3, s: float) -> void:
+	for e: float in [-1.0, 1.0]:
+		var p1 := at + Vector3(e * s * 0.45, s * 0.65, 0)
+		b.beam(at, p1, 0.02, 4, Mat.CLOTH)
+		b.beam(p1, p1 + Vector3(e * s * 0.35, s * 0.4, 0), 0.016, 4, Mat.CLOTH)
+		b.beam(p1, p1 + Vector3(-e * s * 0.12, s * 0.42, 0), 0.015, 4, Mat.CLOTH)
+		var m := at.lerp(p1, 0.5)
+		b.beam(m, m + Vector3(e * s * 0.38, s * 0.12, 0), 0.014, 4, Mat.CLOTH)
+	b.box(at + Vector3(0, -0.05, 0), Vector3(0.08, 0.07, 0.05), Mat.CLOTH)
+
+
+static func _haystack(b: _B, at: Vector3, k: float) -> void:
+	var rings := [[0.32, 0.0], [0.34, 0.16], [0.26, 0.34], [0.0, 0.5]]
+	for i in rings.size() - 1:
+		b.frustum(at + Vector3(0, rings[i][1] * k, 0), rings[i][0] * k, rings[i + 1][0] * k,
+			(rings[i + 1][1] - rings[i][1]) * k, 9, Mat.THATCH)
 
 
 # ---------------------------------------------------------------------------
@@ -421,11 +1265,22 @@ class _B:
 	var xf := Transform3D.IDENTITY
 	var tint := Color.WHITE
 	var footprint := Vector2.ONE
+	## Footprint outline (model units, XZ) where it is no plain rectangle.
+	var footprint_poly := PackedVector2Array()
+	## True: new geometry goes to the attached part instead of the base shape.
+	var attached := false
+	## Extra meta on both meshes (e.g. "yard": where the clan hall's fire burns).
+	var meta := {}
 	var v := PackedVector3Array()
 	var n := PackedVector3Array()
 	var uv := PackedVector2Array()
 	var uv2 := PackedVector2Array()
 	var col := PackedColorArray()
+	var dv := PackedVector3Array()
+	var dn := PackedVector3Array()
+	var duv := PackedVector2Array()
+	var duv2 := PackedVector2Array()
+	var dcol := PackedColorArray()
 
 	## One triangle facing `nn` (winding fixed to Godot's front face).
 	func tri(a: Vector3, b: Vector3, c: Vector3, ua: Vector2, ub: Vector2, uc: Vector2, nn: Vector3, size: Vector2, mat: int) -> void:
@@ -440,13 +1295,20 @@ class _B:
 			var tu := ub
 			ub = uc
 			uc = tu
-		var cc := Color(tint.r, tint.g, tint.b, (float(mat) + 0.5) / 16.0)
+		var cc := Color(tint.r, tint.g, tint.b, (float(mat) + 0.5) / MAT_SLOTS)
 		for p: Array in [[a, ua], [b, ub], [c, uc]]:
-			v.append(p[0])
-			n.append(nn)
-			uv.append(p[1])
-			uv2.append(size)
-			col.append(cc)
+			if attached:
+				dv.append(p[0])
+				dn.append(nn)
+				duv.append(p[1])
+				duv2.append(size)
+				dcol.append(cc)
+			else:
+				v.append(p[0])
+				n.append(nn)
+				uv.append(p[1])
+				uv2.append(size)
+				col.append(cc)
 
 	func quad(p: Array, u: Array, nn: Vector3, size: Vector2, mat: int) -> void:
 		tri(p[0], p[1], p[2], u[0], u[1], u[2], nn, size, mat)
@@ -528,33 +1390,42 @@ class _B:
 
 	## Normals averaged over coincident vertices (stored as tangents): the
 	## outline hull is pushed out along these, so corners don't open up.
-	func _smooth_normals() -> PackedFloat32Array:
+	static func _smooth_normals(vs: PackedVector3Array, ns: PackedVector3Array) -> PackedFloat32Array:
 		var sums := {}
-		for i in v.size():
-			var key := Vector3i((v[i] * 1000.0).round())
-			sums[key] = sums.get(key, Vector3.ZERO) + n[i]
+		for i in vs.size():
+			var key := Vector3i((vs[i] * 1000.0).round())
+			sums[key] = sums.get(key, Vector3.ZERO) + ns[i]
 		var out := PackedFloat32Array()
-		out.resize(v.size() * 4)
-		for i in v.size():
-			var s: Vector3 = sums[Vector3i((v[i] * 1000.0).round())]
-			var m := s.normalized() if s.length_squared() > 1e-8 else n[i]
+		out.resize(vs.size() * 4)
+		for i in vs.size():
+			var s: Vector3 = sums[Vector3i((vs[i] * 1000.0).round())]
+			var m := s.normalized() if s.length_squared() > 1e-8 else ns[i]
 			out[i * 4] = m.x
 			out[i * 4 + 1] = m.y
 			out[i * 4 + 2] = m.z
 			out[i * 4 + 3] = 1.0
 		return out
 
-	func commit(m: Material) -> ArrayMesh:
+	## The base shape, or (attached_part) the attached parts - null if empty.
+	func commit(m: Material, attached_part := false) -> ArrayMesh:
+		var vs := dv if attached_part else v
+		if vs.is_empty():
+			return null
+		var ns := dn if attached_part else n
 		var arr := []
 		arr.resize(Mesh.ARRAY_MAX)
-		arr[Mesh.ARRAY_VERTEX] = v
-		arr[Mesh.ARRAY_NORMAL] = n
-		arr[Mesh.ARRAY_TEX_UV] = uv
-		arr[Mesh.ARRAY_TEX_UV2] = uv2
-		arr[Mesh.ARRAY_COLOR] = col
-		arr[Mesh.ARRAY_TANGENT] = _smooth_normals()
+		arr[Mesh.ARRAY_VERTEX] = vs
+		arr[Mesh.ARRAY_NORMAL] = ns
+		arr[Mesh.ARRAY_TEX_UV] = duv if attached_part else uv
+		arr[Mesh.ARRAY_TEX_UV2] = duv2 if attached_part else uv2
+		arr[Mesh.ARRAY_COLOR] = dcol if attached_part else col
+		arr[Mesh.ARRAY_TANGENT] = _smooth_normals(vs, ns)
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 		mesh.surface_set_material(0, m)
 		mesh.set_meta("footprint", footprint)
+		if not footprint_poly.is_empty():
+			mesh.set_meta("footprint_poly", footprint_poly)
+		for k: String in meta:
+			mesh.set_meta(k, meta[k])
 		return mesh

@@ -61,6 +61,10 @@ func build(gen: WorldGenerator, overlay: WorldOverlay, village: WorldVillage) ->
 		var grown := Geometry2D.offset_polygon(b.footprint, 0.5)
 		if not grown.is_empty():
 			_avoid.append(grown[0])
+	for fp in village.deco_footprints:
+		var grown := Geometry2D.offset_polygon(fp, 0.15)
+		if not grown.is_empty():
+			_avoid.append(grown[0])
 	var r := gen.terrain_radius() * 0.95
 	_origin = Vector2(-r, -r)
 	_side = int(ceil(r * 2.0 / STEP))
