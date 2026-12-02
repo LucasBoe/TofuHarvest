@@ -49,6 +49,16 @@ var buildings: Array[String] = []
 var heat: int = 0
 ## A river runs through this cell.
 var has_river: bool = false
+## Dry land of the cell: the outline minus river / pond water and its steep
+## bank (WorldGenerator._build_land). Largest piece first; usually just
+## [outline]. A river can split a cell into several pieces; a pond inside it
+## leaves a hole (land_holes). Buildings only go on land[0].
+var land: Array[PackedVector2Array] = []
+var land_holes: Array[PackedVector2Array] = []
+## Share of the cell's area that is land (1.0 = no water at all).
+var land_share: float = 1.0
+## Center of the largest land piece (building slots spread around it).
+var land_center: Vector2
 
 
 func terrain_name() -> String:

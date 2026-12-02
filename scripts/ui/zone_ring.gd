@@ -1,0 +1,272 @@
+class_name ZoneRing
+extends Control
+## Ring of building buttons around a cell's center (the lord's building
+## order, see WorldZones). Follows its world point while the camera moves.
+## Buildings the terrain rules out stay visible but locked; hovering one names
+## it and why it is locked. Closes on a pick, Esc, or a click elsewhere.
+##
+## Readability on busy terrain: the buttons sit on a dark framed band (theme
+## palette), and an info panel (theme PanelContainer) below the ring always
+## names the cell, or the hovered building and why it is locked.
+
+## Building id (Buildings.PLACEABLE), "" = cancel the plan / nothing hovered.
+signal picked(building: String)
+signal hovered(building: String)
+signal closed
+
+## Smallest ring radius; it grows so the buttons never overlap.
+const MIN_RADIUS := 62.0
+const BUTTON := 52.0
+const BUTTON_GAP := 8.0
+const ICON := 36 # 12 px icons at 3x
+## Backdrop band around the buttons.
+const DISC_PAD := 10.0
+const ICON_DIR := "res://sprites/icons/icon_%s.png"
+## Building -> icon file of what it yields (the hut and cancel are drawn below).
+const ICONS := {
+	"reedcamp": "grain",
+	"farm": "fields",
+	"gatherers": "food",
+	"fishers": "water",
+	"woodcamp": "wood",
+	"digpit": "mud",
+}
+const HUT := [
+	"............",
+	".....kk.....",
+	"....krrk....",
+	"...krrrrk...",
+	"..krrRRrrk..",
+	".krrrrrrrrk.",
+	"kkkkkkkkkkkk",
+	".kwwwwwwwwk.",
+	".kwwwkkwwwk.",
+	".kwwwkdkwwk.",
+	".kwwwkdkwwk.",
+	".kkkkkkkkkk.",
+]
+const CROSS := [
+	"............",
+	".kk......kk.",
+	"kxxk....kxxk",
+	"kxxxk..kxxxk",
+	".kxxxkkxxxk.",
+	"..kxxxxxxk..",
+	"..kxxxxxxk..",
+	".kxxxkkxxxk.",
+	"kxxxk..kxxxk",
+	"kxxk....kxxk",
+	".kk......kk.",
+	"............",
+]
+const PIXEL_COLORS := {
+	"k": Color("120c10"), "r": Color("c9a45a"), "R": Color("e6cf9c"),
+	"w": Color("8a6a44"), "d": Color("3a2418"), "x": Color("d24a40"),
+}
+
+## Where the ring sits: a world point, projected each frame by `camera`.
+var world_point := Vector3.ZERO
+var camera: Camera3D
+var _disc: Control
+var _panel: PanelContainer
+var _title: Label
+var _detail: Label
+var _buttons: Array[Button] = []
+## Shown while no button is hovered (the cell's terrain).
+var _cell_title := ""
+## Ring radius for the current number of buttons.
+var _radius := MIN_RADIUS
+
+var _drawn: Dictionary = {}
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	visible = false
+	_disc = Control.new()
+	_disc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_disc.draw.connect(_draw_disc)
+	add_child(_disc)
+	_panel = PanelContainer.new()
+	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_panel.add_child(box)
+	_title = Label.new()
+	_title.theme_type_variation = "HeaderLabel"
+	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_title)
+	_detail = Label.new()
+	_detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_detail)
+
+
+func is_open() -> bool:
+	return visible
+
+
+## Opens around `point` with WorldZones.options() entries; `title` names the
+## cell (its terrain) in the info panel.
+func open(point: Vector3, options: Array, title := "") -> void:
+	world_point = point
+	_cell_title = title
+	for b in _buttons:
+		b.queue_free()
+	_buttons.clear()
+	var n := options.size()
+	_radius = maxf(MIN_RADIUS, n * (BUTTON + BUTTON_GAP) / TAU)
+	for i in n:
+		var o: Dictionary = options[i]
+		var b := _make_button(o)
+		add_child(b)
+		# Start at the top, clockwise; a single option sits on top.
+		var a := -PI * 0.5 + TAU * i / maxf(n, 1)
+		b.set_meta("offset", Vector2(cos(a), sin(a)) * _radius - Vector2(BUTTON, BUTTON) * 0.5)
+		_buttons.append(b)
+	_show_info()
+	visible = true
+	_follow()
+
+
+## Info panel text: the hovered building (`name`, empty: the cell itself) and
+## why it is locked (`reason`, empty: available). Available buildings show how
+## many fit when the cell has fewer slots than usual (e.g. a river).
+func _show_info(name_text := "", reason := "", ok := true, slots := 0, max_slots := 0) -> void:
+	if name_text == "":
+		_title.text = _cell_title if _cell_title != "" else "Build here"
+		_detail.text = "Choose a building" if _buttons.any(func(b: Button) -> bool: return not b.disabled) \
+			else "Nothing fits here"
+		_detail.theme_type_variation = "DimLabel"
+		_detail.remove_theme_color_override("font_color")
+	else:
+		_title.text = name_text
+		_detail.text = "Click to plan" if ok else reason
+		if ok and max_slots > 1:
+			_detail.text = "%d of %d slots free - click to plan" % [slots, max_slots]
+		_detail.theme_type_variation = ""
+		_detail.add_theme_color_override("font_color", UIPalette.HP if ok else UIPalette.XP)
+
+
+## Simulates hovering the i-th button (dev screenshots).
+func debug_hover(i: int) -> void:
+	if i >= 0 and i < _buttons.size():
+		_buttons[i].mouse_entered.emit()
+
+
+## Index of the first available / locked button (-1: none).
+func first_button(available: bool) -> int:
+	for i in _buttons.size():
+		if _buttons[i].disabled != available:
+			return i
+	return -1
+
+
+func close() -> void:
+	if not visible:
+		return
+	visible = false
+	hovered.emit("")
+	closed.emit()
+
+
+func _make_button(o: Dictionary) -> Button:
+	var t: String = o.id
+	var b := Button.new()
+	b.custom_minimum_size = Vector2(BUTTON, BUTTON)
+	b.size = Vector2(BUTTON, BUTTON)
+	b.focus_mode = Control.FOCUS_NONE
+	b.disabled = not o.ok
+	b.icon = _icon(t)
+	b.expand_icon = true
+	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.add_theme_constant_override("icon_max_width", ICON)
+	b.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	# Locked: the theme's locked style plus a faded icon (still recognizable).
+	b.add_theme_color_override("icon_disabled_color", Color(1.0, 0.95, 0.9, 0.7))
+	var name_text := "Cancel plan" if t == "" else Buildings.building_name(t)
+	b.mouse_entered.connect(func() -> void:
+		_show_info(name_text, o.reason, o.ok, o.get("slots", 0), o.get("max_slots", 0))
+		hovered.emit(t if o.ok else ""))
+	b.mouse_exited.connect(func() -> void:
+		_show_info()
+		hovered.emit(""))
+	b.pressed.connect(func() -> void:
+		picked.emit(t)
+		close())
+	return b
+
+
+func _process(_delta: float) -> void:
+	if visible:
+		_follow()
+
+
+func _follow() -> void:
+	if camera == null:
+		return
+	if camera.is_position_behind(world_point):
+		close()
+		return
+	var c := camera.unproject_position(world_point)
+	c = c.round()
+	for b in _buttons:
+		b.position = (c + (b.get_meta("offset") as Vector2)).round()
+	var r := _disc_radius()
+	_disc.position = c - Vector2(r, r)
+	_disc.size = Vector2(r, r) * 2.0
+	_disc.queue_redraw()
+	_panel.reset_size()
+	var ps := _panel.get_combined_minimum_size()
+	ps.x = maxf(ps.x, 180.0)
+	_panel.size = ps
+	_panel.position = (c + Vector2(-ps.x * 0.5, r + 6.0)).round()
+
+
+func _disc_radius() -> float:
+	return _radius + BUTTON * 0.5 + DISC_PAD
+
+
+## Dark band with the theme's frame lines behind the buttons (no AA: pixel
+## look). The middle stays open, so the cell and its preview band show through.
+func _draw_disc() -> void:
+	var ro := _disc_radius()
+	var ri := maxf(_radius - BUTTON * 0.5 - DISC_PAD, 4.0)
+	var c := Vector2(ro, ro)
+	_disc.draw_arc(c, (ro + ri) * 0.5, 0.0, TAU, 64, Color(UIPalette.BG, 0.92), ro - ri, false)
+	for edge: float in [ro, ri]:
+		_disc.draw_arc(c, edge - 1.0, 0.0, TAU, 64, UIPalette.INK, 2.0, false)
+		_disc.draw_arc(c, edge + (-3.0 if edge == ro else 1.0), 0.0, TAU, 64, UIPalette.FRAME, 2.0, false)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not visible:
+		return
+	if event is InputEventKey and (event as InputEventKey).pressed \
+			and (event as InputEventKey).physical_keycode == KEY_ESCAPE:
+		close()
+		get_viewport().set_input_as_handled()
+
+
+func _icon(t: String) -> Texture2D:
+	if ICONS.has(t):
+		var path: String = ICON_DIR % ICONS[t]
+		if ResourceLoader.exists(path):
+			return load(path)
+	var key := "cross" if t == "" else "hut"
+	if not _drawn.has(key):
+		_drawn[key] = _draw_icon(CROSS if t == "" else HUT)
+	return _drawn[key]
+
+
+static func _draw_icon(rows: Array) -> Texture2D:
+	var img := Image.create(12, 12, false, Image.FORMAT_RGBA8)
+	for y in rows.size():
+		var row: String = rows[y]
+		for x in row.length():
+			var ch := row[x]
+			if PIXEL_COLORS.has(ch):
+				img.set_pixel(x, y, PIXEL_COLORS[ch])
+	return ImageTexture.create_from_image(img)

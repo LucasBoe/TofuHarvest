@@ -1,9 +1,12 @@
 extends Node3D
-## Entry point: wires the world map, camera, light and audio together. There
-## is no on-screen UI; only the pixel mouse cursor.
+## Entry point: wires the world map, camera, light, audio and HUD together.
+## The HUD is a resource bar at the top with speed buttons on its right
+## (styled by ui/default_theme.tres).
 ##
 ## Controls:
 ##   WASD / screen edges: pan   Right-drag: drag map   Middle-drag: rotate + tilt
+##   Right click (no drag): zone a cell in the lord's reach (ring menu); on a
+##      cell out of reach he rides there first, then the ring opens
 ##   Q/E: rotate   R/F: tilt   Wheel: zoom to cursor   Shift: fast   Home: reset
 ##   B: road tool (click to start, click to build, Shift+click removes,
 ##      Esc / right click cancels)
@@ -26,6 +29,15 @@ extends Node3D
 var day_night: DayNightCycle
 var villager: PlayerRider
 var audio: AudioManager
+var zones: WorldZones
+var zone_ring: ZoneRing
+var construction: WorldConstruction
+## Right press position: a release close to it is a click, else it was a drag.
+var _rmb_down := Vector2(-1, -1)
+const CLICK_SLOP := 6.0
+## Cell the ring is open on, and the cell the lord rides to before it opens.
+var _ring_cell := -1
+var _pending_cell := -1
 
 
 func _ready() -> void:
@@ -68,11 +80,14 @@ func _ready() -> void:
 	_spawn_villager()
 	map.generated.connect(func(_s: Dictionary) -> void: _spawn_villager())
 	_set_cursor()
+	_build_hud()
+	_build_zones()
 	day_night = DayNightCycle.new()
 	day_night.name = "DayNight"
 	pixel_view.day_night = day_night
 	add_child(day_night)
 	day_night.setup($Sun, ($WorldEnvironment as WorldEnvironment).environment, map)
+	_build_fog_toggles(pixel_view)
 	if args.has("time"):
 		day_night.time_of_day = float(args.time)
 		day_night.paused = true
@@ -139,6 +154,28 @@ func _ready() -> void:
 		villager.walk_to(villager.map_position() + Vector2(far, far * 0.5))
 		for i in int(40 + far * 12):
 			await get_tree().process_frame
+	if args.has("plan"):
+		# Dev: plan the first cell in the lord's reach where this building fits
+		# (e.g. --plan=hut; --plan=hut:2 orders it twice), so --sim shows the
+		# builders at work.
+		var pa := String(args.plan).split(":")
+		var pb := pa[0]
+		var times := int(pa[1]) if pa.size() > 1 else 1
+		for i in 3:
+			await get_tree().process_frame
+		print("PLAN reach %s" % zones.reach)
+		for id in zones.reach:
+			print("  cell %d type %d has %d: %s" % [id, map.cells[id].cell_type, map.cells[id].buildings.size(), zones.options(id).filter(func(o: Dictionary) -> bool: return o.ok).map(func(o: Dictionary) -> String: return "%s %d/%d" % [o.id, o.slots, o.max_slots])])
+		for id in zones.reach:
+			if zones.options(id).any(func(o: Dictionary) -> bool: return o.ok and o.id == pb and int(o.get("slots", 1)) >= times):
+				print("PLAN cell %d had %d buildings" % [id, map.cells[id].buildings.size()])
+				for k in times:
+					zones.plan(id, pb)
+					print("PLAN order %d -> %d buildings in cell, sites %s" % [k + 1, map.cells[id].buildings.size(), construction.has_sites(id)])
+				var cc := map.cells[id].centroid
+				cam_rig.set_view(Vector3(cc.x, 0.0, cc.y), deg_to_rad(30.0), float(args.get("zoom", "16")))
+				print("PLAN %s in cell %d" % [args.plan, id])
+				break
 	if args.has("sim"):
 		# Dev: run the settlement at 8x for N game seconds, print the stock.
 		day_night.paused = false
@@ -153,6 +190,9 @@ func _ready() -> void:
 				for i in 5:
 					await get_tree().process_frame
 		print("SIM t=%.3f stock %s workers %s" % [day_night.time_of_day, map.economy.stock, map.villagers().debug_states()])
+		for id: int in zones.planned:
+			print("SITE cell %d %s progress %.2f" % [id, zones.planned[id], construction.cell_progress(id)])
+		print("BUILDINGS %d population %d/%d" % [map.village().buildings.size(), map.villagers().population(), map.villagers().housing()])
 	if args.has("selplayer"):
 		# Dev: put the player on the outline of its cell, select it, center on it.
 		var pc := map.generator.cell_at(villager.map_position())
@@ -175,6 +215,8 @@ func _ready() -> void:
 				node.visible = false
 	if args.has("perf"):
 		await _perf_report()
+	if args.has("zonetest"):
+		await _zone_test()
 	if args.has("roadtest"):
 		await _road_test()
 	if args.has("camtest"):
@@ -191,20 +233,143 @@ func _set_cursor() -> void:
 	Input.set_custom_mouse_cursor(ImageTexture.create_from_image(img), Input.CURSOR_ARROW, Vector2.ZERO)
 
 
+## Temporary tuning panel (top left, under the resource bar): one checkbox
+## per fog / cloud layer.
+func _build_fog_toggles(pixel_view: PixelView) -> void:
+	var panel := DebugToggles.new()
+	panel.name = "FogToggles"
+	get_node("HUD").add_child(panel)
+	panel.position = Vector2(8, 44)
+	var fog := map.ground_fog()
+	for e in fog.emitters():
+		var n := String(e.name)
+		panel.add_toggle(n.trim_suffix("Fog") + " fog", e.shown,
+			func(on: bool) -> void: fog.set_emitter_shown(n, on))
+	panel.add_toggle("God rays", map.shafts_shown,
+		func(on: bool) -> void: map.shafts_shown = on)
+	panel.add_toggle("Zoom clouds", pixel_view.clouds_enabled,
+		func(on: bool) -> void: pixel_view.clouds_enabled = on)
+	var env := ($WorldEnvironment as WorldEnvironment).environment
+	panel.add_toggle("Distance fog", env.fog_enabled,
+		func(on: bool) -> void: env.fog_enabled = on)
+
+
+## Resource bar across the top edge of the screen.
+func _build_hud() -> void:
+	var hud := CanvasLayer.new()
+	hud.name = "HUD"
+	hud.layer = 5
+	add_child(hud)
+	var bar := ResourceBar.new()
+	bar.name = "ResourceBar"
+	hud.add_child(bar)
+	bar.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	bar.setup(map.economy)
+	speed_control = SpeedControl.new()
+	speed_control.name = "SpeedControl"
+	speed_control.set_speed = set_game_speed
+	bar.add_right(speed_control)
+	var pop := func(_s: Dictionary = {}) -> void:
+		bar.set_population(map.villagers().population(), map.villagers().housing())
+	pop.call()
+	map.generated.connect(pop)
+	map.villagers().population_changed.connect(pop)
+
+
+## Zone orders (WorldZones) and their ring menu on the HUD layer.
+func _build_zones() -> void:
+	zones = WorldZones.new()
+	zones.name = "Zones"
+	map.add_child(zones)
+	zones.setup(map.generator, map.grid_overlay(), map.village())
+	# Construction: plans put sites down, the free villagers build them.
+	construction = WorldConstruction.new()
+	construction.name = "Construction"
+	map.add_child(construction)
+	construction.setup(map.village())
+	zones.construction = construction
+	map.villagers().construction = construction
+	construction.site_finished.connect(func(b: WorldBuilding) -> void:
+		map.villagers().add_building(b)
+		map.building_added(b)
+		audio.play("builder_placing"))
+	construction.cell_finished.connect(zones.finish_cell)
+	map.generated.connect(func(_s: Dictionary) -> void:
+		_close_ring()
+		_pending_cell = -1
+		construction.setup(map.village())
+		zones.setup(map.generator, map.grid_overlay(), map.village()))
+	zone_ring = ZoneRing.new()
+	zone_ring.name = "ZoneRing"
+	zone_ring.camera = cam_rig.camera
+	get_node("HUD").add_child(zone_ring)
+	zone_ring.hovered.connect(func(b: String) -> void: zones.preview(_ring_cell, b))
+	zone_ring.picked.connect(func(b: String) -> void:
+		zones.plan(_ring_cell, b)
+		audio.play("builder_placing"))
+	zone_ring.closed.connect(func() -> void:
+		zones.active = false
+		zones.preview(-1, "")
+		_ring_cell = -1)
+
+
+func _open_ring(id: int) -> void:
+	var opts := zones.options(id)
+	if opts.is_empty():
+		return
+	var c := map.cells[id]
+	_ring_cell = id
+	zones.active = true
+	zone_ring.open(Vector3(c.centroid.x, map.generator.surface_at(c.centroid), c.centroid.y), opts, c.terrain_name())
+	audio.play("plop_high")
+
+
+func _close_ring() -> void:
+	if zone_ring and zone_ring.is_open():
+		zone_ring.close()
+
+
+## Right click (not a drag) on the ground: open the zone ring on a cell in
+## reach, or ride toward a zonable cell out of reach and open it on arrival.
+func _zone_click(screen_pos: Vector2) -> void:
+	_close_ring()
+	_pending_cell = -1
+	var c := _pick(screen_pos)
+	if c == null or zones.options(c.id).is_empty():
+		return
+	if zones.in_reach(c.id):
+		_open_ring(c.id)
+	else:
+		_pending_cell = c.id
+		villager.walk_to(c.centroid)
+
+
 ## Game speed (1x / 2x / 4x / 8x, 0 = paused): scales the simulation, the
 ## day / night cycle and the workers; the camera runs on real time.
 const GAME_SPEEDS := [1.0, 2.0, 4.0, 8.0]
 var _last_speed := 1.0
+var speed_control: SpeedControl
 
 
 func set_game_speed(s: float) -> void:
 	if s > 0.0:
 		_last_speed = s
 	Engine.time_scale = s
+	if speed_control:
+		speed_control.show_speed(s)
 
 
 func _process(_delta: float) -> void:
 	villager.night = map.heat().night
+	zones.set_lord_position(villager.map_position())
+	if _pending_cell >= 0:
+		if zones.in_reach(_pending_cell):
+			var id := _pending_cell
+			_pending_cell = -1
+			_open_ring(id)
+		elif not villager.is_moving():
+			_pending_cell = -1 # he couldn't get close enough
+	map.set_shaft_zoom(cam_rig.regular_zoom_fraction(cam_rig.camera.size))
 	if day_night:
 		map.villagers().time_of_day = day_night.time_of_day
 	map.villagers().night = map.heat().night
@@ -255,7 +420,9 @@ func _unhandled_input(event: InputEvent) -> void:
 					var vp := villager.map_position()
 					cam_rig.set_view(Vector3(vp.x, 0.0, vp.y), cam_rig.rotation.y, cam_rig.target_zoom, false)
 				KEY_ESCAPE:
-					if map.road_tool and map.road_drawing():
+					if zone_ring.is_open():
+						_close_ring()
+					elif map.road_tool and map.road_drawing():
 						map.road_cancel()
 					elif map.road_tool:
 						map.set_road_tool(false)
@@ -273,7 +440,19 @@ func _unhandled_input(event: InputEvent) -> void:
 			map.set_hovered(map.cells[b.cell_id] if b else _cell_at(hit))
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_RIGHT and not map.road_tool:
+			# Right drag pans the map (CameraController); a click zones.
+			if mb.pressed:
+				_rmb_down = mb.position
+			elif _rmb_down.x >= 0.0 and mb.position.distance_to(_rmb_down) <= CLICK_SLOP:
+				_zone_click(mb.position)
+			if not mb.pressed:
+				_rmb_down = Vector2(-1, -1)
+			return
 		if not mb.pressed:
+			return
+		if mb.button_index == MOUSE_BUTTON_LEFT and zone_ring.is_open():
+			_close_ring() # a click beside the ring only closes it
 			return
 		if map.road_tool:
 			if mb.button_index == MOUSE_BUTTON_LEFT:
@@ -330,6 +509,37 @@ func _perf_report() -> void:
 		Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),
 		Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
 	get_tree().quit()
+
+
+## Dev check for --zonetest: plans the first cell in reach that has a valid
+## option, then opens the ring on the next one (--zonetest=ok / =locked also
+## hovers an available / locked button), framed on the lord. Prints the reach
+## and options.
+func _zone_test() -> void:
+	var lp := villager.map_position()
+	cam_rig.set_view(Vector3(lp.x, 0.0, lp.y), deg_to_rad(30.0), float(_user_args().get("zoom", "32")))
+	for i in 5:
+		await get_tree().process_frame
+	print("ZONES lord cell %d reach %s" % [zones.lord_cell, zones.reach])
+	# Cells in reach with something available: plan the first (if there are
+	# two or more), open the ring on the last.
+	var usable: Array[int] = []
+	for id in zones.reach:
+		var opts := zones.options(id)
+		print("  cell %d %s: %s" % [id, map.cells[id].terrain_name(), opts])
+		if opts.any(func(o: Dictionary) -> bool: return o.ok and o.id != ""):
+			usable.append(id)
+	if usable.size() >= 2:
+		var first := zones.options(usable[0]).filter(func(o: Dictionary) -> bool: return o.ok)
+		zones.plan(usable[0], first[0].id)
+	if not usable.is_empty():
+		_open_ring(usable[-1])
+		# --zonetest=ok / =locked: hover an available / locked button.
+		var mode := String(_user_args().get("zonetest", ""))
+		if mode != "":
+			zone_ring.debug_hover(zone_ring.first_button(mode == "ok"))
+	for i in 10:
+		await get_tree().process_frame
 
 
 ## Simulates the road tool with real mouse events (dev check for --roadtest).

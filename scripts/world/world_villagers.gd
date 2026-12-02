@@ -1,44 +1,82 @@
 class_name WorldVillagers
 extends Node3D
-## The settlement's workers: every production building gets its workers, who
-## live in the houses, walk to work in the morning, run their job cycle all
-## day - gather at a source, carry the goods (visible in their hands) to
-## where they are delivered, which adds to the stock - and go home at dusk.
+## The settlement's workers: every production building (each one placed, so
+## two woodcamps have two crews; huts only house) gets its workers, who live
+## in the houses, walk to work in the morning, run their job cycle all day -
+## gather at a source, carry the goods (visible on their heads) to where they
+## are delivered, which adds to the stock - and go home at dusk.
 ##
-##   woodcutter  trees near the camp -> log    -> woodcamp        +2 wood
-##   farmer      field cells         -> sheaf  -> clan hall       +2 grain
-##   carpenter   wood at the camp (-2 wood) -> log -> workshop, works,
+##   woodcutter  trees near the camp     -> wood  -> woodcamp     +2 wood
+##   farmer      field cells             -> grain -> clan hall    +2 food
+##   gatherer    open land near the hut  -> food  -> clan hall    +1 food
+##   fisher      water's edge near hut   -> food  -> clan hall    +2 food
+##   reedcutter  water's edge near camp  -> reed  -> reedcamp     +2 reed
+##   digger      the dig pit             -> mud   -> clan hall    +1 mud
+##   carpenter   wood at the camp (-2 wood) -> wood -> workshop, works,
 ##               then planks -> clan hall                         +1 planks
-##   water       well                -> bucket -> clan hall       +1 water
+##   water       well                    -> water -> clan hall    +1 water
 ## (Carpenter and water carrier only work if their workshop / well exists;
-## the starter buildings have neither.)
+## no building has those yet.)
 ##
-## Carried goods are drawn into copies of the NPC sprite sheet (pixel exact,
-## at the arms of each walk frame). They walk A* paths (WorldPaths) around
-## buildings and water, preferring roads, and carry a torch from dusk to
+## Carried goods are the resource icons (sprites/icons/icon_<res>.png),
+## stamped into copies of the NPC sprite sheet (pixel exact, carried on the
+## head in each walk frame, on a widened canvas so they fit). They walk A* paths
+## (WorldPaths) around buildings and water, preferring roads, and carry a
+## torch from dusk to
 ## morning (a flame + light at the stick's tip, and a lit circle in the
 ## night darkening, see torch_points).
 
 signal chop(pos: Vector2)
 signal delivered(resource: String, amount: int, pos: Vector2)
+## Villager count or beds changed (newcomer, new house).
+signal population_changed
 
 const SHEET := "res://sprites/characters/npc_spritesheet.png"
+const ICON := "res://sprites/icons/icon_%s.png"
 const FRAMES := 4
-const FRAME_W := 10
+## Frame width in the source sheet.
+const SRC_W := 10
+## Frame width / extra top rows of the built sheets (room for the icons).
+const FRAME_W := 16
+const PAD_TOP := 9
+## Resources workers carry (icon names).
+const CARRIED := ["wood", "grain", "water", "planks", "food", "reed", "mud"]
+## Carried goods drawn with another resource's icon.
+const CARRY_ICON := {"reed": "grain"}
 
-enum Job { WOODCUTTER, FARMER, CARPENTER, WATER }
+## BUILDER: a free villager (a bed but no job). Builders fetch building
+## material from the stock (at the clan hall) and work it into construction
+## sites (WorldConstruction); with nothing to build they idle by the hall. A
+## finished production building takes its crew from the builders.
+enum Job { WOODCUTTER, FARMER, CARPENTER, WATER, GATHERER, FISHER, REEDCUTTER, DIGGER, BUILDER }
 enum St { HOME, TO_SOURCE, GATHER, TO_WORKSHOP, CRAFT, TO_DROP, WAIT, TO_HOME }
 
-## Workers per job and the building they work at.
-const STAFF := [
-	[Job.WOODCUTTER, "woodcamp", 2], [Job.FARMER, "farm", 2],
-	[Job.CARPENTER, "carpenter", 1], [Job.WATER, "well", 1],
-]
+## Building id -> [job, workers]: a crew per placed building (huts: none).
+const STAFF := {
+	"woodcamp": [Job.WOODCUTTER, 2], "farm": [Job.FARMER, 2],
+	"gatherers": [Job.GATHERER, 2], "fishers": [Job.FISHER, 2],
+	"reedcamp": [Job.REEDCUTTER, 2], "digpit": [Job.DIGGER, 2],
+	"carpenter": [Job.CARPENTER, 1], "well": [Job.WATER, 1],
+}
+## Gathering jobs: [carried icon, resource, amount, delivered to] - "camp" is
+## the worker's own building, "hall" the clan hall - and seconds at the source.
+const YIELD := {
+	Job.WOODCUTTER: ["wood", "wood", 2, "camp", 5.5],
+	Job.FARMER: ["grain", "food", 2, "hall", 5.0],
+	Job.GATHERER: ["food", "food", 1, "hall", 6.0],
+	Job.FISHER: ["food", "food", 2, "hall", 7.0],
+	Job.REEDCUTTER: ["reed", "reed", 2, "camp", 5.0],
+	Job.DIGGER: ["mud", "mud", 1, "hall", 5.0],
+	Job.WATER: ["water", "water", 1, "hall", 3.0],
+}
 ## Housing: building id -> beds.
 const BEDS := {"hut": 2, "farm": 2, "clan_hall": 2, "woodcamp": 1, "gatherers": 1, "fishers": 1, "reedcamp": 1}
 ## Work hours (time of day): out in the morning, home at dusk.
 const WORK_START := 0.27
 const WORK_END := 0.74
+## Newcomers: while beds are free, one moves in every ARRIVAL_INTERVAL
+## seconds of daytime (they step out of their new home).
+const ARRIVAL_INTERVAL := 30.0
 
 @export var speed: float = 2.6
 ## Set every frame from the day / night cycle.
@@ -51,10 +89,19 @@ const TORCH_RADIUS := 4.5
 var gen: WorldGenerator
 var village: WorldVillage
 var economy: WorldEconomy
+## Construction sites the builders work on (set by WorldMap).
+var construction: WorldConstruction
 var _workers: Array[Worker] = []
+## Beds nobody sleeps in yet (door positions).
+var _free_beds: Array = []
+## Jobs of new buildings nobody took yet ([job, door, spots] per worker):
+## newcomers fill them before becoming builders.
+var _open_jobs: Array = []
+var _arrival := 0.0
 var _sheets: Dictionary = {} # carried item ("" = none) -> Texture2D
-var _forest: PackedVector2Array
 var _fields: PackedVector2Array
+## Every crew's gathering spots (the walk grid must cover them).
+var _work_spots: PackedVector2Array
 var _doors: Dictionary = {} # building id -> door (first building of that type)
 var _rng := RandomNumberGenerator.new()
 var _paths := WorldPaths.new()
@@ -69,6 +116,8 @@ class Worker:
 	var job: int
 	var home := Vector2.ZERO
 	var work := Vector2.ZERO
+	## Where this worker gathers (around their own building).
+	var spots := PackedVector2Array()
 	var state: int = St.HOME
 	var target := Vector2.ZERO
 	var path := PackedVector2Array()
@@ -77,6 +126,9 @@ class Worker:
 	var light: OmniLight3D
 	var timer := 0.0
 	var carry := ""
+	## Builders: the site and the unit they are fetching / working in.
+	var site: WorldConstruction.Site
+	var res := ""
 	var anim := 0.0
 	## Personal offset on the work hours, so they don't all move at once.
 	var shift := 0.0
@@ -93,6 +145,8 @@ func build(p_gen: WorldGenerator, p_village: WorldVillage, p_economy: WorldEcono
 		c.queue_free()
 	_workers.clear()
 	_doors.clear()
+	_open_jobs.clear()
+	_arrival = 0.0
 	_rng.seed = gen.settings.world_seed + 99
 	if _sheets.is_empty():
 		_make_sheets()
@@ -100,29 +154,113 @@ func build(p_gen: WorldGenerator, p_village: WorldVillage, p_economy: WorldEcono
 		if not _doors.has(b.def_id):
 			_doors[b.def_id] = _door(b)
 	_fields = _spots_in(village.field_ids, 24)
-	_forest = _forest_spots(overlay)
-	_build_paths()
-	var beds := _beds()
-	for st: Array in STAFF:
-		if not _doors.has(st[1]):
+	# One crew per staffed building, gathering around that building.
+	var crews: Array = [] # [job, workers, door, spots]
+	_work_spots = PackedVector2Array()
+	for b in village.buildings:
+		if not STAFF.has(b.def_id):
 			continue
-		for i in int(st[2]):
-			var w := Worker.new()
-			w.job = st[0]
-			w.work = _doors[st[1]]
-			w.home = _take_bed(beds, w.work)
-			w.shift = _rng.randf_range(-0.012, 0.012)
-			w.sprite = _sprite()
-			add_child(w.sprite)
-			_add_torch(w)
-			_workers.append(w)
-			if _working_hours(w):
-				_place(w, w.work + Vector2(_rng.randf_range(-0.5, 0.5), _rng.randf_range(-0.5, 0.5)))
+		var job: int = STAFF[b.def_id][0]
+		var door := _door(b)
+		var spots := _job_spots(job, door, b)
+		crews.append([job, int(STAFF[b.def_id][1]), door, spots])
+		_work_spots.append_array(spots)
+	_build_paths()
+	_free_beds = _beds()
+	for crew: Array in crews:
+		for i in int(crew[1]):
+			_spawn(crew[0], crew[2], crew[3])
+	# Everyone else with a bed is a free villager: a builder.
+	while not _free_beds.is_empty():
+		_spawn(Job.BUILDER, _hall(), PackedVector2Array())
+
+
+## A new villager with a job, a workplace and the nearest free bed (or the
+## workplace if no bed is left). `at_home`: a newcomer, who steps out of
+## their new home instead of starting at work.
+func _spawn(job: int, work: Vector2, spots: PackedVector2Array, at_home := false) -> Worker:
+	var w := Worker.new()
+	w.job = job
+	w.work = work
+	w.spots = spots
+	w.home = _take_bed(_free_beds, w.work)
+	w.shift = _rng.randf_range(-0.012, 0.012)
+	w.sprite = _sprite()
+	add_child(w.sprite)
+	_add_torch(w)
+	_workers.append(w)
+	if _working_hours(w):
+		var at := w.home if at_home else w.work + Vector2(_rng.randf_range(-0.5, 0.5), _rng.randf_range(-0.5, 0.5))
+		_place(w, at)
+		_next_cycle(w)
+	else:
+		_place(w, w.home)
+		w.state = St.HOME
+		w.sprite.visible = false
+	population_changed.emit()
+	return w
+
+
+## Newcomers move in over time while beds are free (daytime only): each takes
+## an open job of a new building first, else becomes a builder.
+func _arrivals(delta: float) -> void:
+	if _free_beds.is_empty() or time_of_day < WORK_START or time_of_day > WORK_END:
+		return
+	_arrival += delta
+	if _arrival < ARRIVAL_INTERVAL:
+		return
+	_arrival = 0.0
+	if _open_jobs.is_empty():
+		_spawn(Job.BUILDER, _hall(), PackedVector2Array(), true)
+	else:
+		var j: Array = _open_jobs.pop_front()
+		_spawn(j[0], j[1], j[2], true)
+
+
+func _hall() -> Vector2:
+	return _doors.get("clan_hall", village.fire_pos)
+
+
+## A construction site became a building: a production building takes its
+## crew from the free villagers (as many as there are; newcomers fill the
+## rest), a house adds beds that newcomers move into over time (_arrivals).
+func add_building(b: WorldBuilding) -> void:
+	if not _doors.has(b.def_id):
+		_doors[b.def_id] = _door(b)
+	if STAFF.has(b.def_id):
+		var job: int = STAFF[b.def_id][0]
+		var door := _door(b)
+		var spots := _job_spots(job, door, b)
+		_work_spots.append_array(spots)
+		var need := int(STAFF[b.def_id][1])
+		for w in _workers:
+			if need == 0:
+				break
+			if w.job != Job.BUILDER or w.carry != "":
+				continue
+			_drop_task(w)
+			w.job = job
+			w.work = door
+			w.spots = spots
+			need -= 1
+			if w.state != St.HOME and w.state != St.TO_HOME:
 				_next_cycle(w)
-			else:
-				_place(w, w.home)
-				w.state = St.HOME
-				w.sprite.visible = false
+		# Jobs no builder could take wait for newcomers.
+		for i in need:
+			_open_jobs.append([job, door, spots])
+	# New beds: newcomers move in over time (_arrivals).
+	for i in int(BEDS.get(b.def_id, 0)):
+		_free_beds.append(_door(b))
+	_build_paths(WorldMap.cell_rect(gen, b.cell_id))
+	population_changed.emit()
+
+
+## A builder gives back the unit they reserved but did not pick up yet.
+func _drop_task(w: Worker) -> void:
+	if w.site != null and w.carry == "" and construction:
+		construction.release(w.site, w.res)
+	w.site = null
+	w.res = ""
 
 
 # ---------------------------------------------------------------------------
@@ -132,6 +270,7 @@ func build(p_gen: WorldGenerator, p_village: WorldVillage, p_economy: WorldEcono
 func _process(delta: float) -> void:
 	if gen == null:
 		return
+	_arrivals(delta)
 	var cam := get_viewport().get_camera_3d()
 	for w in _workers:
 		_think(w, delta)
@@ -159,6 +298,7 @@ func _think(w: Worker, delta: float) -> void:
 			return
 	# Evening: finish the delivery in hand, then go home.
 	if not day and w.carry == "" and w.state != St.TO_DROP:
+		_drop_task(w)
 		_go(w, St.TO_HOME, w.home)
 		return
 	match w.state:
@@ -167,7 +307,8 @@ func _think(w: Worker, delta: float) -> void:
 				_arrive(w)
 		St.GATHER, St.CRAFT, St.WAIT:
 			w.timer -= delta
-			if w.job == Job.WOODCUTTER and w.state == St.GATHER and fmod(w.timer, 1.1) < delta:
+			if (w.job == Job.WOODCUTTER or w.job == Job.BUILDER) and w.state == St.GATHER \
+					and fmod(w.timer, 1.1) < delta:
 				chop.emit(w.pos)
 			if w.timer <= 0.0:
 				_done_working(w)
@@ -177,37 +318,50 @@ func _think(w: Worker, delta: float) -> void:
 func _next_cycle(w: Worker) -> void:
 	w.carry = ""
 	match w.job:
-		Job.WOODCUTTER:
-			_go(w, St.TO_SOURCE, _pick(_forest, w.work))
+		Job.BUILDER:
+			# Reserve the next unit a site needs and fetch it from the stock;
+			# with nothing to build, loiter by the hall.
+			var task: Array = construction.take_task(economy) if construction else []
+			if task.is_empty():
+				w.site = null
+				var a := _rng.randf() * TAU
+				_go(w, St.TO_SOURCE, w.work + Vector2(cos(a), sin(a)) * _rng.randf_range(0.8, 2.5))
+			else:
+				w.site = task[0]
+				w.res = task[1]
+				_go(w, St.TO_SOURCE, _hall())
 		Job.FARMER:
 			_go(w, St.TO_SOURCE, _pick(_fields, w.work))
 		Job.CARPENTER:
 			_go(w, St.TO_SOURCE, _doors.get("woodcamp", w.work))
-		Job.WATER:
-			_go(w, St.TO_SOURCE, _doors.get("well", w.work))
+		_:
+			_go(w, St.TO_SOURCE, _pick(w.spots, w.work))
 
 
 func _arrive(w: Worker) -> void:
+	if w.job == Job.BUILDER:
+		_builder_arrive(w)
+		return
 	match w.state:
 		St.TO_SOURCE:
 			if w.job == Job.CARPENTER:
 				# Fetch wood from the woodcutter's pile, or wait for some.
 				if economy.take("wood", 2):
-					w.carry = "log"
+					w.carry = "wood"
 					_go(w, St.TO_WORKSHOP, w.work)
 				else:
 					w.state = St.WAIT
 					w.timer = 4.0
 				return
 			w.state = St.GATHER
-			w.timer = {Job.WOODCUTTER: 5.5, Job.FARMER: 5.0, Job.WATER: 3.0}[w.job] * _rng.randf_range(0.8, 1.2)
+			w.timer = float(YIELD[w.job][4]) * _rng.randf_range(0.8, 1.2)
 		St.TO_WORKSHOP:
 			w.carry = ""
 			w.state = St.CRAFT
 			w.timer = 6.0
 		St.TO_DROP:
-			var res: String = {Job.WOODCUTTER: "wood", Job.FARMER: "grain", Job.CARPENTER: "planks", Job.WATER: "water"}[w.job]
-			var n: int = {Job.WOODCUTTER: 2, Job.FARMER: 2, Job.CARPENTER: 1, Job.WATER: 1}[w.job]
+			var res: String = "planks" if w.job == Job.CARPENTER else YIELD[w.job][1]
+			var n: int = 1 if w.job == Job.CARPENTER else YIELD[w.job][2]
 			economy.add(res, n)
 			delivered.emit(res, n, w.pos)
 			w.carry = ""
@@ -217,21 +371,53 @@ func _arrive(w: Worker) -> void:
 				_go(w, St.TO_HOME, w.home)
 
 
+## Builders: at the stock take the reserved unit (or give the task back if
+## it ran out), at the site start working it in.
+func _builder_arrive(w: Worker) -> void:
+	match w.state:
+		St.TO_SOURCE:
+			if w.site == null:
+				w.state = St.WAIT
+				w.timer = _rng.randf_range(2.5, 5.0)
+			elif not construction.alive(w.site):
+				_drop_task(w)
+				_next_cycle(w)
+			elif economy.take(w.res, 1):
+				w.carry = w.res
+				_go(w, St.TO_DROP, w.site.door)
+			else:
+				_drop_task(w)
+				w.state = St.WAIT
+				w.timer = 3.0
+		St.TO_DROP:
+			if construction.alive(w.site):
+				w.state = St.GATHER
+				w.timer = 3.0 * _rng.randf_range(0.8, 1.2)
+			else:
+				economy.add(w.carry, 1) # the plan was cancelled: back to the stock
+				w.carry = ""
+				_drop_task(w)
+				_next_cycle(w)
+
+
 func _done_working(w: Worker) -> void:
+	if w.job == Job.BUILDER and w.state == St.GATHER:
+		construction.deliver(w.site)
+		w.carry = ""
+		w.site = null
+		w.res = ""
+		if _working_hours(w):
+			_next_cycle(w)
+		else:
+			_go(w, St.TO_HOME, w.home)
+		return
 	match w.state:
 		St.WAIT:
 			_next_cycle(w)
 		St.GATHER:
-			match w.job:
-				Job.WOODCUTTER:
-					w.carry = "log"
-					_go(w, St.TO_DROP, _doors["woodcamp"])
-				Job.FARMER:
-					w.carry = "sheaf"
-					_go(w, St.TO_DROP, _doors.get("clan_hall", w.work))
-				Job.WATER:
-					w.carry = "bucket"
-					_go(w, St.TO_DROP, _doors.get("clan_hall", w.work))
+			var y: Array = YIELD[w.job]
+			w.carry = y[0]
+			_go(w, St.TO_DROP, w.work if y[3] == "camp" else _doors.get("clan_hall", w.work))
 		St.CRAFT:
 			w.carry = "planks"
 			_go(w, St.TO_DROP, _doors.get("clan_hall", w.work))
@@ -267,9 +453,11 @@ func rebuild_paths() -> void:
 		_build_paths()
 
 
-func _build_paths() -> void:
+## Rebuilds the walk grid; with `changed` (map space) only that area is
+## recomputed, as long as the grid still covers everything.
+func _build_paths(changed := Rect2()) -> void:
 	var pts := PackedVector2Array(_doors.values())
-	pts.append_array(_forest)
+	pts.append_array(_work_spots)
 	pts.append_array(_fields)
 	for b in village.buildings:
 		pts.append(Vector2(b.node.position.x, b.node.position.z))
@@ -279,6 +467,9 @@ func _build_paths() -> void:
 	for p in pts:
 		_bounds = _bounds.expand(p)
 	_bounds = _bounds.grow(6.0)
+	if changed.has_area() and _paths.bounds().encloses(_bounds):
+		_paths.refresh(changed)
+		return
 	_paths.build(gen, village, _bounds, WorldPaths.STEP, _overlay)
 
 
@@ -450,21 +641,63 @@ func _spots_in(cell_ids: PackedInt32Array, n: int) -> PackedVector2Array:
 	return out
 
 
-## Forest ground around the woodcamp (where the trees are).
-func _forest_spots(overlay: WorldOverlay) -> PackedVector2Array:
-	var out := PackedVector2Array()
-	if not _doors.has("woodcamp"):
-		return out
-	var hut: Vector2 = _doors["woodcamp"]
+## Where a job gathers around its building (door `at`): forest for the
+## woodcutter, open dry land for the gatherer, the water's edge for fisher and
+## reedcutter, the pit's rim for the digger. Farmers use the field cells and
+## the carpenter / water carrier their own building, so they get none.
+func _job_spots(job: int, at: Vector2, b: WorldBuilding) -> PackedVector2Array:
 	var cs := gen.settings.cell_size
+	match job:
+		Job.WOODCUTTER:
+			return _spots_around(at, cs * 0.3, cs * 1.1, 14, func(p: Vector2) -> bool:
+				return _overlay.sample_biome(p).r > 0.45 and _dry(p))
+		Job.GATHERER:
+			return _spots_around(at, cs * 0.25, cs * 0.9, 12, _dry)
+		Job.FISHER, Job.REEDCUTTER:
+			var shore := _spots_around(at, 0.6, cs * 0.9, 10, _at_water)
+			return shore if not shore.is_empty() else PackedVector2Array([at])
+		Job.DIGGER:
+			# Around the pit (the building's middle), at about its rim.
+			var mid := Vector2(b.node.position.x, b.node.position.z)
+			var r := maxf(mid.distance_to(at) - 0.3, 0.6)
+			var rim := PackedVector2Array()
+			for k in 6:
+				var a := TAU * k / 6.0
+				var p := mid + Vector2(cos(a), sin(a)) * r
+				if _dry(p):
+					rim.append(p)
+			return rim if not rim.is_empty() else PackedVector2Array([at])
+		Job.WATER:
+			return PackedVector2Array([at])
+	return PackedVector2Array()
+
+
+## Up to n random points between r0 and r1 from c that pass `ok`.
+func _spots_around(c: Vector2, r0: float, r1: float, n: int, ok: Callable) -> PackedVector2Array:
+	var out := PackedVector2Array()
 	for _t in 400:
 		var a := _rng.randf() * TAU
-		var p := hut + Vector2(cos(a), sin(a)) * _rng.randf_range(cs * 0.3, cs * 1.1)
-		if overlay.sample_biome(p).r > 0.45 and gen.surface_at(p) > gen.settings.water_level + 0.2:
+		var p := c + Vector2(cos(a), sin(a)) * _rng.randf_range(r0, r1)
+		if ok.call(p):
 			out.append(p)
-			if out.size() >= 14:
+			if out.size() >= n:
 				break
 	return out
+
+
+func _dry(p: Vector2) -> bool:
+	return gen.surface_at(p) > gen.settings.water_level + 0.2 and not gen.is_water(p, 0.05)
+
+
+## Dry ground with water right beside it.
+func _at_water(p: Vector2) -> bool:
+	if not _dry(p):
+		return false
+	for k in 6:
+		var a := TAU * k / 6.0
+		if gen.is_water(p + Vector2(cos(a), sin(a)) * 1.2, 0.05):
+			return true
+	return false
 
 
 # ---------------------------------------------------------------------------
@@ -487,43 +720,30 @@ func _sprite() -> Sprite3D:
 	return s
 
 
-## The NPC sheet plus one copy per carried item, drawn at the arms (the row
-## with the widest run of pixels) of every frame.
+## The NPC sheet plus one copy per carried resource, its icon carried on the
+## head (placed from the arms, the widest row of pixels) in every frame.
 func _make_sheets() -> void:
-	var tex: Texture2D = load(SHEET)
-	var base := tex.get_image()
-	if base.is_compressed():
-		base.decompress()
-	base.convert(Image.FORMAT_RGBA8)
-	var items := {
-		# [dx from arms center, dy from arms row, rows of pixels ("." empty)]
-		"log": [-3, -1, ["eLLLLLe", "dLLLLLd"]],
-		"sheaf": [1, -4, [".s.s", "ssss", ".SS.", ".SS.", ".S.."]],
-		"bucket": [2, 0, ["|..", "BwB", "BBB"]],
-		"planks": [-4, -2, ["pppppppp", "PPPPPPPP"]],
-	}
-	var pal := {
-		"L": Color(0.47, 0.32, 0.2), "e": Color(0.78, 0.62, 0.4), "d": Color(0.34, 0.22, 0.14),
-		"s": Color(0.9, 0.78, 0.42), "S": Color(0.74, 0.6, 0.3),
-		"B": Color(0.42, 0.33, 0.25), "w": Color(0.45, 0.62, 0.8), "|": Color(0.3, 0.25, 0.2),
-		"p": Color(0.82, 0.66, 0.46), "P": Color(0.6, 0.45, 0.3),
-	}
-	items[""] = [0, 0, []]
-	for key: String in items:
+	var src := _rgba(load(SHEET))
+	# Widen every frame (figure centered) and add headroom, so a whole icon fits.
+	var base := Image.create_empty(FRAMES * FRAME_W, src.get_height() + PAD_TOP, false, Image.FORMAT_RGBA8)
+	for f in FRAMES:
+		base.blit_rect(src, Rect2i(f * SRC_W, 0, SRC_W, src.get_height()),
+			Vector2i(f * FRAME_W + (FRAME_W - SRC_W) / 2, PAD_TOP))
+	var keys: Array = [""]
+	keys.append_array(CARRIED)
+	for key: String in keys:
 		var img := base.duplicate() as Image
-		var it: Array = items[key]
-		for f in FRAMES:
-			var arms := _arms(base, f)
-			for ry in (it[2] as Array).size():
-				var row: String = it[2][ry]
-				for rx in row.length():
-					var ch := row[rx]
-					if ch == ".":
-						continue
-					var x := f * FRAME_W + arms.x + int(it[0]) + rx
-					var y := arms.y + int(it[1]) + ry
-					if x >= f * FRAME_W and x < (f + 1) * FRAME_W and y >= 0 and y < img.get_height():
-						img.set_pixel(x, y, pal[ch])
+		if key != "":
+			var icon := _rgba(load(ICON % CARRY_ICON.get(key, key)))
+			icon = icon.get_region(icon.get_used_rect())
+			var sz := icon.get_size()
+			for f in FRAMES:
+				var arms := _arms(base, f)
+				# Carried on the head (resting on its top pixel), bobbing with the walk.
+				var at := Vector2i(f * FRAME_W + arms.x - sz.x / 2, arms.y - 3 - sz.y)
+				at.x = clampi(at.x, f * FRAME_W + 1, (f + 1) * FRAME_W - 1 - sz.x)
+				at.y = maxi(at.y, 0)
+				img.blend_rect(icon, Rect2i(Vector2i.ZERO, sz), at)
 		_sheets[key] = ImageTexture.create_from_image(_outlined(img))
 		# Torch variant: a stick held up in the other hand.
 		var ti := img.duplicate() as Image
@@ -537,6 +757,14 @@ func _make_sheets() -> void:
 					ti.set_pixel(x, y, Color(0.28, 0.19, 0.12))
 			_tips.append(Vector2i(x - f * FRAME_W, maxi(arms.y - 4, 0)))
 		_sheets[key + "+t"] = ImageTexture.create_from_image(_outlined(ti))
+
+
+static func _rgba(tex: Texture2D) -> Image:
+	var img := tex.get_image()
+	if img.is_compressed():
+		img.decompress()
+	img.convert(Image.FORMAT_RGBA8)
+	return img
 
 
 ## A dark 1 px outline around the figure (within each frame), so workers read
@@ -605,3 +833,13 @@ static func blob_shadow(width: float) -> MeshInstance3D:
 	mi.position.y = 0.04
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return mi
+
+
+## Number of villagers (workers) living in the settlement.
+func population() -> int:
+	return _workers.size()
+
+
+## Total beds in all housing buildings.
+func housing() -> int:
+	return _beds().size() if village else 0

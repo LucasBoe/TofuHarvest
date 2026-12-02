@@ -1,35 +1,35 @@
-[gd_resource type="ShaderMaterial" load_steps=4 format=3]
+[gd_resource type="ShaderMaterial" load_steps=4 format=3 uid="uid://bcyx8wd37k2w"]
 
-[ext_resource type="Shader" path="res://shaders/building_outline.gdshader" id="1_2imed"]
-[ext_resource type="Shader" path="res://shaders/building.gdshader" id="2_6xq8w"]
+[ext_resource type="Shader" uid="uid://drqouj036vcq4" path="res://shaders/building_outline.gdshader" id="1_2imed"]
+[ext_resource type="Shader" uid="uid://c8hdhocpmh2sa" path="res://shaders/building.gdshader" id="2_6xq8w"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_f47q5"]
 render_priority = 0
 shader = ExtResource("1_2imed")
-shader_parameter/outline_color = null
-shader_parameter/thickness = null
+shader_parameter/outline_color = Color(0.2, 0.15, 0.11, 1)
+shader_parameter/thickness = 1.0
 
 [resource]
 render_priority = 0
 next_pass = SubResource("ShaderMaterial_f47q5")
 shader = ExtResource("2_6xq8w")
-shader_parameter/daub = null
-shader_parameter/planks = null
-shader_parameter/logs = null
-shader_parameter/thatch = null
-shader_parameter/shingles = null
-shader_parameter/turf = null
-shader_parameter/stone = null
-shader_parameter/timber = null
-shader_parameter/dark = null
-shader_parameter/glass = null
-shader_parameter/wattle = null
-shader_parameter/hide = null
-shader_parameter/log_end = null
-shader_parameter/cloth = null
-shader_parameter/soil = null
-shader_parameter/water = null
-shader_parameter/rope = null
-shader_parameter/metal = null
-shader_parameter/glow = null
-shader_parameter/wrap = null
+shader_parameter/daub = Color(0.6, 0.5, 0.38, 1)
+shader_parameter/planks = Color(0.46, 0.35, 0.25, 1)
+shader_parameter/logs = Color(0.44, 0.32, 0.22, 1)
+shader_parameter/thatch = Color(0.68, 0.57, 0.35, 1)
+shader_parameter/shingles = Color(0.52, 0.43, 0.33, 1)
+shader_parameter/turf = Color(0.36, 0.4, 0.2, 1)
+shader_parameter/stone = Color(0.52, 0.51, 0.47, 1)
+shader_parameter/timber = Color(0.32, 0.23, 0.16, 1)
+shader_parameter/dark = Color(0.1, 0.08, 0.07, 1)
+shader_parameter/glass = Color(0.14, 0.12, 0.1, 1)
+shader_parameter/wattle = Color(0.56, 0.44, 0.29, 1)
+shader_parameter/hide = Color(0.47, 0.21, 0.19, 1)
+shader_parameter/log_end = Color(0.7, 0.56, 0.38, 1)
+shader_parameter/cloth = Color(0.78, 0.71, 0.56, 1)
+shader_parameter/soil = Color(0.42, 0.31, 0.21, 1)
+shader_parameter/water = Color(0.15, 0.2, 0.22, 1)
+shader_parameter/rope = Color(0.3, 0.24, 0.16, 1)
+shader_parameter/metal = Color(0.4, 0.36, 0.32, 1)
+shader_parameter/glow = 0.0
+shader_parameter/wrap = 0.65

@@ -28,6 +28,9 @@ const DEPTH_STEP := 64.0
 var source: Camera3D
 var rig: CameraController
 var day_night: DayNightCycle
+## Debug toggle (HUD): the cloud layers shown when zoomed far out (off for
+## testing for now).
+var clouds_enabled := false
 
 var _sub: SubViewport
 var _cam: Camera3D
@@ -212,7 +215,7 @@ func _process(_delta: float) -> void:
 	_rect.position = Vector2(-(MARGIN + fx), -(MARGIN - fy)) * pixel_scale
 	_outline.position = _rect.position
 
-	var cloud_amount := rig.far_zoom_blend()
+	var cloud_amount := rig.far_zoom_blend() if clouds_enabled else 0.0
 	var material := _cloud_material if cloud_amount > 0.0 else null
 	if _rect.material != material:
 		_rect.material = material

@@ -47,6 +47,26 @@ const DEFS := {
 	"fishers": {"name": "Fishers Hut", "mesh": "gen://fishers", "roof": [], "props": []},
 	"reedcamp": {"name": "Reedcamp", "mesh": "gen://reedcamp", "roof": [], "props": []},
 }
+## Buildings the lord can order (zone ring, WorldZones), in ring order:
+## id -> {type: the cell type the cell becomes, needs: terrain tags, any one
+## of which must hold}. Tags: "meadow" (meadow, wildflowers, golden field),
+## "swamp", "forest" (dark or lush), "shore" (cell at a water's edge), "any".
+## The folk build as many of it as fit the cell's slots. `cost`: what builders
+## carry from the stock to the site, one unit per trip, per building.
+const PLACEABLE := {
+	"hut": {"type": CellType.SETTLEMENT, "needs": ["meadow", "swamp"], "cost": {"wood": 4, "reed": 2}},
+	"reedcamp": {"type": CellType.SHORE, "needs": ["swamp", "shore"], "cost": {"wood": 3}},
+	"farm": {"type": CellType.AGRICULTURE, "needs": ["meadow"], "cost": {"wood": 5, "reed": 2}},
+	"gatherers": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 3, "reed": 1}},
+	"fishers": {"type": CellType.SHORE, "needs": ["shore"], "cost": {"wood": 4, "reed": 1}},
+	"woodcamp": {"type": CellType.WOODLAND, "needs": ["forest"], "cost": {"wood": 3}},
+	"digpit": {"type": CellType.SETTLEMENT, "needs": ["swamp"], "cost": {"wood": 2}},
+}
+## Display names of the terrain tags (for "Needs meadow or swamp").
+const NEED_NAMES := {
+	"meadow": "meadow", "swamp": "swamp", "forest": "forest", "shore": "a water's edge",
+}
+
 ## Which surface of each building model is its roof.
 const ROOF_SURFACE := {
 	"res://meshes/buildings/house_1x2.glb": 1, "res://meshes/buildings/house_2x2.glb": 2,
@@ -76,20 +96,20 @@ static func roof_material(id: String) -> Material:
 	return m
 
 
-## The starting settlement, in the order WorldVillage.plan picks the cells:
-## the central fire cell (clan hall), three settlement cells around it, the
-## farm, the woodland and the shore (by the water).
+## The starting settlement: only the central fire cell with the clan hall.
+## Everything else the lord orders (PLACEABLE).
 const START := [
 	{"type": CellType.SETTLEMENT, "buildings": ["clan_hall"]},
+]
+## The fullest set of buildings a cell of each type holds: used to test how
+## many building slots a cell really has (WorldVillage._slot_set).
+const SLOT_SETS := [
 	{"type": CellType.SETTLEMENT, "buildings": ["hut", "hut", "gatherers"]},
 	{"type": CellType.SETTLEMENT, "buildings": ["hut", "hut", "digpit"]},
-	{"type": CellType.SETTLEMENT, "buildings": ["hut", "hut"]},
 	{"type": CellType.AGRICULTURE, "buildings": ["farm"]},
 	{"type": CellType.WOODLAND, "buildings": ["woodcamp"]},
 	{"type": CellType.SHORE, "buildings": ["fishers", "reedcamp"]},
 ]
-## Extra field cells around the farm.
-const START_FIELDS := 3
 
 
 static func type_name(t: int) -> String:

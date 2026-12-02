@@ -30,6 +30,8 @@ var _gen: WorldGenerator
 var _overlay: WorldOverlay
 var _village: WorldVillage
 var _avoid: Array = [] # grown building footprints
+## Village cells whose grass is already thinned (see clear_building).
+var _thinned := {}
 var _side := 0
 var _origin := Vector2.ZERO
 var _density := FastNoiseLite.new()
@@ -57,6 +59,7 @@ func build(gen: WorldGenerator, overlay: WorldOverlay, village: WorldVillage) ->
 	_kind.seed = gen.settings.world_seed + 57
 	_kind.frequency = 0.11
 	_avoid.clear()
+	_thinned = village.cells.duplicate()
 	for b in village.buildings:
 		var grown := Geometry2D.offset_polygon(b.footprint, 0.5)
 		if not grown.is_empty():
@@ -106,6 +109,34 @@ func build(gen: WorldGenerator, overlay: WorldOverlay, village: WorldVillage) ->
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			node.add_child(mmi)
 		_chunks.append([(Vector2(key) + Vector2(0.5, 0.5)) * CHUNK, node])
+
+
+## A building went up (`area`: its cell's bounding box): removes the grass a
+## full build would no longer place - under its grown footprint, in clear
+## spots, and three in four tufts the first time its cell is village ground -
+## without re-scattering the whole map.
+func clear_building(b: WorldBuilding, area: Rect2) -> void:
+	if _gen == null:
+		return
+	var gen := _gen
+	var grown := Geometry2D.offset_polygon(b.footprint, 0.5)
+	var avoid: PackedVector2Array = grown[0] if not grown.is_empty() else PackedVector2Array()
+	if not avoid.is_empty():
+		_avoid.append(avoid)
+	var thin := _village.cells.has(b.cell_id) and not _thinned.has(b.cell_id)
+	if thin:
+		_thinned[b.cell_id] = true
+	var id := b.cell_id
+	var spots: Array = _village.clear_spots.filter(func(cs: Array) -> bool: return area.has_point(cs[0]))
+	WorldProps.hide_instances(self, area, func(p: Vector2) -> bool:
+		if not avoid.is_empty() and Geometry2D.is_point_in_polygon(p, avoid):
+			return true
+		for cs: Array in spots:
+			if p.distance_to(cs[0]) < cs[1] * 0.6:
+				return true
+		# Trampled village ground keeps a quarter (stable per position).
+		return thin and gen.cell_at(p) == id \
+			and float(hash(Vector2i(roundi(p.x * 64.0), roundi(p.y * 64.0))) & 0xFFFF) / 65535.0 > 0.25)
 
 
 ## Shows chunks near the view; everything off when zoomed far out.

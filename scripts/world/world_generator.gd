@@ -32,6 +32,10 @@ var grid: Dictionary = {}
 ## Smoothed river centerlines and their water surface height per point.
 var river_paths: Array[PackedVector2Array] = []
 var river_surface: Array[PackedFloat32Array] = []
+## River and pond water plus its steep bank, as short polygon chunks (map
+## space) with their bounding boxes. Cells subtract them to get their land.
+var water_polys: Array[PackedVector2Array] = []
+var water_boxes: Array[Rect2] = []
 
 ## Terrain raster (the rendered surface): heights on a square grid.
 var terrain_origin := Vector2.ZERO
@@ -86,6 +90,10 @@ var _rv_water := PackedFloat32Array()
 const RV_NONE := 1.0e4
 const BANK_K := 0.3 # steepness of the river valley walls
 const POND_K := 0.12 # ponds sit in gentler, shallower bowls
+## Steep valley wall beyond the visible water that counts as not buildable.
+const BANK_MARGIN := 0.6
+## River polygons are cut into chunks of this many centerline points.
+const WATER_CHUNK := 12
 
 
 func generate(p_settings: WorldGenSettings) -> Array[WorldCell]:
@@ -113,6 +121,7 @@ func generate(p_settings: WorldGenSettings) -> Array[WorldCell]:
 	# 4. Classification.
 	_assign_elevation()
 	_mark_river_cells()
+	_build_land()
 	_assign_terrain()
 	# 5. Roads: graph along the cell borders; the player builds on it.
 	_build_road_graph()
@@ -618,7 +627,17 @@ func surface_at(p: Vector2) -> float:
 	return h11 + (h01 - h11) * (1.0 - fx) + (h10 - h11) * (1.0 - fz)
 
 
-## River water surface height at p, or -INF if there is no river.
+## Water at p: a lake (ground below the water level) or a river over the
+## ground. `margin` widens it a little (keeps walkers off the very edge).
+## The one water test for walking, building and the wet share.
+func is_water(p: Vector2, margin := 0.05) -> bool:
+	var g := surface_at(p)
+	return g < settings.water_level + 0.03 + margin or water_at(p) > g - margin
+
+
+## River water surface height at p, or -INF if there is no river. The surface
+## field reaches past the banks: there is only water where it lies above the
+## ground (see is_water).
 func water_at(p: Vector2) -> float:
 	var w := _sample_grid(_rv_water, _rv_origin, _rv_step, _rv_side, p, -RV_NONE)
 	return w if w > -RV_NONE * 0.5 else -INF
@@ -934,6 +953,8 @@ func _wild_biome(p: Vector2) -> Color:
 func _build_rivers(rng: RandomNumberGenerator) -> void:
 	river_paths.clear()
 	river_surface.clear()
+	water_polys.clear()
+	water_boxes.clear()
 	_rv_step = 1.0
 	var r_play := settings.map_radius * (1.0 + settings.boundary_wobble) * settings.cell_size
 	var r_rv := terrain_radius()
@@ -1025,6 +1046,8 @@ func _build_rivers(rng: RandomNumberGenerator) -> void:
 		river_paths.append(pts)
 		river_surface.append(surf)
 		_carve_river(pts, surf)
+	for pts in river_paths:
+		_add_river_water(pts)
 
 
 func _raster_index(p: Vector2, origin: Vector2, step: float, side: int) -> int:
@@ -1182,6 +1205,131 @@ func _carve_pond(p: Vector2) -> void:
 			var e := maxf(q.distance_to(p) - radius * wob, 0.0)
 			var i := zi * _rv_side + xi
 			_rv_limit[i] = minf(_rv_limit[i], bed + POND_K * e * e)
+	# Water shows where the bowl dips below the water level.
+	var shore := sqrt(maxf(settings.water_level - bed, 0.0) / POND_K) + BANK_MARGIN
+	var poly := PackedVector2Array()
+	for k in 32:
+		var dir := Vector2.from_angle(TAU * k / 32.0)
+		var q := p + dir * radius
+		var wob := 1.0 + _meander_noise.get_noise_2d(q.x * 3.0, q.y * 3.0) * 0.25
+		poly.append(p + dir * (radius * wob + shore))
+	_add_water_poly(poly)
+
+
+## The river's water band (and bank) as polygons, in short overlapping
+## chunks so each cell only clips against the pieces near it. In the carved
+## valley the water reaches as far as the bed stays below the surface
+## (bed + BANK_K * e^2 = surface -> e = sqrt(river_depth / BANK_K)); on flat
+## low ground it spills wider, so the width is measured along the river.
+## Runs after all rivers are carved (later ones reshape earlier valleys).
+func _add_river_water(pts: PackedVector2Array) -> void:
+	var carved := settings.river_width * 0.5 + sqrt(settings.river_depth / BANK_K)
+	var reach := PackedFloat32Array()
+	reach.resize(pts.size())
+	for k in pts.size():
+		var t := (pts[mini(k + 1, pts.size() - 1)] - pts[maxi(k - 1, 0)]).normalized()
+		var nrm := Vector2(-t.y, t.x)
+		var r := carved
+		for side: float in [-1.0, 1.0]:
+			var d := carved
+			while d < carved + 4.5 and _river_wet(pts[k] + nrm * side * (d + 0.25)):
+				d += 0.25
+			r = maxf(r, d)
+		reach[k] = r
+	var k := 0
+	while k < pts.size() - 1:
+		var last := mini(k + WATER_CHUNK + 1, pts.size())
+		var half := 0.0
+		for i in range(k, last):
+			half = maxf(half, reach[i])
+		half += BANK_MARGIN
+		for poly in Geometry2D.offset_polyline(pts.slice(k, last), half, Geometry2D.JOIN_ROUND, Geometry2D.END_ROUND):
+			if not Geometry2D.is_polygon_clockwise(poly):
+				_add_water_poly(poly)
+		k += WATER_CHUNK
+	# Round caps at source and mouth (offset_polyline ends them flat).
+	for i: int in [0, pts.size() - 1]:
+		var cap := PackedVector2Array()
+		for a in 16:
+			cap.append(pts[i] + Vector2.from_angle(TAU * a / 16.0) * (reach[i] + BANK_MARGIN))
+		_add_water_poly(cap)
+
+
+## River water over the (analytic) ground at p; the terrain raster does not
+## exist yet while the rivers are laid out.
+func _river_wet(p: Vector2) -> bool:
+	return water_at(p) > height_at(p) - 0.05
+
+
+func _add_water_poly(poly: PackedVector2Array) -> void:
+	var lo := poly[0]
+	var hi := poly[0]
+	for q in poly:
+		lo = lo.min(q)
+		hi = hi.max(q)
+	water_polys.append(poly)
+	water_boxes.append(Rect2(lo, hi - lo))
+
+
+## Per cell: its land, the outline minus water and banks. Most cells are all
+## land; a river cuts a notch or splits the cell, a pond can leave a hole.
+## The cell itself (outline, neighbors, type) stays as it is.
+func _build_land() -> void:
+	for c in cells:
+		c.land = [c.outline] as Array[PackedVector2Array]
+		c.land_holes = [] as Array[PackedVector2Array]
+		c.land_center = c.centroid
+		c.land_share = 1.0
+		if c.outline.size() < 3:
+			c.land_share = 0.0
+			continue
+		var full := absf(polygon_area(c.outline))
+		var lo := c.outline[0]
+		var hi := c.outline[0]
+		for q in c.outline:
+			lo = lo.min(q)
+			hi = hi.max(q)
+		var box := Rect2(lo, hi - lo)
+		var pieces: Array[PackedVector2Array] = [c.outline]
+		var holes: Array[PackedVector2Array] = []
+		var touched := false
+		for w in water_polys.size():
+			if not water_boxes[w].intersects(box):
+				continue
+			touched = true
+			var next: Array[PackedVector2Array] = []
+			for piece in pieces:
+				for r in Geometry2D.clip_polygons(piece, water_polys[w]):
+					if Geometry2D.is_polygon_clockwise(r):
+						holes.append(r)
+					else:
+						next.append(r)
+			pieces = next
+		if not touched:
+			continue
+		pieces.sort_custom(func(a: PackedVector2Array, b: PackedVector2Array) -> bool:
+			return absf(polygon_area(a)) > absf(polygon_area(b)))
+		var area := 0.0
+		for piece in pieces:
+			area += absf(polygon_area(piece))
+		for h in holes:
+			area -= absf(polygon_area(h))
+		c.land = pieces
+		c.land_holes = holes
+		c.land_share = clampf(area / maxf(full, 1e-6), 0.0, 1.0)
+		if not pieces.is_empty():
+			c.land_center = polygon_centroid(pieces[0])
+
+
+## p lies on the cell's land (not in its water, bank or a pond hole).
+func on_land(c: WorldCell, p: Vector2) -> bool:
+	for h in c.land_holes:
+		if Geometry2D.is_point_in_polygon(p, h):
+			return false
+	for piece in c.land:
+		if Geometry2D.is_point_in_polygon(p, piece):
+			return true
+	return false
 
 
 func _mark_river_cells() -> void:

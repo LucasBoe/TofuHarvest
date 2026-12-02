@@ -4,7 +4,7 @@ extends Node
 ## its azimuth turns once per day and its elevation follows the time of day
 ## (rises at 0.25, highest at 0.5, sets at 0.75). At night a dim, cool moon
 ## takes over (from the opposite side) and the fire becomes the main light.
-## Sky, ambient light, fog and the mist follow along.
+## Sky, ambient light and the fog follow along.
 ##
 ##   T: fast-forward time (x30) while held.
 
@@ -25,7 +25,7 @@ var env: Environment
 var sky: ProceduralSkyMaterial
 var map: WorldMap
 
-## 0 = day, 1 = night (for things like the fire and the mist).
+## 0 = day, 1 = night (for things like the fire).
 var night := 0.0
 
 # Palette (sRGB).
@@ -42,6 +42,10 @@ const HORIZON_NIGHT := Color(0.06, 0.07, 0.12)
 const FOG_DAY := Color(0.52, 0.6, 0.64)
 const FOG_DUSK := Color(0.45, 0.32, 0.26)
 const FOG_NIGHT := Color(0.05, 0.06, 0.10)
+# Ground fog particles (unshaded): pale by day, warm at dusk, moonlit blue at night.
+const GROUND_FOG_DAY := Color(0.82, 0.84, 0.86)
+const GROUND_FOG_DUSK := Color(0.92, 0.72, 0.6)
+const GROUND_FOG_NIGHT := Color(0.5, 0.58, 0.82)
 
 
 func setup(p_sun: DirectionalLight3D, p_env: Environment, p_map: WorldMap) -> void:
@@ -114,8 +118,12 @@ func _apply() -> void:
 		sky.ground_horizon_color = hz
 	if map:
 		map.set_light_level(lerpf(0.15, 1.0, day), night, firelight)
-		# Shafts in the low sun of morning and evening.
-		map.set_sun(sun_dir, smoothstep(0.0, 0.15, h) * (1.0 - smoothstep(0.45, 0.8, h)))
+		# Shafts: strength over the day from the map's curve (only while the sun is up).
+		map.set_sun(sun_dir, map.shaft_amount_at(t) * smoothstep(-0.05, 0.05, h))
+		# Ground fog over water, swamp and forest: each type sets its amount over
+		# the day with its own curve (FogEmitter.amount_curve).
+		var fog_tint := GROUND_FOG_NIGHT.lerp(GROUND_FOG_DAY, day).lerp(GROUND_FOG_DUSK, dusk * 0.5)
+		map.set_ground_fog(t, lerpf(0.42, 1.0, day), fog_tint)
 	# Tree leaf highlights follow the sun (and vanish at night).
 	TreeCards.material().set_shader_parameter("sun_dir", sun_dir.normalized())
 	TreeCards.material().set_shader_parameter("sun_amount", smoothstep(-0.04, 0.1, h))

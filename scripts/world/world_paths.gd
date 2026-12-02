@@ -19,6 +19,12 @@ const GROUND_COST := 1.6
 var _grid := AStarGrid2D.new()
 var _origin := Vector2.ZERO
 var _size := Vector2i.ZERO
+## What the last build used (refresh re-stamps with the same).
+var _gen: WorldGenerator
+var _village: WorldVillage
+var _overlay: WorldOverlay
+var _block_forest := false
+var _playable_only := false
 
 
 ## `bounds`: the area (map space) to cover. `overlay`: slow ground (lush
@@ -26,6 +32,11 @@ var _size := Vector2i.ZERO
 ## (except clearings). `playable_only`: block the rim.
 func build(gen: WorldGenerator, village: WorldVillage, bounds: Rect2, step := STEP,
 		overlay: WorldOverlay = null, block_forest := false, playable_only := false) -> void:
+	_gen = gen
+	_village = village
+	_overlay = overlay
+	_block_forest = block_forest
+	_playable_only = playable_only
 	_step = step
 	_origin = bounds.position
 	_size = Vector2i(ceili(bounds.size.x / _step), ceili(bounds.size.y / _step))
@@ -36,45 +47,78 @@ func build(gen: WorldGenerator, village: WorldVillage, bounds: Rect2, step := ST
 	_grid.default_compute_heuristic = AStarGrid2D.HEURISTIC_OCTILE
 	_grid.default_estimate_heuristic = AStarGrid2D.HEURISTIC_OCTILE
 	_grid.update()
-	_grid.fill_weight_scale_region(_grid.region, GROUND_COST)
-	var water := gen.settings.water_level + 0.12
-	for y in _size.y:
-		for x in _size.x:
+	_stamp(_grid.region)
+
+
+## The area the grid covers (map space).
+func bounds() -> Rect2:
+	return Rect2(_origin, Vector2(_size) * _step)
+
+
+## Recomputes only the grid points in `area` (map space), e.g. after a
+## building went up there: much cheaper than a full build.
+func refresh(area: Rect2) -> void:
+	if _gen == null:
+		return
+	var c0 := _cell(area.position)
+	var c1 := _cell(area.end)
+	_stamp(Rect2i(c0, c1 - c0 + Vector2i.ONE))
+
+
+## Classifies every grid point in `r` (grid coords): ground, water, forest,
+## building and deco footprints, roads.
+func _stamp(r: Rect2i) -> void:
+	r = r.intersection(_grid.region)
+	if r.size.x <= 0 or r.size.y <= 0:
+		return
+	var gen := _gen
+	var village := _village
+	_grid.fill_solid_region(r, false)
+	_grid.fill_weight_scale_region(r, GROUND_COST)
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
 			var p := _world(Vector2i(x, y))
-			var solid := gen.surface_at(p) < water or gen.water_at(p) > -INF
-			if not solid and playable_only:
+			# Only actual water: river banks stay walkable.
+			var solid := gen.is_water(p, 0.09)
+			if not solid and _playable_only:
 				var id := gen.cell_at(p)
 				solid = id < 0 or not gen.cells[id].playable
-			if not solid and overlay and block_forest and overlay.sample_biome(p).r > 0.45 \
-					and overlay.sample_biome2(p).r < 0.3:
+			if not solid and _overlay and _block_forest and _overlay.sample_biome(p).r > 0.45 \
+					and _overlay.sample_biome2(p).r < 0.3:
 				solid = true
 				for cs: Array in village.clear_spots:
 					if p.distance_to(cs[0]) < cs[1]:
 						solid = false
 			if solid:
 				_grid.set_point_solid(Vector2i(x, y))
-			elif overlay:
+			elif _overlay:
 				# Lush forest and swamp: crossable but slow, so paths go
 				# around them when that is quicker.
-				var f := overlay.walk_factor(p)
+				var f := _overlay.walk_factor(p)
 				if f < 0.98:
 					_grid.set_point_weight_scale(Vector2i(x, y), GROUND_COST / f)
 	for b in village.buildings:
 		var grown := Geometry2D.offset_polygon(b.footprint, 0.2)
 		if not grown.is_empty():
-			_fill_poly(grown[0])
+			_fill_poly(grown[0], r)
 	for fp in village.deco_footprints:
-		_fill_poly(fp)
+		_fill_poly(fp, r)
 	# Roads: cheaper (and never blocked).
 	var half := gen.settings.road_width * 0.5
+	var area := Rect2(_world(r.position) - Vector2.ONE * (_step + half),
+		Vector2(r.size) * _step + Vector2.ONE * (_step + half) * 2.0)
 	for e: int in gen.roads:
 		var line: PackedVector2Array = gen.road_edge_line[e]
 		for k in line.size() - 1:
 			var a := line[k]
 			var bb := line[k + 1]
+			if not area.intersects(Rect2(a, Vector2.ZERO).expand(bb)):
+				continue
 			var n := maxi(1, ceili(a.distance_to(bb) / (_step * 0.5)))
 			for i in n + 1:
-				_mark_road(a.lerp(bb, float(i) / n), half)
+				var q := a.lerp(bb, float(i) / n)
+				if area.has_point(q):
+					_mark_road(q, half, r)
 
 
 ## Keep a position on walkable ground, snapping only when its grid cell is blocked.
@@ -150,26 +194,27 @@ func _clear(a: Vector2i, b: Vector2i) -> bool:
 	return true
 
 
-func _fill_poly(poly: PackedVector2Array) -> void:
+## Blocks the grid points inside poly (only those in r).
+func _fill_poly(poly: PackedVector2Array, r: Rect2i) -> void:
 	var lo := poly[0]
 	var hi := poly[0]
 	for p in poly:
 		lo = lo.min(p)
 		hi = hi.max(p)
-	var c0 := _cell(lo)
-	var c1 := _cell(hi)
+	var c0 := _cell(lo).max(r.position)
+	var c1 := _cell(hi).min(r.end - Vector2i.ONE)
 	for y in range(c0.y, c1.y + 1):
 		for x in range(c0.x, c1.x + 1):
 			if Geometry2D.is_point_in_polygon(_world(Vector2i(x, y)), poly):
 				_grid.set_point_solid(Vector2i(x, y))
 
 
-func _mark_road(p: Vector2, half: float) -> void:
-	var r := ceili(half / _step)
+func _mark_road(p: Vector2, half: float, r: Rect2i) -> void:
+	var n := ceili(half / _step)
 	var c := _cell(p)
-	for dy in range(-r, r + 1):
-		for dx in range(-r, r + 1):
+	for dy in range(-n, n + 1):
+		for dx in range(-n, n + 1):
 			var q := c + Vector2i(dx, dy)
-			if _grid.is_in_boundsv(q) and _world(q).distance_to(p) <= half:
+			if r.has_point(q) and _world(q).distance_to(p) <= half:
 				_grid.set_point_solid(q, false)
 				_grid.set_point_weight_scale(q, 1.0)

@@ -2,7 +2,7 @@
 class_name WorldMap
 extends Node3D
 ## The world in the scene: terrain with the soft grid overlay (revealed around
-## the cursor), rivers and ponds, vegetation, player-built roads, drifting mist,
+## the cursor), rivers and ponds, vegetation, player-built roads, ground fog,
 ## picking and the road tool.
 
 signal generated(stats: Dictionary)
@@ -14,13 +14,15 @@ signal hovered_building_changed(building: WorldBuilding)
 signal selected_building_changed(building: WorldBuilding)
 
 const TERRAIN_SHADER := preload("res://shaders/terrain.gdshader")
-const MIST_SHADER := preload("res://shaders/mist.gdshader")
 const WATER_SHADER := preload("res://shaders/water.gdshader")
 const PROPS_SHADER := preload("res://shaders/props.gdshader")
 
 @export var settings: WorldGenSettings
 @export_tool_button("Regenerate", "Reload") var regenerate_action := regenerate
 @export_tool_button("Random Seed", "RandomNumberGenerator") var random_seed_action := randomize_seed
+## Sun shaft strength over the day: x = time of day (0 midnight, 0.25 sunrise,
+## 0.5 noon, 0.75 sunset), y = amount (0 none .. 1 full).
+@export var shaft_amount_curve: Curve = preload("res://materials/shaft_amount_curve.tres")
 
 var generator := WorldGenerator.new()
 var overlay := WorldOverlay.new()
@@ -41,7 +43,8 @@ var _road_preview := PackedInt32Array()
 
 var _terrain: MeshInstance3D
 var _water: MeshInstance3D
-var _mist: Node3D
+## Particle ground fog over water, swamp and forest (fades out at midday).
+var _fog: WorldFog
 var _roads: MeshInstance3D
 var _preview: MeshInstance3D
 var _marker: MeshInstance3D
@@ -58,9 +61,15 @@ var _night := 0.0
 var _heat: WorldHeat
 ## H toggles the heat overlay emphasis.
 var heat_overlay := false
-var _mist_mat: ShaderMaterial
 var _shaft_mat: ShaderMaterial
 var _shafts: Node3D
+## Debug toggle (HUD): false hides the sun shafts at any time of day.
+var shafts_shown := true:
+	set(on):
+		shafts_shown = on
+		if _shafts:
+			_shafts.visible = on and _shaft_amount > 0.01
+var _shaft_amount := 0.0
 var _grid: WorldGridOverlay
 var _terrain_mat: ShaderMaterial
 var _preview_mat: StandardMaterial3D
@@ -114,7 +123,7 @@ func regenerate() -> void:
 	if _village.hearth_cell >= 0:
 		_village.spawn_pos = player_paths.walkable_position(_village.spawn_pos)
 	_rebuild_roads()
-	_build_mist()
+	_fog.build(generator, overlay, settings, _village.cells)
 	_build_shafts()
 	var t2 := Time.get_ticks_usec()
 
@@ -171,6 +180,30 @@ func _rebuild_player_paths() -> void:
 	player_paths.build(generator, _village, Rect2(lo, hi - lo).grow(1.0), 0.6, overlay, true, true)
 
 
+## A construction site became a building (WorldConstruction): clear trees
+## from its cell, keep grass out of it, cut a dig pit's hole, and let the
+## player route around it. Only the building's cell is updated - rebuilding
+## props, grass and the player's walk grid over the whole map stalls the
+## game for a second. (The villagers update their own paths.)
+func building_added(b: WorldBuilding) -> void:
+	var area := cell_rect(generator, b.cell_id)
+	_props.blocked_cells = _village.cells
+	_props.clear_spots = _village.clear_spots
+	_props.clear_cell(b.cell_id, area)
+	_grass.clear_building(b, area)
+	_terrain_mat.set_shader_parameter("holes", _village.terrain_holes())
+	player_paths.refresh(area)
+
+
+## Bounding box of a cell (map space), a little grown.
+static func cell_rect(gen: WorldGenerator, id: int) -> Rect2:
+	var outline := gen.cells[id].outline
+	var r := Rect2(outline[0], Vector2.ZERO)
+	for p in outline:
+		r = r.expand(p)
+	return r.grow(1.0)
+
+
 ## The workers (time of day is fed in from the day / night cycle).
 func villagers() -> WorldVillagers:
 	return _villagers
@@ -186,7 +219,7 @@ func grid_overlay() -> WorldGridOverlay:
 	return _grid
 
 
-## From the day/night cycle: overall light level (mist brightness) and how
+## From the day/night cycle: overall light level and how
 ## deep into the night it is (fire strength).
 func is_night() -> bool:
 	return _night > 0.5
@@ -198,13 +231,24 @@ func set_light_level(level: float, night: float, firelight: float = -1.0) -> voi
 	_night = night
 	if firelight < 0.0:
 		firelight = night
-	if _mist_mat:
-		_mist_mat.set_shader_parameter("light", level)
 	if _fire:
 		_fire.night = firelight
 	BuildingGen.material().set_shader_parameter("glow", firelight)
 	if _heat:
 		_heat.night = firelight
+
+
+## Ground fog from the day/night cycle: time of day (each fog type maps it to
+## an amount with its own curve), light level and fog color.
+func set_ground_fog(time_of_day: float, level: float, tint: Color) -> void:
+	if _fog:
+		_fog.set_time_of_day(time_of_day)
+		_fog.set_light(level, tint)
+
+
+## The ground fog particle systems (WorldMap/GroundFog).
+func ground_fog() -> WorldFog:
+	return _fog
 
 
 func set_heat_overlay(on: bool) -> void:
@@ -291,9 +335,13 @@ func _ensure_nodes() -> void:
 	_water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_water)
 
-	_mist = Node3D.new()
-	_mist.name = "Mist"
-	add_child(_mist)
+	# Ground fog: the GroundFog node placed in the scene (editable layers),
+	# or a default one if the scene has none.
+	_fog = get_node_or_null("GroundFog") as WorldFog
+	if _fog == null:
+		_fog = WorldFog.new()
+		_fog.name = "GroundFog"
+		add_child(_fog)
 
 	_roads = MeshInstance3D.new()
 	_roads.name = "Roads"
@@ -444,6 +492,7 @@ func set_selected_building(b: WorldBuilding) -> void:
 # Road tool
 # ---------------------------------------------------------------------------
 
+
 func set_road_tool(on: bool) -> void:
 	road_tool = on
 	_grid.set_placement(on)
@@ -515,7 +564,9 @@ func _rebuild_roads() -> void:
 	_roads.mesh = WorldTerrainBuilder.new(generator).build_roads(generator.roads.keys(), settings.road_width)
 
 
-## Sun shafts at forest edges: quads along the sun ray, re-aimed by set_sun.
+## Sun shafts at forest edges: big fans of soft rays toward the sun (they
+## turn to face the camera, see light_shaft.gdshader). Aimed and faded by
+## set_sun.
 func _build_shafts() -> void:
 	if _shafts == null:
 		_shafts = Node3D.new()
@@ -537,27 +588,45 @@ func _build_shafts() -> void:
 		if f < 0.35 or f > 0.7:
 			continue # forest edges only
 		var q := MeshInstance3D.new()
-		q.mesh = _shaft_quad(rng.randf_range(5.0, 9.0), rng.randf_range(16.0, 24.0))
+		q.mesh = _shaft_mesh(rng, rng.randf_range(29.0, 48.0), rng.randf_range(77.0, 110.0))
 		q.material_override = _shaft_mat
 		q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		q.set_instance_shader_parameter("seed", rng.randf() * 100.0)
 		q.position = Vector3(p.x, generator.surface_at(p), p.y)
-		q.custom_aabb = AABB(Vector3(-30, -5, -30), Vector3(60, 40, 60))
+		# The rays are placed in the shader (toward the sun): generous bounds.
+		q.custom_aabb = AABB(Vector3(-120, -10, -120), Vector3(240, 120, 240))
 		_shafts.add_child(q)
 		n += 1
 
 
-## Unit shaft: along local +Y (aimed at the sun by the node's basis), width
-## along X. UV.x runs ground -> sky, UV.y across.
-static func _shaft_quad(width: float, length: float) -> ArrayMesh:
-	var v := PackedVector3Array([Vector3(-width * 0.5, 0, 0), Vector3(width * 0.5, 0, 0),
-		Vector3(width * 0.5, length, 0), Vector3(-width * 0.5, length, 0)])
-	var uv := PackedVector2Array([Vector2(0, 0), Vector2(0, 1), Vector2(1, 1), Vector2(1, 0)])
+## One shaft: a fan of 5-8 soft rays of different width and length.
+## VERTEX.x = position across the fan, VERTEX.y = distance up the ray (the
+## shader turns the fan toward the camera around the sun direction). UV.x
+## runs ground -> top, UV.y across the ray; COLOR.r = per-ray random.
+static func _shaft_mesh(rng: RandomNumberGenerator, width: float, length: float) -> ArrayMesh:
+	var v := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var col := PackedColorArray()
+	var idx := PackedInt32Array()
+	for k in rng.randi_range(5, 8):
+		var x := rng.randf_range(-0.5, 0.5) * width
+		var w := rng.randf_range(5.4, 18.0)
+		var l := length * rng.randf_range(0.6, 1.0)
+		var top := w * 1.4 # light spreads a little toward the sky
+		var base := v.size()
+		# Starts a little below the ground (the foot is hidden in it).
+		v.append_array([Vector3(x - w * 0.5, -2.4, 0), Vector3(x + w * 0.5, -2.4, 0),
+			Vector3(x + top * 0.5, l, 0), Vector3(x - top * 0.5, l, 0)])
+		uv.append_array([Vector2(0, 0), Vector2(0, 1), Vector2(1, 1), Vector2(1, 0)])
+		var c := Color(rng.randf(), 0, 0)
+		col.append_array([c, c, c, c])
+		idx.append_array([base, base + 1, base + 2, base, base + 2, base + 3])
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = v
 	arr[Mesh.ARRAY_TEX_UV] = uv
-	arr[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 0, 2, 3])
+	arr[Mesh.ARRAY_COLOR] = col
+	arr[Mesh.ARRAY_INDEX] = idx
 	var m := ArrayMesh.new()
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	return m
@@ -568,60 +637,20 @@ func set_sun(dir_to_sun: Vector3, amount: float) -> void:
 	if _shafts == null:
 		return
 	_shaft_mat.set_shader_parameter("amount", amount)
-	_shafts.visible = amount > 0.01
-	if not _shafts.visible:
-		return
-	var up := dir_to_sun.normalized()
-	# Lie flat-ish across the view: width axis horizontal, facing up.
-	var side := up.cross(Vector3.UP)
-	side = Vector3.RIGHT if side.length_squared() < 1e-4 else side.normalized()
-	var nrm := side.cross(up).normalized()
-	var basis := Basis(side, up, nrm)
-	for q: Node3D in _shafts.get_children():
-		q.basis = basis
+	_shaft_amount = amount
+	_shafts.visible = shafts_shown and amount > 0.01
+	if _shafts.visible:
+		_shaft_mat.set_shader_parameter("sun_dir", dir_to_sun.normalized())
 
 
-## Soft mist wisps drifting low over the land.
-func _build_mist() -> void:
-	for c in _mist.get_children():
-		c.queue_free()
-	var rng := RandomNumberGenerator.new()
-	rng.seed = settings.world_seed + 77
-	var r := extent() * 1.3
-	var mat := ShaderMaterial.new()
-	mat.shader = MIST_SHADER
-	_mist_mat = mat
-	for i in 16:
-		var p := Vector2(rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * r
-		var q := MeshInstance3D.new()
-		var quad := QuadMesh.new()
-		var w := rng.randf_range(38.0, 75.0) * settings.cell_size / 6.0
-		quad.size = Vector2(w, w * 0.45)
-		q.mesh = quad
-		q.material_override = mat
-		q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		q.set_instance_shader_parameter("seed", rng.randf() * 100.0)
-		# High enough that the big billboard does not cut into the hills.
-		q.position = Vector3(p.x, generator.surface_at(p) + w * 0.28 + rng.randf_range(2.0, 6.0), p.y)
-		_mist.add_child(q)
-	# Low ground mist hanging in the forest edges and over the swamps.
-	var placed := 0
-	for _t in 3000:
-		if placed >= 34:
-			break
-		var p := Vector2(rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * extent() * 0.95
-		var f := overlay.sample_biome(p).r
-		var swamp := overlay.sample_biome2(p).g > 0.5
-		if not swamp and (f < 0.25 or f > 0.75):
-			continue
-		var q := MeshInstance3D.new()
-		var quad := QuadMesh.new()
-		var w := rng.randf_range(7.0, 14.0) * settings.cell_size / 6.0
-		quad.size = Vector2(w, w * 0.3)
-		q.mesh = quad
-		q.material_override = mat
-		q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		q.set_instance_shader_parameter("seed", rng.randf() * 100.0)
-		q.position = Vector3(p.x, generator.surface_at(p) + w * 0.1 + 0.4, p.y)
-		_mist.add_child(q)
-		placed += 1
+## Shaft zoom fade: 0 fully zoomed in (shafts gone) .. 1 overview (full).
+func set_shaft_zoom(fraction: float) -> void:
+	if _shaft_mat:
+		_shaft_mat.set_shader_parameter("zoom", fraction)
+
+
+## Sun shaft amount (0..1) at this time of day (0..1), from shaft_amount_curve.
+func shaft_amount_at(time_of_day: float) -> float:
+	if shaft_amount_curve == null:
+		return 1.0
+	return clampf(shaft_amount_curve.sample(fposmod(time_of_day, 1.0)), 0.0, 1.0)

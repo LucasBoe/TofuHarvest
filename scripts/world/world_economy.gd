@@ -7,7 +7,7 @@ signal changed(resource: String, amount: int, delta: int)
 
 ## Display order and starting stock.
 const START := {
-	"wood": 40, "planks": 4, "stone": 12, "grain": 25, "charcoal": 0, "water": 30, "coin": 100,
+	"reed": 10, "food": 25, "stone": 12, "wood": 40, "turf": 8, "mud": 8,
 }
 
 var stock: Dictionary = {}

@@ -169,6 +169,48 @@ func build(gen: WorldGenerator, overlay: WorldOverlay) -> void:
 		_build_chunk(key, chunks[key])
 
 
+## A building went up in cell `id` (`area`: its bounding box): removes the
+## props a full build would no longer place there - everything in the cell if
+## it is now village ground (blocked_cells), and everything in clear_spots -
+## without re-scattering the whole map.
+func clear_cell(id: int, area: Rect2) -> void:
+	if _gen == null:
+		return
+	var gen := _gen
+	var whole := blocked_cells.has(id)
+	var spots: Array = clear_spots.filter(func(cs: Array) -> bool: return area.has_point(cs[0]))
+	hide_instances(self, area, func(p: Vector2) -> bool:
+		if whole and gen.cell_at(p) == id:
+			return true
+		for cs: Array in spots:
+			if p.distance_to(cs[0]) < cs[1]:
+				return true
+		return false)
+
+
+## Hides (zero scale) every MultiMesh instance under `root` whose position
+## lies in `area` and satisfies `drop(Vector2)`; MultiMeshes whose bounds miss
+## the area are skipped. Returns how many were hidden.
+static func hide_instances(root: Node, area: Rect2, drop: Callable) -> int:
+	var n := 0
+	var flat := Basis.from_scale(Vector3.ZERO)
+	for node in root.find_children("*", "MultiMeshInstance3D", true, false):
+		var mmi := node as MultiMeshInstance3D
+		var mm := mmi.multimesh
+		if mm == null:
+			continue
+		var box := mmi.global_transform * mm.get_aabb()
+		if not Rect2(box.position.x, box.position.z, box.size.x, box.size.z).intersects(area):
+			continue
+		for i in mm.instance_count:
+			var xf := mm.get_instance_transform(i)
+			var p := Vector2(xf.origin.x, xf.origin.z)
+			if area.has_point(p) and xf.basis != flat and drop.call(p):
+				mm.set_instance_transform(i, Transform3D(flat, xf.origin))
+				n += 1
+	return n
+
+
 ## Stable 0..1 value per position (deterministic thinning).
 static func _keep_hash(p: Vector3) -> float:
 	var h := hash(Vector2i(roundi(p.x * 16.0), roundi(p.z * 16.0)))

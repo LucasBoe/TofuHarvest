@@ -99,6 +99,10 @@ func walk_to(p: Vector2) -> void:
 		_target = _path[_path.size() - 1]
 
 
+func is_moving() -> bool:
+	return _moving
+
+
 func horse_player() -> AudioStreamPlayer3D:
 	return _horse
 

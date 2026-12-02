@@ -2,9 +2,7 @@
 class_name WorldVillage
 extends Node3D
 ## The starting settlement (Buildings.START): the central fire cell with the
-## clan hall, three more settlement cells around it (huts, the gatherers hut,
-## the digpit), a farm with field cells, a woodcamp in the woods and a shore
-## cell at the water (fishers hut, reedcamp).
+## clan hall. Further cells are settled by the lord's orders (WorldZones).
 ##
 ## Two phases:
 ##   plan(gen)  - picks the cells, sets their gameplay type, buildings and the
@@ -44,6 +42,14 @@ var deco_footprints: Array[PackedVector2Array] = []
 ## margin buildings keep among themselves, the fire, benches, other deco.
 var _solid: Array[PackedVector2Array] = []
 var _last_node: MeshInstance3D
+## Building slots per cell and type (key id * 16 + type): see slot_points.
+var _slot_cache: Dictionary = {}
+
+## A cell needs at least this share of land to take fields, and to count as
+## free room around the farm.
+const FIELD_LAND := 0.5
+## Settling needs at least this share of land (plus room for the slots).
+const SETTLE_LAND := 0.35
 
 
 # ---------------------------------------------------------------------------
@@ -57,6 +63,7 @@ func plan(p_gen: WorldGenerator) -> void:
 	field_ids = PackedInt32Array()
 	settlement_cells = PackedInt32Array()
 	hearth_cell = -1
+	_slot_cache.clear()
 	for c in gen.cells:
 		c.cell_type = Buildings.CellType.NONE
 		c.buildings.clear()
@@ -68,7 +75,8 @@ func plan(p_gen: WorldGenerator) -> void:
 	var best := INF
 	for c in gen.cells:
 		var score := c.centroid.length()
-		if score >= best or not _suitable(c, false):
+		# The hall needs the whole cell: no water in the fire cell.
+		if score >= best or c.land_share < 0.999 or not _suitable(c, false):
 			continue
 		if wetland_start:
 			var room := 0
@@ -88,48 +96,6 @@ func plan(p_gen: WorldGenerator) -> void:
 	taken[hearth] = true
 	var ids: Array[int] = [hearth]
 	var roles: Array[int] = [0] # START entry per picked cell
-	# 2-4: settlement cells around the fire (closest first, flat ones preferred).
-	for nb in _by_distance(gen.cells[hearth].neighbors, gen.cells[hearth].centroid):
-		if ids.size() >= 4:
-			break
-		if _suitable(gen.cells[nb], true):
-			roles.append(ids.size())
-			ids.append(nb)
-			taken[nb] = true
-	# 5: farm - next to the settlement, with room for fields around it.
-	var farm := _pick_adjacent(ids, taken, func(c: WorldCell) -> float:
-		if not _suitable(c, true):
-			return -1.0
-		return float(_free_neighbors(c, taken)))
-	if farm >= 0:
-		taken[farm] = true
-		ids.append(farm)
-		roles.append(4)
-	# 6: woodland - forest next to the settlement if possible.
-	var wood := _pick_adjacent(ids, taken, func(c: WorldCell) -> float:
-		if not c.playable or c.terrain == WorldCell.Terrain.LAKE:
-			return -1.0
-		return 10.0 if c.terrain == WorldCell.Terrain.FOREST else 1.0)
-	if wood >= 0:
-		taken[wood] = true
-		ids.append(wood)
-		roles.append(5)
-	# 7: shore - a cell at the water next to the village (fishers, reeds),
-	# with dry ground for the buildings; else any free cell beside it.
-	var shore := _pick_adjacent(ids, taken, func(c: WorldCell) -> float:
-		if not c.playable or c.terrain == WorldCell.Terrain.LAKE:
-			return -1.0
-		var wet := _wet_share(c)
-		if wet > 0.55:
-			return -1.0
-		if wet < 0.03:
-			return 0.5 if _suitable(c, true) else -1.0
-		# Keep both shore buildings near water with room for their footprints.
-		return 5.0 - wet)
-	if shore >= 0:
-		taken[shore] = true
-		ids.append(shore)
-		roles.append(6)
 
 	for i in ids.size():
 		var c := gen.cells[ids[i]]
@@ -151,19 +117,6 @@ func plan(p_gen: WorldGenerator) -> void:
 	center = gen.cells[hearth].centroid
 	fire_pos = center
 
-	# Fields around the farm.
-	if farm >= 0:
-		for nb in _by_distance(gen.cells[farm].neighbors, gen.cells[farm].centroid):
-			if field_ids.size() >= Buildings.START_FIELDS:
-				break
-			var c := gen.cells[nb]
-			if taken.has(nb) or not c.playable or c.has_river or c.terrain == WorldCell.Terrain.LAKE:
-				continue
-			taken[nb] = true
-			c.cell_type = Buildings.CellType.FIELDS
-			c.terrain = WorldCell.Terrain.FIELD
-			field_ids.append(nb)
-			cells[nb] = true
 	if wetland_start:
 		_add_meadow_clearings(taken)
 	# Repaint borders between the (changed) cell types.
@@ -182,23 +135,168 @@ func plan(p_gen: WorldGenerator) -> void:
 			if id != hearth_cell:
 				gen.trodden.append(hc)
 				gen.trodden.append(gen.cells[id].centroid)
-		for id in field_ids:
-			var farm_c := gen.cells[farm].centroid if farm >= 0 else hc
-			gen.trodden.append(farm_c)
-			gen.trodden.append(gen.cells[id].centroid.lerp(farm_c, 0.35))
 	gen._build_type_borders()
 
 
+## Fairly flat, dry land: judged on the cell's land only, so a river through
+## a cell does not count against it (its valley walls are not land). How
+## many buildings actually fit is slot_capacity.
 func _suitable(c: WorldCell, relaxed: bool) -> bool:
-	if not c.playable or c.has_river or c.terrain == WorldCell.Terrain.LAKE:
+	if not c.playable or c.terrain == WorldCell.Terrain.LAKE or c.land_share < SETTLE_LAND:
 		return false
 	var lo := INF
 	var hi := -INF
+	var n := 0
 	for p in c.outline:
-		var h := gen.surface_at(p.lerp(c.centroid, 0.3))
+		var q := p.lerp(c.centroid, 0.3)
+		if c.land_share < 0.999 and not gen.on_land(c, q):
+			continue
+		var h := gen.surface_at(q)
 		lo = minf(lo, h)
 		hi = maxf(hi, h)
+		n += 1
+	if n < 3:
+		return false
 	return lo > gen.settings.water_level + 0.3 and hi - lo < gen.settings.cell_size * (0.25 if relaxed else 0.18)
+
+
+## Fairly flat, dry land in the cell (room for buildings). Used by the zone
+## orders (WorldZones) with the same rules as the starting village.
+func suitable(c: WorldCell, relaxed := true) -> bool:
+	return _suitable(c, relaxed)
+
+
+# ---------------------------------------------------------------------------
+# Building slots
+# ---------------------------------------------------------------------------
+
+## Where buildings of `type` go in cell c: one spot per slot (at most
+## Buildings.slots(type)) on the cell's dry land, so the count is how many
+## slots the cell really has. Found by test-placing the type's fullest
+## starting set (_slot_set, biggest first) with the same search that places
+## the buildings later, which then starts at these spots. Cached per map.
+func slot_points(c: WorldCell, type: int) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for s in _slots(c, type):
+		out.append(Vector2(s.x, s.y))
+	return out
+
+
+## Slots as Vector3(x, z, yaw): the spot and the turn its building was
+## tested with (the build reuses both, so the test placement repeats).
+func _slots(c: WorldCell, type: int) -> PackedVector3Array:
+	var key := c.id * 16 + type
+	if _slot_cache.has(key):
+		return _slot_cache[key]
+	var out := PackedVector3Array()
+	var set := _slot_set(type)
+	if not set.is_empty() and c.playable and c.terrain != WorldCell.Terrain.LAKE and not c.land.is_empty():
+		var area := build_area(c)
+		if area.size() >= 3:
+			var rng := RandomNumberGenerator.new()
+			rng.seed = hash(Vector2i(gen.settings.world_seed, key))
+			var shore := type == Buildings.CellType.SHORE
+			var base := _slot_base(c, shore)
+			var n := set.size()
+			var placed: Array = []
+			for i in n:
+				var b: String = set[i]
+				var path := _variants_by_size(b)[0]
+				var sc := gen.settings.cell_size / 6.0 * SCALE * _style_scale(b)
+				var st: Resource = BuildingGen.style(b)
+				var facing: float = st.yaw if st else 0.0
+				var spot := _find_spot(c, area, path, sc, base + TAU * i / n, n == 1, rng, placed,
+					true, facing, shore)
+				if spot.is_empty():
+					break
+				placed.append(spot[2])
+				out.append(Vector3(spot[0].x, spot[0].y, spot[1]))
+	_slot_cache[key] = out
+	return out
+
+
+## How many buildings of `type` fit in cell c (0..Buildings.slots(type)).
+func slot_capacity(c: WorldCell, type: int) -> int:
+	return _slots(c, type).size()
+
+
+## Where a cell's buildings may stand: its largest land piece, inset a little.
+func build_area(c: WorldCell) -> PackedVector2Array:
+	var inset := gen.settings.cell_size * 0.03
+	if c.land.is_empty():
+		return PackedVector2Array()
+	if c.land[0] == c.outline:
+		return WorldOverlay._inset(c.outline, inset)
+	var best := PackedVector2Array()
+	var best_a := 0.0
+	for r in Geometry2D.offset_polygon(c.land[0], -inset):
+		if Geometry2D.is_polygon_clockwise(r):
+			continue
+		var a := absf(WorldGenerator.polygon_area(r))
+		if a > best_a:
+			best_a = a
+			best = r
+	return best
+
+
+## The buildings a full cell of this type holds, biggest first: its fullest
+## (then roomiest) starting set, padded to Buildings.slots(type) with its
+## smallest building. E.g. settlement: digpit, hut, hut.
+static func _slot_set(type: int) -> Array[String]:
+	var best: Array[String] = []
+	var best_a := 0.0
+	for def: Dictionary in Buildings.SLOT_SETS:
+		if def.type != type:
+			continue
+		var a := 0.0
+		for b: String in def.buildings:
+			a += _footprint_area(b)
+		if def.buildings.size() > best.size() or (def.buildings.size() == best.size() and a > best_a):
+			best.assign(def.buildings)
+			best_a = a
+	best.sort_custom(func(x: String, y: String) -> bool: return _footprint_area(x) > _footprint_area(y))
+	var n := Buildings.slots(type)
+	while not best.is_empty() and best.size() < n:
+		best.append(best[best.size() - 1])
+	return best.slice(0, n) if n > 0 else [] as Array[String]
+
+
+## Mesh paths of a building's variants, smallest footprint first. Slots are
+## tested with the smallest; the build falls back to it when the variant it
+## rolled does not fit the slot.
+static func _variants_by_size(b: String) -> Array[String]:
+	var path: String = Buildings.DEFS[b].mesh
+	var out: Array[String] = []
+	if not Buildings.DEFS[b].has("variants"):
+		out.append(path)
+		return out
+	for v in int(Buildings.DEFS[b].variants):
+		out.append(path + "/%d" % v)
+	out.sort_custom(func(x: String, y: String) -> bool:
+		var fx := _footprint(x)
+		var fy := _footprint(y)
+		return fx.x * fx.y < fy.x * fy.y)
+	return out
+
+
+static func _footprint_area(b: String) -> float:
+	var f := _footprint(_variants_by_size(b)[0]) * _style_scale(b)
+	return f.x * f.y
+
+
+## Direction the first slot points: toward the water at the shore, else
+## toward the map center (where the village sits).
+func _slot_base(c: WorldCell, shore: bool) -> float:
+	if shore:
+		var wd := _wet_dir(c)
+		if wd != Vector2.ZERO:
+			return wd.angle()
+	return (-c.land_center).angle()
+
+
+## Share of a cell's area that is water.
+func wet_share(c: WorldCell) -> float:
+	return _wet_share(c)
 
 
 func _add_meadow_clearings(taken: Dictionary) -> void:
@@ -224,8 +322,7 @@ func _add_meadow_clearings(taken: Dictionary) -> void:
 
 ## Water at p: a lake (below the water level) or a river over the ground.
 func _wet(p: Vector2) -> bool:
-	var g := gen.surface_at(p)
-	return g < gen.settings.water_level + 0.08 or gen.water_at(p) > g - 0.05
+	return gen.is_water(p, 0.05)
 
 
 ## Share of a cell's area that is water (sampled between center and outline).
@@ -262,7 +359,7 @@ func _free_neighbors(c: WorldCell, taken: Dictionary) -> int:
 	var n := 0
 	for nb in c.neighbors:
 		var o := gen.cells[nb]
-		if not taken.has(nb) and o.playable and not o.has_river and o.terrain != WorldCell.Terrain.LAKE:
+		if not taken.has(nb) and o.playable and o.land_share >= FIELD_LAND and o.terrain != WorldCell.Terrain.LAKE:
 			n += 1
 	return n
 
@@ -297,6 +394,7 @@ func build(p_gen: WorldGenerator) -> void:
 	holes.clear()
 	deco_footprints.clear()
 	_solid.clear()
+	_site_shapes.clear()
 	if hearth_cell < 0:
 		return
 	var s := gen.settings
@@ -307,8 +405,13 @@ func build(p_gen: WorldGenerator) -> void:
 	var placed: Array = [] # [Vector2 pos, float radius]
 	for id in plan_ids:
 		var c := gen.cells[id]
-		var area := WorldOverlay._inset(c.outline, s.cell_size * 0.03)
-		var base := (center - c.centroid).angle()
+		var area := build_area(c)
+		if area.size() < 3:
+			push_warning("Village: no dry land in cell %d" % id)
+			continue
+		# Slot spots found while planning (biggest building first, like here).
+		var slots := _slots(c, c.cell_type) if id != hearth_cell else PackedVector3Array()
+		var base := (center - c.land_center).angle() if slots.is_empty() else _slot_base(c, false)
 		var n := c.buildings.size()
 		# At the shore the slots start toward the water, and buildings go as
 		# close to it as the dry ground allows.
@@ -345,13 +448,30 @@ func build(p_gen: WorldGenerator) -> void:
 			if id == hearth_cell and b == "clan_hall":
 				p = _place_hall(c, area, mesh_path, bsc, turn, rng, placed)
 			else:
-				for side: bool in [false, true]:
-					for shrink: float in [1.0, 0.9, 0.8]:
-						p = _place_building(c, area, mesh_path, bsc * shrink, slot_angle, single, rng, placed, side, turn, shore)
+				var at := slots[bi] if bi < slots.size() else Vector3.INF
+				# Its slot first: the rolled variant, else a smaller one (the
+				# slot was tested with the smallest), so the slots planned for
+				# the cell all get their building.
+				if at != Vector3.INF:
+					var options: Array[String] = [mesh_path]
+					for vp in _variants_by_size(b):
+						if vp != mesh_path:
+							options.append(vp)
+					for vp in options:
+						if _footprint(vp).x * _footprint(vp).y > _footprint(mesh_path).x * _footprint(mesh_path).y:
+							continue # only fall back to smaller variants
+						p = _place_building(c, area, vp, bsc, slot_angle, single, rng, placed, true, turn, shore, at, false)
+						if p != null:
+							mesh_path = vp
+							break
+				if p == null:
+					for side: bool in [false, true]:
+						for shrink: float in [1.0, 0.9, 0.8]:
+							p = _place_building(c, area, mesh_path, bsc * shrink, slot_angle, single, rng, placed, side, turn, shore, at)
+							if p != null:
+								break
 						if p != null:
 							break
-					if p != null:
-						break
 			if p == null:
 				push_warning("Village: no room for %s in cell %d" % [b, id])
 				continue
@@ -387,35 +507,76 @@ func build(p_gen: WorldGenerator) -> void:
 ## pushed out as far as needed), front toward the camera, turned by `facing`
 ## (three-quarter view), on dry ground. `far`: as far out along the slot as
 ## it fits (shore buildings, right at the water). Returns its position.
+## `at`: the slot (Vector3(x, z, yaw) from _slots), tried first.
 func _place_building(c: WorldCell, area: PackedVector2Array, path: String, sc: float,
 		slot_angle: float, single: bool, rng: RandomNumberGenerator, placed: Array, allow_side := true,
-		facing := 0.0, far := false) -> Variant:
+		facing := 0.0, far := false, at := Vector3.INF, search := true) -> Variant:
+	var spot := _find_spot(c, area, path, sc, slot_angle, single, rng, placed, allow_side, facing, far, at, search)
+	if spot.is_empty():
+		return null
+	_place(path, spot[0], spot[1], sc, placed, -1.0, spot[2])
+	return spot[0]
+
+
+## Searches a spot for a building in the cell's build area (see
+## _place_building) without placing it: [position, yaw, footprint with
+## spacing margin], or [] if it does not fit anywhere.
+func _find_spot(c: WorldCell, area: PackedVector2Array, path: String, sc: float,
+		slot_angle: float, single: bool, rng: RandomNumberGenerator, placed: Array, allow_side := true,
+		facing := 0.0, far := false, at := Vector3.INF, search := true) -> Array:
 	var cs := gen.settings.cell_size
+	var origin := c.land_center
+	var turns: Array = [0.0, 0.35, -0.35, PI * 0.5, -PI * 0.5] if allow_side else [0.0, 0.35, -0.35]
+	if at != Vector3.INF:
+		# First exactly as tested, then this building's own turns (both
+		# three-quarter sides).
+		var p := Vector2(at.x, at.y)
+		var jitter := rng.randf_range(-0.12, 0.12)
+		var yaws: Array[float] = [at.z]
+		for f: float in [facing, -facing]:
+			for turn: float in turns:
+				yaws.append(FRONT_YAW + f + jitter + turn)
+		for yaw in yaws:
+			if _fits(c, area, path, p, sc, yaw, 0.35, placed):
+				return [p, yaw, _shape(path, p, sc, yaw, 0.35)]
+	if not search:
+		return []
 	for attempt in 48:
 		var step := 11 - attempt % 12 if far else attempt % 12
 		var dist := 0.0 if single and attempt < 6 and not far else cs * (0.12 + 0.03 * step)
 		var a := slot_angle + (attempt / 12) * 0.35 * (1.0 if attempt % 2 == 0 else -1.0)
-		var p := c.centroid + Vector2(cos(a), sin(a)) * dist
+		var p := origin + Vector2(cos(a), sin(a)) * dist
 		# Front toward the camera with a little natural jitter; if it does not
 		# fit, turned a bit further, then sideways - never the back side.
 		var yaw := FRONT_YAW + facing + rng.randf_range(-0.12, 0.12)
-		for turn: float in ([0.0, 0.35, -0.35, PI * 0.5, -PI * 0.5] if allow_side else [0.0, 0.35, -0.35]):
-			var rect := _shape(path, p, sc, yaw + turn, 0.35)
-			if _inside(area, _shape(path, p, sc, yaw + turn, 0.0)) and _dry(rect) and _free_poly(rect, placed):
-				_place(path, p, yaw + turn, sc, placed, -1.0, rect)
-				return p
+		for turn: float in turns:
+			if _fits(c, area, path, p, sc, yaw + turn, 0.35, placed):
+				return [p, yaw + turn, _shape(path, p, sc, yaw + turn, 0.35)]
 	# Fallback: sweep the whole cell (any direction, any rotation).
 	for ring in 8:
 		for k in 24:
 			var a := TAU * k / 24.0
-			var p := c.centroid + Vector2(cos(a), sin(a)) * cs * (0.05 + 0.05 * ring)
+			var p := origin + Vector2(cos(a), sin(a)) * cs * (0.05 + 0.05 * ring)
 			for turn: float in ([0.0, 0.4, -0.4, 0.8, -0.8, PI * 0.5, -PI * 0.5] if allow_side else [0.0, 0.4, -0.4]):
 				var yaw := FRONT_YAW + facing + turn
-				var rect := _shape(path, p, sc, yaw, 0.2)
-				if _inside(area, _shape(path, p, sc, yaw, 0.0)) and _dry(rect) and _free_poly(rect, placed):
-					_place(path, p, yaw, sc, placed, -1.0, rect)
-					return p
-	return null
+				if _fits(c, area, path, p, sc, yaw, 0.2, placed):
+					return [p, yaw, _shape(path, p, sc, yaw, 0.2)]
+	return []
+
+
+## The building fits at p: inside the build area, on dry ground, clear of a
+## pond hole in the cell and of everything placed (with `margin` spacing).
+func _fits(c: WorldCell, area: PackedVector2Array, path: String, p: Vector2, sc: float, yaw: float,
+		margin: float, placed: Array) -> bool:
+	if not _inside(area, _shape(path, p, sc, yaw, 0.0)):
+		return false
+	var rect := _shape(path, p, sc, yaw, margin)
+	if not _free_poly(rect, placed) or not _dry(rect):
+		return false
+	for h in c.land_holes:
+		if not Geometry2D.intersect_polygons(rect, h).is_empty():
+			return false
+	return true
 
 
 ## The clan hall in the fire cell: roughly in the middle of the cell, its L
@@ -733,3 +894,95 @@ func _place(path: String, p: Vector2, yaw: float, sc: float, placed: Array, radi
 	if footprint.is_empty():
 		footprint = _circle(p, radius) if radius > 0.0 else _rect(p, Vector2(bb.size.x, bb.size.z) * sc, yaw, 0.1)
 	placed.append(footprint)
+
+
+# ---------------------------------------------------------------------------
+# Construction (buildings the lord orders, see WorldConstruction)
+# ---------------------------------------------------------------------------
+
+## Footprints of buildings under construction (not in `buildings` yet).
+var _site_shapes: Array[PackedVector2Array] = []
+
+
+## Places building b in the next free slot of cell `cell_id` (same slot search
+## as the starting village), as a construction site: the model stands there
+## but is not a building yet (not selectable, no crew, villagers walk through
+## it) until finish_site(). The cell takes on b's type. Returns the site's
+## WorldBuilding, or null if it does not fit.
+func add_site(cell_id: int, b: String) -> WorldBuilding:
+	var c := gen.cells[cell_id]
+	var type: int = Buildings.PLACEABLE[b].type
+	var area := build_area(c)
+	if area.size() < 3:
+		return null
+	var slots := _slots(c, type)
+	var i := c.buildings.size()
+	if i >= slots.size():
+		return null # every slot is taken
+	var n := maxi(slots.size(), 1)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector3i(gen.settings.world_seed, cell_id, i))
+	var shore := type == Buildings.CellType.SHORE
+	var def: Dictionary = Buildings.DEFS[b]
+	var path: String = _variants_by_size(b)[0]
+	var bsc := gen.settings.cell_size / 6.0 * SCALE * _style_scale(b)
+	var st: Resource = BuildingGen.style(b)
+	var turn: float = (st.yaw if st else 0.0) * (1.0 if rng.randf() < 0.5 else -1.0)
+	var placed: Array = []
+	for o in buildings:
+		placed.append(o.footprint)
+	placed.append_array(_site_shapes)
+	var at := slots[i] if i < slots.size() else Vector3.INF
+	var p: Variant = _place_building(c, area, path, bsc, _slot_base(c, shore) + TAU * i / n,
+		n == 1, rng, placed, true, turn, shore, at)
+	if p == null:
+		return null
+	var node := _last_node
+	var roof := Buildings.roof_material(b)
+	if roof and Buildings.ROOF_SURFACE.has(def.mesh):
+		node.set_surface_override_material(Buildings.ROOF_SURFACE[def.mesh], roof)
+	var shape := _shape(path, p as Vector2, node.basis.get_scale().x, node.rotation.y, 0.0)
+	_site_shapes.append(shape)
+	c.cell_type = type
+	c.buildings.append(b)
+	if type == Buildings.CellType.WOODLAND:
+		clear_spots.append([p, gen.settings.cell_size * 0.3])
+	else:
+		cells[cell_id] = true # no trees in the cell (like the starting village)
+	var wb := WorldBuilding.new(b, cell_id, node, node.mesh.get_aabb(), shape)
+	wb.node.set_meta("site_path", path)
+	return wb
+
+
+## The site is built: it becomes a real building (selectable, blocks paths,
+## gets its crew), with its pit cut, attached parts, shadow and deco.
+func finish_site(wb: WorldBuilding) -> void:
+	var node := wb.node as MeshInstance3D
+	var path: String = node.get_meta("site_path", "")
+	_site_shapes.erase(wb.footprint)
+	if wb.def_id == "digpit":
+		_fit_pit(node)
+	_solid.append(wb.footprint)
+	_add_attached(path, node)
+	_contact_shadow(node)
+	buildings.append(wb)
+	if not settlement_cells.has(wb.cell_id) and gen.cells[wb.cell_id].cell_type != Buildings.CellType.WOODLAND:
+		settlement_cells.append(wb.cell_id)
+	var placed: Array = []
+	for o in buildings:
+		placed.append(o.footprint)
+	placed.append_array(_site_shapes)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector2i(gen.settings.world_seed, wb.cell_id * 31 + buildings.size()))
+	_place_pool(build_area(gen.cells[wb.cell_id]), wb.def_id, path, node, rng, placed)
+
+
+## Removes an unfinished site (its plan was cancelled).
+func remove_site(wb: WorldBuilding) -> void:
+	_site_shapes.erase(wb.footprint)
+	var c := gen.cells[wb.cell_id]
+	c.buildings.erase(wb.def_id)
+	if c.buildings.is_empty():
+		c.cell_type = Buildings.CellType.NONE
+	if is_instance_valid(wb.node):
+		wb.node.queue_free()
