@@ -3,8 +3,12 @@ shader_type spatial;
 // texel size from the surface coordinates (UV, y = 0 at a roof's eave) and
 // surface size (UV2). Rough, hand-built and readable: round logs, reed
 // thatch with ragged eaves, wattle weave, daub, turf, split shingles, hide.
-render_mode cull_back, diffuse_burley, specular_schlick_ggx;
+// Both faces drawn: back faces stand for the dark inside of walls cut open
+// while a building goes up (build_progress); finished, they are dropped (as
+// if culled).
+render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 #include "res://shaders/pixel.gdshaderinc"
+#include "res://shaders/build_progress.gdshaderinc"
 
 uniform vec3 daub : source_color = vec3(0.60, 0.50, 0.38);
 uniform vec3 planks : source_color = vec3(0.46, 0.35, 0.25);
@@ -31,10 +35,18 @@ uniform float wrap = 0.65;
 
 varying float scale;
 varying float model_y;
+varying float build_clip;
+varying float build_at;
+varying float under_construction;
 
 void vertex() {
 	scale = length(MODEL_MATRIX[0].xyz);
 	model_y = VERTEX.y;
+	build_at = build_coord(VERTEX, CUSTOM1.x);
+	float clip;
+	VERTEX = build_vertex(VERTEX, CUSTOM0, scale, clip);
+	build_clip = clip;
+	under_construction = build_progress < 1.0 ? 1.0 : 0.0;
 }
 
 float h21(vec2 p) {
@@ -42,6 +54,9 @@ float h21(vec2 p) {
 }
 
 void fragment() {
+	if (build_cut(build_at, build_clip) || (!FRONT_FACING && under_construction < 0.5)) {
+		discard;
+	}
 	int mat = int(COLOR.a * 32.0); // BuildingGen.MAT_SLOTS
 	vec2 S = UV2 * scale;
 	vec2 T = floor(UV * scale / PIXEL);       // texel ids on the surface
@@ -168,6 +183,10 @@ void fragment() {
 	}
 	ALBEDO = col * COLOR.rgb;
 	EMISSION = emit;
+	if (!FRONT_FACING) {
+		ALBEDO *= 0.38; // the shaded inside of a half-built wall or roof
+		EMISSION = vec3(0.0);
+	}
 	ROUGHNESS = 0.9;
 	SPECULAR = 0.15;
 }

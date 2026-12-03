@@ -5,8 +5,7 @@ extends Node3D
 ##
 ## Controls:
 ##   WASD / screen edges: pan   Right-drag: drag map   Middle-drag: rotate + tilt
-##   Right click (no drag): zone a cell in the lord's reach (ring menu); on a
-##      cell out of reach he rides there first, then the ring opens
+##   Right click (no drag): open the building ring on any eligible cell
 ##   Q/E: rotate   R/F: tilt   Wheel: zoom to cursor   Shift: fast   Home: reset
 ##   B: road tool (click to start, click to build, Shift+click removes,
 ##      Esc / right click cancels)
@@ -35,9 +34,8 @@ var construction: WorldConstruction
 ## Right press position: a release close to it is a click, else it was a drag.
 var _rmb_down := Vector2(-1, -1)
 const CLICK_SLOP := 6.0
-## Cell the ring is open on, and the cell the lord rides to before it opens.
+## Cell the ring is open on.
 var _ring_cell := -1
-var _pending_cell := -1
 
 
 func _ready() -> void:
@@ -82,6 +80,29 @@ func _ready() -> void:
 	_set_cursor()
 	_build_hud()
 	_build_zones()
+	# Details panel for the selected building (bottom left).
+	var details := BuildingDetails.new()
+	details.name = "BuildingDetails"
+	details.map = map
+	details.construction = construction
+	get_node("HUD").add_child(details)
+	details.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	details.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	details.position += Vector2(12, -12)
+	map.selected_building_changed.connect(details.show_building)
+	# The selected villager: what they are up to (same corner; selecting a
+	# villager clears the building selection and back).
+	var npc := NpcDetails.new()
+	npc.name = "NpcDetails"
+	npc.villagers = map.villagers()
+	get_node("HUD").add_child(npc)
+	npc.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	npc.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	npc.position += Vector2(12, -12)
+	map.villagers().selected_changed.connect(npc.show_worker)
+	map.selected_building_changed.connect(func(b: WorldBuilding) -> void:
+		if b:
+			map.villagers().select_worker(-1))
 	day_night = DayNightCycle.new()
 	day_night.name = "DayNight"
 	pixel_view.day_night = day_night
@@ -193,6 +214,8 @@ func _ready() -> void:
 		for id: int in zones.planned:
 			print("SITE cell %d %s progress %.2f" % [id, zones.planned[id], construction.cell_progress(id)])
 		print("BUILDINGS %d population %d/%d" % [map.village().buildings.size(), map.villagers().population(), map.villagers().housing()])
+	if args.has("selnpc"):
+		map.villagers().select_worker(int(args.selnpc)) # dev: select villager n
 	if args.has("selplayer"):
 		# Dev: put the player on the outline of its cell, select it, center on it.
 		var pc := map.generator.cell_at(villager.map_position())
@@ -289,6 +312,8 @@ func _build_zones() -> void:
 	construction.setup(map.village())
 	zones.construction = construction
 	map.villagers().construction = construction
+	construction.sites_changed.connect(map.villagers().refresh_paths)
+	map.villagers().hammered.connect(construction.hammer_puff)
 	construction.site_finished.connect(func(b: WorldBuilding) -> void:
 		map.villagers().add_building(b)
 		map.building_added(b)
@@ -296,7 +321,6 @@ func _build_zones() -> void:
 	construction.cell_finished.connect(zones.finish_cell)
 	map.generated.connect(func(_s: Dictionary) -> void:
 		_close_ring()
-		_pending_cell = -1
 		construction.setup(map.village())
 		zones.setup(map.generator, map.grid_overlay(), map.village()))
 	zone_ring = ZoneRing.new()
@@ -329,19 +353,13 @@ func _close_ring() -> void:
 		zone_ring.close()
 
 
-## Right click (not a drag) on the ground: open the zone ring on a cell in
-## reach, or ride toward a zonable cell out of reach and open it on arrival.
+## Right click (not a drag) on the ground: open the building ring immediately,
+## regardless of the lord's position.
 func _zone_click(screen_pos: Vector2) -> void:
 	_close_ring()
-	_pending_cell = -1
 	var c := _pick(screen_pos)
-	if c == null or zones.options(c.id).is_empty():
-		return
-	if zones.in_reach(c.id):
+	if c != null:
 		_open_ring(c.id)
-	else:
-		_pending_cell = c.id
-		villager.walk_to(c.centroid)
 
 
 ## Game speed (1x / 2x / 4x / 8x, 0 = paused): scales the simulation, the
@@ -362,13 +380,6 @@ func set_game_speed(s: float) -> void:
 func _process(_delta: float) -> void:
 	villager.night = map.heat().night
 	zones.set_lord_position(villager.map_position())
-	if _pending_cell >= 0:
-		if zones.in_reach(_pending_cell):
-			var id := _pending_cell
-			_pending_cell = -1
-			_open_ring(id)
-		elif not villager.is_moving():
-			_pending_cell = -1 # he couldn't get close enough
 	map.set_shaft_zoom(cam_rig.regular_zoom_fraction(cam_rig.camera.size))
 	if day_night:
 		map.villagers().time_of_day = day_night.time_of_day
@@ -461,6 +472,15 @@ func _unhandled_input(event: InputEvent) -> void:
 				map.road_cancel()
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
 			audio.play("plop_high")
+			# Villagers first: they stand in front of buildings and ground.
+			var cam := cam_rig.camera
+			var wi := map.villagers().pick_worker(cam.project_ray_origin(mb.position),
+				cam.project_ray_normal(mb.position), cam.global_basis.y)
+			if wi >= 0:
+				map.set_selected_building(null)
+				map.villagers().select_worker(wi)
+				return
+			map.villagers().select_worker(-1)
 			var b := _pick_building(mb.position)
 			if b:
 				map.set_selected_building(b)

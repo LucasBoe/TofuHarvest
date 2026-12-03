@@ -201,7 +201,7 @@ func _slots(c: WorldCell, type: int) -> PackedVector3Array:
 			var placed: Array = []
 			for i in n:
 				var b: String = set[i]
-				var path := _variants_by_size(b)[0]
+				var path := _variants_by_size(b, _platform_hut(c, b))[0]
 				var sc := gen.settings.cell_size / 6.0 * SCALE * _style_scale(b)
 				var st: Resource = BuildingGen.style(b)
 				var facing: float = st.yaw if st else 0.0
@@ -264,19 +264,29 @@ static func _slot_set(type: int) -> Array[String]:
 ## Mesh paths of a building's variants, smallest footprint first. Slots are
 ## tested with the smallest; the build falls back to it when the variant it
 ## rolled does not fit the slot.
-static func _variants_by_size(b: String) -> Array[String]:
+static func _variants_by_size(b: String, platform_only := false) -> Array[String]:
 	var path: String = Buildings.DEFS[b].mesh
 	var out: Array[String] = []
 	if not Buildings.DEFS[b].has("variants"):
 		out.append(path)
 		return out
 	for v in int(Buildings.DEFS[b].variants):
+		if platform_only and b == "hut" and v < 2:
+			continue
 		out.append(path + "/%d" % v)
 	out.sort_custom(func(x: String, y: String) -> bool:
 		var fx := _footprint(x)
 		var fy := _footprint(y)
 		return fx.x * fx.y < fy.x * fy.y)
 	return out
+
+
+## Swamp and shore huts use the deck-and-stilts variants (2-3).
+func _platform_hut(c: WorldCell, b: String) -> bool:
+	if b != "hut":
+		return false
+	var wet := wet_share(c)
+	return c.terrain == WorldCell.Terrain.SWAMP or (wet >= 0.03 and wet <= 0.55)
 
 
 static func _footprint_area(b: String) -> float:
@@ -436,7 +446,7 @@ func build(p_gen: WorldGenerator) -> void:
 			var single := n == 1 and id != hearth_cell
 			var mesh_path: String = def.mesh
 			if def.has("variants"):
-				mesh_path += "/%d" % rng.randi_range(0, int(def.variants) - 1)
+				mesh_path += "/%d" % rng.randi_range(2 if _platform_hut(c, b) else 0, int(def.variants) - 1)
 			# Crowded cell: retry a little smaller before giving up.
 			# Front to the camera matters more than size: try front-facing at
 			# full and reduced size before allowing a sideways turn.
@@ -454,7 +464,7 @@ func build(p_gen: WorldGenerator) -> void:
 				# the cell all get their building.
 				if at != Vector3.INF:
 					var options: Array[String] = [mesh_path]
-					for vp in _variants_by_size(b):
+					for vp in _variants_by_size(b, _platform_hut(c, b)):
 						if vp != mesh_path:
 							options.append(vp)
 					for vp in options:
@@ -777,7 +787,10 @@ func _drape(mesh: ArrayMesh, xf: Transform3D) -> ArrayMesh:
 		verts[i].y += (gen.surface_at(Vector2(w.x, w.z)) - xf.origin.y - 0.02) / sc
 	arr[Mesh.ARRAY_VERTEX] = verts
 	var out := ArrayMesh.new()
-	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	# Keep the source's custom formats (CUSTOM0/1: BuildingGen build timeline).
+	var fmt: int = mesh.surface_get_format(0) & ((Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+		| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT))
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, fmt)
 	out.surface_set_material(0, mesh.surface_get_material(0))
 	return out
 
@@ -904,6 +917,11 @@ func _place(path: String, p: Vector2, yaw: float, sc: float, placed: Array, radi
 var _site_shapes: Array[PackedVector2Array] = []
 
 
+## Footprints of the unfinished sites (they block paths like buildings).
+func site_shapes() -> Array[PackedVector2Array]:
+	return _site_shapes
+
+
 ## Places building b in the next free slot of cell `cell_id` (same slot search
 ## as the starting village), as a construction site: the model stands there
 ## but is not a building yet (not selectable, no crew, villagers walk through
@@ -924,7 +942,7 @@ func add_site(cell_id: int, b: String) -> WorldBuilding:
 	rng.seed = hash(Vector3i(gen.settings.world_seed, cell_id, i))
 	var shore := type == Buildings.CellType.SHORE
 	var def: Dictionary = Buildings.DEFS[b]
-	var path: String = _variants_by_size(b)[0]
+	var path: String = _variants_by_size(b, _platform_hut(c, b))[0]
 	var bsc := gen.settings.cell_size / 6.0 * SCALE * _style_scale(b)
 	var st: Resource = BuildingGen.style(b)
 	var turn: float = (st.yaw if st else 0.0) * (1.0 if rng.randf() < 0.5 else -1.0)

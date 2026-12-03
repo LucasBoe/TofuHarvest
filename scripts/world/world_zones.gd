@@ -2,20 +2,18 @@ class_name WorldZones
 extends Node3D
 ## Building orders: the lord picks a building for a cell, the folk build it.
 ##
-## The lord can only give orders where he is: in the cell he stands in and its
-## direct neighbors (his reach). A right click on a cell in reach opens the
-## ring (ZoneRing) with the placeable buildings (Buildings.PLACEABLE); picking
+## A right click on any eligible cell opens the ring (ZoneRing) with the placeable buildings (Buildings.PLACEABLE); picking
 ## one orders one building in the cell's next free slot (ordering again fills
 ## the next slot; a zoned cell only takes buildings of its type).
-## Only cells bordering the village (zoned or planned cells) can be planned,
-## and each building's terrain tags decide where it fits.
+## Each building's terrain tags decide where it fits.
 ##
 ## Shown in the world:
 ##   reach:    outlines of the cells in reach where something fits (1 px lines)
 ##   preview:  a band in the building's color while its ring button is hovered
-##   planned:  the band + outline in the building's color, and a stake with a
-##             pennant at its center, until every building of the plan is
-##             built (WorldConstruction puts the sites down, builders build).
+##   planned:  the band + outline in the building's color until every
+##             building of the plan is built (WorldConstruction puts the sites
+##             down, each marked by a flag in this color - make_flag - until
+##             building starts; builders build).
 
 signal changed
 
@@ -44,8 +42,8 @@ var construction: WorldConstruction
 var planned: Dictionary = {}
 ## The cell the lord stands in (-1: none).
 var lord_cell := -1
-## Cells in reach that can open the ring (zone options, locked or not, or a
-## plan to cancel).
+## Nearby cells with zone options (locked or not, or a plan to cancel).
+## Used for reach outlines; opening the ring does not require proximity.
 var reach: PackedInt32Array = PackedInt32Array()
 ## A ring is open: reach lines stand out.
 var active := false:
@@ -59,7 +57,6 @@ var _reach_mat: ShaderMaterial
 var _plan_fill: MeshInstance3D
 var _plan_lines: Node3D
 var _preview: MeshInstance3D
-var _stakes: Node3D
 
 
 func setup(p_gen: WorldGenerator, p_grid: WorldGridOverlay, p_village: WorldVillage) -> void:
@@ -81,9 +78,6 @@ func _build_nodes() -> void:
 	_plan_lines = Node3D.new()
 	_plan_lines.name = "PlannedLines"
 	add_child(_plan_lines)
-	_stakes = Node3D.new()
-	_stakes.name = "Stakes"
-	add_child(_stakes)
 
 
 ## New map: forget all orders.
@@ -116,7 +110,7 @@ func in_reach(id: int) -> bool:
 
 ## Building options for a cell: [{id, ok, reason, slots, max_slots}] in ring
 ## order (`id`: Buildings.PLACEABLE key), or empty if the cell can't be
-## ordered at all (outside the village's border, wild rim, pond). A planned
+## ordered at all (wild rim, pond, clan hall, fields). A planned
 ## cell offers only to cancel its plan (id "").
 func options(id: int) -> Array:
 	if id < 0 or id >= gen.cells.size():
@@ -128,8 +122,6 @@ func options(id: int) -> Array:
 	var zoned := c.cell_type != Buildings.CellType.NONE
 	if zoned and Buildings.slots(c.cell_type) == 0:
 		return [] # fields: no building slots
-	if not zoned and not _borders_village(c):
-		return []
 	var tags := _terrain_tags(c)
 	var used := c.buildings.size()
 	var out: Array = []
@@ -218,13 +210,6 @@ func zone_of(id: int) -> int:
 	return gen.cells[id].cell_type
 
 
-func _borders_village(c: WorldCell) -> bool:
-	for nb in c.neighbors:
-		if zone_of(nb) != Buildings.CellType.NONE:
-			return true
-	return false
-
-
 func _refresh_reach() -> void:
 	reach = PackedInt32Array()
 	# Only cells with a usable option are outlined; locked ones still open
@@ -251,8 +236,6 @@ func _rebuild_planned() -> void:
 	_plan_fill.mesh = _band_mesh(bands, 0.45) if not bands.is_empty() else null
 	for n in _plan_lines.get_children():
 		n.queue_free()
-	for n in _stakes.get_children():
-		n.queue_free()
 	for id: int in planned:
 		var col: Color = COLORS[planned[id]]
 		var mi := MeshInstance3D.new()
@@ -260,7 +243,6 @@ func _rebuild_planned() -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.mesh = WorldGridLines._lines_mesh([id], grid.full_lines)
 		_plan_lines.add_child(mi)
-		_stakes.add_child(_make_stake(gen.cells[id].centroid, col))
 
 
 ## Tinted band along the inside of each cell's edge, fading toward the middle:
@@ -284,10 +266,11 @@ func _band_mesh(items: Array, alpha: float) -> ArrayMesh:
 	return st.commit()
 
 
-## A wooden post with a pennant in the zone's color, at map point p.
-func _make_stake(p: Vector2, col: Color) -> Node3D:
+## A wooden post with a pennant in the zone's color (base at the origin):
+## marks where a building is planned.
+static func make_flag(col: Color) -> Node3D:
 	var root := Node3D.new()
-	root.position = Vector3(p.x, gen.surface_at(p), p.y)
+	root.name = "Flag"
 	var wood := StandardMaterial3D.new()
 	wood.albedo_color = Color("5a3b1e")
 	var post := MeshInstance3D.new()

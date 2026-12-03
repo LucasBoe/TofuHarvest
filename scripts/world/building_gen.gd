@@ -15,11 +15,44 @@ extends RefCounted
 ## Models face +Z (entrance side), base at y = 0, centered on their core.
 ## Each mesh has meta "footprint" (Vector2, the core without clutter) for
 ## placement collision.
+##
+## Construction (WorldConstruction): every primitive call (a post, a box, a
+## wall face; or a group a helper wraps in begin_piece / end_piece, like a
+## whole roof) is one *piece*. commit() orders the pieces by build stage
+## (STAGE_OF_MAT: ground, frame, walls, roof, details, or `b.stage` while a
+## recipe sets one; a piece takes its latest part's), then bottom-up by
+## height layer, then sweeping around the building - and gives each a slot
+## on a 0..1 build timeline, overlapping
+## its neighbors, longer for bigger pieces. Each piece builds along an axis:
+## up (y) if it is tall, else along its longer side (x or z: decks, floors,
+## platforms laid plank by plank). CUSTOM0 = (slot start, slot end, piece
+## min, piece max along that axis), CUSTOM1.x = the axis (0 y, 1 x, 2 z).
+## build_progress.gdshaderinc reveals them course by course; pieces too
+## small for that drop in. Meta "build_pieces" = the piece count.
 
 enum Mat { DAUB, PLANKS, LOGS_V, THATCH, SHINGLES, TURF, STONE, TIMBER, DARK, WINDOW, DOOR,
 	WATTLE, HIDE, LOGS_H, LOG_END, FLAME, CLOTH, SOIL, WATER, NET, METAL }
 ## Material id in COLOR.a as (id + 0.5) / MAT_SLOTS (keep equal in the shaders).
 const MAT_SLOTS := 32.0
+## Default build stage per material (see the header).
+const STAGE_OF_MAT := {
+	Mat.STONE: 0, Mat.SOIL: 0, Mat.WATER: 0,
+	Mat.PLANKS: 1, Mat.TIMBER: 1, Mat.LOGS_V: 1,
+	Mat.DAUB: 2, Mat.WATTLE: 2, Mat.LOGS_H: 2, Mat.LOG_END: 2,
+	Mat.THATCH: 3, Mat.SHINGLES: 3, Mat.TURF: 3, Mat.HIDE: 3, Mat.CLOTH: 3,
+	Mat.DOOR: 4, Mat.WINDOW: 4, Mat.METAL: 4, Mat.NET: 4, Mat.FLAME: 4, Mat.DARK: 4,
+}
+const STAGE_DETAILS := 4
+## Build order (commit): height layers (model units) pieces are grouped in,
+## how far past its share each piece's slot runs (in weight units, so pieces
+## overlap; added, not scaled, so a big roof does not drag on alone at the
+## end), and a base weight so tiny pieces still get a visible slot.
+const BUILD_LAYER := 0.06
+## Model units: a piece at least this tall goes up; flatter ones are laid
+## along their longer side.
+const BUILD_TALL := 0.12
+const BUILD_OVERLAP := 1.2
+const BUILD_MIN_WEIGHT := 0.25
 
 const SHADER := preload("res://shaders/building.gdshader")
 
@@ -415,8 +448,10 @@ static func _gatherers(b: _B) -> void:
 	b.tint = st.roof_tint
 	b.frustum(Vector3(0, ry - 0.05, 0), r + st.roof_overhang, 0.06, st.roof_height, 14, Mat.SHINGLES)
 	b.tint = Color.WHITE
+	b.stage = STAGE_DETAILS # the cap and its stick crown the finished roof
 	b.prism(Vector3(0, top - 0.02, 0), 0.08, 0.06, 8, Mat.TIMBER)
 	b.beam(Vector3(0, top + 0.04, 0), Vector3(0.02, top + 0.18, 0.01), 0.022, 5, Mat.TIMBER, Mat.LOG_END)
+	b.stage = -1
 	_rect_on(b, Vector3(0, 0.05, r * 0.98 + 0.012), Vector3.RIGHT, Vector3.BACK, 0.22, 0.36, Mat.DOOR)
 	b.attached = true
 	var az := r + 0.38
@@ -877,11 +912,13 @@ static func _i_stones(b: _B) -> void:
 
 ## Four walls of a w x d body from y0 to h (long sides along X).
 static func _walls(b: _B, at: Vector3, w: float, d: float, y0: float, h: float, mat: int) -> void:
+	b.begin_piece()
 	var hh := h - y0
 	b.rect(at + Vector3(-w * 0.5, y0, d * 0.5), Vector3.RIGHT, Vector3.UP, w, hh, Vector3.BACK, mat)
 	b.rect(at + Vector3(w * 0.5, y0, -d * 0.5), Vector3.LEFT, Vector3.UP, w, hh, Vector3.FORWARD, mat)
 	b.rect(at + Vector3(w * 0.5, y0, d * 0.5), Vector3.FORWARD, Vector3.UP, d, hh, Vector3.RIGHT, mat)
 	b.rect(at + Vector3(-w * 0.5, y0, -d * 0.5), Vector3.BACK, Vector3.UP, d, hh, Vector3.LEFT, mat)
+	b.end_piece()
 
 
 ## Gable triangles above the walls at both X ends.
@@ -906,6 +943,7 @@ static func _corner_posts(b: _B, w: float, d: float, h: float, r: float) -> void
 ## Returns the ridge height (model space).
 static func _gable(b: _B, at: Vector3, x0: float, x1: float, d: float, pitch: float, over: float,
 		mat: int, under: int, t := 0.07) -> float:
+	b.begin_piece()
 	var rh := d * 0.5 * tan(pitch)
 	var oz := d * 0.5 + over
 	var drop := over * tan(pitch)
@@ -928,6 +966,7 @@ static func _gable(b: _B, at: Vector3, x0: float, x1: float, d: float, pitch: fl
 			var c := at + Vector3(e, rh, 0)
 			b.quad([a + down, c + down, c, a], [Vector2(0, 0), Vector2(slope, 0), Vector2(slope, t), Vector2(0, t)],
 				Vector3(signf(e), 0, 0), Vector2(slope, t), under)
+	b.end_piece()
 	return at.y + rh
 
 
@@ -936,14 +975,18 @@ static func _horns(b: _B, at: Vector3, x: float, d: float, pitch: float, k_down:
 	var rh := d * 0.5 * tan(pitch)
 	var ridge := at + Vector3(x, rh + r, 0)
 	var l := Vector2(d * 0.5, rh).length()
+	var prev := b.stage
+	b.stage = STAGE_DETAILS # crowns the finished roof
 	for s: float in [1.0, -1.0]:
 		var dn := Vector3(0, -rh, d * 0.5 * s).normalized()
 		b.beam(ridge + dn * l * k_down, ridge - dn * l * k_up, r, 4, Mat.TIMBER)
+	b.stage = prev
 
 
 ## Single roof slope along X, high edge at (z_hi, y_hi), low eave at (z_lo, y_lo).
 static func _lean(b: _B, x0: float, x1: float, z_hi: float, y_hi: float, z_lo: float, y_lo: float,
 		mat: int, under: int, t := 0.06) -> void:
+	b.begin_piece()
 	var slope := Vector2(z_lo - z_hi, y_hi - y_lo).length()
 	var l := x1 - x0
 	var lo_l := Vector3(x0, y_lo, z_lo)
@@ -959,6 +1002,7 @@ static func _lean(b: _B, x0: float, x1: float, z_hi: float, y_hi: float, z_lo: f
 		Vector3.BACK, Vector2(l, t), under)
 	b.quad([hi_l + down, hi_r + down, hi_r, hi_l], [Vector2(0, 0), Vector2(l, 0), Vector2(l, t), Vector2(0, t)],
 		Vector3.FORWARD, Vector2(l, t), under)
+	b.end_piece()
 
 
 ## Flat rectangle centered (horizontally) on `bottom`, on a face with normal nn.
@@ -984,6 +1028,7 @@ static func _log_pile(b: _B, at: Vector3, axis: Vector3, length: float, r: float
 ## half z] of the top: the ridge of a closed roof, else the opening.
 static func _hip(b: _B, at: Vector3, w: float, d: float, pitch: float, over: float,
 		mat: int, under: int, t := 0.08, open := 0.0) -> Array:
+	b.begin_piece()
 	var hx := w * 0.5 + over
 	var hz := d * 0.5 + over
 	var ye := at.y - over * tan(pitch)
@@ -1038,6 +1083,7 @@ static func _hip(b: _B, at: Vector3, w: float, d: float, pitch: float, over: flo
 			inward.y = 0.0
 			b.quad([a + down, e + down, e, a], [Vector2(0, 0), Vector2(l, 0), Vector2(l, t), Vector2(0, t)],
 				inward.normalized(), Vector2(l, t), under)
+	b.end_piece()
 	return [yc, cx, cz]
 
 
@@ -1047,6 +1093,7 @@ static func _hip(b: _B, at: Vector3, w: float, d: float, pitch: float, over: flo
 ## thatch frays at both. Returns the crown height.
 static func _arch(b: _B, at: Vector3, x0: float, x1: float, d: float, rise: float, over: float,
 		segs: int, mat: int, under: int, t := 0.07) -> float:
+	b.begin_piece()
 	var hz := d * 0.5 + over
 	var pts: Array[Vector2] = [] # (z, y)
 	for i in segs + 1:
@@ -1074,6 +1121,7 @@ static func _arch(b: _B, at: Vector3, x0: float, x1: float, d: float, rise: floa
 		var ez := at.z + hz * s
 		b.quad([Vector3(x0, at.y - t, ez), Vector3(x1, at.y - t, ez), Vector3(x1, at.y, ez), Vector3(x0, at.y, ez)],
 			[Vector2(0, 0), Vector2(l, 0), Vector2(l, t), Vector2(0, t)], Vector3(0, 0, s), Vector2(l, t), under)
+	b.end_piece()
 	return at.y + rise
 
 
@@ -1087,13 +1135,16 @@ static func _post(b: _B, base: Vector3, h: float, r: float, lean := 0.03) -> Vec
 ## Both faces of an upright rectangle (cloth, wattle, boards seen from both
 ## sides), centered on `bottom`.
 static func _sheet(b: _B, bottom: Vector3, along: Vector3, nn: Vector3, w: float, h: float, mat: int) -> void:
+	b.begin_piece()
 	_rect_on(b, bottom + nn * 0.004, along, nn, w, h, mat)
 	_rect_on(b, bottom - nn * 0.004, -along, -nn, w, h, mat)
+	b.end_piece()
 
 
 ## Both faces of a quad p0..p3 (p0 - p1 is the lower, free edge: cloth frays
 ## there).
 static func _sheet_quad(b: _B, p: Array, mat: int) -> void:
+	b.begin_piece()
 	var p0: Vector3 = p[0]
 	var w := p0.distance_to(p[1])
 	var h := p0.distance_to(p[3])
@@ -1101,6 +1152,7 @@ static func _sheet_quad(b: _B, p: Array, mat: int) -> void:
 	var uv := [Vector2(0, 0), Vector2(w, 0), Vector2(w, h), Vector2(0, h)]
 	b.quad(p, uv, n, Vector2(w, h), mat)
 	b.quad(p, uv, -n, Vector2(w, h), mat)
+	b.end_piece()
 
 
 ## Stairs (along Z) from a top edge down to the ground: two stringers, treads.
@@ -1136,54 +1188,67 @@ static func _fence(b: _B, a: Vector3, e: Vector3, h := 0.16) -> void:
 
 
 static func _barrel(b: _B, at: Vector3, r: float, h: float) -> void:
+	b.begin_piece()
 	b.frustum(at, r * 0.86, r, h * 0.5, 8, Mat.PLANKS)
 	b.frustum(at + Vector3(0, h * 0.5, 0), r, r * 0.86, h * 0.5, 8, Mat.PLANKS)
 	b.prism(at + Vector3(0, h - 0.004, 0), r * 0.86, 0.004, 8, Mat.LOG_END)
 	for y: float in [0.2, 0.8]:
 		b.frustum(at + Vector3(0, h * y - 0.008, 0), r * 0.95 + 0.004, r * 0.95 + 0.004, 0.016, 8, Mat.METAL)
+	b.end_piece()
 
 
 ## Wicker basket heaped with `fill` (berries, roots, fish ...).
 static func _basket(b: _B, at: Vector3, r: float, h: float, fill: Color) -> void:
+	b.begin_piece()
 	b.frustum(at, r * 0.78, r, h, 8, Mat.WATTLE)
 	b.tint = fill
 	b.frustum(at + Vector3(0, h, 0), r * 0.96, r * 0.25, h * 0.45, 8, Mat.CLOTH)
 	b.tint = Color.WHITE
+	b.end_piece()
 
 
 static func _sack(b: _B, at: Vector3, r: float, h: float) -> void:
+	b.begin_piece()
 	b.tint = BURLAP
 	b.frustum(at, r, r * 1.06, h * 0.62, 7, Mat.CLOTH)
 	b.frustum(at + Vector3(0, h * 0.62, 0), r * 1.06, r * 0.28, h * 0.38, 7, Mat.CLOTH)
 	b.tint = Color.WHITE
+	b.end_piece()
 
 
 ## An upright bundle of cut reed, tied a little below the middle.
 static func _bundle(b: _B, at: Vector3, r: float, h: float) -> void:
+	b.begin_piece()
 	var top := at + Vector3(b.rng.randf_range(-0.05, 0.05), h, b.rng.randf_range(-0.05, 0.05))
 	b.beam(at, top, r, 6, Mat.THATCH, Mat.THATCH)
 	var dir := (top - at).normalized()
 	var m := at.lerp(top, 0.42)
 	b.beam(m - dir * 0.016, m + dir * 0.016, r * 1.15, 6, Mat.TIMBER)
+	b.end_piece()
 
 
 static func _cattail(b: _B, at: Vector3, h: float) -> void:
+	b.begin_piece()
 	var top := at + Vector3(b.rng.randf_range(-0.04, 0.04), h, b.rng.randf_range(-0.04, 0.04))
 	var dir := (top - at).normalized()
 	b.tint = Color(0.62, 0.8, 0.45)
 	b.beam(at, top, 0.012, 3, Mat.TURF)
 	b.tint = Color.WHITE
 	b.beam(top - dir * 0.09, top - dir * 0.01, 0.022, 4, Mat.TIMBER)
+	b.end_piece()
 
 
 ## Cart wheel: a disc of boards (spokes) around a metal hub, facing `axis`.
 static func _wheel(b: _B, at: Vector3, r: float, axis: Vector3) -> void:
+	b.begin_piece()
 	b.beam(at - axis * 0.018, at + axis * 0.018, r, 10, Mat.TIMBER, Mat.PLANKS)
 	b.beam(at - axis * 0.04, at + axis * 0.04, r * 0.22, 6, Mat.METAL)
+	b.end_piece()
 
 
 ## A patch of open water at ground level (irregular oval) with lily pads.
 static func _water(b: _B, c: Vector3, rx: float, rz: float, pads: int) -> void:
+	b.begin_piece()
 	var n := 16
 	var ring: Array[Vector3] = []
 	for i in n:
@@ -1204,11 +1269,13 @@ static func _water(b: _B, c: Vector3, rx: float, rz: float, pads: int) -> void:
 		var k := b.rng.randf_range(0.35, 0.75)
 		b.prism(Vector3(c.x + cos(a) * rx * k, c.y + 0.014, c.z + sin(a) * rz * k), b.rng.randf_range(0.035, 0.05), 0.004, 7, Mat.TURF)
 	b.tint = Color.WHITE
+	b.end_piece()
 
 
 ## A small plank boat on the water, bow toward +Z: hull sides around a dark
 ## inside, a thwart across.
 static func _boat(b: _B, at: Vector3, l: float) -> void:
+	b.begin_piece()
 	var n := 12
 	var hw := 0.14
 	var rim: Array[Vector3] = []
@@ -1229,16 +1296,25 @@ static func _boat(b: _B, at: Vector3, l: float) -> void:
 			Vector2(0, 0), Vector2(0.1, 0), Vector2(0, 0.1), Vector3.UP, Vector2(0.2, 0.2), Mat.DARK)
 	b.box(at + Vector3(0, 0.06, 0.05), Vector3(hw * 1.7, 0.02, 0.06), Mat.PLANKS)
 	b.beam(at + Vector3(-0.05, 0.1, -0.1), at + Vector3(0.2, 0.06, -0.55), 0.01, 4, Mat.TIMBER) # oar
+	b.end_piece()
 
 
 static func _lantern(b: _B, at: Vector3) -> void:
+	b.begin_piece()
+	var prev := b.stage
+	b.stage = STAGE_DETAILS
 	b.box(at, Vector3(0.07, 0.09, 0.07), Mat.FLAME)
 	b.box(at + Vector3(0, 0.09, 0), Vector3(0.09, 0.025, 0.09), Mat.TIMBER)
 	b.beam(at + Vector3(0, 0.115, 0), at + Vector3(0, 0.2, 0), 0.008, 3, Mat.DARK)
+	b.stage = prev
+	b.end_piece()
 
 
 ## A pair of antlers on a skull (tint them with BONE).
 static func _antlers(b: _B, at: Vector3, s: float) -> void:
+	b.begin_piece()
+	var prev := b.stage
+	b.stage = STAGE_DETAILS
 	for e: float in [-1.0, 1.0]:
 		var p1 := at + Vector3(e * s * 0.45, s * 0.65, 0)
 		b.beam(at, p1, 0.02, 4, Mat.CLOTH)
@@ -1247,13 +1323,17 @@ static func _antlers(b: _B, at: Vector3, s: float) -> void:
 		var m := at.lerp(p1, 0.5)
 		b.beam(m, m + Vector3(e * s * 0.38, s * 0.12, 0), 0.014, 4, Mat.CLOTH)
 	b.box(at + Vector3(0, -0.05, 0), Vector3(0.08, 0.07, 0.05), Mat.CLOTH)
+	b.stage = prev
+	b.end_piece()
 
 
 static func _haystack(b: _B, at: Vector3, k: float) -> void:
+	b.begin_piece()
 	var rings := [[0.32, 0.0], [0.34, 0.16], [0.26, 0.34], [0.0, 0.5]]
 	for i in rings.size() - 1:
 		b.frustum(at + Vector3(0, rings[i][1] * k, 0), rings[i][0] * k, rings[i + 1][0] * k,
 			(rings[i + 1][1] - rings[i][1]) * k, 9, Mat.THATCH)
+	b.end_piece()
 
 
 # ---------------------------------------------------------------------------
@@ -1269,6 +1349,12 @@ class _B:
 	var footprint_poly := PackedVector2Array()
 	## True: new geometry goes to the attached part instead of the base shape.
 	var attached := false
+	## Build stage of new geometry; -1 = from its material (STAGE_OF_MAT).
+	var stage := -1
+	## Current piece (see the header) and how deep in nested primitive calls
+	## we are: only the outermost call starts a new piece.
+	var piece := -1
+	var _depth := 0
 	## Extra meta on both meshes (e.g. "yard": where the clan hall's fire burns).
 	var meta := {}
 	var v := PackedVector3Array()
@@ -1276,11 +1362,25 @@ class _B:
 	var uv := PackedVector2Array()
 	var uv2 := PackedVector2Array()
 	var col := PackedColorArray()
+	var st := PackedInt32Array()
+	var dst := PackedInt32Array()
+	var pc := PackedInt32Array()
+	var dpc := PackedInt32Array()
 	var dv := PackedVector3Array()
 	var dn := PackedVector3Array()
 	var duv := PackedVector2Array()
 	var duv2 := PackedVector2Array()
 	var dcol := PackedColorArray()
+
+	## Groups everything drawn until end_piece() into one piece (nests: an
+	## inner group joins the outer one).
+	func begin_piece() -> void:
+		if _depth == 0:
+			piece += 1
+		_depth += 1
+
+	func end_piece() -> void:
+		_depth -= 1
 
 	## One triangle facing `nn` (winding fixed to Godot's front face).
 	func tri(a: Vector3, b: Vector3, c: Vector3, ua: Vector2, ub: Vector2, uc: Vector2, nn: Vector3, size: Vector2, mat: int) -> void:
@@ -1296,6 +1396,9 @@ class _B:
 			ub = uc
 			uc = tu
 		var cc := Color(tint.r, tint.g, tint.b, (float(mat) + 0.5) / MAT_SLOTS)
+		var sg: int = stage if stage >= 0 else int(STAGE_OF_MAT.get(mat, 1))
+		if _depth == 0:
+			piece += 1 # a lone triangle is a piece of its own
 		for p: Array in [[a, ua], [b, ub], [c, uc]]:
 			if attached:
 				dv.append(p[0])
@@ -1303,20 +1406,28 @@ class _B:
 				duv.append(p[1])
 				duv2.append(size)
 				dcol.append(cc)
+				dst.append(sg)
+				dpc.append(piece)
 			else:
 				v.append(p[0])
 				n.append(nn)
 				uv.append(p[1])
 				uv2.append(size)
 				col.append(cc)
+				st.append(sg)
+				pc.append(piece)
 
 	func quad(p: Array, u: Array, nn: Vector3, size: Vector2, mat: int) -> void:
+		begin_piece()
 		tri(p[0], p[1], p[2], u[0], u[1], u[2], nn, size, mat)
 		tri(p[0], p[2], p[3], u[0], u[2], u[3], nn, size, mat)
+		end_piece()
 
 	func poly(p: Array, u: Array, nn: Vector3, size: Vector2, mat: int) -> void:
+		begin_piece()
 		for i in range(1, p.size() - 1):
 			tri(p[0], p[i], p[i + 1], u[0], u[i], u[i + 1], nn, size, mat)
+		end_piece()
 
 	## Rectangle from `o` along ax (w) and ay (h).
 	func rect(o: Vector3, ax: Vector3, ay: Vector3, w: float, h: float, nn: Vector3, mat: int) -> void:
@@ -1325,6 +1436,7 @@ class _B:
 
 	## Box standing on `c` (bottom center): 4 sides + top.
 	func box(c: Vector3, s: Vector3, mat: int) -> void:
+		begin_piece()
 		var hx := s.x * 0.5
 		var hz := s.z * 0.5
 		rect(c + Vector3(-hx, 0, hz), Vector3.RIGHT, Vector3.UP, s.x, s.y, Vector3.BACK, mat)
@@ -1332,6 +1444,7 @@ class _B:
 		rect(c + Vector3(hx, 0, hz), Vector3.FORWARD, Vector3.UP, s.z, s.y, Vector3.RIGHT, mat)
 		rect(c + Vector3(-hx, 0, -hz), Vector3.BACK, Vector3.UP, s.z, s.y, Vector3.LEFT, mat)
 		rect(c + Vector3(-hx, s.y, hz), Vector3.RIGHT, Vector3.FORWARD, s.x, s.z, Vector3.UP, mat)
+		end_piece()
 
 	## n-sided prism from a to e (posts, beams, logs) with end caps.
 	func beam(a: Vector3, e: Vector3, r: float, sides: int, mat: int, cap_mat := -1) -> void:
@@ -1339,6 +1452,7 @@ class _B:
 		var l := dv.length()
 		if l < 1e-4:
 			return
+		begin_piece()
 		var dir := dv / l
 		var ref := Vector3.UP if absf(dir.y) < 0.9 else Vector3.RIGHT
 		var ux := dir.cross(ref).normalized()
@@ -1346,6 +1460,9 @@ class _B:
 		var seg := TAU * r / sides
 		var off := PI / sides
 		var cm := mat if cap_mat < 0 else cap_mat
+		var prev := stage
+		if stage < 0:
+			stage = int(STAGE_OF_MAT.get(mat, 1)) # end caps go up with the beam
 		for i in sides:
 			var a0 := TAU * i / sides + off
 			var a1 := TAU * (i + 1) / sides + off
@@ -1359,9 +1476,12 @@ class _B:
 			var c1 := Vector2(r, r) + Vector2(cos(a1), sin(a1)) * r
 			tri(a, a + o0, a + o1, Vector2(r, r), c0, c1, -dir, Vector2(r * 2, r * 2), cm)
 			tri(e, e + o0, e + o1, Vector2(r, r), c0, c1, dir, Vector2(r * 2, r * 2), cm)
+		stage = prev
+		end_piece()
 
 	## Upright prism (n sides) with a top cap.
 	func prism(c: Vector3, r: float, h: float, sides: int, mat: int) -> void:
+		begin_piece()
 		frustum(c, r, r, h, sides, mat)
 		var top := c + Vector3(0, h, 0)
 		for i in sides:
@@ -1370,12 +1490,14 @@ class _B:
 			tri(top, top + Vector3(cos(a0), 0, sin(a0)) * r, top + Vector3(cos(a1), 0, sin(a1)) * r,
 				Vector2(r, r), Vector2(r, r) + Vector2(cos(a0), sin(a0)) * r, Vector2(r, r) + Vector2(cos(a1), sin(a1)) * r,
 				Vector3.UP, Vector2(r * 2, r * 2), mat)
+		end_piece()
 
 	## Side of an upright frustum (r1 = 0: cone). UV y runs up from the base.
 	func frustum(c: Vector3, r0: float, r1: float, h: float, sides: int, mat: int) -> void:
 		var circ := TAU * maxf(r0, r1)
 		var seg := circ / sides
 		var sl := Vector2(h, r0 - r1).length()
+		begin_piece()
 		for i in sides:
 			var a0 := TAU * i / sides
 			var a1 := TAU * (i + 1) / sides
@@ -1387,6 +1509,7 @@ class _B:
 			var u0 := seg * i
 			quad([c + d0 * r0, c + d1 * r0, top + d1 * r1, top + d0 * r1],
 				[Vector2(u0, 0), Vector2(u0 + seg, 0), Vector2(u0 + seg, sl), Vector2(u0, sl)], nn, Vector2(circ, sl), mat)
+		end_piece()
 
 	## Normals averaged over coincident vertices (stored as tangents): the
 	## outline hull is pushed out along these, so corners don't open up.
@@ -1406,6 +1529,76 @@ class _B:
 			out[i * 4 + 3] = 1.0
 		return out
 
+	## Build order of the pieces (see the header): [CUSTOM0 per vertex
+	## (slot start, slot end, piece min, piece max along its axis), CUSTOM1
+	## per vertex (the axis), piece count].
+	static func _build_timeline(vs: PackedVector3Array, stg: PackedInt32Array, pcs: PackedInt32Array) -> Array:
+		var info := {} # piece -> [stage, min corner, max corner]
+		var lo := Vector3.INF
+		var hi := -Vector3.INF
+		for i in vs.size():
+			var p := vs[i]
+			lo = lo.min(p)
+			hi = hi.max(p)
+			var e: Array = info.get(pcs[i], [])
+			if e.is_empty():
+				info[pcs[i]] = [stg[i], p, p]
+			else:
+				e[0] = maxi(e[0], stg[i]) # a roof with a timber underside is roof
+				e[1] = (e[1] as Vector3).min(p)
+				e[2] = (e[2] as Vector3).max(p)
+		var mid := (lo + hi) * 0.5
+		# Sort key: stage, height layer, angle around the building (front first).
+		var keys := {}
+		for k: int in info:
+			var e: Array = info[k]
+			var a: Vector3 = e[1]
+			var b: Vector3 = e[2]
+			var c := (a + b) * 0.5 - mid
+			var ang := fposmod(atan2(c.x, c.z), TAU)
+			keys[k] = [e[0], floorf(maxf(a.y, 0.0) / BUILD_LAYER), ang, k]
+		var order: Array = info.keys()
+		order.sort_custom(func(x: int, y: int) -> bool:
+			var kx: Array = keys[x]
+			var ky: Array = keys[y]
+			for j in 4:
+				if kx[j] != ky[j]:
+					return kx[j] < ky[j]
+			return false)
+		# Slots: back to back by weight (bigger pieces longer), each running
+		# BUILD_OVERLAP into its successors, then scaled to end at 1.
+		var slot := {}
+		var t := 0.0
+		var end := 0.0
+		for k: int in order:
+			var e: Array = info[k]
+			var size: Vector3 = (e[2] as Vector3) - (e[1] as Vector3)
+			var w := BUILD_MIN_WEIGHT + size.x + size.y + size.z
+			slot[k] = Vector2(t, t + w + BUILD_OVERLAP)
+			end = maxf(end, t + w + BUILD_OVERLAP)
+			t += w
+		# Axis per piece: up if tall, else its longer horizontal side.
+		var axis := {}
+		for k: int in order:
+			var e: Array = info[k]
+			var size: Vector3 = (e[2] as Vector3) - (e[1] as Vector3)
+			axis[k] = 1 if size.y < BUILD_TALL and size.x >= size.z else (2 if size.y < BUILD_TALL else 0)
+		var out := PackedFloat32Array()
+		out.resize(vs.size() * 4)
+		var ax_out := PackedFloat32Array()
+		ax_out.resize(vs.size())
+		const COMP := [1, 0, 2] # axis 0 -> y, 1 -> x, 2 -> z
+		for i in vs.size():
+			var e: Array = info[pcs[i]]
+			var sl: Vector2 = slot[pcs[i]] / maxf(end, 1e-4)
+			var ax: int = axis[pcs[i]]
+			out[i * 4] = sl.x
+			out[i * 4 + 1] = sl.y
+			out[i * 4 + 2] = (e[1] as Vector3)[COMP[ax]]
+			out[i * 4 + 3] = (e[2] as Vector3)[COMP[ax]]
+			ax_out[i] = float(ax)
+		return [out, ax_out, order.size()]
+
 	## The base shape, or (attached_part) the attached parts - null if empty.
 	func commit(m: Material, attached_part := false) -> ArrayMesh:
 		var vs := dv if attached_part else v
@@ -1420,8 +1613,14 @@ class _B:
 		arr[Mesh.ARRAY_TEX_UV2] = duv2 if attached_part else uv2
 		arr[Mesh.ARRAY_COLOR] = dcol if attached_part else col
 		arr[Mesh.ARRAY_TANGENT] = _smooth_normals(vs, ns)
+		var timeline := _build_timeline(vs, dst if attached_part else st, dpc if attached_part else pc)
+		arr[Mesh.ARRAY_CUSTOM0] = timeline[0]
+		arr[Mesh.ARRAY_CUSTOM1] = timeline[1]
 		var mesh := ArrayMesh.new()
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {},
+			(Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+			| (Mesh.ARRAY_CUSTOM_R_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT))
+		mesh.set_meta("build_pieces", timeline[2])
 		mesh.surface_set_material(0, m)
 		mesh.set_meta("footprint", footprint)
 		if not footprint_poly.is_empty():

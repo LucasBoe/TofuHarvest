@@ -3,22 +3,44 @@ extends Node
 ## Construction sites for the buildings the lord orders (WorldZones).
 ##
 ## Each order puts one site in the cell's next free slot
-## (WorldVillage.add_site): the model stands in its slot, squashed flat, and
-## rises as material arrives. Builders (free villagers, WorldVillagers) ask for
-## a task, fetch one unit of the building's cost from the stock, carry it to
-## the site and work it in; when the last unit is in, the site becomes a real
-## building (WorldVillage.finish_site) and `site_finished` fires (its crew
-## moves in, paths and grass update).
+## (WorldVillage.add_site): at first only a flag in the zone's color marks
+## where the building will stand. Builders (free villagers, WorldVillagers)
+## ask for a task, fetch one unit of the building's cost from the stock, carry
+## it to a spot around the site, set it down and hammer it in;
+## when the last unit is in, the site becomes a real building
+## (WorldVillage.finish_site) and `site_finished` fires (its crew moves in,
+## paths and grass update).
+##
+## The model goes up piece by piece (BuildingGen build timeline, shown with
+## the `build_progress` instance parameter): each delivery moves the goal on
+## by its share of the cost, and the shown progress follows it over the time
+## the builder hammers it in. Dust puffs only where a builder strikes
+## (hammer_puff). Models without a timeline rise from flat.
 
 signal site_finished(building: WorldBuilding)
+## A site was laid out or removed in this cell (paths around it change).
+signal sites_changed(cell_id: int)
 ## Every site of the cell is done.
 signal cell_finished(cell_id: int)
 
-## Height of a fresh site (fraction of the finished model).
+## Build dust: a 9-frame puff animation (24 px frames, white, tinted here).
+const DUST_SHEET := preload("res://sprites/fx/build_dust.png")
+const DUST_FRAMES := 9
+const DUST_TINT := Color(0.58, 0.48, 0.36) # dirty brown
+## Height of a fresh site (fraction of the finished model) - only for models
+## without a build timeline.
 const START_HEIGHT := 0.12
+## Where builders set their loads down: spots this far outside the footprint
+## (clear of its blocked margin), about this far apart around it.
+const SPOT_MARGIN := 0.55
+const SPOT_GAP := 0.9
 
 var village: WorldVillage
 var _sites: Array[Site] = []
+## Finished sites whose model is still catching up with its progress.
+var _easing: Array[Site] = []
+## Seconds of game time (the deliveries' hammering is timed on it).
+var _clock := 0.0
 
 
 class Site:
@@ -29,13 +51,27 @@ class Site:
 	var total := 0
 	var delivered := 0
 	var scale := 1.0
-	## Where builders work: in front of the entrance.
+	## The entrance (where the first builder works), and the spots around
+	## the site builders take in turn (take_spot).
 	var door := Vector2.ZERO
+	var spots := PackedVector2Array()
+	var next_spot := 0
+	## True: a BuildingGen model with a build timeline.
+	var timeline := false
+	## Build progress shown (0..1), the one it moves toward, and when (on
+	## the construction clock) it gets there: the end of the hammering.
+	var shown := 0.0
+	var goal := 0.0
+	var until := 0.0
+	var bounce_tween: Tween
+	## Marks the planned building until its first load is set down.
+	var flag: Node3D
 
 
 func setup(p_village: WorldVillage) -> void:
 	village = p_village
 	_sites.clear()
+	_easing.clear()
 
 
 ## Puts one site for b in the cell's next free slot (each order fills one
@@ -54,17 +90,116 @@ func start(cell_id: int, b: String) -> bool:
 	s.total = s.todo.size()
 	s.scale = wb.node.basis.get_scale().x
 	s.door = WorldVillagers._door(wb)
-	_grow(s)
+	s.spots = _work_spots(wb.footprint, s.door)
+	var mi := wb.node as MeshInstance3D
+	s.timeline = mi != null and mi.mesh != null and mi.mesh.has_meta("build_pieces")
+	if s.timeline:
+		mi.set_instance_shader_parameter("build_progress", 0.0)
+	else:
+		_rise(s)
+	# A flag in the zone's color where the building will stand.
+	s.flag = WorldZones.make_flag(WorldZones.building_color(b))
+	mi.get_parent().add_child(s.flag)
+	s.flag.global_position = mi.global_position
 	_sites.append(s)
+	sites_changed.emit(cell_id)
 	return true
+
+
+## Spots around a footprint (map space) where builders set their loads
+## down, ordered so builders taking them in turn spread out: the one nearest
+## the door first, then hopping around the site.
+static func _work_spots(footprint: PackedVector2Array, door: Vector2) -> PackedVector2Array:
+	var grown := Geometry2D.offset_polygon(footprint, SPOT_MARGIN)
+	if grown.is_empty():
+		return PackedVector2Array([door])
+	var poly: PackedVector2Array = grown[0]
+	var n := poly.size()
+	var per := 0.0
+	for i in n:
+		per += poly[i].distance_to(poly[(i + 1) % n])
+	var count := clampi(int(per / SPOT_GAP), 4, 10)
+	# Evenly spaced along the outline.
+	var pts := PackedVector2Array()
+	var want := 0.0
+	var walked := 0.0
+	for i in n:
+		var a := poly[i]
+		var e := poly[(i + 1) % n]
+		var l := a.distance_to(e)
+		while want <= walked + l and pts.size() < count:
+			pts.append(a.lerp(e, (want - walked) / maxf(l, 1e-4)))
+			want += per / count
+		walked += l
+	var first := 0
+	for i in pts.size():
+		if pts[i].distance_to(door) < pts[first].distance_to(door):
+			first = i
+	var step := maxi(1, int(pts.size() * 0.38))
+	while _gcd(step, pts.size()) != 1:
+		step += 1
+	var out := PackedVector2Array()
+	for k in pts.size():
+		out.append(pts[(first + k * step) % pts.size()])
+	return out
+
+
+static func _gcd(a: int, b: int) -> int:
+	while b != 0:
+		var t := b
+		b = a % b
+		a = t
+	return a
+
+
+## The next spot at the site for a builder to set a load down.
+func take_spot(s: Site) -> Vector2:
+	if s.spots.is_empty():
+		return s.door
+	var p := s.spots[s.next_spot % s.spots.size()]
+	s.next_spot += 1
+	return p
+
+
+func _process(delta: float) -> void:
+	_clock += delta
+	for s in _sites:
+		_ease(s, delta)
+	for s in _easing.duplicate():
+		if _ease(s, delta):
+			_easing.erase(s)
+
+
+## Moves the site's shown progress toward its goal, arriving when the
+## hammering ends. True once it shows the finished building.
+func _ease(s: Site, delta: float) -> bool:
+	var node := s.building.node as MeshInstance3D
+	if not is_instance_valid(node) or not s.timeline:
+		return true
+	if s.shown < s.goal:
+		var left := s.until - _clock
+		s.shown = s.goal if left <= delta else s.shown + (s.goal - s.shown) * delta / left
+		node.set_instance_shader_parameter("build_progress", s.shown)
+	if s.shown < 1.0:
+		return false
+	node.set_instance_shader_parameter("build_progress", 2.0) # finished
+	return true
+
+
+func _remove_flag(s: Site) -> void:
+	if s.flag and is_instance_valid(s.flag):
+		s.flag.queue_free()
+	s.flag = null
 
 
 ## Removes the cell's unfinished sites (finished buildings stay).
 func cancel(cell_id: int) -> void:
 	for s in _sites.duplicate():
 		if s.cell == cell_id:
+			_remove_flag(s)
 			village.remove_site(s.building)
 			_sites.erase(s)
+			sites_changed.emit(cell_id)
 
 
 func has_sites(cell_id: int) -> bool:
@@ -94,15 +229,34 @@ func alive(s: Site) -> bool:
 	return _sites.has(s)
 
 
-## A builder worked a unit in: the site rises; the last one finishes it.
-func deliver(s: Site) -> void:
+## Is there a unit some site needs that is in stock? (Idle builders check.)
+func has_task(economy: WorldEconomy) -> bool:
+	for s in _sites:
+		for res in s.todo:
+			if economy.amount(res) > 0:
+				return true
+	return false
+
+
+## A builder set a unit down: the site goes up by its share over `work`
+## seconds (while it is hammered in; the flag comes down at the first); the
+## last one finishes it.
+func deliver(s: Site, work := 1.0) -> void:
 	if not _sites.has(s):
 		return
 	s.delivered += 1
-	_grow(s)
+	s.goal = maxf(s.goal, float(s.delivered) / s.total)
+	s.until = maxf(s.until, _clock + work)
+	_remove_flag(s)
+	if s.timeline:
+		_bounce(s, 0.03)
+	else:
+		_rise(s)
 	if s.delivered < s.total:
 		return
 	_sites.erase(s)
+	if s.timeline:
+		_easing.append(s)
 	village.finish_site(s.building)
 	site_finished.emit(s.building)
 	if not has_sites(s.cell):
@@ -120,6 +274,105 @@ func cell_progress(cell_id: int) -> float:
 	return float(done) / total if total > 0 else -1.0
 
 
-func _grow(s: Site) -> void:
+## Site of this building: {delivered, total, todo}, or {} if it is finished
+## (the building details panel).
+func site_info(b: WorldBuilding) -> Dictionary:
+	for s in _sites:
+		if s.building == b:
+			return {"delivered": s.delivered, "total": s.total, "todo": s.todo.duplicate()}
+	return {}
+
+
+## Models without a build timeline: squashed flat, rising with the deliveries.
+func _rise(s: Site) -> void:
 	var f := lerpf(START_HEIGHT, 1.0, float(s.delivered) / maxf(s.total, 1))
 	s.building.node.scale = Vector3(s.scale, s.scale * f, s.scale)
+
+
+## Squash and stretch of the site's model (wider and lower, springing back).
+func _bounce(s: Site, amount: float) -> void:
+	var node := s.building.node
+	if not is_instance_valid(node):
+		return
+	if s.bounce_tween:
+		s.bounce_tween.kill()
+	var rest := Vector3.ONE * s.scale
+	node.scale = rest * Vector3(1.0 + amount, 1.0 - amount * 1.4, 1.0 + amount)
+	s.bounce_tween = node.create_tween()
+	s.bounce_tween.tween_property(node, "scale", rest, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+## A builder's hammer strike at `at` (map position, where the material
+## lies): a small puff of dust there - the only build dust.
+func hammer_puff(at: Vector2) -> void:
+	if village == null or village.gen == null:
+		return
+	_dust_emitter(village, Vector3(at.x, village.gen.surface_at(at) + 0.05, at.y), 0.0, 0.18, 3, 0.3, 1.3)
+
+
+## A one-shot burst of dust under `parent` at `at` (world) that frees
+## itself: puffs rise from a ring of radius r0..r1 around it, `size` scales
+## them.
+func _dust_emitter(parent: Node, at: Vector3, r0: float, r1: float, amount: int, size: float,
+		lifetime := 2.0) -> void:
+	var p := CPUParticles3D.new()
+	p.emitting = false # only once it stands in place (else it spawns at the origin)
+	p.one_shot = true
+	p.explosiveness = 0.8
+	p.amount = amount
+	p.lifetime = lifetime
+	var q := QuadMesh.new()
+	q.size = Vector2.ONE * CameraController.SPRITE_PIXEL * 32.0
+	q.material = _dust_mat()
+	p.mesh = q
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
+	p.emission_ring_axis = Vector3.UP
+	p.emission_ring_radius = r1
+	p.emission_ring_inner_radius = r0
+	p.emission_ring_height = 0.1
+	p.direction = Vector3.UP
+	p.spread = 35.0
+	p.gravity = Vector3(0, 0.25, 0)
+	p.initial_velocity_min = 0.3 * (0.4 + size)
+	p.initial_velocity_max = 0.6 + 0.4 * size
+	p.scale_amount_min = 0.6 + 0.3 * size
+	p.scale_amount_max = 0.8 + 0.5 * size
+	p.anim_speed_min = 1.0 # one full pass of the sheet per lifetime
+	p.anim_speed_max = 1.0
+	p.color = DUST_TINT
+	# Slight per-puff hue shift (reddish to olive dirt).
+	p.hue_variation_min = -0.06
+	p.hue_variation_max = 0.06
+	# Each puff its own opacity (random pick along this ramp)...
+	var opacity := Gradient.new()
+	opacity.set_color(0, Color(1, 1, 1, 0.3))
+	opacity.set_color(1, Color(1, 1, 1, 0.85))
+	p.color_initial_ramp = opacity
+	# ...and all fade out over the last third of their life.
+	var fade := Gradient.new()
+	fade.add_point(0.65, Color.WHITE)
+	fade.set_color(0, Color.WHITE)
+	fade.set_color(fade.get_point_count() - 1, Color(1, 1, 1, 0))
+	p.color_ramp = fade
+	parent.add_child(p)
+	p.global_position = at
+	p.emitting = true
+	p.finished.connect(p.queue_free)
+
+
+static var _dust_material: StandardMaterial3D
+
+static func _dust_mat() -> StandardMaterial3D:
+	if _dust_material == null:
+		var m := StandardMaterial3D.new()
+		m.albedo_texture = DUST_SHEET
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		m.particles_anim_h_frames = DUST_FRAMES
+		m.particles_anim_v_frames = 1
+		m.particles_anim_loop = false
+		m.vertex_color_use_as_albedo = true
+		_dust_material = m
+	return _dust_material

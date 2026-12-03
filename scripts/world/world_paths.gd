@@ -101,6 +101,11 @@ func _stamp(r: Rect2i) -> void:
 		var grown := Geometry2D.offset_polygon(b.footprint, 0.2)
 		if not grown.is_empty():
 			_fill_poly(grown[0], r)
+	# Construction sites: nobody walks through a building going up.
+	for fp in village.site_shapes():
+		var grown := Geometry2D.offset_polygon(fp, 0.2)
+		if not grown.is_empty():
+			_fill_poly(grown[0], r)
 	for fp in village.deco_footprints:
 		_fill_poly(fp, r)
 	# Roads: cheaper (and never blocked).

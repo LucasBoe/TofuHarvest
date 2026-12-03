@@ -54,7 +54,7 @@ const DEFS := {
 ## The folk build as many of it as fit the cell's slots. `cost`: what builders
 ## carry from the stock to the site, one unit per trip, per building.
 const PLACEABLE := {
-	"hut": {"type": CellType.SETTLEMENT, "needs": ["meadow", "swamp"], "cost": {"wood": 4, "reed": 2}},
+	"hut": {"type": CellType.SETTLEMENT, "needs": ["meadow", "swamp", "shore"], "cost": {"wood": 4, "reed": 2}},
 	"reedcamp": {"type": CellType.SHORE, "needs": ["swamp", "shore"], "cost": {"wood": 3}},
 	"farm": {"type": CellType.AGRICULTURE, "needs": ["meadow"], "cost": {"wood": 5, "reed": 2}},
 	"gatherers": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 3, "reed": 1}},

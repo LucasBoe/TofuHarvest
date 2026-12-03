@@ -6,7 +6,7 @@ extends Node
 ##   - wind ambience that fades in with the clouds at the farthest zoom
 ##   - hover tick, click plop, building-placed sound
 ##   - positional (3D) world sounds: the central fire, woodcutters' axe strokes,
-##     and the rider's horse. The listener stands on the ground at the camera's
+##     builders' hammer knocks, and the rider's horse. The listener stands on the ground at the camera's
 ##     focus point, turned with the camera (screen left = left ear); range and
 ##     falloff follow the zoom, so zoomed in you hear only what is near.
 
@@ -25,6 +25,14 @@ var _listener: AudioListener3D
 var _fire_sound: AudioStreamPlayer3D
 ## Pool of positional chop players (several woodcutters at once).
 var _chops: Array[AudioStreamPlayer3D] = []
+## Builders' hammer knocks: the first chop of tree-chop.wav (the file holds
+## five, ~0.45 s apart), pitched up into a short knock and cut off before the
+## next one. Its own pool, with the time each player is cut off (msec).
+const HAMMER_POOL := 6
+const HAMMER_LEN := 0.22
+const HAMMER_DB := -6.0
+var _hammers: Array[AudioStreamPlayer3D] = []
+var _hammer_stop: Array[int] = []
 ## All positional players whose range follows the zoom.
 var _spatial: Array[AudioStreamPlayer3D] = []
 var _forest_mix := 0.0
@@ -68,6 +76,15 @@ func setup(p_map: WorldMap, p_rig: CameraController, p_day_night: DayNightCycle)
 		register_3d(p)
 		_chops.append(p)
 	map.villagers().chop.connect(_on_chop)
+	for i in HAMMER_POOL:
+		var p := AudioStreamPlayer3D.new()
+		p.stream = load(DIR + "tree-chop.wav")
+		p.volume_db = HAMMER_DB
+		map.add_child(p)
+		register_3d(p)
+		_hammers.append(p)
+		_hammer_stop.append(0)
+	map.villagers().hammered.connect(_on_hammer)
 	map.hovered_cell_changed.connect(func(c: WorldCell) -> void:
 		if c != null:
 			play("hover"))
@@ -106,6 +123,10 @@ func _sync_fire() -> void:
 
 
 func _process(delta: float) -> void:
+	var now := Time.get_ticks_msec()
+	for i in _hammers.size():
+		if _hammers[i].playing and now >= _hammer_stop[i]:
+			_hammers[i].stop() # only the first knock of the file
 	if map == null or map.overlay.biome_texture == null:
 		return
 	var center := Vector2(cam_rig.global_position.x, cam_rig.global_position.z)
@@ -152,6 +173,19 @@ func _update_listener(center: Vector2) -> void:
 
 
 ## A woodcutter's axe stroke at `pos`: played there (positional).
+## A builder's hammer lands at map position pos: one short knock there.
+func _on_hammer(pos: Vector2) -> void:
+	for i in _hammers.size():
+		var p := _hammers[i]
+		if p.playing:
+			continue
+		p.global_position = Vector3(pos.x, map.generator.surface_at(pos) + 0.3, pos.y)
+		p.pitch_scale = randf_range(1.45, 1.7)
+		p.play()
+		_hammer_stop[i] = Time.get_ticks_msec() + int(HAMMER_LEN * 1000.0)
+		return
+
+
 func _on_chop(pos: Vector2) -> void:
 	for p in _chops:
 		if not p.playing:
