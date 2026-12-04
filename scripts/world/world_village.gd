@@ -42,6 +42,9 @@ var deco_footprints: Array[PackedVector2Array] = []
 ## margin buildings keep among themselves, the fire, benches, other deco.
 var _solid: Array[PackedVector2Array] = []
 var _last_node: MeshInstance3D
+## Model path _last_node was placed with (the shore search may pick the
+## fishers hut's mirror image, SHORE_HUT_LEFT).
+var _last_path := ""
 ## Building slots per cell and type (key id * 16 + type): see slot_points.
 var _slot_cache: Dictionary = {}
 
@@ -207,6 +210,8 @@ func _slots(c: WorldCell, type: int) -> PackedVector3Array:
 				var facing: float = st.yaw if st else 0.0
 				var spot := _find_spot(c, area, path, sc, base + TAU * i / n, n == 1, rng, placed,
 					true, facing, shore)
+				if spot.is_empty() and path == SHORE_HUT:
+					continue # no open water: the other shore buildings may still fit
 				if spot.is_empty():
 					break
 				placed.append(spot[2])
@@ -405,6 +410,7 @@ func build(p_gen: WorldGenerator) -> void:
 	deco_footprints.clear()
 	_solid.clear()
 	_site_shapes.clear()
+	_shore_cache.clear()
 	if hearth_cell < 0:
 		return
 	var s := gen.settings
@@ -485,6 +491,7 @@ func build(p_gen: WorldGenerator) -> void:
 			if p == null:
 				push_warning("Village: no room for %s in cell %d" % [b, id])
 				continue
+			mesh_path = _last_path
 			var roof := Buildings.roof_material(b)
 			if roof and Buildings.ROOF_SURFACE.has(def.mesh):
 				_last_node.set_surface_override_material(Buildings.ROOF_SURFACE[def.mesh], roof)
@@ -524,7 +531,7 @@ func _place_building(c: WorldCell, area: PackedVector2Array, path: String, sc: f
 	var spot := _find_spot(c, area, path, sc, slot_angle, single, rng, placed, allow_side, facing, far, at, search)
 	if spot.is_empty():
 		return null
-	_place(path, spot[0], spot[1], sc, placed, -1.0, spot[2])
+	_place(spot[3] if spot.size() > 3 else path, spot[0], spot[1], sc, placed, -1.0, spot[2])
 	return spot[0]
 
 
@@ -534,6 +541,8 @@ func _place_building(c: WorldCell, area: PackedVector2Array, path: String, sc: f
 func _find_spot(c: WorldCell, area: PackedVector2Array, path: String, sc: float,
 		slot_angle: float, single: bool, rng: RandomNumberGenerator, placed: Array, allow_side := true,
 		facing := 0.0, far := false, at := Vector3.INF, search := true) -> Array:
+	if path.begins_with(SHORE_HUT):
+		return _find_shore_spot(c, area, path, sc, placed, at)
 	var cs := gen.settings.cell_size
 	var origin := c.land_center
 	var turns: Array = [0.0, 0.35, -0.35, PI * 0.5, -PI * 0.5] if allow_side else [0.0, 0.35, -0.35]
@@ -574,6 +583,152 @@ func _find_spot(c: WorldCell, area: PackedVector2Array, path: String, sc: float,
 	return []
 
 
+## The fishers hut stands ON the shoreline, built lengthwise out into the
+## water: the land end of its shed (local -z) on the bank, the rest of it and
+## the pier (local +z) out over the water.
+const SHORE_HUT := "gen://fishers"
+## Its mirror image: the pier on the shed's left.
+const SHORE_HUT_LEFT := "gen://fishers/1"
+## Water depth under the pier end (shallower is a puddle or a wet bank).
+const SHORE_DEPTH := 0.15
+
+
+## Searches the cell for a shoreline spot for the fishers hut: every point of
+## the build area, turned so the pier points at the water nearby, with the
+## pier on the shed's right (SHORE_HUT) or left (SHORE_HUT_LEFT). Prefers the
+## pier toward the camera, the deepest reach out over the water, and (where
+## both fit) the cell's own side, so huts mix. [position, yaw, footprint with
+## margin, model path] or [].
+func _find_shore_spot(c: WorldCell, area: PackedVector2Array, path: String, sc: float,
+		placed: Array, at := Vector3.INF) -> Array:
+	var sides := [SHORE_HUT, SHORE_HUT_LEFT]
+	if at != Vector3.INF:
+		var ap := Vector2(at.x, at.y)
+		for sp: String in sides:
+			if _fits_shore(c, area, sp, ap, sc, at.z, placed) >= 0.0:
+				return [ap, at.z, _shape(sp, ap, sc, at.z, 0.35), sp]
+	var lo := area[0]
+	var hi := area[0]
+	for q in area:
+		lo = lo.min(q)
+		hi = hi.max(q)
+	var step := gen.settings.cell_size * 0.035
+	var own: String = sides[hash(Vector2i(gen.settings.world_seed, c.id)) % 2]
+	var best := []
+	var best_score := -INF
+	var y := lo.y
+	while y <= hi.y:
+		var x := lo.x
+		while x <= hi.x:
+			var p := Vector2(x, y)
+			if Geometry2D.is_point_in_polygon(p, c.outline):
+				for k in 24:
+					var yaw := TAU * k / 24.0
+					for sp: String in sides:
+						var s := _fits_shore(c, area, sp, p, sc, yaw, placed)
+						if s < 0.0:
+							continue
+						# Pier toward the camera (+z) reads best; then how far
+						# out over the water it reaches; then the cell's side.
+						s += 0.6 * cos(yaw) + (0.3 if sp == own else 0.0)
+						if s > best_score:
+							best_score = s
+							best = [p, yaw, _shape(sp, p, sc, yaw, 0.35), sp]
+			x += step
+		y += step
+	return best
+
+
+## Score >= 0 if the fishers hut fits at p turned by yaw (see SHORE_HUT):
+## shed strip on dry land in the build area, pier end over open water (it may
+## reach over a river on the cell border), clear of everything placed; -1 if
+## it does not fit.
+func _fits_shore(c: WorldCell, area: PackedVector2Array, path: String, p: Vector2, sc: float,
+		yaw: float, placed: Array) -> float:
+	var fp := _footprint(path) * sc
+	var st: Resource = BuildingGen.style("fishers")
+	var fwd := _turned(Vector2(0, 1), yaw)
+	var side := _turned(Vector2(1, 0), yaw)
+	# Layout (BuildingGen._fishers): the shed on the left, the pier on its
+	# right running from the shed's middle on past its water end.
+	var sl := float(st.length) * sc
+	var pw := BuildingGen.FISHERS_PIER_W * sc
+	var px := BuildingGen.fishers_pier_x() * sc * (-1.0 if path == SHORE_HUT_LEFT else 1.0)
+	var dw := (float(st.shed_depth) + 0.15) * sc
+	var shed_x := px - signf(px) * (dw + pw) * 0.5
+	var z_back := -fp.y * 0.5
+	# Pier end: in open water (not a puddle), and beside it on one side.
+	var tip := p + side * px + fwd * (fp.y * 0.5 - 0.1 * sc)
+	if not _deep(tip):
+		return -1.0
+	var wet_sides := 0
+	for sx: float in [-1.0, 1.0]:
+		if _deep(tip + side * sx * (pw * 0.5 + 0.25 * sc)):
+			wet_sides += 1
+	if wet_sides == 0:
+		return -1.0
+	# The part of the pier past the shed stands in the water: already wet
+	# beside the shed's water end, open water along its middle.
+	var pier0 := p + side * px + fwd * (z_back + sl)
+	if not _wet(pier0) or not _deep(pier0.lerp(tip, 0.5)):
+		return -1.0
+	# On land: the shed's land half, dry, its back in the build area (the
+	# area is inset from the waterline, so the front may reach to the bank).
+	var shed := sl * 0.5
+	var back := p + side * shed_x + fwd * (z_back + shed * 0.5)
+	var strip := _rect(back, Vector2(dw, shed), yaw, 0.0)
+	var rear := _rect(back - fwd * shed * 0.25, Vector2(dw, shed * 0.5), yaw, 0.0)
+	if not _inside(area, rear) or not _dry(strip):
+		return -1.0
+	var rect := _shape(path, p, sc, yaw, 0.35)
+	if not _free_poly(rect, placed):
+		return -1.0
+	for h in c.land_holes:
+		if not Geometry2D.intersect_polygons(strip, h).is_empty():
+			return -1.0
+	# Better still when the shed's water end stands in the water too, and
+	# the pier reaches deep.
+	var shed_wet := 1.0 if _wet(p + side * shed_x + fwd * (z_back + sl * 0.85)) else 0.0
+	var deep_start := 0.5 if _deep(pier0) else 0.0
+	return 0.5 * wet_sides + shed_wet + deep_start
+
+
+## A fishers hut fits somewhere on cell c's shoreline (with what stands
+## there now). Cached per cell until its building count changes.
+func fits_on_shore(c: WorldCell) -> bool:
+	var key := Vector2i(c.id, c.buildings.size())
+	if _shore_cache.has(key):
+		return _shore_cache[key]
+	var ok := false
+	var area := build_area(c)
+	if area.size() >= 3:
+		var placed: Array = []
+		for o in buildings:
+			placed.append(o.footprint)
+		placed.append_array(_site_shapes)
+		var sc := gen.settings.cell_size / 6.0 * SCALE * _style_scale("fishers")
+		ok = not _find_shore_spot(c, area, SHORE_HUT, sc, placed).is_empty()
+	_shore_cache[key] = ok
+	return ok
+
+
+var _shore_cache := {}
+
+
+## Open water at p: a river at least SHORE_DEPTH deep, or a lake.
+func _deep(p: Vector2) -> bool:
+	var g := gen.surface_at(p)
+	return g < gen.settings.water_level - SHORE_DEPTH or gen.water_at(p) - g > SHORE_DEPTH
+
+
+## Ground height under the fishers hut's shed (the pier stands at that
+## height out over the water instead of sinking to the riverbed).
+func _shore_height(p: Vector2, yaw: float, sc: float) -> float:
+	var fp := _footprint(SHORE_HUT) * sc
+	var back := p + _turned(Vector2(0, 1), yaw) * (-fp.y * 0.35)
+	return gen.surface_at(back)
+
+
 ## The building fits at p: inside the build area, on dry ground, clear of a
 ## pond hole in the cell and of everything placed (with `margin` spacing).
 func _fits(c: WorldCell, area: PackedVector2Array, path: String, p: Vector2, sc: float, yaw: float,
@@ -612,6 +767,7 @@ func _place_hall(c: WorldCell, area: PackedVector2Array, path: String, sc: float
 						var hall := _last_node
 						_fire_place(fire, _turned(Vector2(0, 1), yaw), sc, rng, placed)
 						_last_node = hall # the benches are placed after it
+						_last_path = path
 						return p
 	return null
 
@@ -890,6 +1046,7 @@ static func _random_point(poly: PackedVector2Array, rng: RandomNumberGenerator) 
 
 func _place(path: String, p: Vector2, yaw: float, sc: float, placed: Array, radius := -1.0,
 		footprint := PackedVector2Array()) -> void:
+	_last_path = path
 	var mesh := WorldProps.model_mesh(path)
 	var bb := mesh.get_aabb()
 	# Sit on the lowest ground under the footprint so nothing floats.
@@ -900,6 +1057,8 @@ func _place(path: String, p: Vector2, yaw: float, sc: float, placed: Array, radi
 			var off := basis * Vector3(bb.position.x + bb.size.x * (cx + 0.5), 0, bb.position.z + bb.size.z * (cz + 0.5))
 			y = minf(y, gen.surface_at(p + Vector2(off.x, off.z)))
 	y = minf(y, gen.surface_at(p))
+	if path.begins_with(SHORE_HUT):
+		y = _shore_height(p, yaw, sc)
 	var mi := MeshInstance3D.new()
 	mi.name = path.trim_prefix("gen://").replace("/", "_") if path.begins_with("gen://") else path.get_file().get_basename()
 	mi.mesh = mesh
@@ -958,6 +1117,7 @@ func add_site(cell_id: int, b: String) -> WorldBuilding:
 	if p == null:
 		return null
 	var node := _last_node
+	path = _last_path # e.g. the fishers hut's mirror image
 	var roof := Buildings.roof_material(b)
 	if roof and Buildings.ROOF_SURFACE.has(def.mesh):
 		node.set_surface_override_material(Buildings.ROOF_SURFACE[def.mesh], roof)

@@ -39,6 +39,12 @@ const ROCKS_LARGE := [
 	"res://meshes/foliage/rocks/large_3_rock.glb",
 ]
 const ROCKS_SMALL := ["res://meshes/foliage/rocks/1_rock.glb", "res://meshes/foliage/rocks/2_rock.glb"]
+## Mushrooms on the forest floor: billboards of the sprite (one world texel
+## per pixel), picked by the gatherers (pick_mushroom) and grown back after
+## MUSHROOM_REGROW seconds.
+const MUSHROOM := "sprite://mushroom"
+const MUSHROOM_TEXTURE := "res://sprites/mushroom.png"
+const MUSHROOM_REGROW := 240.0
 
 ## Model scale relative to cell_size / 6 (models are authored ~1 unit per tile).
 const SCALE_TREE_LARGE := 0.6
@@ -164,6 +170,13 @@ func build(gen: WorldGenerator, overlay: WorldOverlay) -> void:
 				dm.name = ("DeadTrees_%d" if dead else "Logs_%d") % i
 				add_child(dm)
 			continue
+		if path == MUSHROOM:
+			var mu := _mmi(mushroom_mesh(), cheap[path], [])
+			mu.multimesh.set_meta("kind", "mushroom") # gatherers pick them (find)
+			mu.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mu.name = "Mushrooms"
+			add_child(mu)
+			continue
 		var mmi := _mmi(model_mesh(path), cheap[path], [])
 		mmi.name = path.get_file().get_basename()
 		add_child(mmi)
@@ -236,6 +249,46 @@ func fell(pos: Vector2, from: Vector2) -> void:
 	for it: Array in fader.scan(self, Rect2(pos - Vector2(0.3, 0.3), Vector2(0.6, 0.6))):
 		if (it[2] as Vector2).distance_to(pos) < 0.1:
 			fader.fade(it[0], it[1], 0.0, InstanceFader.AUTO, from)
+
+
+## Work targets for the villagers within `radius` of `center` (map
+## positions, one per prop - not each of its LOD copies), not yet taken
+## away: "tree" anything tall enough to fell, "mushroom" the mushrooms.
+func find(kind: String, center: Vector2, radius: float) -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	if fader == null:
+		return out
+	var seen := {}
+	for it: Array in fader.scan(self, Rect2(center - Vector2.ONE * radius, Vector2.ONE * radius * 2.0)):
+		var p: Vector2 = it[2]
+		if p.distance_to(center) > radius:
+			continue
+		var mm: MultiMesh = it[0]
+		var tall := InstanceFader.height_of(mm, it[1]) > InstanceFader.TALL
+		if (kind == "tree" and not tall) or (kind != "tree" and mm.get_meta("kind", "") != kind):
+			continue
+		var key := Vector2i(roundi(p.x * 20.0), roundi(p.y * 20.0))
+		if not seen.has(key):
+			seen[key] = true
+			out.append(p)
+	return out
+
+
+## A gatherer picked the mushroom at `pos`: it shrinks away, and a new one
+## comes up in its place MUSHROOM_REGROW (game) seconds later.
+func pick_mushroom(pos: Vector2) -> void:
+	if fader == null:
+		return
+	for it: Array in fader.scan(self, Rect2(pos - Vector2(0.2, 0.2), Vector2(0.4, 0.4))):
+		var mm: MultiMesh = it[0]
+		if mm.get_meta("kind", "") != "mushroom" or (it[2] as Vector2).distance_to(pos) > 0.05:
+			continue
+		var i: int = it[1]
+		var xf := mm.get_instance_transform(i)
+		fader.fade(mm, i, 0.0, InstanceFader.SINK)
+		get_tree().create_timer(MUSHROOM_REGROW, false).timeout.connect(func() -> void:
+			fader.restore(mm, i, xf))
+		return
 
 
 ## Props this close around a new site's footprint are cleared at once.
@@ -875,12 +928,16 @@ func _scatter_row(zi: int) -> void:
 				_add(out, LOG_GEN, yaw, pos - Vector3(0, 0.05, 0), sc * rng.randf_range(1.2, 2.0))
 			elif roll < 0.15:
 				_add(out, _pick(BUSHES, rng), yaw, pos, SCALE_BUSH * sc * rng.randf_range(0.7, 1.1))
+			elif roll < 0.18:
+				_add_mushrooms(out, pos, rng)
 		elif _overlay.sample_biome2(p).r > 0.35 and slope < 1.2:
 			# Lush forest: a looser broadleaf canopy over thick undergrowth.
 			if roll < 0.14:
 				_add(out, _pick(TREES_LARGE, rng), yaw, pos, SCALE_TREE_LARGE * sc * rng.randf_range(0.85, 1.2))
 			elif roll < 0.5:
 				_add(out, _pick(BUSHES, rng), yaw, pos, SCALE_BUSH * sc * rng.randf_range(0.9, 1.5))
+			elif roll < 0.55:
+				_add_mushrooms(out, pos, rng)
 		elif b.r > 0.35 and slope < 1.2:
 			# Woodland: big crowns with slim trees in between, a little undergrowth.
 			if roll < 0.24 * b.r:
@@ -891,6 +948,8 @@ func _scatter_row(zi: int) -> void:
 				_add(out, _pick(BUSHES, rng), yaw, pos, SCALE_BUSH * sc * rng.randf_range(0.8, 1.4))
 			elif roll < 0.82:
 				_add(out, LOG_GEN, yaw, pos - Vector3(0, 0.05, 0), sc * rng.randf_range(1.3, 2.2))
+			elif roll < 0.86:
+				_add_mushrooms(out, pos, rng)
 		elif b.r > 0.12 and slope < 1.0:
 			# Forest edge: bushes and young slim trees.
 			if roll < 0.3:
@@ -899,6 +958,8 @@ func _scatter_row(zi: int) -> void:
 				_add(out, _pick(TREES_SLIM, rng), yaw, pos, SCALE_TREE_SLIM * sc * rng.randf_range(0.6, 0.95))
 			elif roll < 0.45:
 				_add(out, LOG_GEN, yaw, pos - Vector3(0, 0.05, 0), sc * rng.randf_range(1.0, 1.8))
+			elif roll < 0.49:
+				_add_mushrooms(out, pos, rng)
 		elif b.g < 0.2 and roll > 0.996 and _overlay.sample_biome2(p).b < 0.3:
 			# Small groups of stones in the meadows.
 			for j in rng.randi_range(2, 4):
@@ -912,7 +973,52 @@ func _scatter_row(zi: int) -> void:
 			for j in rng.randi_range(1, 3):
 				var off := Vector3(rng.randf_range(-0.8, 0.8), 0, rng.randf_range(-0.8, 0.8)) * sc
 				_add(out, _pick(BUSHES, rng), yaw, pos + off, SCALE_BUSH * sc * rng.randf_range(0.7, 1.2))
+		elif b.g < 0.2 and slope < 0.8 and roll < 0.075:
+			# The odd cluster of field mushrooms in the meadow grass.
+			_add_mushrooms(out, pos, rng)
 	_rows[zi] = out
+
+
+## One to three mushrooms close together on the forest floor around `pos`.
+func _add_mushrooms(out: Dictionary, pos: Vector3, rng: RandomNumberGenerator) -> void:
+	for j in rng.randi_range(1, 3):
+		var p := Vector2(pos.x, pos.z) + Vector2(rng.randf_range(-0.45, 0.45), rng.randf_range(-0.45, 0.45))
+		if _gen.surface_at(p) > _gen.settings.water_level + 0.05:
+			_add(out, MUSHROOM, Basis(), Vector3(p.x, _gen.surface_at(p) - 0.02, p.y), 1.0)
+
+
+## The mushroom billboard: the sprite on a camera-facing quad standing on
+## its base, one world texel per pixel. Unshaded (lit facing the camera it
+## would go dark against the sun), tinted like the loose goods instead (set_night).
+static func mushroom_mesh() -> Mesh:
+	if _mesh_cache.has(MUSHROOM):
+		return _mesh_cache[MUSHROOM]
+	var tex: Texture2D = load(MUSHROOM_TEXTURE)
+	var size := Vector2(tex.get_width(), tex.get_height()) * CameraController.SPRITE_PIXEL
+	var q := QuadMesh.new()
+	q.size = size
+	q.center_offset = Vector3(0.0, size.y * 0.5, 0.0)
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = tex
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	m.billboard_keep_scale = true
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = WorldStorage.DAY_TINT
+	q.material = m
+	_mesh_cache[MUSHROOM] = q
+	return q
+
+
+## The mushrooms' tint: WorldStorage's day tint, dimmed blue at night
+## (`night` 0..1, set by Main every frame).
+static func set_night(night: float) -> void:
+	var m := (mushroom_mesh() as QuadMesh).material as StandardMaterial3D
+	var t := WorldStorage.DAY_TINT.lerp(WorldStorage.NIGHT_TINT, night)
+	if not t.is_equal_approx(m.albedo_color):
+		m.albedo_color = t
 
 
 static func _pick(list: Array, rng: RandomNumberGenerator) -> String:

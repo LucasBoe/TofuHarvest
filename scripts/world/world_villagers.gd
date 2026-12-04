@@ -6,12 +6,20 @@ extends Node3D
 ## gather at a source, carry the goods (visible on their heads) to where they
 ## are delivered, which adds to the stock - and go home at dusk.
 ##
-##   woodcutter  trees near the camp     -> wood  -> woodcamp     +2 wood
+##   woodcutter  fells a tree near camp  -> wood  -> woodcamp     +2 wood
 ##   farmer      field cells             -> grain -> clan hall    +2 food
-##   gatherer    open land near the hut  -> food  -> clan hall    +1 food
-##   fisher      water's edge near hut   -> food  -> clan hall    +2 food
+##   gatherer    mushrooms in the woods  -> food  -> clan hall    +1 food
+##   fisher      water's edge near hut   -> fish  -> clan hall    +2 food
 ##   reedcutter  water's edge near camp  -> reed  -> reedcamp     +2 reed
 ##   digger      the dig pit             -> mud   -> clan hall    +1 mud
+## At the source each job has its own work animation (WORK: a tool drawn
+## into the NPC frames - axe, hoe, rod, sickle, spade - or picking by hand),
+## turned toward what they work at: the woodcutter chops at a real tree
+## (WorldProps.find, claimed so two don't share one) until it falls away
+## from them (TIMBER: watching it come down), the gatherer picks a mushroom (it grows back later),
+## fisher and reedcutter face the water - the fisher's line runs to a float
+## on it - and the digger faces into the pit. Each strike throws a few bits
+## (chips, clods, reed, a splash).
 ##   carpenter   wood at the camp (-2 wood) -> wood -> workshop, works,
 ##               then planks -> clan hall                         +1 planks
 ## Building materials (Buildings.STORED: wood, reed, mud, planks ...) go to
@@ -43,19 +51,24 @@ signal hammered(at: Vector2)
 ## Rows of FRAMES frames: 0 walk, 1 put down (bending down to set a load on
 ## the ground; played forward with the load, back without it to stand up).
 const SHEET := "res://sprites/characters/npc_spritesheet.png"
+const SILHOUETTE := preload("res://shaders/villager_silhouette.gdshader")
+const VILLAGER_MASK := preload("res://shaders/villager_mask.gdshader")
 const ICON := "res://sprites/icons/icon_%s.png"
 const FRAMES := 4
 const ROW_PUT := 1
 ## Frame size in the source sheet.
 const SRC_W := 10
 const SRC_H := 10
-## Frame width / extra top rows of the built sheets (room for the icons).
-const FRAME_W := 16
+## Frame width / extra top rows of the built sheets (room for the icons and
+## the tools held out while working).
+const FRAME_W := 20
 const PAD_TOP := 9
 ## Resources workers carry (icon names).
-const CARRIED := ["wood", "grain", "water", "planks", "food", "reed", "mud", "stone", "turf"]
-## Carried goods drawn with another resource's icon.
-const CARRY_ICON := {"reed": "grain"}
+const CARRIED := ["wood", "grain", "water", "planks", "food", "reed", "mud", "stone", "turf", "fish", "mushrooms"]
+## Carried goods drawn with another resource's icon (or an image path): food
+## as a loaf (icon_food shows all of bread, fish and mushrooms), mushrooms as
+## the one that grows in the woods.
+const CARRY_ICON := {"reed": "grain", "food": "bread", "mushrooms": WorldProps.MUSHROOM_TEXTURE}
 
 ## BUILDER: a free villager (a bed but no job). Builders first fell the
 ## trees standing where a site goes (FELL), then fetch its building material
@@ -67,7 +80,8 @@ enum Job { WOODCUTTER, FARMER, CARPENTER, WATER, GATHERER, FISHER, REEDCUTTER, D
 ## PUT: arrived with a load, bending down to set it on the ground (handed in
 ## at the bottom), then standing up again.
 ## FELL: a builder chopping down a tree that stands where a site goes.
-enum St { HOME, TO_SOURCE, GATHER, TO_WORKSHOP, CRAFT, TO_DROP, WAIT, TO_HOME, PUT, FELL }
+## TIMBER: the tree they felled is coming down; they watch, axe lowered.
+enum St { HOME, TO_SOURCE, GATHER, TO_WORKSHOP, CRAFT, TO_DROP, WAIT, TO_HOME, PUT, FELL, TIMBER }
 ## Seconds of the put-down: bending down, crouched (the load is handed in
 ## halfway), standing up again.
 const PUT_DOWN := 0.45
@@ -82,8 +96,63 @@ const HAMMER_FRAMES := [2, 1, 2, 3]
 ## far from the trunk the builder stands (on the site's side - the tree
 ## falls away from it).
 const FELL_TIME := 3.2
-const FELL_STRIKE := 0.62
 const FELL_REACH := 0.75
+## Seconds the feller watches the tree come down (InstanceFader: it tips
+## over, then sinks away).
+const TIMBER_TIME := 1.5
+## How far from a mushroom the gatherer crouches.
+const MUSHROOM_REACH := 0.3
+
+## Work animations: one 4-frame row per kind after the source rows, built
+## from NPC body frames with the tool drawn at the hand (facing right). Per
+## frame: [source row, source frame, hand (x, y in the source frame), tool
+## tip (from the hand), extra] - extra: "mushroom" / "dirt" / "fish" pixels.
+const WORK := {
+	"axe": [ # raised overhead, swung over, into the trunk, follow-through
+		[2, 2, Vector2i(8, 0), Vector2i(0, -3), ""], [2, 1, Vector2i(8, 2), Vector2i(2, -2), ""],
+		[2, 3, Vector2i(9, 3), Vector2i(3, 0), ""], [2, 0, Vector2i(8, 4), Vector2i(2, 2), ""]],
+	"hoe": [ # lifted, swung forward, into the soil, pulled back
+		[1, 0, Vector2i(8, 6), Vector2i(2, -3), ""], [1, 1, Vector2i(8, 7), Vector2i(3, -1), ""],
+		[1, 2, Vector2i(8, 8), Vector2i(2, 0), ""], [1, 1, Vector2i(8, 7), Vector2i(3, 0), ""]],
+	"pick": [ # reaching down to the mushroom, twisting it off, up to the basket
+		[1, 1, Vector2i(8, 7), Vector2i.ZERO, ""], [1, 2, Vector2i(9, 7), Vector2i.ZERO, ""],
+		[1, 2, Vector2i(9, 7), Vector2i.ZERO, "mushroom"], [1, 1, Vector2i(8, 6), Vector2i.ZERO, "mushroom"]],
+	"rod": [ # waiting (the tip dips), the strike, the fish on the line
+		[2, 0, Vector2i(8, 4), Vector2i(5, -5), ""], [2, 0, Vector2i(8, 4), Vector2i(5, -4), ""],
+		[2, 1, Vector2i(8, 2), Vector2i(3, -6), ""], [2, 1, Vector2i(8, 2), Vector2i(3, -6), "fish"]],
+	"sickle": [ # bent low: drawn back, the cut, through, back
+		[1, 1, Vector2i(8, 7), Vector2i(0, -1), ""], [1, 2, Vector2i(8, 8), Vector2i(1, 0), ""],
+		[1, 2, Vector2i(8, 8), Vector2i(2, 0), ""], [1, 1, Vector2i(8, 7), Vector2i(0, -1), ""]],
+	"spade": [ # pushed into the ground, lifted with earth, tossed, back
+		[2, 0, Vector2i(8, 4), Vector2i(0, 3), ""], [1, 2, Vector2i(8, 8), Vector2i(3, 0), "dirt"],
+		[2, 1, Vector2i(8, 2), Vector2i(2, -2), ""], [2, 0, Vector2i(8, 4), Vector2i(2, 2), ""]],
+}
+const WORK_KINDS := ["axe", "hoe", "pick", "rod", "sickle", "spade"]
+## Seconds per frame of each kind and the frame its strike lands on ("rod"
+## is played by the bite instead, see _work_frame).
+const WORK_TIMES := {
+	"axe": [[0.3, 0.07, 0.24, 0.16], 2], "hoe": [[0.26, 0.1, 0.26, 0.18], 2],
+	"pick": [[0.3, 0.32, 0.26, 0.3], 2], "rod": [[0.55, 0.55, 0.3, 0.5], 2],
+	"sickle": [[0.24, 0.12, 0.18, 0.16], 1], "spade": [[0.3, 0.26, 0.22, 0.24], 2],
+}
+const JOB_WORK := {
+	Job.WOODCUTTER: "axe", Job.FARMER: "hoe", Job.GATHERER: "pick", Job.FISHER: "rod",
+	Job.REEDCUTTER: "sickle", Job.DIGGER: "spade", Job.BUILDER: "axe",
+}
+## The last seconds of a fisher's wait: the bite, struck (frame 2) and
+## landed (frame 3, the float gone).
+const ROD_CATCH := 0.8
+const TOOL_WOOD := Color(0.56, 0.39, 0.2)
+const TOOL_METAL := Color(0.78, 0.8, 0.84)
+const TOOL_ROD := Color(0.7, 0.56, 0.32)
+## The mushroom's cap (sprites/mushroom.png).
+const MUSHROOM_CAP := Color8(0xd9, 0xa0, 0x66)
+const FISH := Color(0.64, 0.74, 0.82)
+## The bits a strike throws.
+const BIT_CHIPS := Color(0.86, 0.72, 0.48)
+const BIT_DIRT := Color(0.36, 0.26, 0.16)
+const BIT_REED := Color(0.7, 0.72, 0.36)
+const BIT_SPLASH := Color(0.82, 0.9, 0.96)
 
 ## Building id -> [job, workers]: a crew per placed building (huts: none).
 const STAFF := {
@@ -97,8 +166,8 @@ const STAFF := {
 const YIELD := {
 	Job.WOODCUTTER: ["wood", "wood", 2, "camp", 5.5],
 	Job.FARMER: ["grain", "food", 2, "hall", 5.0],
-	Job.GATHERER: ["food", "food", 1, "hall", 6.0],
-	Job.FISHER: ["food", "food", 2, "hall", 7.0],
+	Job.GATHERER: ["mushrooms", "food", 1, "hall", 6.0],
+	Job.FISHER: ["fish", "food", 2, "hall", 7.0],
 	Job.REEDCUTTER: ["reed", "reed", 2, "camp", 5.0],
 	Job.DIGGER: ["mud", "mud", 1, "hall", 5.0],
 	Job.WATER: ["water", "water", 1, "hall", 3.0],
@@ -137,6 +206,15 @@ var economy: WorldEconomy
 var construction: WorldConstruction
 ## Where the building materials are (storages, loose piles; set by Main).
 var storage: WorldStorage
+## Work targets (set by Main): Callable(kind "tree" / "mushroom", center,
+## radius) -> Array of map positions (WorldMap.find_props), Callable(tree,
+## from) felling a tree away from `from` (WorldMap.fell_tree_at) and
+## Callable(pos) picking the mushroom there (WorldMap.pick_mushroom_at).
+var prop_finder: Callable
+var tree_feller: Callable
+var mushroom_picker: Callable
+## Trees and mushrooms someone is working at (_prop_key -> true).
+var _claims := {}
 var _workers: Array[Worker] = []
 ## Beds nobody sleeps in yet (door positions).
 var _free_beds: Array = []
@@ -159,6 +237,10 @@ var _overlay: WorldOverlay
 var _bounds := Rect2()
 ## Torch stick tip per walk frame (texel in the frame, unflipped).
 var _tips: Array[Vector2i] = []
+## First work row in the built sheets (WORK_KINDS follow in order), and the
+## fishing rod's tip per frame of its row (texel in the frame, unflipped).
+var _work_row0 := -1
+var _rod_tips: Array[Vector2i] = []
 
 
 class Worker:
@@ -203,6 +285,14 @@ class Worker:
 	## loose pile (`from`) into storage `into`.
 	var haul := false
 	var haul_n := 0
+	## Woodcutters / gatherers: the tree / mushroom they work at (claimed).
+	var prop := Vector2.INF
+	## The work animation's last frame (a strike lands as its frame begins).
+	var beat := -1
+	## Fishers: where the float lies (map position), the float and the line.
+	var water := Vector2.INF
+	var bobber: Sprite3D
+	var line: MeshInstance3D
 	var health := MAX_HEALTH
 	var bar: Sprite3D
 	var pos: Vector2:
@@ -219,6 +309,7 @@ func build(p_gen: WorldGenerator, p_village: WorldVillage, p_economy: WorldEcono
 	_workers.clear()
 	_doors.clear()
 	_open_jobs.clear()
+	_claims.clear()
 	_marker = null # freed with the other children
 	if _selected >= 0:
 		_selected = -1
@@ -392,8 +483,10 @@ func add_building(b: WorldBuilding) -> void:
 	population_changed.emit()
 
 
-## A builder gives back the unit they reserved but did not pick up yet.
+## A builder gives back the unit they reserved but did not pick up yet; a
+## woodcutter / gatherer the tree / mushroom they were working at.
 func _drop_task(w: Worker) -> void:
+	_unclaim(w)
 	if w.haul:
 		if storage:
 			storage.cancel_haul(w.from if w.carry == "" else null, w.res, w.haul_n, w.into)
@@ -423,6 +516,8 @@ func _process(delta: float) -> void:
 	for w in _workers:
 		_think(w, delta)
 		_animate(w, delta, cam)
+		_update_fishing(w, cam)
+		_sync_ghost(w)
 		_update_torch(w, cam)
 		_heal(w, delta)
 		_update_bar(w, cam)
@@ -449,7 +544,7 @@ func _think(w: Worker, delta: float) -> void:
 				w.sprite.visible = false
 			return
 	# Evening: finish the delivery in hand, then go home.
-	if not day and w.carry == "" and w.state not in [St.TO_DROP, St.PUT, St.FELL]:
+	if not day and w.carry == "" and w.state not in [St.TO_DROP, St.PUT, St.FELL, St.TIMBER]:
 		_drop_task(w)
 		_go(w, St.TO_HOME, w.home)
 		return
@@ -468,26 +563,21 @@ func _think(w: Worker, delta: float) -> void:
 		St.TO_SOURCE, St.TO_WORKSHOP, St.TO_DROP:
 			if _walk(w, delta):
 				_arrive(w)
-		St.GATHER, St.CRAFT, St.WAIT:
+		St.GATHER, St.CRAFT, St.WAIT, St.TIMBER:
+			# (The axe's chop sound comes with its strikes, _work_hit.)
 			w.timer -= delta
-			if w.job == Job.WOODCUTTER and w.state == St.GATHER and fmod(w.timer, 1.1) < delta:
-				chop.emit(w.pos)
 			if w.timer <= 0.0:
 				_done_working(w)
 		St.FELL:
 			w.timer += delta
-			if fmod(w.timer, FELL_STRIKE) < delta:
-				chop.emit(w.pos)
 			if w.timer >= FELL_TIME:
 				if construction.alive(w.site):
 					construction.fell_done(w.site, w.tree)
 				w.site = null
 				w.res = ""
 				w.tree = Vector2.INF
-				if _working_hours(w):
-					_next_cycle(w)
-				else:
-					_go(w, St.TO_HOME, w.home)
+				w.state = St.TIMBER
+				w.timer = TIMBER_TIME
 		St.PUT:
 			w.timer += delta
 			if w.carry != "" and w.timer >= PUT_DOWN + PUT_HOLD * 0.5:
@@ -550,6 +640,24 @@ func _next_cycle(w: Worker) -> void:
 					w.timer = 3.0
 		Job.FARMER:
 			_go(w, St.TO_SOURCE, _pick(_fields, w.work))
+		Job.WOODCUTTER:
+			# A tree among the nearest around the camp (the clearing grows out
+			# from it), stood beside; none left in reach: deadwood in the woods.
+			if _claim_prop(w, "tree", w.work, gen.settings.cell_size * 1.1, 3):
+				_go(w, St.TO_SOURCE, _beside(w.prop, FELL_REACH, w.pos), true)
+			else:
+				_go(w, St.TO_SOURCE, _pick(w.spots, w.work))
+		Job.GATHERER:
+			# A mushroom near the hut (farther out if there is none close by);
+			# none anywhere in reach: foraging the open ground.
+			var cs := gen.settings.cell_size
+			if _claim_prop(w, "mushroom", w.work, cs * 0.9, 6) or _claim_prop(w, "mushroom", w.work, cs * 1.6, 6) \
+					or _claim_prop(w, "mushroom", w.work, cs * 2.5, 6):
+				_go(w, St.TO_SOURCE, _beside(w.prop, MUSHROOM_REACH, w.pos), true)
+			else:
+				_go(w, St.TO_SOURCE, _pick(w.spots, w.work))
+		Job.FISHER, Job.REEDCUTTER:
+			_go(w, St.TO_SOURCE, _shore_spot(w), true)
 		Job.CARPENTER:
 			var src: Array = storage.source("wood", w.pos, w.work) if storage else []
 			w.from = src[1] if not src.is_empty() else null
@@ -573,14 +681,47 @@ func _arrive(w: Worker) -> void:
 					w.state = St.WAIT
 					w.timer = 4.0
 				return
-			w.state = St.GATHER
-			w.timer = float(YIELD[w.job][4]) * _rng.randf_range(0.8, 1.2)
+			_start_work(w)
 		St.TO_WORKSHOP:
 			w.carry = ""
 			w.state = St.CRAFT
 			w.timer = 6.0
 		St.TO_DROP:
 			_put(w)
+
+
+## At the source: turned toward what they work at (the tree, the mushroom, the
+## water, into the pit; else side-on), the work animation from its start; a
+## fisher casts the float onto the water.
+func _start_work(w: Worker) -> void:
+	w.state = St.GATHER
+	w.timer = float(YIELD[w.job][4]) * _rng.randf_range(0.8, 1.2)
+	w.anim = 0.0
+	w.beat = -1
+	w.water = Vector2.INF
+	var side := _screen_side() * (1.0 if _rng.randf() < 0.5 else -1.0)
+	w.face = w.pos + side
+	match w.job:
+		Job.WOODCUTTER, Job.GATHERER:
+			if w.prop != Vector2.INF:
+				w.face = w.prop
+		Job.FISHER, Job.REEDCUTTER:
+			var d := _water_dir(w.pos)
+			if d != Vector2.ZERO:
+				w.face = w.pos + d
+				if w.job == Job.FISHER:
+					w.water = _float_spot(w.pos, d)
+		Job.DIGGER:
+			if w.workplace and is_instance_valid(w.workplace.node):
+				w.face = Vector2(w.workplace.node.position.x, w.workplace.node.position.z)
+	_turn_to(w, w.face)
+
+
+## Done at the source: off with the load to where it is handed in.
+func _carry_off(w: Worker) -> void:
+	var y: Array = YIELD[w.job]
+	w.carry = y[0]
+	_go(w, St.TO_DROP, _drop_point(w, y[1], w.work if y[3] == "camp" else _doors.get("clan_hall", w.work)))
 
 
 ## Arrived with a load: bend down and set it on the ground (PUT), facing
@@ -597,7 +738,10 @@ func _put(w: Worker, face: Variant = null) -> void:
 ## Turns the sprite toward `at` (map position) as seen by the camera (the
 ## put-down row bends to the right, the swing hits to the right).
 func _turn_to(w: Worker, at: Vector2) -> void:
-	var cam := get_viewport().get_camera_3d()
+	_face(w, at, get_viewport().get_camera_3d())
+
+
+func _face(w: Worker, at: Vector2, cam: Camera3D) -> void:
 	if cam:
 		var to := at - w.pos
 		var sx := to.x * cam.global_basis.x.x + to.y * cam.global_basis.x.z
@@ -658,6 +802,7 @@ func _builder_arrive(w: Worker) -> void:
 				w.state = St.FELL
 				w.timer = 0.0
 				w.anim = 0.0
+				w.beat = -1
 				w.face = w.tree
 				_turn_to(w, w.tree)
 			elif _take(w):
@@ -705,17 +850,36 @@ func _done_working(w: Worker) -> void:
 		St.WAIT:
 			_next_cycle(w)
 		St.GATHER:
-			var y: Array = YIELD[w.job]
-			w.carry = y[0]
-			_go(w, St.TO_DROP, _drop_point(w, y[1], w.work if y[3] == "camp" else _doors.get("clan_hall", w.work)))
+			var tree := w.prop if w.job == Job.WOODCUTTER else Vector2.INF
+			if w.job == Job.GATHERER and w.prop != Vector2.INF and mushroom_picker.is_valid():
+				mushroom_picker.call(w.prop)
+			_unclaim(w)
+			if tree != Vector2.INF:
+				# The last strike: the tree falls away from them; they watch it
+				# come down before taking the wood.
+				if tree_feller.is_valid():
+					tree_feller.call(tree, w.pos)
+				w.state = St.TIMBER
+				w.timer = TIMBER_TIME
+				return
+			_carry_off(w)
+		St.TIMBER:
+			if w.job != Job.BUILDER:
+				_carry_off(w)
+			elif _working_hours(w):
+				_next_cycle(w)
+			else:
+				_go(w, St.TO_HOME, w.home)
 		St.CRAFT:
 			w.carry = "planks"
 			_go(w, St.TO_DROP, _drop_point(w, "planks", _doors.get("clan_hall", w.work)))
 
 
-func _go(w: Worker, state: int, to: Vector2) -> void:
+## Sets off for `to` (a little off it, so a crowd spreads - unless `exact`:
+## a spot beside a tree or mushroom, at the water's edge).
+func _go(w: Worker, state: int, to: Vector2, exact := false) -> void:
 	w.state = state
-	w.target = to + Vector2(_rng.randf_range(-0.25, 0.25), _rng.randf_range(-0.25, 0.25))
+	w.target = to if exact else to + Vector2(_rng.randf_range(-0.25, 0.25), _rng.randf_range(-0.25, 0.25))
 	w.path = _paths.path(w.pos, w.target)
 	w.path_i = 0
 
@@ -791,8 +955,14 @@ func _animate(w: Worker, delta: float, cam: Camera3D) -> void:
 			var sx := to.x * cam.global_basis.x.x + to.y * cam.global_basis.x.z
 			if absf(sx) > 0.05:
 				w.sprite.flip_h = sx < 0.0
-	elif w.state in [St.GATHER, St.CRAFT, St.FELL]:
-		# Working: a steady two-frame swing (chopping, hoeing, drawing water).
+	elif w.state in [St.GATHER, St.FELL, St.TIMBER] and _work_row0 >= 0 and JOB_WORK.has(w.job):
+		# Working: the job's own animation, turned toward the work (again
+		# each frame: the camera may turn).
+		_face(w, w.face, cam)
+		var kind: String = JOB_WORK[w.job]
+		w.sprite.frame = (_work_row0 + WORK_KINDS.find(kind)) * FRAMES + _work_frame(w, kind, delta)
+	elif w.state in [St.GATHER, St.CRAFT, St.FELL, St.TIMBER]:
+		# Others (carpenter, water carrier): a steady two-frame swing.
 		w.anim += delta * 3.2
 		w.sprite.frame = (int(w.anim) % 2) * 2 + 1
 	elif w.state == St.PUT and _rows > ROW_PUT:
@@ -811,6 +981,277 @@ func _animate(w: Worker, delta: float, cam: Camera3D) -> void:
 		w.sprite.frame = ROW_PUT * FRAMES + clampi(f, 0, FRAMES - 1)
 	else:
 		w.sprite.frame = 0
+
+
+# ---------------------------------------------------------------------------
+# Work: animation, strikes, the fisher's float, what they work at
+# ---------------------------------------------------------------------------
+
+## Frame of work animation `kind` now (advanced by `delta`); the strike
+## lands as its frame begins. Fishers wait, the rod tip dipping, until the
+## bite in their last ROD_CATCH seconds: struck, then landed. Watching a
+## tree fall: the axe lowered.
+func _work_frame(w: Worker, kind: String, delta: float) -> int:
+	if w.state == St.TIMBER:
+		return FRAMES - 1
+	w.anim += delta
+	var timing: Array = WORK_TIMES[kind]
+	var times: Array = timing[0]
+	var f := 0
+	if kind == "rod":
+		if w.timer < ROD_CATCH:
+			f = 2 if w.timer > ROD_CATCH * 0.55 else 3
+		else:
+			f = int(w.anim / float(times[0])) % 2
+	else:
+		var cycle := 0.0
+		for d: float in times:
+			cycle += d
+		var t := fmod(w.anim, cycle)
+		while f < FRAMES - 1 and t >= float(times[f]):
+			t -= float(times[f])
+			f += 1
+	if f != w.beat:
+		if f == int(timing[1]):
+			_work_hit(w, kind)
+		w.beat = f
+	return f
+
+
+## A strike lands: the axe's chop (sound) and chips off the trunk, clods
+## from hoe and spade, cut reed, a crumb of earth off the mushroom, the splash
+## of a fish.
+func _work_hit(w: Worker, kind: String) -> void:
+	var to := w.face - w.pos
+	var dir := to.normalized() if to.length() > 0.01 else Vector2.ZERO
+	match kind:
+		"axe":
+			chop.emit(w.pos)
+			_burst(w.pos + dir * minf(to.length(), FELL_REACH) * 0.8, 0.35, BIT_CHIPS, 4)
+		"hoe":
+			_burst(w.pos + dir * 0.4, 0.04, BIT_DIRT, 4)
+		"spade":
+			_burst(w.pos + dir * 0.35, 0.15, BIT_DIRT, 5)
+		"sickle":
+			_burst(w.pos + dir * 0.4, 0.1, BIT_REED, 3)
+		"pick":
+			_burst(w.pos + dir * minf(to.length(), MUSHROOM_REACH), 0.05, BIT_DIRT, 2)
+		"rod":
+			if w.water != Vector2.INF:
+				_burst_at(Vector3(w.water.x, _water_y(w.water), w.water.y), BIT_SPLASH, 6)
+
+
+func _burst(p: Vector2, h: float, col: Color, n: int) -> void:
+	_burst_at(Vector3(p.x, gen.surface_at(p) + h, p.y), col, n)
+
+
+## A few pixel bits thrown up from `at` that fall back and are gone in half
+## a second (chips, clods, cut reed, a splash).
+func _burst_at(at: Vector3, col: Color, n: int) -> void:
+	var b := CPUParticles3D.new()
+	b.emitting = false # only once it stands in place
+	b.one_shot = true
+	b.explosiveness = 0.95
+	b.amount = n
+	b.lifetime = 0.5
+	var q := QuadMesh.new()
+	q.size = Vector2.ONE * CameraController.SPRITE_PIXEL
+	q.material = _bit_material()
+	b.mesh = q
+	b.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	b.emission_sphere_radius = 0.05
+	b.direction = Vector3.UP
+	b.spread = 60.0
+	b.gravity = Vector3(0, -5.0, 0)
+	b.initial_velocity_min = 0.8
+	b.initial_velocity_max = 1.4
+	b.color = col
+	add_child(b)
+	b.position = at
+	b.emitting = true
+	b.finished.connect(b.queue_free)
+
+
+static var _bit_mat: StandardMaterial3D
+
+static func _bit_material() -> StandardMaterial3D:
+	if _bit_mat == null:
+		_bit_mat = StandardMaterial3D.new()
+		_bit_mat.vertex_color_use_as_albedo = true
+		_bit_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		_bit_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	return _bit_mat
+
+
+## A fisher's float on the water and the line to it from the rod's tip,
+## while they wait for a bite (slack, the float bobbing; taut and pulled
+## under on the strike; gone once the fish is out).
+func _update_fishing(w: Worker, cam: Camera3D) -> void:
+	var on := w.job == Job.FISHER and w.state == St.GATHER and w.water != Vector2.INF and cam != null \
+		and w.sprite.visible and w.timer > ROD_CATCH * 0.55 and not _rod_tips.is_empty()
+	if w.bobber == null:
+		if not on:
+			return
+		w.bobber = _float_sprite()
+		add_child(w.bobber)
+		w.line = _line_mesh()
+		add_child(w.line)
+	w.bobber.visible = on
+	w.line.visible = on
+	if not on:
+		return
+	var bite := w.timer < ROD_CATCH
+	var bob := sin(Time.get_ticks_msec() * 0.0026 + w.shift * 900.0) * 0.012 - (0.04 if bite else 0.0)
+	var fp := Vector3(w.water.x, _water_y(w.water) + bob, w.water.y)
+	w.bobber.position = fp
+	# The rod's tip in this frame (billboard space, like the torch's).
+	var tip: Vector2i = _rod_tips[w.sprite.frame % FRAMES]
+	var px := CameraController.SPRITE_PIXEL
+	var x := float(tip.x) + 0.5 - FRAME_W * 0.5
+	if w.sprite.flip_h:
+		x = -x
+	var b := cam.global_basis
+	var rp := w.sprite.position + b.x * x * px + b.y * (float(_frame_h - tip.y) - 0.5) * px + b.z * 0.05
+	var sag := 0.0 if bite else rp.distance_to(fp) * 0.12
+	var im := w.line.mesh as ImmediateMesh
+	im.clear_surfaces()
+	im.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	for k in 9:
+		var u := k / 8.0
+		im.surface_add_vertex(rp.lerp(fp, u) - Vector3(0.0, sag * sin(PI * u), 0.0))
+	im.surface_end()
+
+
+## The float: a red-topped pixel billboard, sitting a pixel deep.
+static func _float_sprite() -> Sprite3D:
+	var rows := [".D.", "DRD", "DWD", ".D."]
+	var img := Image.create_empty(3, rows.size(), false, Image.FORMAT_RGBA8)
+	var cols := {"D": Color(0.07, 0.05, 0.04), "R": Color(0.85, 0.16, 0.12), "W": Color(0.92, 0.9, 0.84)}
+	for y in rows.size():
+		for x in 3:
+			var ch: String = rows[y][x]
+			if cols.has(ch):
+				img.set_pixel(x, y, cols[ch])
+	var s := Sprite3D.new()
+	s.texture = ImageTexture.create_from_image(img)
+	s.pixel_size = CameraController.SPRITE_PIXEL
+	s.centered = false
+	s.offset = Vector2(-1.5, -1.0)
+	s.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	s.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	s.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+	s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	s.visible = false
+	return s
+
+
+## The fishing line (redrawn every frame, _update_fishing).
+static func _line_mesh() -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = ImmediateMesh.new()
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = Color(0.86, 0.85, 0.78)
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visible = false
+	return mi
+
+
+## Water surface height at `p` (a lake's level, or the river's).
+func _water_y(p: Vector2) -> float:
+	return maxf(gen.settings.water_level, gen.water_at(p))
+
+
+## Direction from `p` to the water close by (the mean of the probe
+## directions that find it), ZERO if there is none within 1.4.
+func _water_dir(p: Vector2) -> Vector2:
+	var sum := Vector2.ZERO
+	for k in 16:
+		var d := Vector2.from_angle(TAU * k / 16.0)
+		for r: float in [0.7, 1.1, 1.5]:
+			if _open_water(p + d * r):
+				sum += d
+				break
+	return sum.normalized() if sum.length() > 0.01 else Vector2.ZERO
+
+
+## Where the float lands: cast out along `d` from the bank - well out (so
+## the line shows even when the water lies straight ahead of the camera),
+## nearer where the water is narrow - on open water (INF if there is none).
+func _float_spot(at: Vector2, d: Vector2) -> Vector2:
+	for dist: float in [2.2, 1.9, 1.6, 1.3, 1.0, 0.8]:
+		var p := at + d * dist
+		if _open_water(p, 0.12):
+			return p
+	return Vector2.INF
+
+
+## The camera's screen-right on the ground (map space).
+func _screen_side() -> Vector2:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return Vector2.RIGHT
+	var s := Vector2(cam.global_basis.x.x, cam.global_basis.x.z)
+	return s.normalized() if s.length() > 0.01 else Vector2.RIGHT
+
+
+## Where to stand to work at `at` (a trunk, a mushroom): `reach` from it to the
+## left or right as the camera sees it, so the stroke reads side-on - the
+## side nearer `from`, unless only the other is dry.
+func _beside(at: Vector2, reach: float, from: Vector2) -> Vector2:
+	var s := _screen_side() * reach
+	var a := at + s
+	var b := at - s
+	if a.distance_to(from) > b.distance_to(from):
+		var t := a
+		a = b
+		b = t
+	return a if _dry(a) or not _dry(b) else b
+
+
+## A spot on the bank to fish / cut reed at: of a few picks the one whose
+## water lies most to the side as the camera sees it (the line, the cut
+## read best side-on).
+func _shore_spot(w: Worker) -> Vector2:
+	var side := _screen_side()
+	var best := _pick(w.spots, w.work)
+	var best_k := -1.0
+	for i in 6:
+		var p := _pick(w.spots, w.work)
+		var k := absf(_water_dir(p).dot(side))
+		if k > best_k:
+			best = p
+			best_k = k
+	return best
+
+
+## Claims a tree / mushroom (`kind`) for the worker: at random among the `among`
+## nearest to `center` within `radius` that nobody else works at. False if
+## there is none.
+func _claim_prop(w: Worker, kind: String, center: Vector2, radius: float, among: int) -> bool:
+	_unclaim(w)
+	if not prop_finder.is_valid():
+		return false
+	var free: Array = (prop_finder.call(kind, center, radius) as Array).filter(func(p: Vector2) -> bool:
+		return not _claims.has(_prop_key(p)) and _dry(p))
+	if free.is_empty():
+		return false
+	free.sort_custom(func(a: Vector2, b: Vector2) -> bool:
+		return a.distance_squared_to(center) < b.distance_squared_to(center))
+	w.prop = free[_rng.randi() % mini(among, free.size())]
+	_claims[_prop_key(w.prop)] = true
+	return true
+
+
+func _unclaim(w: Worker) -> void:
+	if w.prop != Vector2.INF:
+		_claims.erase(_prop_key(w.prop))
+	w.prop = Vector2.INF
+
+
+static func _prop_key(p: Vector2) -> Vector2i:
+	return Vector2i(roundi(p.x * 20.0), roundi(p.y * 20.0))
 
 
 # ---------------------------------------------------------------------------
@@ -845,8 +1286,9 @@ func _die(w: Worker) -> void:
 		_free_beds.append(w.house)
 	if w.workplace and STAFF.has(w.workplace.def_id):
 		_open_jobs.append([w.job, w.work, w.spots, w.workplace])
-	for n: Node in [w.sprite, w.bar, w.flame, w.light]:
-		n.queue_free()
+	for n: Node in [w.sprite, w.bar, w.flame, w.light, w.bobber, w.line]:
+		if n:
+			n.queue_free()
 	_workers.remove_at(i)
 	if _selected == i:
 		_selected = -1
@@ -1013,19 +1455,35 @@ func outdoor() -> Dictionary:
 	return out
 
 
-## Dev: map position of the first visible worker with this job name.
-func worker_position(job_name: String) -> Variant:
+## Dev: map position of the first visible worker with this job name (and
+## state name, if given).
+func worker_position(job_name: String, state_name := "") -> Variant:
+	var s := worker_sprite(job_name, state_name)
+	return Vector2(s.position.x, s.position.z) if s else null
+
+
+## Dev: the sprite of that worker (for the camera to follow), or null.
+func worker_sprite(job_name: String, state_name := "") -> Sprite3D:
 	for w in _workers:
-		if Job.keys()[w.job] == job_name and w.sprite.visible:
-			return w.pos
+		if Job.keys()[w.job] == job_name and w.sprite.visible \
+				and (state_name == "" or St.keys()[w.state] == state_name):
+			return w.sprite
 	return null
+
+
+## Dev: the work animation rows of the plain sheet (no load, no torch).
+func work_sheet() -> Image:
+	if _sheets.is_empty():
+		_make_sheets()
+	var img := (_sheets[""] as Texture2D).get_image()
+	return img.get_region(Rect2i(0, 0, img.get_width(), img.get_height()))
 
 
 ## Dev: "job:state:carry" per worker.
 func debug_states() -> PackedStringArray:
 	var out := PackedStringArray()
 	for w in _workers:
-		out.append("%s:%s:%s" % [Job.keys()[w.job], St.keys()[w.state], w.carry])
+		out.append("%s:%s:%s@%.1f,%.1f" % [Job.keys()[w.job], St.keys()[w.state], w.carry, w.pos.x, w.pos.y])
 	return out
 
 
@@ -1100,7 +1558,9 @@ func _job_spots(job: int, at: Vector2, b: WorldBuilding) -> PackedVector2Array:
 		Job.GATHERER:
 			return _spots_around(at, cs * 0.25, cs * 0.9, 12, _dry)
 		Job.FISHER, Job.REEDCUTTER:
-			var shore := _spots_around(at, 0.6, cs * 0.9, 10, _at_water)
+			var shore := _spots_around(at, 0.6, cs * 0.9, 12, _at_water)
+			if shore.is_empty():
+				shore = _spots_around(at, 0.6, cs * 1.4, 12, _at_water)
 			return shore if not shore.is_empty() else PackedVector2Array([at])
 		Job.DIGGER:
 			# Around the pit (the building's middle), at about its rim.
@@ -1135,15 +1595,21 @@ func _dry(p: Vector2) -> bool:
 	return gen.surface_at(p) > gen.settings.water_level + 0.2 and not gen.is_water(p, 0.05)
 
 
-## Dry ground with water right beside it.
+## Dry ground with open water right beside it.
 func _at_water(p: Vector2) -> bool:
 	if not _dry(p):
 		return false
-	for k in 6:
-		var a := TAU * k / 6.0
-		if gen.is_water(p + Vector2(cos(a), sin(a)) * 1.2, 0.05):
+	for k in 8:
+		var a := TAU * k / 8.0
+		if _open_water(p + Vector2(cos(a), sin(a)) * 1.1):
 			return true
 	return false
+
+
+## Water deep enough to show (gen.is_water also counts the banks the
+## river's surface field barely reaches).
+func _open_water(p: Vector2, depth := 0.08) -> bool:
+	return gen.is_water(p, -depth)
 
 
 # ---------------------------------------------------------------------------
@@ -1164,7 +1630,43 @@ func _sprite() -> Sprite3D:
 	s.shaded = true
 	s.double_sided = true
 	s.add_child(blob_shadow(0.7))
+	s.add_child(_copy(s, "Mask", VILLAGER_MASK, 0))
+	s.add_child(_copy(s, "Ghost", SILHOUETTE, 1))
 	return s
+
+
+## The gray silhouette a villager shows through what hides them (tree
+## crowns, roofs - not grass at their feet, not other villagers): "Ghost", a
+## copy of their sprite drawn only where it is covered
+## (villager_silhouette.gdshader); "Mask", an invisible copy marking where
+## they are in front, so no other villager's silhouette shows over them
+## (villager_mask.gdshader, drawn first: lower render priority). Both kept in
+## step by _sync_ghost.
+static func _copy(s: Sprite3D, node_name: String, shader: Shader, priority: int) -> Sprite3D:
+	var g := Sprite3D.new()
+	g.name = node_name
+	g.hframes = s.hframes
+	g.vframes = s.vframes
+	g.pixel_size = s.pixel_size
+	g.centered = s.centered
+	g.offset = s.offset
+	g.billboard = s.billboard
+	g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var m := ShaderMaterial.new()
+	m.shader = shader
+	m.render_priority = priority
+	g.material_override = m
+	return g
+
+
+func _sync_ghost(w: Worker) -> void:
+	for n in ["Mask", "Ghost"]:
+		var g := w.sprite.get_node(n) as Sprite3D
+		if g.texture != w.sprite.texture:
+			g.texture = w.sprite.texture
+			(g.material_override as ShaderMaterial).set_shader_parameter("sheet", g.texture)
+		g.frame = w.sprite.frame
+		g.flip_h = w.sprite.flip_h
 
 
 ## The NPC sheet plus one copy per carried resource: its icon carried on the
@@ -1173,24 +1675,46 @@ func _sprite() -> Sprite3D:
 ## the hands (behind the figure).
 func _make_sheets() -> void:
 	var src := rgba(load(SHEET))
-	_rows = maxi(1, src.get_height() / SRC_H)
+	var src_rows := maxi(1, src.get_height() / SRC_H)
 	_frame_h = SRC_H + PAD_TOP
+	# The work rows are made of put-down and stab frames (rows 1 and 2).
+	_work_row0 = src_rows if src_rows > 2 else -1
+	_rows = src_rows + (WORK_KINDS.size() if _work_row0 >= 0 else 0)
 	# Widen every frame (figure centered) and add headroom, so a whole icon fits.
 	var base := Image.create_empty(FRAMES * FRAME_W, _rows * _frame_h, false, Image.FORMAT_RGBA8)
-	for r in _rows:
+	var ox := (FRAME_W - SRC_W) / 2
+	for r in src_rows:
 		for f in FRAMES:
 			base.blit_rect(src, Rect2i(f * SRC_W, r * SRC_H, SRC_W, SRC_H),
-				Vector2i(f * FRAME_W + (FRAME_W - SRC_W) / 2, r * _frame_h + PAD_TOP))
+				Vector2i(f * FRAME_W + ox, r * _frame_h + PAD_TOP))
+	# Work rows: body frames with the tool at the hand. `body` has them
+	# without (where arms and head are looked for).
+	var body := base.duplicate() as Image
+	_rod_tips.clear()
+	for k in (WORK_KINDS.size() if _work_row0 >= 0 else 0):
+		var kind: String = WORK_KINDS[k]
+		var r: int = _work_row0 + k
+		for f in FRAMES:
+			var c: Array = WORK[kind][f]
+			var o := Vector2i(f * FRAME_W + ox, r * _frame_h + PAD_TOP)
+			var cell := Rect2i(int(c[1]) * SRC_W, int(c[0]) * SRC_H, SRC_W, SRC_H)
+			base.blit_rect(src, cell, o)
+			body.blit_rect(src, cell, o)
+			_draw_tool(base, kind, o + c[2], c[3], c[4], Rect2i(f * FRAME_W, r * _frame_h, FRAME_W, _frame_h))
+			if kind == "rod":
+				var tip: Vector2i = o + c[2] + c[3]
+				_rod_tips.append(Vector2i(tip.x - f * FRAME_W, tip.y - r * _frame_h))
 	var keys: Array = [""]
 	keys.append_array(CARRIED)
 	for key: String in keys:
 		var img := base.duplicate() as Image
 		if key != "":
-			var icon := rgba(load(ICON % CARRY_ICON.get(key, key)))
+			var icon_name: String = CARRY_ICON.get(key, key)
+			var icon := rgba(load(icon_name if icon_name.begins_with("res://") else ICON % icon_name))
 			icon = icon.get_region(icon.get_used_rect())
 			var sz := icon.get_size()
 			for f in FRAMES:
-				var arms := _arms(base, f, 0)
+				var arms := _arms(body, f, 0)
 				# Carried on the head (resting on its top pixel), bobbing with the walk.
 				var at := Vector2i(f * FRAME_W + arms.x - sz.x / 2, arms.y - 3 - sz.y)
 				at.x = clampi(at.x, f * FRAME_W + 1, (f + 1) * FRAME_W - 1 - sz.x)
@@ -1199,7 +1723,7 @@ func _make_sheets() -> void:
 			if _rows > ROW_PUT:
 				var top := ROW_PUT * _frame_h
 				for f in FRAMES:
-					var head := _head(base, f, ROW_PUT)
+					var head := _head(body, f, ROW_PUT)
 					var last := f == FRAMES - 1
 					# Lowered with the head; at the bottom set on the ground in front.
 					var at := Vector2i(f * FRAME_W + head.x - sz.x / 2 + (2 if last else 1),
@@ -1217,7 +1741,7 @@ func _make_sheets() -> void:
 		for i in FRAMES * _rows:
 			var f := i % FRAMES
 			var r := i / FRAMES
-			var arms := _arms(base, f, r)
+			var arms := _arms(body, f, r)
 			var x := f * FRAME_W + clampi(arms.x - 2, 0, FRAME_W - 1)
 			for dy in 4:
 				var y := arms.y - dy
@@ -1225,6 +1749,74 @@ func _make_sheets() -> void:
 					ti.set_pixel(x, y, Color(0.28, 0.19, 0.12))
 			_tips.append(Vector2i(x - f * FRAME_W, maxi(arms.y - 4 - r * _frame_h, 0)))
 		_sheets[key + "+t"] = ImageTexture.create_from_image(outlined(ti, FRAME_W, _frame_h))
+
+
+## Draws `kind`'s tool into `img`, clipped to the frame `clip`: the handle
+## from the hand to hand + tip, the head there (axe blade, hoe blade, spade
+## plate, sickle hook - on the handle's clockwise side); the rod is all
+## handle, picking by hand has none. `extra`: a mushroom in the hand, earth on
+## the spade, a fish on the line.
+static func _draw_tool(img: Image, kind: String, hand: Vector2i, tip: Vector2i, extra: String, clip: Rect2i) -> void:
+	var px := func(p: Vector2i, c: Color) -> void:
+		if clip.has_point(p):
+			img.set_pixel(p.x, p.y, c)
+	var end := hand + tip
+	# Along the handle (8-way) and across it.
+	var f := Vector2i(signi(tip.x), signi(tip.y))
+	if absi(tip.x) > 2 * absi(tip.y):
+		f.y = 0
+	elif absi(tip.y) > 2 * absi(tip.x):
+		f.x = 0
+	var s := Vector2i(-f.y, f.x)
+	for p in _line(hand, end):
+		if p != hand:
+			px.call(p, TOOL_ROD if kind == "rod" else TOOL_WOOD)
+	# Heads on a diagonal handle are solid blocks (stepped ones break up
+	# into a checkerboard once outlined).
+	var diag := f.x != 0 and f.y != 0
+	var sx := Vector2i(s.x, 0)
+	var head: Array[Vector2i] = []
+	match kind:
+		"axe":
+			head.assign([end + sx, end + Vector2i(0, s.y), end + s] if diag else [end + s, end + s - f])
+		"hoe":
+			head.assign([end + sx, end + s] if diag else [end + s, end + s * 2])
+		"spade":
+			if diag:
+				for i in [1, 2]:
+					for j in [1, 2]:
+						head.append(end + Vector2i(f.x * i, f.y * j))
+			else:
+				head.assign([end + f, end + f + s, end + f * 2, end + f * 2 + s])
+		"sickle":
+			head.assign([end + f, end + f * 2, end + f * 2 + s, end + f + s * 2])
+	for p: Vector2i in head:
+		px.call(p, TOOL_METAL)
+	match extra:
+		"mushroom":
+			px.call(hand, MUSHROOM_CAP)
+		"dirt":
+			# Heaped on the plate.
+			for p: Vector2i in head:
+				if not head.has(p + Vector2i(0, -1)):
+					px.call(p + Vector2i(0, -1), BIT_DIRT)
+		"fish":
+			px.call(end + Vector2i(0, 1), Color(0.78, 0.77, 0.7))
+			for y in range(2, 5):
+				px.call(end + Vector2i(0, y), FISH)
+			px.call(end + Vector2i(-1, 5), FISH.darkened(0.25))
+			px.call(end + Vector2i(1, 5), FISH.darkened(0.25))
+
+
+## Pixels of the straight line from a to b (both ends included).
+static func _line(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var d := b - a
+	var n := maxi(absi(d.x), absi(d.y))
+	for i in n + 1:
+		var t := float(i) / maxf(n, 1.0)
+		out.append(Vector2i(roundi(a.x + d.x * t), roundi(a.y + d.y * t)))
+	return out
 
 
 ## Icon pixels where the image is still empty (the icon behind the figure).
@@ -1383,12 +1975,13 @@ const LOADS := {
 	"wood": "an armful of wood", "reed": "a bundle of reed", "grain": "a sheaf of grain",
 	"food": "a basket of food", "mud": "a load of mud", "water": "a bucket of water",
 	"planks": "a stack of planks", "stone": "a load of stone", "turf": "a stack of turf",
+	"fish": "a string of fish", "mushrooms": "a basket of mushrooms",
 }
 ## Heading out to work / at work, per job (a villager keeps one variant).
 const OUT_LINES := {
 	Job.WOODCUTTER: ["Heading into the trees, axe on the shoulder.", "Off to find a good tree to fell."],
 	Job.FARMER: ["Walking out to the fields.", "Off to tend the crops."],
-	Job.GATHERER: ["Off to forage in the open land.", "Out looking for berries and roots."],
+	Job.GATHERER: ["Off to forage in the woods.", "Out looking for mushrooms."],
 	Job.FISHER: ["Heading down to the water.", "Off to the shore with a line."],
 	Job.REEDCUTTER: ["Off to cut reed by the water.", "Wading out toward the reed beds."],
 	Job.DIGGER: ["Going down to the dig pit.", "Off to dig, spade in hand."],
@@ -1398,8 +1991,8 @@ const OUT_LINES := {
 const WORK_LINES := {
 	Job.WOODCUTTER: ["Felling a tree, chips flying.", "Chopping wood with steady swings."],
 	Job.FARMER: ["Working the furrows.", "Bent over the crops, pulling weeds."],
-	Job.GATHERER: ["Picking berries and digging roots.", "Searching the undergrowth for anything edible."],
-	Job.FISHER: ["Fishing at the water's edge.", "Waiting patiently for a bite."],
+	Job.GATHERER: ["Picking mushrooms off the forest floor.", "Crouched over a mushroom, twisting it free."],
+	Job.FISHER: ["Fishing at the water's edge.", "Watching the float, waiting for a bite."],
 	Job.REEDCUTTER: ["Cutting reed in the shallows.", "Sickle in hand, gathering reed."],
 	Job.DIGGER: ["Digging mud out of the pit.", "Knee-deep in the dig pit."],
 	Job.WATER: ["Drawing water at the well."],
@@ -1522,6 +2115,8 @@ func _story(w: Worker, v: int) -> String:
 			line = _variant(WORK_LINES.get(w.job, ["Hard at work."]), v)
 		St.FELL:
 			line = "Felling a tree to make room for %s." % site
+		St.TIMBER:
+			line = "Timber! Watching the tree come down."
 		St.TO_WORKSHOP:
 			line = "Carrying wood to the workshop."
 		St.TO_DROP:

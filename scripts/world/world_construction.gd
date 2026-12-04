@@ -326,6 +326,20 @@ func deliver(s: Site, work := 1.0) -> void:
 		cell_finished.emit(s.cell)
 
 
+## Dev: finishes the cell's sites at once (their trees felled, every unit
+## delivered).
+func finish_now(cell_id: int) -> void:
+	for s in _sites.duplicate():
+		if s.cell != cell_id:
+			continue
+		for t in s.fell:
+			tree_felled.emit(s.building, t)
+		s.fell.clear()
+		s.felling = 0
+		while _sites.has(s):
+			deliver(s, 0.0)
+
+
 ## Total progress of a cell's sites (0..1), -1 without sites.
 func cell_progress(cell_id: int) -> float:
 	var done := 0

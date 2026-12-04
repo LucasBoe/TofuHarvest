@@ -132,6 +132,15 @@ func fade(mm: MultiMesh, i: int, delay: float, style := AUTO, from := Vector2.ZE
 	_items.append([mm, i, xf, _clock + delay, s, axis, height])
 
 
+## Brings back an instance that went (a mushroom growing again): standing as
+## `xf` and free to be found and taken again.
+func restore(mm: MultiMesh, i: int, xf: Transform3D) -> void:
+	if not is_instance_valid(mm) or i >= mm.instance_count:
+		return
+	(_taken.get(mm, {}) as Dictionary).erase(i)
+	mm.set_instance_transform(i, xf)
+
+
 func _process(delta: float) -> void:
 	_clock += delta
 	if _items.is_empty():

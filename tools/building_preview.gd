@@ -5,6 +5,7 @@ extends SceneTree
 ## concept art.
 ##   godot --path . --script res://tools/building_preview.gd -- --out=/path/file.png [--pitch=40] [--up=4] [--yaw=25]
 ## --yaw turns the buildings (alternately left / right) by that many degrees.
+## --kind=<kind>: that building from four sides instead (0, 90, 180, 270 deg).
 
 const KINDS := ["clan_hall", "hut/0", "hut/2", "reedcamp", "farm", "gatherers", "fishers", "woodcamp", "digpit"]
 ## World units per model unit (WorldVillage: cell_size / 6 * SCALE).
@@ -18,6 +19,8 @@ func _initialize() -> void:
 	var pitch := 40.0
 	var up := 4
 	var yaw := 0.0
+	var kinds: Array = KINDS
+	var sides := false
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--out="):
 			out = a.trim_prefix("--out=")
@@ -25,6 +28,11 @@ func _initialize() -> void:
 			pitch = float(a.trim_prefix("--pitch="))
 		elif a.begins_with("--up="):
 			up = int(a.trim_prefix("--up="))
+		elif a.begins_with("--kind="):
+			kinds = [a.trim_prefix("--kind=")]
+			kinds.resize(4)
+			kinds.fill(a.trim_prefix("--kind="))
+			sides = true
 		elif a.begins_with("--yaw="):
 			yaw = deg_to_rad(float(a.trim_prefix("--yaw=")))
 	var span := CELL * 3.0
@@ -62,20 +70,20 @@ func _initialize() -> void:
 	ground.material_override = gm
 	world.add_child(ground)
 	var holes := PackedVector3Array([Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO])
-	for i in KINDS.size():
+	for i in kinds.size():
 		var mi := MeshInstance3D.new()
-		mi.mesh = BuildingGen.mesh(KINDS[i])
-		var p := Vector3((i % 3 - 1) * CELL, 0, (i / 3 - 1) * CELL)
-		var turn := yaw * (1.0 if i % 2 == 0 else -1.0)
+		mi.mesh = BuildingGen.mesh(kinds[i])
+		var p := Vector3((i - 1.5) * CELL * 0.75, 0, 0) if sides else Vector3((i % 3 - 1) * CELL, 0, (i / 3 - 1) * CELL)
+		var turn := PI * 0.5 * i if sides else yaw * (1.0 if i % 2 == 0 else -1.0)
 		mi.transform = Transform3D(Basis(Vector3.UP, turn).scaled(Vector3.ONE * SC), p)
 		world.add_child(mi)
-		var dm := BuildingGen.attached(KINDS[i])
+		var dm := BuildingGen.attached(kinds[i])
 		if dm:
 			var dmi := MeshInstance3D.new()
 			dmi.mesh = dm
 			dmi.transform = mi.transform
 			world.add_child(dmi)
-		if KINDS[i] == "digpit":
+		if kinds[i] == "digpit":
 			holes[0] = Vector3(p.x, p.z, float(BuildingGen.style("digpit").radius) * SC - 0.03)
 	gm.set_shader_parameter("holes", holes)
 	var cam := Camera3D.new()

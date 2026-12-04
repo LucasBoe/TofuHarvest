@@ -219,6 +219,23 @@ func fell_tree(b: WorldBuilding, pos: Vector2) -> void:
 	_props.fell(pos, Vector2(b.node.global_position.x, b.node.global_position.z))
 
 
+## Trees ("tree") / mushrooms ("mushroom") near `center` for the villagers'
+## work (WorldProps.find).
+func find_props(kind: String, center: Vector2, radius: float) -> Array[Vector2]:
+	return _props.find(kind, center, radius)
+
+
+## A woodcutter felled the tree at `pos`: it falls away from `from` (where
+## they stand).
+func fell_tree_at(pos: Vector2, from: Vector2) -> void:
+	_props.fell(pos, from)
+
+
+## A gatherer picked the mushroom at `pos` (it grows back later).
+func pick_mushroom_at(pos: Vector2) -> void:
+	_props.pick_mushroom(pos)
+
+
 ## Share of the site's cost worked in so far (0..1).
 func site_progress(b: WorldBuilding, progress: float) -> void:
 	_fader.progress(b, progress)

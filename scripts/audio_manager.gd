@@ -6,7 +6,8 @@ extends Node
 ##   - wind ambience that fades in with the clouds at the farthest zoom
 ##   - hover tick, click plop, building-placed sound
 ##   - positional (3D) world sounds: the central fire, woodcutters' axe strokes,
-##     builders' hammer knocks, and the rider's horse. The listener stands on the ground at the camera's
+##     builders' hammer knocks, the rider's horse, and the swamp monsters' wing
+##     flaps (players they own). The listener stands on the ground at the camera's
 ##     focus point, turned with the camera (screen left = left ear); range and
 ##     falloff follow the zoom, so zoomed in you hear only what is near.
 
@@ -162,10 +163,13 @@ func _update_listener(center: Vector2) -> void:
 	# Hearing range ~ the visible area: full volume near the focus, silent
 	# beyond about one screen.
 	var size := cam_rig.camera.size
-	for p in _spatial:
-		if is_instance_valid(p):
-			p.unit_size = size * 0.22
-			p.max_distance = size * 1.3
+	for i in range(_spatial.size() - 1, -1, -1):
+		if not is_instance_valid(_spatial[i]):
+			_spatial.remove_at(i) # freed with its owner (a burst monster)
+			continue
+		var p := _spatial[i]
+		p.unit_size = size * 0.22
+		p.max_distance = size * 1.3
 	# Keep the fire local even when a wide view includes much of the map.
 	var cell_size := map.settings.cell_size
 	_fire_sound.unit_size = minf(_fire_sound.unit_size, cell_size * 0.35)

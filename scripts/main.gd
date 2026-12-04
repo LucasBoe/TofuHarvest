@@ -176,6 +176,7 @@ func _ready() -> void:
 	add_child(audio)
 	audio.setup(map, cam_rig, day_night)
 	audio.register_3d(villager.horse_player())
+	map.monsters().register_sound = audio.register_3d
 	map.road_built.connect(func() -> void: audio.play("builder_placing"))
 	map.generated.connect(func(_s: Dictionary) -> void:
 		_frame_map()
@@ -258,7 +259,9 @@ func _ready() -> void:
 		print("PLAN reach %s" % zones.reach)
 		for id in zones.reach:
 			print("  cell %d type %d has %d: %s" % [id, map.cells[id].cell_type, map.cells[id].buildings.size(), zones.options(id).filter(func(o: Dictionary) -> bool: return o.ok).map(func(o: Dictionary) -> String: return "%s %d/%d" % [o.id, o.slots, o.max_slots])])
-		for id in zones.reach:
+		# --anywhere: any cell bordering the village, not only the lord's reach.
+		var plan_ids: Array = Array(zones.reach) if not args.has("anywhere") else range(map.cells.size())
+		for id: int in plan_ids:
 			if zones.options(id).any(func(o: Dictionary) -> bool: return o.ok and o.id == pb and int(o.get("slots", 1)) >= times):
 				print("PLAN cell %d had %d buildings" % [id, map.cells[id].buildings.size()])
 				for k in times:
@@ -268,6 +271,30 @@ func _ready() -> void:
 				cam_rig.set_view(Vector3(cc.x, 0.0, cc.y), deg_to_rad(30.0), float(args.get("zoom", "16")))
 				print("PLAN %s in cell %d" % [args.plan, id])
 				break
+	if args.has("shoresurvey"):
+		# Dev: which way would fishers huts face (relative to the start camera)?
+		# Counts every shore spot on the map, then builds one hut per facing and
+		# shoots it in place: <prefix>_front.png / _side.png / _back.png.
+		await _shore_survey(String(args.shoresurvey))
+		get_tree().quit()
+		return
+	if args.has("build"):
+		# Dev: these buildings stand at once (e.g. --build=woodcamp,fishers), each
+		# in the cell nearest the village where it fits; their crews come from
+		# the builders (and newcomers).
+		for i in 3:
+			await get_tree().process_frame
+		var vc := map.village_center()
+		for bid in String(args.build).split(","):
+			var best := -1
+			for c in map.cells:
+				if (best < 0 or c.centroid.distance_to(vc) < map.cells[best].centroid.distance_to(vc)) \
+						and zones.options(c.id).any(func(o: Dictionary) -> bool: return o.ok and o.id == bid):
+					best = c.id
+			if best >= 0:
+				zones.plan(best, bid)
+				construction.finish_now(best)
+				print("BUILT %s in cell %d" % [bid, best])
 	if args.has("sim"):
 		# Dev: run the settlement at 8x for N game seconds, print the stock.
 		day_night.paused = false
@@ -276,11 +303,27 @@ func _ready() -> void:
 		Engine.time_scale = 1.0
 		day_night.paused = true
 		if args.has("follow"):
-			var wp: Variant = map.villagers().worker_position(String(args.follow).to_upper())
+			# --follow=job[:STATE] (e.g. woodcutter:GATHER): frame the first one
+			# of that job (in that state - simulated on until there is one);
+			# --after=s: then let s more seconds pass before the shot.
+			var fa := String(args.follow).to_upper().split(":")
+			var want := fa[1] if fa.size() > 1 else ""
+			var wp: Variant = map.villagers().worker_position(fa[0], want)
+			var waited := 0
+			Engine.time_scale = 4.0
+			while wp == null and want != "" and waited < 3000:
+				await get_tree().process_frame
+				waited += 1
+				wp = map.villagers().worker_position(fa[0], want)
+			Engine.time_scale = 1.0
 			if wp != null:
-				cam_rig.set_view(Vector3(wp.x, 0.0, wp.y), 0.0, float(args.get("zoom", "8")))
+				cam_rig.set_view(Vector3(wp.x, 0.0, wp.y), deg_to_rad(float(args.get("yaw", "0"))), float(args.get("zoom", "8")))
+				cam_rig.follow(map.villagers().worker_sprite(fa[0], want))
+				if args.has("after"):
+					await get_tree().create_timer(float(args.after), true, false, true).timeout
 				for i in 5:
 					await get_tree().process_frame
+				print("FOLLOW %s at %s cam %s" % [args.follow, wp, cam_rig.global_position])
 		print("SIM t=%.3f stock %s workers %s" % [day_night.time_of_day, map.economy.stock, map.villagers().debug_states()])
 		for id: int in zones.planned:
 			print("SITE cell %d %s progress %.2f" % [id, zones.planned[id], construction.cell_progress(id)])
@@ -397,6 +440,10 @@ func _build_zones() -> void:
 	map.add_child(storage)
 	storage.setup(map.village(), map.economy, map.generator)
 	map.villagers().storage = storage
+	# Woodcutters fell the trees around their camp, gatherers pick mushrooms.
+	map.villagers().prop_finder = map.find_props
+	map.villagers().tree_feller = map.fell_tree_at
+	map.villagers().mushroom_picker = map.pick_mushroom_at
 	# Trees where a site goes are felled first; each leaves a log lying there.
 	construction.tree_finder = map.trees_to_fell
 	construction.tree_felled.connect(func(b: WorldBuilding, pos: Vector2) -> void:
@@ -480,6 +527,7 @@ func _process(_delta: float) -> void:
 	map.villagers().night = map.heat().night
 	if day_night:
 		storage.set_night(day_night.night)
+		WorldProps.set_night(day_night.night)
 	# Orthographic camera: view size drives the vegetation LOD.
 	var cam := cam_rig.camera
 	var zoom := cam.size if cam.projection == Camera3D.PROJECTION_ORTHOGONAL \
@@ -771,7 +819,7 @@ func _camera_test() -> void:
 
 
 func _take_shot(path: String) -> void:
-	for i in 30:
+	for i in int(_user_args().get("frames", "30")): # --frames=n: wait n frames (default 30)
 		await get_tree().process_frame
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
@@ -788,6 +836,17 @@ func _take_shot(path: String) -> void:
 		img.resize(img.get_width() * f, img.get_height() * f, Image.INTERPOLATE_NEAREST)
 	img.save_png(path)
 	print("SHOT ", path)
+	if _user_args().has("burst"):
+		# --burst=n:dt: n more shots dt seconds apart (<path>_1.png ...), to
+		# see an animation play.
+		var bs := String(_user_args().burst).split(":")
+		for k in range(1, int(bs[0]) + 1):
+			await get_tree().create_timer(float(bs[1]) if bs.size() > 1 else 0.1, true, false, true).timeout
+			await RenderingServer.frame_post_draw
+			var bi := get_viewport().get_texture().get_image()
+			var bp := path.get_basename() + "_%d.png" % k
+			bi.save_png(bp)
+			print("SHOT ", bp)
 	get_tree().quit()
 
 
@@ -798,3 +857,50 @@ static func _user_args() -> Dictionary:
 			var kv := a.substr(2).split("=", true, 1)
 			out[kv[0]] = kv[1] if kv.size() > 1 else ""
 	return out
+
+
+## Dev (--shoresurvey): see the comment where it is called.
+func _shore_survey(prefix: String) -> void:
+	for i in 3:
+		await get_tree().process_frame
+	var v := map.village()
+	var cam_yaw := deg_to_rad(START_YAW)
+	var sc := map.generator.settings.cell_size / 6.0 * WorldVillage.SCALE * v._style_scale("fishers")
+	var count := {"front": 0, "side": 0, "back": 0}
+	var pick := {}
+	var vc := map.village_center()
+	var all_placed: Array = []
+	for o in v.buildings:
+		all_placed.append(o.footprint)
+	for c in map.cells:
+		if not c.playable or c.rim or c.cell_type != Buildings.CellType.NONE:
+			continue
+		var area := v.build_area(c)
+		if area.size() < 3:
+			continue
+		var spot: Array = v._find_shore_spot(c, area, WorldVillage.SHORE_HUT, sc, all_placed)
+		if spot.is_empty():
+			continue
+		var r := absf(wrapf(float(spot[1]) - cam_yaw, -PI, PI))
+		var k := "front" if r < PI * 0.25 else ("back" if r > PI * 0.75 else "side")
+		count[k] += 1
+		count[String(spot[3]).get_file()] = count.get(String(spot[3]).get_file(), 0) + 1
+		if not pick.has(k) or c.centroid.distance_to(vc) < map.cells[pick[k]].centroid.distance_to(vc):
+			pick[k] = c.id
+	print("SURVEY fishers facing (start camera): %s" % count)
+	for k: String in pick:
+		var id: int = pick[k]
+		zones.plan(id, "fishers")
+		construction.finish_now(id)
+		var wb: WorldBuilding = v.buildings[v.buildings.size() - 1]
+		var p := wb.node.position
+		cam_rig.set_view(Vector3(p.x, 0.0, p.z), cam_yaw, 9.0)
+		for i in 40:
+			await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		var img := get_viewport().get_texture().get_image()
+		if img.get_width() < 800:
+			var f := int(ceil(1280.0 / img.get_width()))
+			img.resize(img.get_width() * f, img.get_height() * f, Image.INTERPOLATE_NEAREST)
+		img.save_png("%s_%s.png" % [prefix, k])
+		print("SURVEY %s: cell %d yaw %.0f deg -> %s_%s.png" % [k, id, rad_to_deg(wb.node.rotation.y), prefix, k])

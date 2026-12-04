@@ -128,6 +128,8 @@ func options(id: int) -> Array:
 		# fills the next free one.
 		var cap := village.slot_capacity(c, def.type)
 		var free := maxi(cap - used, 0)
+		if reason == "" and b == "fishers" and not village.fits_on_shore(c):
+			reason = "Needs open water at the bank"
 		if reason == "" and free == 0:
 			reason = "All slots taken" if cap > 0 else "No room for buildings"
 		out.append({"id": b, "ok": reason == "", "reason": reason,

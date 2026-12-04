@@ -22,6 +22,10 @@ extends Node3D
 ##   death   bursts into green slime; the monster is gone after the last frame
 ## The eyes glow in the dark: their pixels (bright yellow) are copied into an
 ## unshaded layer drawn over the moonlit body.
+##
+## Sound: each monster carries a looping wing flap (positional, on its body),
+## each at its own pitch and starting point so a swarm doesn't beat in unison;
+## silent once it bursts.
 
 ## A dive hit `target` (a key of `prey`) for `damage`.
 signal stung(target: Object, damage: float)
@@ -31,6 +35,14 @@ const FRAME := 24
 const FPS := 10.0
 ## The strike's speed.
 const ATTACK_FPS := 12.0
+## Wing flap loop: its volume and the spread of pitches between monsters;
+## diving it beats faster (pitch times FLAP_DIVE, eased in / out at
+## FLAP_EASE per second).
+const FLAP := "res://audio/flying_monster_flap.wav"
+const FLAP_DB := -10.0
+const FLAP_PITCH := Vector2(0.9, 1.1)
+const FLAP_DIVE := 1.3
+const FLAP_EASE := 8.0
 
 ## Time of day they come out (dusk, before the villagers' work ends at 0.74)
 ## and burst (morning, after work starts at 0.27); each monster bursts a
@@ -116,6 +128,9 @@ var prey: Callable
 ## radius, monsters it takes to brave it - CROWD_TORCH, CROWD_PLAYER). The
 ## fire's light is read from the heated cells.
 var lights: Callable
+## Optional: (AudioStreamPlayer3D) -> void, called with each monster's flap
+## player (the AudioManager's register_3d: range follows the zoom).
+var register_sound: Callable
 
 var gen: WorldGenerator
 var village: WorldVillage
@@ -138,6 +153,7 @@ var _tex := {} # anim name -> Texture2D
 var _frames := {} # anim name -> frame count
 var _eyes := {} # anim name -> Texture2D with only the eye pixels
 var _white := {} # anim name -> Texture2D, every pixel white (the hit flash)
+var _flap: AudioStreamWAV # looping
 var _rng := RandomNumberGenerator.new()
 
 
@@ -146,6 +162,8 @@ class Monster:
 	var sprite: Sprite3D
 	var eyes: Sprite3D # glowing eye pixels (unshaded), over the sprite
 	var shadow: Node3D
+	var flap: AudioStreamPlayer3D # wing flap loop, on the sprite (null: no sound)
+	var flap_pitch := 1.0 # its own pitch, when not diving
 	var state: int = St.RISE
 	var anim := "fly"
 	var anim_t := 0.0
@@ -194,6 +212,11 @@ func build(p_gen: WorldGenerator, p_village: WorldVillage) -> void:
 			_eyes[a] = _eye_layer(t)
 			_white[a] = _silhouette(t)
 		_tip = _stinger_tip(_tex["attack"])
+	if _flap == null and ResourceLoader.exists(FLAP):
+		_flap = load(FLAP)
+		_flap.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		_flap.loop_begin = 0
+		_flap.loop_end = int(_flap.get_length() * _flap.mix_rate)
 
 
 func _process(delta: float) -> void:
@@ -270,6 +293,7 @@ func _rise() -> Monster:
 	m.shadow = WorldVillagers.blob_shadow(1.0)
 	m.root.add_child(m.shadow)
 	add_child(m.root)
+	_add_flap(m)
 	m.state = St.RISE
 	m.timer = 0.0
 	_place(m, _spot_in(cells[_rng.randi() % cells.size()]))
@@ -327,6 +351,7 @@ func spear(m: Monster, from: Vector2) -> void:
 	m.state = St.DIE
 	m.timer = 0.0
 	m.shadow.visible = false
+	_silence(m)
 	m.flash = Engine.get_process_frames()
 	_flash(m, true)
 	var away := m.pos - from
@@ -383,6 +408,7 @@ func _think(m: Monster, delta: float, people: Dictionary) -> void:
 			if m.anim_t * FPS >= _frames["hurt"] * HURT_LOOPS:
 				m.state = St.DIE
 				m.shadow.visible = false
+				_silence(m)
 				_play(m, "death")
 		St.DIE:
 			_steer(m, m.pos, delta, SPEED) # a knockback runs out
@@ -729,6 +755,31 @@ func _animate(m: Monster, delta: float, cam: Camera3D) -> void:
 	m.eyes.flip_h = m.sprite.flip_h
 	# Just in front of the body (toward the camera), so the depth test keeps them on top.
 	m.eyes.position = m.sprite.position + (cam.global_basis.z * 0.05 if cam else Vector3.ZERO)
+	# Wings beat faster in a dive.
+	if m.flap:
+		var want := m.flap_pitch * (FLAP_DIVE if m.state == St.ATTACK else 1.0)
+		m.flap.pitch_scale = lerpf(m.flap.pitch_scale, want, clampf(delta * FLAP_EASE, 0.0, 1.0))
+
+
+## The wing flap loop, on the body: its own pitch, from a random point in the
+## loop.
+func _add_flap(m: Monster) -> void:
+	if _flap == null:
+		return
+	m.flap = AudioStreamPlayer3D.new()
+	m.flap.stream = _flap
+	m.flap.volume_db = FLAP_DB
+	m.flap_pitch = _rng.randf_range(FLAP_PITCH.x, FLAP_PITCH.y)
+	m.flap.pitch_scale = m.flap_pitch
+	m.sprite.add_child(m.flap)
+	if register_sound.is_valid():
+		register_sound.call(m.flap)
+	m.flap.play(_rng.randf() * _flap.get_length())
+
+
+func _silence(m: Monster) -> void:
+	if m.flap:
+		m.flap.stop()
 
 
 func _sprite(tex: Texture2D, shaded: bool) -> Sprite3D:

@@ -142,7 +142,7 @@ static func _built(key: String) -> Array:
 		"reedcamp": _reedcamp(b)
 		"farm": _farm(b)
 		"gatherers": _gatherers(b)
-		"fishers": _fishers(b)
+		"fishers": _fishers(b, variant)
 		"woodcamp": _woodcamp(b)
 		"storage": _storage(b)
 		"digpit": _digpit(b, PackedFloat32Array())
@@ -470,55 +470,95 @@ static func _gatherers(b: _B) -> void:
 	b.footprint = Vector2((r + 0.12) * 2.0, (r + 0.12) * 2.0 + 0.5)
 
 
-## Fishers Hut: a long plank pier on stilts out over the water and on it a
-## long open shed under a curved roof of thatch, a plank back wall. Attached:
-## the water, a net drying between poles and fish on a rack on the pier, a
-## little boat moored alongside, reed bundles, a basket and a barrel.
-static func _fishers(b: _B) -> void:
+## Fishers Hut: built lengthwise out into the water - a long open shed under
+## a curved thatch vault on a plank deck on stilts, the land end closed by a
+## plank wall, and beside it (on its right; variant 1: left) a narrow pier
+## running from the shed's middle on out past its water end. Local +z points
+## out over the water (WorldVillage places it on the shoreline that way).
+## Attached: the water, fish on a rack and a net drying between poles on the
+## pier, a little boat moored alongside it, reed bundles, a basket, a barrel.
+const FISHERS_PIER_W := 0.36
+
+
+## Local x of the fishers hut's pier (center line); the shed sits left of it.
+static func fishers_pier_x() -> float:
+	var sd: float = style("fishers").shed_depth
+	return (sd + 0.15 + FISHERS_PIER_W) * 0.5 - FISHERS_PIER_W * 0.5
+
+
+## variant 1: mirrored, the pier on the shed's left.
+static func _fishers(b: _B, variant := 0) -> void:
+	var m := -1.0 if variant == 1 else 1.0
 	var st: Resource = style("fishers")
 	var sh: float = st.deck_height
-	var w: float = st.length
-	var z0 := -0.62
-	var z1: float = z0 + st.pier_length
-	var zc := (z0 + z1) * 0.5
+	var sl: float = st.length # shed, along z
+	var sd: float = st.shed_depth # shed width, across x
+	var pl: float = st.pier_length # pier past the shed's water end
+	var dw := sd + 0.15 # shed deck
+	var pw := FISHERS_PIER_W
+	var ww := dw + pw
+	var sx := (-ww * 0.5 + dw * 0.5) * m # shed center line
+	var px := (ww * 0.5 - pw * 0.5) * m # pier center line
+	var z0 := -(sl + pl) * 0.5
+	var zs := z0 + sl # shed's water end
+	var z1 := zs + pl # pier end
+	var zm := (z0 + zs) * 0.5 # shed middle: the pier starts here
 	var ps: float = st.pool_size
-	b.box(Vector3(0, sh - 0.045, (z0 + z1) * 0.5), Vector3(w, 0.045, z1 - z0), Mat.PLANKS)
-	for x: float in [-w * 0.5 + 0.05, 0.0, w * 0.5 - 0.05]:
-		for z: float in [z0 + 0.05, (z0 + z1) * 0.5, z1 - 0.04]:
-			_post(b, Vector3(x, 0, z), maxf(sh, 0.02) + (0.14 if z > z1 - 0.3 else 0.0), 0.03, 0.02)
-	var sd: float = st.shed_depth
-	var sz := z0 + sd * 0.5 + 0.04
+	# Shed deck and its stilts.
+	b.box(Vector3(sx, sh - 0.045, zm), Vector3(dw, 0.045, sl), Mat.PLANKS)
+	var rows := maxi(2, ceili(sl / 0.5))
+	for i in rows + 1:
+		var z := lerpf(z0 + 0.05, zs - 0.05, float(i) / rows)
+		for x: float in [sx - dw * 0.5 + 0.05, sx + dw * 0.5 - 0.05]:
+			_post(b, Vector3(x, 0, z), maxf(sh, 0.02), 0.03, 0.02)
+	# Pier beside it, a little lower, out past the shed.
+	var pz := (zm + z1) * 0.5
+	b.box(Vector3(px, sh - 0.065, pz), Vector3(pw, 0.04, z1 - zm), Mat.PLANKS)
+	rows = maxi(2, ceili((z1 - zm) / 0.45))
+	for i in rows + 1:
+		var z := lerpf(zm + 0.05, z1 - 0.04, float(i) / rows)
+		for x: float in [px - pw * 0.5 + 0.04, px + pw * 0.5 - 0.04]:
+			_post(b, Vector3(x, 0, z), maxf(sh - 0.02, 0.02) + (0.14 if i == rows else 0.0), 0.026, 0.02)
 	var ph: float = st.post_height
-	for x: float in [-w * 0.5 + 0.1, -w * 0.17, w * 0.17, w * 0.5 - 0.1]:
-		for z: float in [sz - sd * 0.5, sz + sd * 0.5]:
+	for i in 4:
+		var z := lerpf(z0 + 0.1, zs - 0.1, i / 3.0)
+		for x: float in [sx - sd * 0.5, sx + sd * 0.5]:
 			_post(b, Vector3(x, sh, z), ph, 0.032, 0.02)
-	_sheet(b, Vector3(0, sh, sz - sd * 0.5), Vector3.RIGHT, Vector3.BACK, w - 0.2, ph, Mat.PLANKS)
-	# The vault meets the post tops (its height there: rise * k).
+	# Land end: a plank wall.
+	_sheet(b, Vector3(sx, sh, z0 + 0.06), Vector3.RIGHT, Vector3.BACK, sd + 0.04, ph, Mat.PLANKS)
+	# The vault runs along the shed (toward the water) and meets the post tops
+	# (its height there: rise * k).
 	var k := sqrt(maxf(1.0 - pow(sd * 0.5 / (sd * 0.5 + 0.12), 2.0), 0.0))
-	_arch(b, Vector3(0, sh + ph + 0.1 - st.roof_rise * k, sz), -w * 0.5 - 0.16, w * 0.5 + 0.16, sd, st.roof_rise, 0.12, 7,
+	b.xf = Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(sx, 0, zm))
+	_arch(b, Vector3(0, sh + ph + 0.1 - st.roof_rise * k, 0), -sl * 0.5 - 0.16, sl * 0.5 + 0.16, sd, st.roof_rise, 0.12, 7,
 		Mat.THATCH, Mat.THATCH, 0.1)
+	b.xf = Transform3D.IDENTITY
 	b.attached = true
-	_water(b, Vector3(0.15, 0, zc + 0.26), (w * 0.5 + 0.55) * ps, 0.95 * ps, 3)
-	var np := Vector3(-w * 0.5 + 0.12, sh, z1 - 0.22)
+	_water(b, Vector3(px, 0, z1 - 0.4), (pw * 0.5 + 0.7) * ps, 0.8 * ps, 3)
+	var top := sh - 0.045
+	# Net drying between two poles at the pier end.
+	var np := Vector3(px + m * (pw * 0.5 - 0.05), top, z1 - 0.1)
+	var nb := np + Vector3(0, 0, -0.5)
 	b.beam(np, np + Vector3(0, 0.55, 0), 0.02, 4, Mat.TIMBER)
-	b.beam(np + Vector3(0.5, 0, -0.04), np + Vector3(0.5, 0.5, -0.04), 0.02, 4, Mat.TIMBER)
-	_sheet_quad(b, [np + Vector3(0.02, 0.1, 0.0), np + Vector3(0.48, 0.08, -0.04),
-		np + Vector3(0.48, 0.48, -0.04), np + Vector3(0.02, 0.53, 0.0)], Mat.NET)
-	var fr := Vector3(w * 0.5 - 0.35, sh, z1 - 0.16)
-	for x: float in [-0.24, 0.24]:
-		b.beam(fr + Vector3(x, 0, 0), fr + Vector3(x, 0.44, 0), 0.018, 4, Mat.TIMBER)
-	b.beam(fr + Vector3(-0.28, 0.42, 0), fr + Vector3(0.28, 0.42, 0), 0.014, 4, Mat.TIMBER)
+	b.beam(nb, nb + Vector3(0, 0.5, 0), 0.02, 4, Mat.TIMBER)
+	_sheet_quad(b, [np + Vector3(0, 0.1, -0.02), nb + Vector3(0.0, 0.08, 0.02),
+		nb + Vector3(0.0, 0.48, 0.02), np + Vector3(0, 0.53, -0.02)], Mat.NET)
+	# Fish on a rack on the pier, beside the shed's open end.
+	var fr := Vector3(px - 0.04 * m, top, zs - 0.05)
+	for z: float in [-0.22, 0.22]:
+		b.beam(fr + Vector3(0, 0, z), fr + Vector3(0, 0.44, z), 0.018, 4, Mat.TIMBER)
+	b.beam(fr + Vector3(0, 0.42, -0.26), fr + Vector3(0, 0.42, 0.26), 0.014, 4, Mat.TIMBER)
 	b.tint = Color(0.82, 0.88, 0.92)
 	for i in 6:
-		b.box(fr + Vector3(-0.19 + i * 0.075, 0.27, 0.0), Vector3(0.035, 0.13, 0.018), Mat.CLOTH)
+		b.box(fr + Vector3(0.0, 0.27, -0.19 + i * 0.075), Vector3(0.018, 0.13, 0.035), Mat.CLOTH)
 	b.tint = Color.WHITE
-	_boat(b, Vector3(w * 0.5 + 0.3, 0, zc + 0.23), 0.85)
+	_boat(b, Vector3(px + m * (pw * 0.5 + 0.2), 0, (zs + z1) * 0.5), 0.85)
 	for i in 3:
-		_bundle(b, Vector3(-w * 0.5 + 0.16 + i * 0.1, sh, sz - sd * 0.5 + 0.1), 0.045, b.rng.randf_range(0.42, 0.52))
-	_basket(b, Vector3(0.1, sh, zc + 0.25), 0.08, 0.08, Color(0.82, 0.88, 0.92))
-	_barrel(b, Vector3(-0.3, sh, sz + 0.05), 0.07, 0.15)
+		_bundle(b, Vector3(sx - m * (sd * 0.5 - 0.12 - i * 0.1), sh, z0 + 0.2), 0.045, b.rng.randf_range(0.42, 0.52))
+	_basket(b, Vector3(px, top, z1 - 0.7), 0.08, 0.08, Color(0.82, 0.88, 0.92))
+	_barrel(b, Vector3(sx + m * (sd * 0.5 - 0.12), sh, z0 + 0.25), 0.07, 0.15)
 	b.attached = false
-	b.footprint = Vector2(w + 0.55, z1 - z0 + 0.1)
+	b.footprint = Vector2(ww + 0.8, z1 - z0 + 0.1)
 
 
 ## Woodcamp: an open shed of rough boards on leaning posts (one long sloping
