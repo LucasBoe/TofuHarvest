@@ -47,12 +47,12 @@ static func log_material() -> ShaderMaterial:
 	return _log_mat
 
 
-## Card-tree shader with weathered, silver-grey bark (dead trees).
+## Card-tree shader with weathered brown bark (dead swamp trees).
 static func dead_material() -> ShaderMaterial:
 	if _dead_mat == null:
 		_dead_mat = ShaderMaterial.new()
 		_dead_mat.shader = SHADER
-		_dead_mat.set_shader_parameter("bark", Color(0.56, 0.52, 0.45))
+		_dead_mat.set_shader_parameter("bark", Color(0.38, 0.35, 0.29))
 	return _dead_mat
 
 

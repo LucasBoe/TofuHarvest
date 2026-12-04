@@ -3,7 +3,7 @@ shader_type spatial;
 // one wisp from the mist atlas. Evaluated per texel of the wisp (grid fixed
 // to the quad, so it never crawls), opacity in flat dithered bands, three
 // flat tones. A slow noise erodes the wisp so it keeps changing shape.
-// Use a 2:1 QuadMesh (the atlas frames are 2:1); particle scale sets its size.
+// Use a square QuadMesh; particle scale sets its size.
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 #include "res://shaders/mist_common.gdshaderinc"
 
@@ -17,9 +17,6 @@ uniform vec3 tint : source_color = vec3(0.78, 0.8, 0.82);
 uniform vec3 layer_tint : source_color = vec3(1.0);
 // Opacity of a single wisp (thickness builds up where wisps overlap).
 uniform float opacity = 0.5;
-// Wisps of the atlas this emitter picks from (0..3: broad, wispy, lumpy, streaks).
-uniform float frame_min = 0.0;
-uniform float frame_max = 3.0;
 // How much the drifting noise eats into the wisp (0 = plain texture).
 uniform float erosion : hint_range(0.0, 1.0) = 0.6;
 // Speed of the erosion drift.
@@ -31,6 +28,7 @@ uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 varying vec2 wisp_size;
 varying float v_alpha;
 varying float v_pick;
+varying float v_age;
 
 void vertex() {
 	// Billboard: keep particle position and scale, face the camera.
@@ -40,8 +38,9 @@ void vertex() {
 		INV_VIEW_MATRIX[1] * s,
 		INV_VIEW_MATRIX[2],
 		MODEL_MATRIX[3]);
-	wisp_size = vec2(s, s * 0.5); // QuadMesh 1 x 0.5
+	wisp_size = vec2(s); // Square frames and QuadMesh 1 x 1
 	v_alpha = COLOR.a; // lifetime fade from the color ramp
+	v_age = INSTANCE_CUSTOM.y; // normalized particle lifetime
 	v_pick = INSTANCE_CUSTOM.z; // per-particle random (anim offset)
 }
 
@@ -50,8 +49,11 @@ void fragment() {
 	vec2 texels = max(wisp_size / PIXEL, vec2(1.0));
 	vec2 cell = floor(UV * texels);
 	vec2 uv = (cell + 0.5) / texels;
-	float frame = floor(mix(frame_min, frame_max + 0.999, fract(v_pick)));
-	vec4 m = mist_sample(uv, frame, fract(v_pick * 7.31) > 0.5);
+	// Play once through the strip as each particle ages; blend adjacent frames.
+	float frame = clamp(v_age, 0.0, 1.0) * 8.0;
+	bool flip = fract(v_pick * 7.31) > 0.5;
+	vec4 m = mix(mist_sample(uv, floor(frame), flip),
+		mist_sample(uv, min(floor(frame) + 1.0, 8.0), flip), fract(frame));
 
 	// Slow erosion drifting through the wisp.
 	vec2 q = uv * vec2(6.0, 3.0) + v_pick * 37.0;

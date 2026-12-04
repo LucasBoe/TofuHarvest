@@ -8,10 +8,10 @@ extends Node3D
 ## amount_curve sets how much fog it shows at each time of day (fed in by
 ## DayNightCycle), along with the light level and fog color.
 ##
-## The wisps are billboards from the mist atlas (sprites/fx/mist_atlas.png),
+## The wisps are billboards from the mist atlas (sprites/fx/mist_animation.png),
 ## drawn per texel in dithered bands by fog_particle.gdshader.
 
-const ATLAS := preload("res://sprites/fx/mist_atlas.png")
+const ATLAS := preload("res://sprites/fx/mist_animation.png")
 
 ## Sample spacing for the spawn points (fraction of cell_size).
 const SAMPLE_STEP := 0.32

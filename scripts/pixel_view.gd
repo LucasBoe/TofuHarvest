@@ -28,9 +28,8 @@ const DEPTH_STEP := 64.0
 var source: Camera3D
 var rig: CameraController
 var day_night: DayNightCycle
-## Debug toggle (HUD): the cloud layers shown when zoomed far out (off for
-## testing for now).
-var clouds_enabled := false
+## The cloud layers shown when zoomed far out (a setting in the pause menu).
+var clouds_enabled := true
 
 var _sub: SubViewport
 var _cam: Camera3D
@@ -39,13 +38,21 @@ var _layer: CanvasLayer
 var _cloud_material: ShaderMaterial
 var _low := Vector2i.ZERO
 ## Outline mask: own tiny 3D world with silhouette copies of highlighted
-## objects, rendered by a twin of the snapped camera (child of _sub, so it is
-## rendered first each frame - the outline never lags behind the image).
+## objects, rendered by a twin of the snapped camera. Then _close_sub fills
+## its narrow gaps (outline_close.gdshader) and _outline traces that. Nested
+## (mask in close in _sub), so they render in that order before the image
+## each frame - the outline never lags behind it.
 var _mask_sub: SubViewport
+var _close_sub: SubViewport
+var _close_rect: ColorRect
 var _mask_cam: Camera3D
 var _mask_root: Node3D
 var _outline: ColorRect
 var _mask_mats: Array[StandardMaterial3D] = []
+## Drawn black into the mask with the outlined objects (the terrain), so
+## what they hide drops out of the silhouettes (see outline_occluder.gdshader).
+var outline_occluders: Array[MeshInstance3D] = []
+var _occluder_mat: ShaderMaterial
 
 
 func setup(p_rig: CameraController) -> void:
@@ -73,14 +80,27 @@ func setup(p_rig: CameraController) -> void:
 	_cam.current = true
 	_sub.add_child(_cam)
 
+	_close_sub = SubViewport.new()
+	_close_sub.name = "OutlineClosed"
+	_close_sub.disable_3d = true
+	_close_sub.transparent_bg = true
+	_close_sub.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_sub.add_child(_close_sub)
 	_mask_sub = SubViewport.new()
 	_mask_sub.name = "OutlineMask"
 	_mask_sub.own_world_3d = true
 	_mask_sub.transparent_bg = true
-	_mask_sub.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_mask_sub.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	_mask_sub.msaa_3d = Viewport.MSAA_DISABLED
 	_mask_sub.positional_shadow_atlas_size = 0
-	_sub.add_child(_mask_sub)
+	_close_sub.add_child(_mask_sub)
+	_close_rect = ColorRect.new()
+	_close_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var cm := ShaderMaterial.new()
+	cm.shader = preload("res://shaders/outline_close.gdshader")
+	cm.set_shader_parameter("mask", _mask_sub.get_texture())
+	_close_rect.material = cm
+	_close_sub.add_child(_close_rect)
 	_mask_cam = Camera3D.new()
 	_mask_cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	_mask_cam.keep_aspect = Camera3D.KEEP_HEIGHT
@@ -99,7 +119,7 @@ func setup(p_rig: CameraController) -> void:
 	_outline.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var om := ShaderMaterial.new()
 	om.shader = preload("res://shaders/outline.gdshader")
-	om.set_shader_parameter("mask", _mask_sub.get_texture())
+	om.set_shader_parameter("mask", _close_sub.get_texture())
 	_outline.material = om
 	_outline.visible = false
 
@@ -133,8 +153,11 @@ func add_camera_child(node: Node3D) -> void:
 	_cam.add_child(node)
 
 
-## Pixel outlines around 3D objects: `targets` is [[Node3D, selected: bool]].
-## Every MeshInstance3D in a target's subtree is copied as a silhouette.
+## Pixel outlines around 3D objects: `targets` is [[Node3D, selected: bool]]
+## - every visible mesh in each one's subtree, except helpers that opt out
+## with meta "no_outline" (contact shadows: flat quads around the base).
+## Parts hidden in the ground (outline_occluders) are left out. The mask is
+## only rendered while there is an outline.
 func set_outlines(targets: Array) -> void:
 	for c in _mask_root.get_children():
 		c.queue_free()
@@ -147,6 +170,8 @@ func set_outlines(targets: Array) -> void:
 		var stack: Array[Node] = [node]
 		while not stack.is_empty():
 			var n: Node = stack.pop_back()
+			if n.has_meta("no_outline"):
+				continue
 			stack.append_array(n.get_children())
 			var mi := n as MeshInstance3D
 			if mi == null or mi.mesh == null or not mi.is_visible_in_tree() or mi.is_queued_for_deletion():
@@ -158,7 +183,31 @@ func set_outlines(targets: Array) -> void:
 			_mask_root.add_child(copy)
 			copy.global_transform = mi.global_transform
 			any = true
+	if any:
+		for src in outline_occluders:
+			if is_instance_valid(src) and src.mesh:
+				_mask_root.add_child(_occluder(src))
 	_outline.visible = any
+	var mode := SubViewport.UPDATE_ALWAYS if any else SubViewport.UPDATE_DISABLED
+	_mask_sub.render_target_update_mode = mode
+	_close_sub.render_target_update_mode = mode
+
+
+## A black copy of `src` for the mask (sharing its mesh), cutting the same
+## holes if its material has any.
+func _occluder(src: MeshInstance3D) -> MeshInstance3D:
+	if _occluder_mat == null:
+		_occluder_mat = ShaderMaterial.new()
+		_occluder_mat.shader = preload("res://shaders/outline_occluder.gdshader")
+	var sm := src.material_override as ShaderMaterial
+	if sm and sm.get_shader_parameter("holes") != null:
+		_occluder_mat.set_shader_parameter("holes", sm.get_shader_parameter("holes"))
+	var copy := MeshInstance3D.new()
+	copy.mesh = src.mesh
+	copy.material_override = _occluder_mat
+	copy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	copy.transform = src.global_transform
+	return copy
 
 
 ## Adds a 2D node drawn on top of the low-res 3D image, in low-res pixels
@@ -172,6 +221,9 @@ func _resize() -> void:
 	_low = Vector2i(ceili(win.x / pixel_scale), ceili(win.y / pixel_scale))
 	_sub.size = _low + Vector2i(MARGIN * 2, MARGIN * 2)
 	_mask_sub.size = _sub.size
+	_close_sub.size = _sub.size
+	_close_rect.size = Vector2(_sub.size)
+	(_close_rect.material as ShaderMaterial).set_shader_parameter("texel", Vector2.ONE / Vector2(_sub.size))
 	(_outline.material as ShaderMaterial).set_shader_parameter("texel", Vector2.ONE / Vector2(_sub.size))
 	_rect.size = Vector2(_sub.size) * pixel_scale
 	_outline.size = _rect.size
