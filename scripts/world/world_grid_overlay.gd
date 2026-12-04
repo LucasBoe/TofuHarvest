@@ -155,7 +155,7 @@ func show_all() -> bool:
 
 
 ## The grid (resting outlines, hover) only shows on demand: G toggles it, and
-## placement modes turn it on. Otherwise only the selected cell is outlined.
+## placement modes turn it on. Selected cells get no outline.
 func grid_shown() -> bool:
 	return show_all_lines or placement
 

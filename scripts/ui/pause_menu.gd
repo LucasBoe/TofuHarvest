@@ -1,0 +1,115 @@
+class_name PauseMenu
+extends CanvasLayer
+## Esc pause menu: pauses the game (the whole tree; this menu keeps running)
+## behind a dimmed screen, with Resume, Settings and Quit. Settings lists
+## on/off options (add_toggle), which are saved in user://settings.cfg and
+## applied again on the next start. Esc goes back from Settings, then
+## resumes.
+
+const SAVE_PATH := "user://settings.cfg"
+const SECTION := "display"
+const DIM := Color(0.02, 0.015, 0.015, 0.6)
+
+var _main_page: VBoxContainer
+var _settings_page: VBoxContainer
+var _toggles: VBoxContainer
+var _title: Label
+var _config := ConfigFile.new()
+
+
+func _init() -> void:
+	layer = 20
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	visible = false
+	_config.load(SAVE_PATH) # a missing file just leaves the defaults
+	var dim := ColorRect.new()
+	dim.color = DIM
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(center)
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(240, 0)
+	center.add_child(panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	panel.add_child(box)
+	_title = Label.new()
+	_title.theme_type_variation = "TitleLabel"
+	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_title)
+	box.add_child(HSeparator.new())
+	_main_page = VBoxContainer.new()
+	_main_page.add_theme_constant_override("separation", 6)
+	box.add_child(_main_page)
+	_add_button(_main_page, "Resume", close)
+	_add_button(_main_page, "Settings", _show_settings.bind(true))
+	_add_button(_main_page, "Quit", func() -> void: get_tree().quit())
+	_settings_page = VBoxContainer.new()
+	_settings_page.add_theme_constant_override("separation", 6)
+	box.add_child(_settings_page)
+	_toggles = VBoxContainer.new()
+	_toggles.add_theme_constant_override("separation", 0)
+	_settings_page.add_child(_toggles)
+	_settings_page.add_child(HSeparator.new())
+	_add_button(_settings_page, "Back", _show_settings.bind(false))
+	_show_settings(false)
+
+
+func is_open() -> bool:
+	return visible
+
+
+func open() -> void:
+	_show_settings(false)
+	visible = true
+	get_tree().paused = true
+
+
+func close() -> void:
+	visible = false
+	get_tree().paused = false
+
+
+## A setting: on/off under `key`, `default` until changed. `apply` runs now
+## with the saved (or default) value, and again whenever it is switched.
+func add_toggle(key: String, label: String, default: bool, apply: Callable) -> void:
+	var on: bool = _config.get_value(SECTION, key, default)
+	apply.call(on)
+	var c := CheckBox.new()
+	c.text = label
+	c.button_pressed = on
+	c.focus_mode = Control.FOCUS_NONE
+	c.toggled.connect(func(v: bool) -> void:
+		apply.call(v)
+		_config.set_value(SECTION, key, v)
+		_config.save(SAVE_PATH))
+	_toggles.add_child(c)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not visible:
+		return
+	var k := event as InputEventKey
+	if k and k.pressed and not k.echo and k.physical_keycode == KEY_ESCAPE:
+		if _settings_page.visible:
+			_show_settings(false)
+		else:
+			close()
+		get_viewport().set_input_as_handled()
+
+
+func _show_settings(on: bool) -> void:
+	_settings_page.visible = on
+	_main_page.visible = not on
+	_title.text = "Settings" if on else "Paused"
+
+
+func _add_button(page: Control, text: String, pressed: Callable) -> void:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(pressed)
+	page.add_child(b)

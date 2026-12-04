@@ -10,7 +10,6 @@ extends Node3D
 ## Opacity (not thickness) fades around the cursor, in the shader.
 
 const LINE_COLOR := Color(1.0, 0.94, 0.80)
-const SELECT_COLOR := Color(1.0, 0.62, 0.12) # saturated: the lines now pass through the env grading
 const REST_OPACITY := 0.45
 const SHADER := preload("res://shaders/grid_lines.gdshader")
 
@@ -18,11 +17,9 @@ var grid: WorldGridOverlay
 
 var _rest: MeshInstance3D
 var _hover: MeshInstance3D
-var _select: MeshInstance3D
 var _rest_mat: ShaderMaterial
 var _built_version := -1
 var _hover_id := -2
-var _select_id := -2
 
 
 func _ready() -> void:
@@ -31,7 +28,6 @@ func _ready() -> void:
 	_rest_mat = _mat(LINE_COLOR, true, 1)
 	_rest = _instance("RestLines", _rest_mat)
 	_hover = _instance("HoverLine", _mat(LINE_COLOR, false, 2))
-	_select = _instance("SelectLine", _mat(SELECT_COLOR, false, 3))
 
 
 func _mat(col: Color, rest: bool, priority: int) -> ShaderMaterial:
@@ -61,9 +57,6 @@ func _process(_delta: float) -> void:
 	if grid.hovered_id != _hover_id:
 		_hover_id = grid.hovered_id
 		_hover.mesh = _lines_mesh([_hover_id], grid.full_lines)
-	if grid.selected_id != _select_id:
-		_select_id = grid.selected_id
-		_select.mesh = _lines_mesh([_select_id], grid.full_lines)
 	var shown := grid.grid_shown()
 	_rest.visible = shown
 	_hover.visible = shown
@@ -71,14 +64,13 @@ func _process(_delta: float) -> void:
 	_rest_mat.set_shader_parameter("reveal_radius", grid.reveal_radius)
 	_rest_mat.set_shader_parameter("show_all", 1.0 if grid.show_all_lines else 0.0)
 	_rest_mat.set_shader_parameter("hovered_id", grid.hovered_id)
-	_rest_mat.set_shader_parameter("selected_id", grid.selected_id)
+	_rest_mat.set_shader_parameter("selected_id", -1) # no selection outline
 
 
 func _rebuild_rest() -> void:
 	_built_version = grid.version
 	_rest.mesh = _lines_mesh(grid.rest_lines.keys(), grid.rest_lines)
 	_hover_id = -2 # full lines changed too
-	_select_id = -2
 
 
 ## Line-pair mesh of the given cells' polylines; cell id stored in UV.x.

@@ -1,20 +1,27 @@
 class_name BuildingDetails
 extends PanelContainer
 ## Details of the selected building (bottom left): name, the cell type it
-## stands in, its crew, beds, and while under construction the build
-## progress and cost. Refreshes a few times a second while shown.
+## stands in, its crew and residents by name (click a name to select that
+## villager), and while under construction the build progress and cost.
+## Checked a few times a second while shown; the rows are rebuilt only when
+## their content changed (so the name buttons stay clickable).
 
 const ICON_DIR := "res://sprites/icons/icon_%s.png"
 const ICON_FILE := {"reed": "grain"}
 const REFRESH := 0.25
+const NAME_COLOR := Color("e8cf9a")
+const NAME_HOVER := Color("ffe9a8")
 
 var map: WorldMap
 var construction: WorldConstruction
+var storage: WorldStorage
 var _building: WorldBuilding
 var _title: Label
 var _subtitle: Label
 var _rows: VBoxContainer
 var _timer := 0.0
+## What the rows currently show (rebuilt when this changes).
+var _shown: Array = []
 
 
 func _ready() -> void:
@@ -38,6 +45,7 @@ func _ready() -> void:
 
 func show_building(b: WorldBuilding) -> void:
 	_building = b
+	_shown = []
 	visible = b != null
 	_refresh()
 
@@ -60,31 +68,65 @@ func _refresh() -> void:
 	_title.text = _building.display_name()
 	var cell: WorldCell = map.cells[_building.cell_id]
 	_subtitle.text = Buildings.TYPE_NAMES.get(cell.cell_type, "")
+	var spec := _spec()
+	if spec == _shown:
+		return
+	_shown = spec
 	for c in _rows.get_children():
+		_rows.remove_child(c)
 		c.queue_free()
+	for r: Array in spec:
+		match r[0]:
+			"row": _add_row(r[1], r[2], r[3])
+			"bar": _add_bar(r[1], r[2])
+			"names": _add_names(r[1])
+			"note": _add_note(r[1])
+
+
+## The rows to show, as plain data: ["row", label, value, icon],
+## ["bar", value, max], ["names", [[villager index, name], ...]], ["note", text].
+func _spec() -> Array:
+	var out: Array = []
 	var site: Dictionary = construction.site_info(_building) if construction else {}
 	if not site.is_empty():
-		_add_row("Under construction", "%d / %d" % [site.delivered, site.total])
-		var bar := ProgressBar.new()
-		bar.show_percentage = false
-		bar.custom_minimum_size = Vector2(0, 10)
-		bar.max_value = maxi(int(site.total), 1)
-		bar.value = int(site.delivered)
-		_rows.add_child(bar)
+		out.append(["row", "Under construction", "%d / %d" % [site.delivered, site.total], ""])
+		if int(site.get("trees", 0)) > 0:
+			var t := int(site.trees)
+			out.append(["note", "%d %s to fell before building starts" % [t, "tree" if t == 1 else "trees"]])
+		out.append(["bar", int(site.delivered), maxi(int(site.total), 1)])
 		var cost: Dictionary = Buildings.PLACEABLE.get(_building.def_id, {}).get("cost", {})
 		for r: String in cost:
-			_add_row(r.capitalize(), str(cost[r]), r)
-		return
+			out.append(["row", r.capitalize(), str(cost[r]), r])
+		return out
 	if _building.def_id == "fire":
-		_add_row("Keeps the village warm", "")
-		return
+		out.append(["row", "Keeps the village warm", "", ""])
+		return out
+	if _building.def_id == "storage":
+		var held: Dictionary = storage.contents(_building) if storage else {}
+		out.append(["row", "Building materials", "%d / %d" % [storage.stored(_building), WorldStorage.CAPACITY] if storage else "", ""])
+		for r: String in held:
+			out.append(["row", r.capitalize(), str(held[r]), r])
+		if held.is_empty():
+			out.append(["note", "Empty - wood, reed and mud are brought here."])
+		elif storage and storage.room(_building) <= 0:
+			out.append(["note", "Full - more is left lying loose."])
+		return out
 	var info := map.villagers().building_info(_building)
 	if info.job != "":
-		_add_row(info.job + "s", "%d / %d" % [info.workers, info.max_workers])
+		var count := "%d / %d" % [info.workers, info.max_workers] if info.max_workers > 0 else str(info.workers)
+		out.append(["row", info.job + "s", count, ""])
+		if not info.crew.is_empty():
+			out.append(["names", info.crew])
+		var open := int(info.max_workers) - int(info.workers)
+		if open > 0:
+			out.append(["note", "%d %s open - newcomers will take %s" % [open, "place" if open == 1 else "places", "it" if open == 1 else "them"]])
 	if info.beds > 0:
-		_add_row("Residents", "%d / %d" % [info.residents, info.beds])
+		out.append(["row", "Residents", "%d / %d" % [info.residents, info.beds], ""])
+		if not info.people.is_empty():
+			out.append(["names", info.people])
 	if info.job == "" and info.beds == 0:
-		_add_row("No workers or beds", "")
+		out.append(["row", "No workers or beds", "", ""])
+	return out
 
 
 func _add_row(label: String, value: String, icon := "") -> void:
@@ -109,3 +151,51 @@ func _add_row(label: String, value: String, icon := "") -> void:
 		v.theme_type_variation = "GoldLabel"
 		row.add_child(v)
 	_rows.add_child(row)
+
+
+func _add_bar(value: int, max_value: int) -> void:
+	var bar := ProgressBar.new()
+	bar.show_percentage = false
+	bar.custom_minimum_size = Vector2(0, 10)
+	bar.max_value = max_value
+	bar.value = value
+	_rows.add_child(bar)
+
+
+## Villager names that wrap like words; clicking one selects that villager.
+func _add_names(people: Array) -> void:
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 10)
+	flow.add_theme_constant_override("v_separation", 0)
+	for p: Array in people:
+		var b := LinkButton.new()
+		b.text = p[1]
+		b.underline = LinkButton.UNDERLINE_MODE_ON_HOVER
+		b.focus_mode = Control.FOCUS_NONE
+		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		b.add_theme_color_override("font_color", NAME_COLOR)
+		b.add_theme_color_override("font_hover_color", NAME_HOVER)
+		b.add_theme_color_override("font_pressed_color", NAME_HOVER)
+		b.tooltip_text = "Select " + String(p[1])
+		var index: int = p[0]
+		b.pressed.connect(func() -> void: _select_villager(index))
+		flow.add_child(b)
+	var pad := MarginContainer.new()
+	pad.add_theme_constant_override("margin_left", 8)
+	pad.add_child(flow)
+	_rows.add_child(pad)
+
+
+func _add_note(text: String) -> void:
+	var l := Label.new()
+	l.text = text
+	l.theme_type_variation = "DimLabel"
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_rows.add_child(l)
+
+
+## Same as clicking the villager in the world: the building selection
+## clears and the villager panel takes this corner.
+func _select_villager(index: int) -> void:
+	map.set_selected_building(null)
+	map.villagers().select_worker(index)

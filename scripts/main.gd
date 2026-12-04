@@ -10,8 +10,12 @@ extends Node3D
 ##   B: road tool (click to start, click to build, Shift+click removes,
 ##      Esc / right click cancels)
 ##   G: grid   H: heat   1-4: speed 1x/2x/4x/8x   Space: pause
+##   Esc: close / cancel / deselect, else the pause menu (settings: fog
+##        layers, god rays, zoom clouds, distance fog)
 ##   V: cycle trees (debug)   N: new map
 ##   Left click: villager walks there   C: center on villager
+##   Left click a spearman: select him; then right click a building or
+##   someone (the player, a villager, a spearman): he guards it
 ##
 ## Command line (after `--`):
 ##   --shot=<path.png>      render a screenshot after load and quit
@@ -21,6 +25,7 @@ extends Node3D
 ##   --time=0..1            time of day (0 midnight, 0.5 noon); pauses the cycle
 ##   --perf                 print frame time / draw calls / triangles and quit
 ##   --village[=yaw] --zoom=n  frame the village
+##   --monsters             swamp monsters out now (use with --time=0), view the first
 
 @onready var map: WorldMap = $WorldMap
 @onready var cam_rig: CameraController = $CameraRig
@@ -31,6 +36,10 @@ var audio: AudioManager
 var zones: WorldZones
 var zone_ring: ZoneRing
 var construction: WorldConstruction
+## Esc menu: pauses the game; holds the settings.
+var pause_menu: PauseMenu
+## The stored building materials, shown on the storages' decks.
+var storage: WorldStorage
 ## Right press position: a release close to it is a click, else it was a drag.
 var _rmb_down := Vector2(-1, -1)
 const CLICK_SLOP := 6.0
@@ -49,13 +58,20 @@ func _ready() -> void:
 	pixel_view.name = "PixelView"
 	add_child(pixel_view)
 	pixel_view.setup(cam_rig)
-	# Pixel outline around the hovered / selected building.
+	# Pixel outline around the hovered / selected building (with its attached
+	# parts: winch, awning, boat ...) - only what the ground leaves visible.
+	pixel_view.outline_occluders.append(map.terrain())
 	var outline := func(_b: WorldBuilding) -> void:
 		var t: Array = []
-		if map.selected_building:
-			t.append([map.selected_building.node, true])
-		if map.hovered_building and map.hovered_building != map.selected_building:
-			t.append([map.hovered_building.node, false])
+		var shown: Array[WorldBuilding] = []
+		for b: WorldBuilding in [map.selected_building, map.hovered_building]:
+			if b and is_instance_valid(b.node) and not shown.has(b):
+				shown.append(b)
+		for b in shown:
+			var sel := b == map.selected_building
+			t.append([b.node, sel])
+			if b.node.has_meta("attached_part") and is_instance_valid(b.node.get_meta("attached_part")):
+				t.append([b.node.get_meta("attached_part"), sel])
 		pixel_view.set_outlines(t)
 	map.hovered_building_changed.connect(outline)
 	map.selected_building_changed.connect(outline)
@@ -75,8 +91,39 @@ func _ready() -> void:
 	map.add_child(villager)
 	heat_shade.torch = villager
 	heat_shade.villagers = map.villagers()
+	heat_shade.spearmen = map.spearmen()
 	_spawn_villager()
 	map.generated.connect(func(_s: Dictionary) -> void: _spawn_villager())
+	# The starting spearmen guard the player (a new map brings new ones).
+	map.spearmen().spawn_defaults(villager, map.village().spawn_pos)
+	map.generated.connect(func(_s: Dictionary) -> void:
+		map.spearmen().spawn_defaults(villager, map.village().spawn_pos))
+	# Swamp monsters are drawn to the people about: the player and villagers out.
+	map.monsters().prey = func() -> Dictionary:
+		var p := map.villagers().outdoor()
+		p.merge(map.spearmen().people())
+		p[villager] = villager.map_position()
+		return p
+	# Their stings hurt the player, the villagers and the spearmen.
+	map.monsters().stung.connect(func(target: Object, damage: float) -> void:
+		if target == villager:
+			villager.hurt(damage)
+		elif target is WorldSpearmen.Spearman:
+			map.spearmen().hurt(target, damage)
+		else:
+			map.villagers().hurt(target, damage))
+	# ... but keep out of the light: the villagers' torches and the player's
+	# (the fire's light they read from the heated cells themselves).
+	# A villager's or spearman's own torch is braved by a crowd of 3, the
+	# player's (wider) light only by 7.
+	map.monsters().lights = func() -> PackedVector4Array:
+		var l := PackedVector4Array()
+		for t: Vector4 in map.villagers().torch_points() + map.spearmen().torch_points():
+			if t.w > 0.05:
+				l.append(Vector4(t.x, t.y, t.z, WorldMonsters.CROWD_TORCH))
+		var vp := villager.map_position()
+		l.append(Vector4(vp.x, vp.y, HeatShade.TORCH_RADIUS, WorldMonsters.CROWD_PLAYER))
+		return l
 	_set_cursor()
 	_build_hud()
 	_build_zones()
@@ -85,6 +132,7 @@ func _ready() -> void:
 	details.name = "BuildingDetails"
 	details.map = map
 	details.construction = construction
+	details.storage = storage
 	get_node("HUD").add_child(details)
 	details.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	details.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -94,21 +142,31 @@ func _ready() -> void:
 	# villager clears the building selection and back).
 	var npc := NpcDetails.new()
 	npc.name = "NpcDetails"
-	npc.villagers = map.villagers()
+	npc.source = map.villagers()
 	get_node("HUD").add_child(npc)
 	npc.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	npc.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	npc.position += Vector2(12, -12)
 	map.villagers().selected_changed.connect(npc.show_worker)
+	# The selected spearman (same corner, same panel style).
+	var guard := NpcDetails.new()
+	guard.name = "SpearmanDetails"
+	guard.source = map.spearmen()
+	get_node("HUD").add_child(guard)
+	guard.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	guard.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	guard.position += Vector2(12, -12)
+	map.spearmen().selected_changed.connect(guard.show_worker)
 	map.selected_building_changed.connect(func(b: WorldBuilding) -> void:
 		if b:
-			map.villagers().select_worker(-1))
+			map.villagers().select_worker(-1)
+			map.spearmen().select(-1))
 	day_night = DayNightCycle.new()
 	day_night.name = "DayNight"
 	pixel_view.day_night = day_night
 	add_child(day_night)
 	day_night.setup($Sun, ($WorldEnvironment as WorldEnvironment).environment, map)
-	_build_fog_toggles(pixel_view)
+	_build_pause_menu(pixel_view)
 	if args.has("time"):
 		day_night.time_of_day = float(args.time)
 		day_night.paused = true
@@ -119,15 +177,17 @@ func _ready() -> void:
 	audio.setup(map, cam_rig, day_night)
 	audio.register_3d(villager.horse_player())
 	map.road_built.connect(func() -> void: audio.play("builder_placing"))
-	map.generated.connect(func(_s: Dictionary) -> void: _frame_map())
+	map.generated.connect(func(_s: Dictionary) -> void:
+		_frame_map()
+		_frame_village()) # a new map opens on its village too
 	_frame_map()
-	cam_rig.set_view(Vector3(0.0, 0.0, map.extent() * 0.1), 0.0, cam_rig.overview_zoom)
+	_frame_village()
 	if args.has("fire"):
 		var fp := map.fire_position()
 		cam_rig.set_view(Vector3(fp.x, 0.0, fp.z), deg_to_rad(float(args.fire) if args.fire != "" else 30.0), float(args.get("zoom", "22.5")))
 	if args.has("village"):
 		var vc := map.village_center()
-		cam_rig.set_view(Vector3(vc.x, 0.0, vc.y), deg_to_rad(float(args.village) if args.village != "" else 30.0), float(args.get("zoom", "32")))
+		cam_rig.set_view(Vector3(vc.x, 0.0, vc.y), deg_to_rad(float(args.village) if args.village != "" else START_YAW), float(args.get("zoom", str(START_ZOOM))))
 	if args.has("wood"):
 		# Dev: look at the woodcamp in the forest.
 		var wp: Vector2 = map.village().clear_spots[0][0]
@@ -163,6 +223,15 @@ func _ready() -> void:
 		props.build(map.generator, map.overlay)
 	if args.has("heat"):
 		map.set_heat_overlay(true)
+	if args.has("monsters"):
+		# Dev: the night's swamp monsters, all out at once; look at the first.
+		map.monsters().spawn_now()
+		var mp: Variant = map.monsters().first_position()
+		print("MONSTERS %d first at %s" % [map.monsters().count(), mp])
+		if mp != null and not args.has("view"):
+			cam_rig.set_view(Vector3(mp.x, 0.0, mp.y), deg_to_rad(30.0), float(args.get("zoom", "14")))
+		for i in 30:
+			await get_tree().process_frame
 	if args.has("grid"):
 		map.set_overlay_visible(true)
 	if args.has("stats"):
@@ -256,25 +325,32 @@ func _set_cursor() -> void:
 	Input.set_custom_mouse_cursor(ImageTexture.create_from_image(img), Input.CURSOR_ARROW, Vector2.ZERO)
 
 
-## Temporary tuning panel (top left, under the resource bar): one checkbox
-## per fog / cloud layer.
-func _build_fog_toggles(pixel_view: PixelView) -> void:
-	var panel := DebugToggles.new()
-	panel.name = "FogToggles"
-	get_node("HUD").add_child(panel)
-	panel.position = Vector2(8, 44)
+## The Esc pause menu and its settings: one switch per fog layer, the god
+## rays, the clouds when zoomed far out and the distance fog (saved, applied
+## on start).
+func _build_pause_menu(pixel_view: PixelView) -> void:
+	pause_menu = PauseMenu.new()
+	pause_menu.name = "PauseMenu"
+	add_child(pause_menu)
 	var fog := map.ground_fog()
 	for e in fog.emitters():
 		var n := String(e.name)
-		panel.add_toggle(n.trim_suffix("Fog") + " fog", e.shown,
+		pause_menu.add_toggle(n.to_snake_case(), n.trim_suffix("Fog") + " fog", e.shown,
 			func(on: bool) -> void: fog.set_emitter_shown(n, on))
-	panel.add_toggle("God rays", map.shafts_shown,
+	pause_menu.add_toggle("god_rays", "God rays", map.shafts_shown,
 		func(on: bool) -> void: map.shafts_shown = on)
-	panel.add_toggle("Zoom clouds", pixel_view.clouds_enabled,
+	pause_menu.add_toggle("zoom_clouds", "Zoom clouds", true,
 		func(on: bool) -> void: pixel_view.clouds_enabled = on)
 	var env := ($WorldEnvironment as WorldEnvironment).environment
-	panel.add_toggle("Distance fog", env.fog_enabled,
+	pause_menu.add_toggle("distance_fog", "Distance fog", env.fog_enabled,
 		func(on: bool) -> void: env.fog_enabled = on)
+
+
+## Opening view: the village in the middle with the cells around it, a
+## three-quarter turn (as --village).
+func _frame_village() -> void:
+	var vc := map.village_center()
+	cam_rig.set_view(Vector3(vc.x, 0.0, vc.y), deg_to_rad(START_YAW), START_ZOOM)
 
 
 ## Resource bar across the top edge of the screen.
@@ -314,14 +390,29 @@ func _build_zones() -> void:
 	map.villagers().construction = construction
 	construction.sites_changed.connect(map.villagers().refresh_paths)
 	map.villagers().hammered.connect(construction.hammer_puff)
+	storage = WorldStorage.new()
+	storage.name = "Storage"
+	map.add_child(storage)
+	storage.setup(map.village(), map.economy, map.generator)
+	map.villagers().storage = storage
+	# Trees where a site goes are felled first; each leaves a log lying there.
+	construction.tree_finder = map.trees_to_fell
+	construction.tree_felled.connect(func(b: WorldBuilding, pos: Vector2) -> void:
+		map.fell_tree(b, pos)
+		storage.deposit("wood", 1, pos))
+	construction.site_started.connect(map.site_started)
+	construction.site_progress.connect(map.site_progress)
+	construction.site_cancelled.connect(map.site_cancelled)
 	construction.site_finished.connect(func(b: WorldBuilding) -> void:
 		map.villagers().add_building(b)
 		map.building_added(b)
+		storage.building_added(b)
 		audio.play("builder_placing"))
 	construction.cell_finished.connect(zones.finish_cell)
 	map.generated.connect(func(_s: Dictionary) -> void:
 		_close_ring()
 		construction.setup(map.village())
+		storage.setup(map.village(), map.economy, map.generator)
 		zones.setup(map.generator, map.grid_overlay(), map.village()))
 	zone_ring = ZoneRing.new()
 	zone_ring.name = "ZoneRing"
@@ -383,7 +474,10 @@ func _process(_delta: float) -> void:
 	map.set_shaft_zoom(cam_rig.regular_zoom_fraction(cam_rig.camera.size))
 	if day_night:
 		map.villagers().time_of_day = day_night.time_of_day
+		map.monsters().time_of_day = day_night.time_of_day
 	map.villagers().night = map.heat().night
+	if day_night:
+		storage.set_night(day_night.night)
 	# Orthographic camera: view size drives the vegetation LOD.
 	var cam := cam_rig.camera
 	var zoom := cam.size if cam.projection == Camera3D.PROJECTION_ORTHOGONAL \
@@ -399,6 +493,10 @@ func _spawn_villager() -> void:
 	villager.paths = map.player_paths
 	villager.slow = map.overlay.walk_factor
 	villager.setup(map.generator, map.village().spawn_pos)
+
+
+const START_YAW := 30.0
+const START_ZOOM := 32.0
 
 
 func _frame_map() -> void:
@@ -437,8 +535,15 @@ func _unhandled_input(event: InputEvent) -> void:
 						map.road_cancel()
 					elif map.road_tool:
 						map.set_road_tool(false)
-					else:
+					elif map.villagers().selected_worker() >= 0:
+						map.villagers().select_worker(-1)
+					elif map.spearmen().selected() >= 0:
+						map.spearmen().select(-1)
+					elif map.selected_building or map.selected:
+						map.set_selected_building(null)
 						map.set_selected(null)
+					else:
+						pause_menu.open()
 	elif event is InputEventMouseMotion:
 		var hit: Variant = _ground((event as InputEventMouseMotion).position)
 		map.set_cursor(hit)
@@ -456,7 +561,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			if mb.pressed:
 				_rmb_down = mb.position
 			elif _rmb_down.x >= 0.0 and mb.position.distance_to(_rmb_down) <= CLICK_SLOP:
-				_zone_click(mb.position)
+				if not _assign_click(mb.position):
+					_zone_click(mb.position)
 			if not mb.pressed:
 				_rmb_down = Vector2(-1, -1)
 			return
@@ -472,8 +578,16 @@ func _unhandled_input(event: InputEvent) -> void:
 				map.road_cancel()
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
 			audio.play("plop_high")
-			# Villagers first: they stand in front of buildings and ground.
+			# Spearmen and villagers first: they stand in front of buildings and ground.
 			var cam := cam_rig.camera
+			var si := map.spearmen().pick(cam.project_ray_origin(mb.position),
+				cam.project_ray_normal(mb.position), cam.global_basis.y)
+			if si >= 0:
+				map.set_selected_building(null)
+				map.villagers().select_worker(-1)
+				map.spearmen().select(si)
+				return
+			map.spearmen().select(-1)
 			var wi := map.villagers().pick_worker(cam.project_ray_origin(mb.position),
 				cam.project_ray_normal(mb.position), cam.global_basis.y)
 			if wi >= 0:
@@ -499,6 +613,31 @@ func _cell_at(hit: Variant) -> WorldCell:
 	var p: Vector3 = hit
 	var id := map.generator.cell_at(Vector2(p.x, p.z))
 	return map.cells[id] if id >= 0 and map.cells[id].playable else null
+
+
+## With a spearman selected: right-clicking a building or someone (another
+## spearman, a villager, the player) makes it his charge. False if there
+## was nothing to guard under the cursor (or no spearman selected).
+func _assign_click(screen_pos: Vector2) -> bool:
+	var sp := map.spearmen()
+	if sp.selected() < 0:
+		return false
+	var cam := cam_rig.camera
+	var o := cam.project_ray_origin(screen_pos)
+	var d := cam.project_ray_normal(screen_pos)
+	var up := cam.global_basis.y
+	var target: Object = sp.man(sp.pick(o, d, up))
+	if target == null:
+		target = map.villagers().worker(map.villagers().pick_worker(o, d, up))
+	if target == null and villager.ray_distance(o, d, up) >= 0.0:
+		target = villager
+	if target == null:
+		target = _pick_building(screen_pos)
+	if target == null or target == sp.man(sp.selected()):
+		return false
+	sp.assign(sp.selected(), target)
+	audio.play("plop_high")
+	return true
 
 
 func _ground(screen_pos: Vector2) -> Variant:

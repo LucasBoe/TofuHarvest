@@ -22,7 +22,8 @@ const ICON := 36 # 12 px icons at 3x
 ## Backdrop band around the buttons.
 const DISC_PAD := 10.0
 const ICON_DIR := "res://sprites/icons/icon_%s.png"
-## Building -> icon file of what it yields (the hut and cancel are drawn below).
+## Building -> icon file of what it yields (hut, storage and cancel are drawn
+## below).
 const ICONS := {
 	"reedcamp": "grain",
 	"farm": "fields",
@@ -44,6 +45,21 @@ const HUT := [
 	".kwwwkdkwwk.",
 	".kwwwkdkwwk.",
 	".kkkkkkkkkk.",
+]
+## Storage: goods stacked on a plank platform.
+const STORE := [
+	"............",
+	"....kkkk....",
+	"....kRRk....",
+	"....krrk....",
+	"..kkkkkkkk..",
+	"..kRRkkRRk..",
+	"..krrkkrrk..",
+	"kkkkkkkkkkkk",
+	"kwwwwwwwwwwk",
+	"kkkkkkkkkkkk",
+	".kd......dk.",
+	".kk......kk.",
 ]
 const CROSS := [
 	"............",
@@ -255,9 +271,9 @@ func _icon(t: String) -> Texture2D:
 		var path: String = ICON_DIR % ICONS[t]
 		if ResourceLoader.exists(path):
 			return load(path)
-	var key := "cross" if t == "" else "hut"
+	var key := "cross" if t == "" else ("storage" if t == "storage" else "hut")
 	if not _drawn.has(key):
-		_drawn[key] = _draw_icon(CROSS if t == "" else HUT)
+		_drawn[key] = _draw_icon({"cross": CROSS, "storage": STORE, "hut": HUT}[key])
 	return _drawn[key]
 
 

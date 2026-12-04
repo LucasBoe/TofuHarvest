@@ -7,8 +7,7 @@ extends Node3D
 ## the next slot; a zoned cell only takes buildings of its type).
 ## Each building's terrain tags decide where it fits.
 ##
-## Shown in the world:
-##   reach:    outlines of the cells in reach where something fits (1 px lines)
+## Shown in the world (the cells in reach around the lord are not marked):
 ##   preview:  a band in the building's color while its ring button is hovered
 ##   planned:  the band + outline in the building's color until every
 ##             building of the plan is built (WorldConstruction puts the sites
@@ -28,10 +27,10 @@ const COLORS := {
 	"fishers": Color("4aa6cf"),
 	"woodcamp": Color("4f9a3a"),
 	"digpit": Color("a06a44"),
+	"storage": Color("b3a68e"),
 }
+## Fallback color (building_color of an unknown id).
 const REACH_COLOR := Color(1.0, 0.94, 0.80)
-const REACH_ALPHA := 0.35
-const REACH_ALPHA_ACTIVE := 0.85
 
 var gen: WorldGenerator
 var grid: WorldGridOverlay
@@ -43,17 +42,11 @@ var planned: Dictionary = {}
 ## The cell the lord stands in (-1: none).
 var lord_cell := -1
 ## Nearby cells with zone options (locked or not, or a plan to cancel).
-## Used for reach outlines; opening the ring does not require proximity.
+## Opening the ring does not require proximity.
 var reach: PackedInt32Array = PackedInt32Array()
-## A ring is open: reach lines stand out.
-var active := false:
-	set(v):
-		active = v
-		if _reach_mat:
-			_reach_mat.set_shader_parameter("line_color", Color(REACH_COLOR, REACH_ALPHA_ACTIVE if v else REACH_ALPHA))
+## A ring is open (set by Main).
+var active := false
 
-var _reach_lines: MeshInstance3D
-var _reach_mat: ShaderMaterial
 var _plan_fill: MeshInstance3D
 var _plan_lines: Node3D
 var _preview: MeshInstance3D
@@ -63,14 +56,12 @@ func setup(p_gen: WorldGenerator, p_grid: WorldGridOverlay, p_village: WorldVill
 	gen = p_gen
 	grid = p_grid
 	village = p_village
-	if _reach_lines == null:
+	if _plan_fill == null:
 		_build_nodes()
 	reset()
 
 
 func _build_nodes() -> void:
-	_reach_mat = _line_mat(Color(REACH_COLOR, REACH_ALPHA), 4)
-	_reach_lines = _instance("ReachLines", _reach_mat)
 	var fill_mat := WorldGridOverlay._flat_mat(Color.WHITE)
 	fill_mat.render_priority = 1
 	_plan_fill = _instance("PlannedFill", fill_mat)
@@ -86,8 +77,7 @@ func reset() -> void:
 	lord_cell = -1
 	reach = PackedInt32Array()
 	active = false
-	if _reach_lines:
-		_reach_lines.mesh = null
+	if _plan_fill:
 		_preview.mesh = null
 		_rebuild_planned()
 
@@ -212,21 +202,12 @@ func zone_of(id: int) -> int:
 
 func _refresh_reach() -> void:
 	reach = PackedInt32Array()
-	# Only cells with a usable option are outlined; locked ones still open
-	# the ring (it tells why they are locked).
-	var lit: Array = []
 	if lord_cell >= 0:
 		var ids := PackedInt32Array([lord_cell])
 		ids.append_array(gen.cells[lord_cell].neighbors)
 		for id in ids:
-			var opts := options(id)
-			if opts.is_empty():
-				continue
-			reach.append(id)
-			if opts.any(func(o: Dictionary) -> bool: return o.ok):
-				lit.append(id)
-	if _reach_lines:
-		_reach_lines.mesh = WorldGridLines._lines_mesh(lit, grid.full_lines)
+			if not options(id).is_empty():
+				reach.append(id)
 
 
 func _rebuild_planned() -> void:
