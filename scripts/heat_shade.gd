@@ -21,6 +21,8 @@ const TORCH_RADIUS := 9.0
 const TORCH_STRENGTH := 0.9
 ## Workers with torches (optional, WorldVillagers.torch_points).
 var villagers: WorldVillagers
+## Spearmen with torches (optional, WorldSpearmen.torch_points).
+var spearmen: WorldSpearmen
 var _mat: ShaderMaterial
 var _glow: ShaderMaterial
 var _torches := PackedVector4Array()
@@ -51,10 +53,11 @@ func _process(_delta: float) -> void:
 	_torches = PackedVector4Array()
 	if is_instance_valid(torch):
 		_torches.append(Vector4(torch.global_position.x, torch.global_position.z, TORCH_RADIUS, TORCH_STRENGTH))
-	if is_instance_valid(villagers):
-		for t: Vector4 in villagers.torch_points():
-			if _torches.size() < 12:
-				_torches.append(t)
+	for src: Node in [villagers, spearmen]:
+		if is_instance_valid(src):
+			for t: Vector4 in src.torch_points():
+				if _torches.size() < 12:
+					_torches.append(t)
 	var n := _torches.size()
 	_torches.resize(12) # the uniform array always gets all 12 slots
 	_count = n

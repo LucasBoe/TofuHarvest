@@ -5,14 +5,25 @@ extends Node3D
 ## path (WorldMap.player_paths) around rivers, ponds, forests and buildings,
 ## or as close as he can get. Faces the way it rides and bobs while moving.
 ## Carries a torch: a small flame and a flickering light. Plays the horse loop
-## while riding.
+## while riding. Monster stings hurt him (a health bar over his head while
+## hurt); it heals slowly, faster in the fire's warmth; at 0 health he comes
+## to again by the fire, healed.
 
 const SPRITE := "res://sprites/characters/player.png"
 const HORSE := "res://audio/horse_loop.wav"
 ## Where the torch hand is in the sprite (pixels from the bottom-left).
 const TORCH_PX := Vector2(7, 17)
+## Much tougher than a villager (WorldVillagers.MAX_HEALTH 10): 20 stings.
+const MAX_HEALTH := 40.0
+## Health per second: out in the cold, in the fire's warmth (heated cells).
+const REGEN := 0.08
+const REGEN_WARM := 1.0
+## The health bar's bottom above his feet, in pixels (over head and torch).
+const BAR_LIFT_PX := 20.0
+## The drawn figure (horse and rider): height and half width in pixels.
+const FIGURE_PX := Vector2(17, 9)
 
-@export var speed: float = 7.0
+@export var speed: float = 2.9
 
 var gen: WorldGenerator
 ## Path grid (set by Main); without one he rides straight.
@@ -31,12 +42,18 @@ var night := 0.0
 var _horse: AudioStreamPlayer3D
 var _flicker := FastNoiseLite.new()
 var _t := 0.0
+var health := MAX_HEALTH
+var _bar: Sprite3D
+## Where he comes to after falling (by the fire).
+var _home := Vector2.ZERO
 
 
 func setup(p_gen: WorldGenerator, start: Vector2) -> void:
 	gen = p_gen
 	if _sprite == null:
 		_build()
+	_home = start
+	health = MAX_HEALTH
 	teleport(start)
 
 
@@ -57,6 +74,8 @@ func _build() -> void:
 	_sprite.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(_sprite)
 	add_child(WorldVillagers.blob_shadow(2.4))
+	_bar = WorldVillagers.health_bar()
+	add_child(_bar)
 
 	# Torch flame + light at the hand (in sprite space, so it follows flips).
 	var hand := Node3D.new()
@@ -97,6 +116,27 @@ func walk_to(p: Vector2) -> void:
 	_moving = not _path.is_empty()
 	if _moving:
 		_target = _path[_path.size() - 1]
+
+
+## Takes `amount` damage (a monster's sting); at 0 he comes to again by the
+## fire, healed.
+func hurt(amount: float) -> void:
+	health -= amount
+	if health <= 0.0:
+		health = MAX_HEALTH
+		teleport(_home)
+
+
+## Distance along a ray (world space; `up`: the camera's up, the way the
+## sprite stands) to his figure, or -1 if it misses.
+func ray_distance(origin: Vector3, dir: Vector3, up: Vector3) -> float:
+	var px := CameraController.SPRITE_PIXEL
+	var c := position + up * (FIGURE_PX.x * 0.5 * px)
+	var t := (c - origin).dot(dir)
+	var off := (c - origin) - dir * t
+	if absf(off.dot(up)) < FIGURE_PX.x * 0.5 * px and (off - up * off.dot(up)).length() < FIGURE_PX.y * px:
+		return t
+	return -1.0
 
 
 func is_moving() -> bool:
@@ -143,6 +183,20 @@ func _process(delta: float) -> void:
 		_horse.play()
 	elif not _moving and _horse.playing:
 		_horse.stop()
+	if health < MAX_HEALTH:
+		var warm := gen.cells[gen.cell_at(here)].heat != WorldHeat.Level.COLD
+		health = minf(MAX_HEALTH, health + delta * (REGEN_WARM if warm else REGEN))
+	_update_bar()
+
+
+## The health bar over his head while hurt (bobbing with the sprite).
+func _update_bar() -> void:
+	var cam := get_viewport().get_camera_3d()
+	_bar.visible = cam != null and health < MAX_HEALTH
+	if not _bar.visible:
+		return
+	_bar.texture = WorldVillagers.health_bar_texture(health, MAX_HEALTH)
+	_bar.position = _sprite.position + cam.global_basis.y * BAR_LIFT_PX * CameraController.SPRITE_PIXEL
 
 
 ## Flip the sprite so it faces the screen direction it rides in.

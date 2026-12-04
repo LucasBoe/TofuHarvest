@@ -1,14 +1,15 @@
 class_name NpcDetails
 extends PanelContainer
-## The selected villager (bottom left): name, job, and a line of what they
-## are up to right now in a warm narrative tint (WorldVillagers.describe).
-## Refreshes a few times a second while shown.
+## The selected villager or spearman (bottom left): name, job, and a line of
+## what they are up to right now in a warm narrative tint (`source.describe`:
+## WorldVillagers, WorldSpearmen). Refreshes a few times a second while shown.
 
 const REFRESH := 0.25
 ## The narrative line's tint: warm parchment, apart from the UI's plain text.
 const STORY_TINT := Color("e8cf9a")
 
-var villagers: WorldVillagers
+## Anything with describe(index) -> {name, job, text}.
+var source: Object
 var _index := -1
 var _title: Label
 var _subtitle: Label
@@ -53,9 +54,9 @@ func _process(delta: float) -> void:
 
 func _refresh() -> void:
 	_timer = REFRESH
-	if _index < 0 or villagers == null:
+	if _index < 0 or source == null:
 		return
-	var d := villagers.describe(_index)
+	var d: Dictionary = source.describe(_index)
 	if d.is_empty():
 		show_worker(-1)
 		return

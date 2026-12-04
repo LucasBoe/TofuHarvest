@@ -14,6 +14,11 @@ extends Node3D
 ##   digger      the dig pit             -> mud   -> clan hall    +1 mud
 ##   carpenter   wood at the camp (-2 wood) -> wood -> workshop, works,
 ##               then planks -> clan hall                         +1 planks
+## Building materials (Buildings.STORED: wood, reed, mud, planks ...) go to
+## the nearest storage with room instead (WorldStorage); without one they are
+## set down loose where they would have gone (the camp, the clan hall) - the
+## starting stock lies loose in front of the hall. The carpenter fetches wood
+## wherever there is some.
 ##   water       well                    -> water -> clan hall    +1 water
 ## (Carpenter and water carrier only work if their workshop / well exists;
 ## no building has those yet.)
@@ -48,18 +53,21 @@ const SRC_H := 10
 const FRAME_W := 16
 const PAD_TOP := 9
 ## Resources workers carry (icon names).
-const CARRIED := ["wood", "grain", "water", "planks", "food", "reed", "mud"]
+const CARRIED := ["wood", "grain", "water", "planks", "food", "reed", "mud", "stone", "turf"]
 ## Carried goods drawn with another resource's icon.
 const CARRY_ICON := {"reed": "grain"}
 
-## BUILDER: a free villager (a bed but no job). Builders fetch building
-## material from the stock (at the clan hall) and work it into construction
-## sites (WorldConstruction); with nothing to build they idle by the hall. A
+## BUILDER: a free villager (a bed but no job). Builders first fell the
+## trees standing where a site goes (FELL), then fetch its building material
+## from the nearest storage or loose pile on their way and work it into
+## construction; with nothing to build they carry loose goods into storages
+## with room (hauling, WorldStorage.take_haul), else idle by the hall. A
 ## finished production building takes its crew from the builders.
 enum Job { WOODCUTTER, FARMER, CARPENTER, WATER, GATHERER, FISHER, REEDCUTTER, DIGGER, BUILDER }
 ## PUT: arrived with a load, bending down to set it on the ground (handed in
 ## at the bottom), then standing up again.
-enum St { HOME, TO_SOURCE, GATHER, TO_WORKSHOP, CRAFT, TO_DROP, WAIT, TO_HOME, PUT }
+## FELL: a builder chopping down a tree that stands where a site goes.
+enum St { HOME, TO_SOURCE, GATHER, TO_WORKSHOP, CRAFT, TO_DROP, WAIT, TO_HOME, PUT, FELL }
 ## Seconds of the put-down: bending down, crouched (the load is handed in
 ## halfway), standing up again.
 const PUT_DOWN := 0.45
@@ -70,6 +78,12 @@ const PUT_UP := 0.35
 const HAMMER_STRIKES := 3
 const HAMMER_STRIKE := 0.36
 const HAMMER_FRAMES := [2, 1, 2, 3]
+## Felling: seconds of chopping per tree, seconds between strikes, and how
+## far from the trunk the builder stands (on the site's side - the tree
+## falls away from it).
+const FELL_TIME := 3.2
+const FELL_STRIKE := 0.62
+const FELL_REACH := 0.75
 
 ## Building id -> [job, workers]: a crew per placed building (huts: none).
 const STAFF := {
@@ -99,19 +113,30 @@ const WORK_END := 0.74
 ## seconds of daytime (they step out of their new home).
 const ARRIVAL_INTERVAL := 30.0
 
-@export var speed: float = 2.6
+@export var speed: float = 1.3
 ## Set every frame from the day / night cycle.
 var time_of_day := 0.4
 ## Firelight / night amount (0..1): torches burn above TORCH_ON.
 var night := 0.0
 const TORCH_ON := 0.25
 const TORCH_RADIUS := 4.5
+## Health: monster stings take it (hurt), it comes back slowly - faster while
+## resting at home; at 0 the villager dies. A bar over the head shows it
+## while they are hurt.
+const MAX_HEALTH := 10.0
+const REGEN := 0.02
+const REGEN_HOME := 0.25
+## Health bar art: inner width (one pixel per step) and height with the rim.
+const BAR_W := 10
+const BAR_H := 4
 
 var gen: WorldGenerator
 var village: WorldVillage
 var economy: WorldEconomy
 ## Construction sites the builders work on (set by WorldMap).
 var construction: WorldConstruction
+## Where the building materials are (storages, loose piles; set by Main).
+var storage: WorldStorage
 var _workers: Array[Worker] = []
 ## Beds nobody sleeps in yet (door positions).
 var _free_beds: Array = []
@@ -141,6 +166,11 @@ class Worker:
 	var job: int
 	var home := Vector2.ZERO
 	var work := Vector2.ZERO
+	## The building they work for (null: builders, based at the clan hall)
+	## and the one they sleep in (null: no bed left, they sleep at work).
+	## Kept as references - door positions shift while a model bounces.
+	var workplace: WorldBuilding
+	var house: WorldBuilding
 	## Where this worker gathers (around their own building).
 	var spots := PackedVector2Array()
 	var state: int = St.HOME
@@ -163,6 +193,18 @@ class Worker:
 	var about := ""
 	## Where the worker faces while putting down / hammering (map position).
 	var face := Vector2.ZERO
+	## Builders: where they fetch their unit (a storage or a loose pile,
+	## WorldStorage.source) / the tree they fell. Producers: the storage they
+	## bring their load to (null: set down loose at their usual place).
+	var from: Variant = null
+	var tree := Vector2.INF
+	var into: WorldBuilding
+	## Hauling (jobless villagers): carrying `haul_n` units of `res` from a
+	## loose pile (`from`) into storage `into`.
+	var haul := false
+	var haul_n := 0
+	var health := MAX_HEALTH
+	var bar: Sprite3D
 	var pos: Vector2:
 		get: return Vector2(sprite.position.x, sprite.position.z)
 
@@ -190,7 +232,7 @@ func build(p_gen: WorldGenerator, p_village: WorldVillage, p_economy: WorldEcono
 			_doors[b.def_id] = _door(b)
 	_fields = _spots_in(village.field_ids, 24)
 	# One crew per staffed building, gathering around that building.
-	var crews: Array = [] # [job, workers, door, spots]
+	var crews: Array = [] # [job, workers, door, spots, building]
 	_work_spots = PackedVector2Array()
 	for b in village.buildings:
 		if not STAFF.has(b.def_id):
@@ -198,16 +240,16 @@ func build(p_gen: WorldGenerator, p_village: WorldVillage, p_economy: WorldEcono
 		var job: int = STAFF[b.def_id][0]
 		var door := _door(b)
 		var spots := _job_spots(job, door, b)
-		crews.append([job, int(STAFF[b.def_id][1]), door, spots])
+		crews.append([job, int(STAFF[b.def_id][1]), door, spots, b])
 		_work_spots.append_array(spots)
 	_build_paths()
 	_free_beds = _beds()
 	for crew: Array in crews:
 		for i in int(crew[1]):
 			if _workers.size() < STARTING_VILLAGERS and not _free_beds.is_empty():
-				_spawn(crew[0], crew[2], crew[3])
+				_spawn(crew[0], crew[2], crew[3], false, crew[4])
 			else:
-				_open_jobs.append([crew[0], crew[2], crew[3]])
+				_open_jobs.append([crew[0], crew[2], crew[3], crew[4]])
 	# Start with a fixed population; newcomers fill the remaining beds over time.
 	while _workers.size() < STARTING_VILLAGERS and not _free_beds.is_empty():
 		_spawn(Job.BUILDER, _hall(), PackedVector2Array())
@@ -215,17 +257,22 @@ func build(p_gen: WorldGenerator, p_village: WorldVillage, p_economy: WorldEcono
 
 ## A new villager with a job, a workplace and the nearest free bed (or the
 ## workplace if no bed is left). `at_home`: a newcomer, who steps out of
-## their new home instead of starting at work.
-func _spawn(job: int, work: Vector2, spots: PackedVector2Array, at_home := false) -> Worker:
+## their new home instead of starting at work. `place`: the building they
+## work for (null for builders).
+func _spawn(job: int, work: Vector2, spots: PackedVector2Array, at_home := false, place: WorldBuilding = null) -> Worker:
 	var w := Worker.new()
 	w.job = job
 	w.work = work
 	w.spots = spots
-	w.home = _take_bed(_free_beds, w.work)
+	w.workplace = place
+	w.house = _take_bed(_free_beds, w.work)
+	w.home = _door(w.house) if w.house else w.work
 	w.shift = _rng.randf_range(-0.012, 0.012)
 	w.name = _new_name()
 	w.sprite = _sprite()
 	add_child(w.sprite)
+	w.bar = health_bar()
+	add_child(w.bar)
 	_add_torch(w)
 	_workers.append(w)
 	if _working_hours(w):
@@ -253,11 +300,61 @@ func _arrivals(delta: float) -> void:
 		_spawn(Job.BUILDER, _hall(), PackedVector2Array(), true)
 	else:
 		var j: Array = _open_jobs.pop_front()
-		_spawn(j[0], j[1], j[2], true)
+		_spawn(j[0], j[1], j[2], true, j[3])
 
 
 func _hall() -> Vector2:
 	return _doors.get("clan_hall", village.fire_pos)
+
+
+## Where a load of `res` is handed in: building materials at the nearest
+## storage with room (remembered in w.into), else - like everything else -
+## at `fallback` (where building materials then lie loose).
+func _drop_point(w: Worker, res: String, fallback: Vector2) -> Vector2:
+	w.into = null
+	if Buildings.STORED.has(res) and storage:
+		var b := storage.storage_with_room(w.pos)
+		if b:
+			w.into = b
+			return WorldStorage.door(b)
+	return fallback
+
+
+## A builder heads for the nearest place holding their unit on the way to
+## the site (a storage or a loose pile; other goods: the clan hall). False
+## if no place has one.
+func _fetch(w: Worker) -> bool:
+	if not Buildings.STORED.has(w.res) or storage == null:
+		w.from = null
+		_go(w, St.TO_SOURCE, _hall())
+		return true
+	var src := storage.source(w.res, w.pos, _site_center(w.site))
+	if src.is_empty():
+		return false
+	w.from = src[1]
+	_go(w, St.TO_SOURCE, src[0])
+	return true
+
+
+## Takes the builder's unit where they stand (see _fetch).
+func _take(w: Worker) -> bool:
+	if not Buildings.STORED.has(w.res) or storage == null:
+		return economy.take(w.res, 1)
+	return storage.withdraw(w.from, w.res)
+
+
+## A load that has nowhere to go (its site was cancelled) is set down loose.
+func _return_load(w: Worker) -> void:
+	if Buildings.STORED.has(w.carry) and storage:
+		storage.deposit(w.carry, 1, w.pos)
+	else:
+		economy.add(w.carry, 1)
+	w.carry = ""
+
+
+static func _site_center(s: WorldConstruction.Site) -> Vector2:
+	var c := s.building.node.global_position
+	return Vector2(c.x, c.z)
 
 
 ## A construction site became a building: a production building takes its
@@ -280,26 +377,38 @@ func add_building(b: WorldBuilding) -> void:
 			_drop_task(w)
 			w.job = job
 			w.work = door
+			w.workplace = b
 			w.spots = spots
 			need -= 1
 			if w.state != St.HOME and w.state != St.TO_HOME:
 				_next_cycle(w)
 		# Jobs no builder could take wait for newcomers.
 		for i in need:
-			_open_jobs.append([job, door, spots])
+			_open_jobs.append([job, door, spots, b])
 	# New beds: newcomers move in over time (_arrivals).
 	for i in int(BEDS.get(b.def_id, 0)):
-		_free_beds.append(_door(b))
+		_free_beds.append(b)
 	_build_paths(WorldMap.cell_rect(gen, b.cell_id))
 	population_changed.emit()
 
 
 ## A builder gives back the unit they reserved but did not pick up yet.
 func _drop_task(w: Worker) -> void:
-	if w.site != null and w.carry == "" and construction:
-		construction.release(w.site, w.res)
+	if w.haul:
+		if storage:
+			storage.cancel_haul(w.from if w.carry == "" else null, w.res, w.haul_n, w.into)
+			if w.carry != "":
+				storage.drop_loose(w.carry, w.haul_n, w.pos)
+				w.carry = ""
+		w.haul = false
+		w.haul_n = 0
+		w.into = null
+	elif w.site != null and w.carry == "" and construction:
+		construction.release(w.site, w.res, w.tree)
 	w.site = null
 	w.res = ""
+	w.from = null
+	w.tree = Vector2.INF
 
 
 # ---------------------------------------------------------------------------
@@ -315,6 +424,8 @@ func _process(delta: float) -> void:
 		_think(w, delta)
 		_animate(w, delta, cam)
 		_update_torch(w, cam)
+		_heal(w, delta)
+		_update_bar(w, cam)
 	_update_marker(cam)
 
 
@@ -338,16 +449,21 @@ func _think(w: Worker, delta: float) -> void:
 				w.sprite.visible = false
 			return
 	# Evening: finish the delivery in hand, then go home.
-	if not day and w.carry == "" and w.state != St.TO_DROP and w.state != St.PUT:
+	if not day and w.carry == "" and w.state not in [St.TO_DROP, St.PUT, St.FELL]:
 		_drop_task(w)
 		_go(w, St.TO_HOME, w.home)
 		return
 	# Idle builders (waiting, or wandering by the hall) take up new work the
-	# moment there is some, instead of finishing their idle round first.
-	if w.job == Job.BUILDER and w.site == null and (w.state == St.WAIT or w.state == St.TO_SOURCE) \
-			and construction and construction.has_task(economy):
-		_next_cycle(w)
-		return
+	# moment there is some, instead of finishing their idle round first:
+	# building, else carrying loose goods into a storage. One still on the
+	# way to a pile drops the haul for building work.
+	if w.job == Job.BUILDER and w.site == null and w.carry == "" \
+			and (w.state == St.WAIT or w.state == St.TO_SOURCE):
+		var build := construction != null and construction.has_task(economy)
+		if build or (not w.haul and storage != null and storage.can_haul()):
+			_drop_task(w)
+			_next_cycle(w)
+			return
 	match w.state:
 		St.TO_SOURCE, St.TO_WORKSHOP, St.TO_DROP:
 			if _walk(w, delta):
@@ -358,12 +474,26 @@ func _think(w: Worker, delta: float) -> void:
 				chop.emit(w.pos)
 			if w.timer <= 0.0:
 				_done_working(w)
+		St.FELL:
+			w.timer += delta
+			if fmod(w.timer, FELL_STRIKE) < delta:
+				chop.emit(w.pos)
+			if w.timer >= FELL_TIME:
+				if construction.alive(w.site):
+					construction.fell_done(w.site, w.tree)
+				w.site = null
+				w.res = ""
+				w.tree = Vector2.INF
+				if _working_hours(w):
+					_next_cycle(w)
+				else:
+					_go(w, St.TO_HOME, w.home)
 		St.PUT:
 			w.timer += delta
 			if w.carry != "" and w.timer >= PUT_DOWN + PUT_HOLD * 0.5:
 				_set_down(w)
 			# Each strike lands as the swing reaches the bottom frame.
-			if w.job == Job.BUILDER:
+			if w.job == Job.BUILDER and not w.haul:
 				var land := HAMMER_STRIKE * (1.0 - 1.0 / HAMMER_FRAMES.size())
 				for k in HAMMER_STRIKES:
 					var t := PUT_DOWN + PUT_HOLD + k * HAMMER_STRIKE + land
@@ -371,6 +501,8 @@ func _think(w: Worker, delta: float) -> void:
 						var d := w.face - w.pos
 						hammered.emit(w.pos + (d.normalized() * 0.3 if d.length() > 0.01 else Vector2.ZERO))
 			if w.timer >= PUT_DOWN + PUT_HOLD + _hammer_time(w) + PUT_UP:
+				w.haul = false
+				w.haul_n = 0
 				if _working_hours(w):
 					_next_cycle(w)
 				else:
@@ -384,19 +516,44 @@ func _next_cycle(w: Worker) -> void:
 		Job.BUILDER:
 			# Reserve the next unit a site needs and fetch it from the stock;
 			# with nothing to build, loiter by the hall.
-			var task: Array = construction.take_task(economy) if construction else []
-			if task.is_empty():
+			# Trees in a site's way come down first (WorldConstruction).
+			w.haul = false
+			var task: Array = construction.take_task(economy, w.pos) if construction else []
+			var haul: Array = storage.take_haul(w.pos) if task.is_empty() and storage else []
+			if not haul.is_empty():
+				# Nothing to build: carry loose goods into a storage.
+				w.site = null
+				w.haul = true
+				w.from = haul[0]
+				w.res = haul[1]
+				w.haul_n = haul[2]
+				w.into = haul[3]
+				_go(w, St.TO_SOURCE, WorldStorage.approach(haul[0], w.pos))
+			elif task.is_empty():
 				w.site = null
 				var a := _rng.randf() * TAU
 				_go(w, St.TO_SOURCE, w.work + Vector2(cos(a), sin(a)) * _rng.randf_range(0.8, 2.5))
+			elif task[1] == "fell":
+				w.site = task[0]
+				w.res = "fell"
+				w.tree = task[2]
+				w.about = w.site.building.display_name()
+				var to_site := _site_center(w.site) - w.tree
+				var dir := to_site.normalized() if to_site.length() > 0.01 else Vector2.RIGHT
+				_go(w, St.TO_SOURCE, _paths.walkable_position(w.tree + dir * FELL_REACH))
 			else:
 				w.site = task[0]
 				w.res = task[1]
-				_go(w, St.TO_SOURCE, _hall())
+				if not _fetch(w):
+					_drop_task(w)
+					w.state = St.WAIT
+					w.timer = 3.0
 		Job.FARMER:
 			_go(w, St.TO_SOURCE, _pick(_fields, w.work))
 		Job.CARPENTER:
-			_go(w, St.TO_SOURCE, _doors.get("woodcamp", w.work))
+			var src: Array = storage.source("wood", w.pos, w.work) if storage else []
+			w.from = src[1] if not src.is_empty() else null
+			_go(w, St.TO_SOURCE, src[0] if not src.is_empty() else _doors.get("woodcamp", w.work))
 		_:
 			_go(w, St.TO_SOURCE, _pick(w.spots, w.work))
 
@@ -409,7 +566,7 @@ func _arrive(w: Worker) -> void:
 		St.TO_SOURCE:
 			if w.job == Job.CARPENTER:
 				# Fetch wood from the woodcutter's pile, or wait for some.
-				if economy.take("wood", 2):
+				if (storage.withdraw(w.from, "wood", 2) if storage else economy.take("wood", 2)):
 					w.carry = "wood"
 					_go(w, St.TO_WORKSHOP, w.work)
 				else:
@@ -433,33 +590,51 @@ func _put(w: Worker, face: Variant = null) -> void:
 	w.timer = 0.0
 	w.anim = 0.0
 	w.face = face if face != null else w.pos
+	if face != null:
+		_turn_to(w, face)
+
+
+## Turns the sprite toward `at` (map position) as seen by the camera (the
+## put-down row bends to the right, the swing hits to the right).
+func _turn_to(w: Worker, at: Vector2) -> void:
 	var cam := get_viewport().get_camera_3d()
-	if face != null and cam:
-		var to: Vector2 = (face as Vector2) - w.pos
+	if cam:
+		var to := at - w.pos
 		var sx := to.x * cam.global_basis.x.x + to.y * cam.global_basis.x.z
 		if absf(sx) > 0.05:
-			w.sprite.flip_h = sx < 0.0 # the put-down row bends to the right
+			w.sprite.flip_h = sx < 0.0
 
 
 ## Seconds a worker hammers after setting a load down (builders only).
 static func _hammer_time(w: Worker) -> float:
-	return HAMMER_STRIKES * HAMMER_STRIKE if w.job == Job.BUILDER else 0.0
+	return HAMMER_STRIKES * HAMMER_STRIKE if w.job == Job.BUILDER and not w.haul else 0.0
 
 
 ## The load touches the ground: into the stock, or worked into the site.
 func _set_down(w: Worker) -> void:
-	if w.job == Job.BUILDER:
+	if w.job == Job.BUILDER and w.haul:
+		# Hauled into the storage (w.haul stays set until standing up: no
+		# hammering).
+		storage.put_away(w.into, w.carry, w.haul_n, w.pos)
+		w.into = null
+	elif w.job == Job.BUILDER:
 		if construction.alive(w.site):
 			# The new pieces go up while the load is hammered in.
 			construction.deliver(w.site, PUT_HOLD * 0.5 + _hammer_time(w))
 		else:
-			economy.add(w.carry, 1) # the plan was cancelled: back to the stock
+			_return_load(w) # the plan was cancelled
 		w.site = null
 		w.res = ""
+		w.from = null
 	else:
 		var res: String = "planks" if w.job == Job.CARPENTER else YIELD[w.job][1]
 		var n: int = 1 if w.job == Job.CARPENTER else YIELD[w.job][2]
-		economy.add(res, n)
+		if Buildings.STORED.has(res) and storage:
+			# Into the storage as far as it has room, else loose right here.
+			storage.deposit(res, n, w.pos, w.into)
+		else:
+			economy.add(res, n)
+		w.into = null
 		delivered.emit(res, n, w.pos)
 	w.carry = ""
 
@@ -468,6 +643,9 @@ func _set_down(w: Worker) -> void:
 ## it ran out), at the site set it down (PUT: delivered as it touches the
 ## ground).
 func _builder_arrive(w: Worker) -> void:
+	if w.haul:
+		_haul_arrive(w)
+		return
 	match w.state:
 		St.TO_SOURCE:
 			if w.site == null:
@@ -476,12 +654,19 @@ func _builder_arrive(w: Worker) -> void:
 			elif not construction.alive(w.site):
 				_drop_task(w)
 				_next_cycle(w)
-			elif economy.take(w.res, 1):
+			elif w.res == "fell":
+				w.state = St.FELL
+				w.timer = 0.0
+				w.anim = 0.0
+				w.face = w.tree
+				_turn_to(w, w.tree)
+			elif _take(w):
 				w.carry = w.res
 				w.about = w.site.building.display_name()
 				# Each builder its own spot around the site (never inside it).
 				_go(w, St.TO_DROP, _paths.walkable_position(construction.take_spot(w.site)))
-			else:
+			elif not _fetch(w):
+				# Someone took the last one here first and none is left.
 				_drop_task(w)
 				w.state = St.WAIT
 				w.timer = 3.0
@@ -490,10 +675,29 @@ func _builder_arrive(w: Worker) -> void:
 				var c := w.site.building.node.global_position
 				_put(w, Vector2(c.x, c.z))
 			else:
-				economy.add(w.carry, 1) # the plan was cancelled: back to the stock
-				w.carry = ""
+				_return_load(w) # the plan was cancelled
 				_drop_task(w)
 				_next_cycle(w)
+
+
+## Hauling: at the pile pick the goods up and take them to the storage, at
+## the storage set them down (PUT).
+func _haul_arrive(w: Worker) -> void:
+	match w.state:
+		St.TO_SOURCE:
+			if storage.pick_up(w.from, w.res, w.haul_n):
+				w.carry = w.res
+				w.from = null
+				_go(w, St.TO_DROP, _paths.walkable_position(WorldStorage.door(w.into)))
+			else:
+				# Gone before we got there (the pile's share is released).
+				storage.cancel_haul(null, w.res, w.haul_n, w.into)
+				w.haul = false
+				w.into = null
+				_next_cycle(w)
+		St.TO_DROP:
+			var c := w.into.node.global_position if w.into and is_instance_valid(w.into.node) else Vector3(w.pos.x, 0, w.pos.y)
+			_put(w, Vector2(c.x, c.z))
 
 
 func _done_working(w: Worker) -> void:
@@ -503,10 +707,10 @@ func _done_working(w: Worker) -> void:
 		St.GATHER:
 			var y: Array = YIELD[w.job]
 			w.carry = y[0]
-			_go(w, St.TO_DROP, w.work if y[3] == "camp" else _doors.get("clan_hall", w.work))
+			_go(w, St.TO_DROP, _drop_point(w, y[1], w.work if y[3] == "camp" else _doors.get("clan_hall", w.work)))
 		St.CRAFT:
 			w.carry = "planks"
-			_go(w, St.TO_DROP, _doors.get("clan_hall", w.work))
+			_go(w, St.TO_DROP, _drop_point(w, "planks", _doors.get("clan_hall", w.work)))
 
 
 func _go(w: Worker, state: int, to: Vector2) -> void:
@@ -587,7 +791,7 @@ func _animate(w: Worker, delta: float, cam: Camera3D) -> void:
 			var sx := to.x * cam.global_basis.x.x + to.y * cam.global_basis.x.z
 			if absf(sx) > 0.05:
 				w.sprite.flip_h = sx < 0.0
-	elif w.state in [St.GATHER, St.CRAFT]:
+	elif w.state in [St.GATHER, St.CRAFT, St.FELL]:
 		# Working: a steady two-frame swing (chopping, hoeing, drawing water).
 		w.anim += delta * 3.2
 		w.sprite.frame = (int(w.anim) % 2) * 2 + 1
@@ -610,10 +814,122 @@ func _animate(w: Worker, delta: float, cam: Camera3D) -> void:
 
 
 # ---------------------------------------------------------------------------
+# Health
+# ---------------------------------------------------------------------------
+
+## A villager takes `amount` damage (anyone else, e.g. the player, is
+## ignored); at 0 health they die.
+func hurt(target: Object, amount: float) -> void:
+	if not (target is Worker) or not _workers.has(target):
+		return
+	var w: Worker = target
+	w.health -= amount
+	if w.health <= 0.0:
+		_die(w)
+
+
+## A villager dies: a builder's unit falls where they stood (and goes back on
+## its site's list), a haul is dropped loose (a producer's load is lost);
+## their bed and job are free again for a newcomer.
+func _die(w: Worker) -> void:
+	var i := _workers.find(w)
+	if i < 0:
+		return
+	if w.job == Job.BUILDER and not w.haul and w.site != null and w.carry != "":
+		if construction:
+			construction.release(w.site, w.res, w.tree)
+		_return_load(w)
+		w.site = null
+	_drop_task(w)
+	if w.house:
+		_free_beds.append(w.house)
+	if w.workplace and STAFF.has(w.workplace.def_id):
+		_open_jobs.append([w.job, w.work, w.spots, w.workplace])
+	for n: Node in [w.sprite, w.bar, w.flame, w.light]:
+		n.queue_free()
+	_workers.remove_at(i)
+	if _selected == i:
+		_selected = -1
+		selected_changed.emit(-1)
+	elif _selected > i:
+		_selected -= 1
+		selected_changed.emit(_selected)
+	population_changed.emit()
+
+
+func _heal(w: Worker, delta: float) -> void:
+	if w.health < MAX_HEALTH:
+		w.health = minf(MAX_HEALTH, w.health + delta * (REGEN_HOME if w.state == St.HOME else REGEN))
+
+
+## The bar over a hurt villager's head (shown while out and below full).
+func _update_bar(w: Worker, cam: Camera3D) -> void:
+	w.bar.visible = cam != null and w.sprite.visible and w.health < MAX_HEALTH
+	if not w.bar.visible:
+		return
+	w.bar.texture = health_bar_texture(w.health, MAX_HEALTH)
+	w.bar.position = w.sprite.position + cam.global_basis.y * _bar_lift(w) * CameraController.SPRITE_PIXEL
+
+
+## Pixels from the feet to the bottom of the bar: just over the head, or over
+## the load carried on it.
+func _bar_lift(w: Worker) -> float:
+	return SRC_H + 1.0 + (PAD_TOP - 1.0 if w.carry != "" else 0.0)
+
+
+## Bar art for `health` of `max_health`: a pixel per step, at least one
+## while alive.
+static func health_bar_texture(health: float, max_health: float) -> Texture2D:
+	return _bar_textures()[clampi(ceili(health / max_health * BAR_W), 1, BAR_W)]
+
+
+static var _bars: Array[ImageTexture] = []
+
+## Bar art for 0..BAR_W filled steps: a dark rim, the fill (green, gold at
+## half, red at a quarter) over an empty slot.
+static func _bar_textures() -> Array[ImageTexture]:
+	if _bars.is_empty():
+		for n in BAR_W + 1:
+			var img := Image.create(BAR_W + 2, BAR_H, false, Image.FORMAT_RGBA8)
+			img.fill(UIPalette.INK)
+			var f := float(n) / BAR_W
+			var fill := UIPalette.HP if f > 0.5 else (UIPalette.GOLD if f > 0.25 else UIPalette.XP)
+			for x in BAR_W:
+				for y in range(1, BAR_H - 1):
+					img.set_pixel(x + 1, y, fill if x < n else UIPalette.SLOT)
+			_bars.append(ImageTexture.create_from_image(img))
+	return _bars
+
+
+## A pixel health bar (billboard, unshaded, hidden), anchored at its bottom
+## center; give it a health_bar_texture. Villagers' and the player's.
+static func health_bar() -> Sprite3D:
+	var s := Sprite3D.new()
+	s.pixel_size = CameraController.SPRITE_PIXEL
+	s.centered = false
+	s.offset = Vector2(-(BAR_W + 2) * 0.5, 0)
+	s.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	s.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	s.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+	s.shaded = false
+	s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	s.visible = false
+	return s
+
+
+# ---------------------------------------------------------------------------
 # Torches
 # ---------------------------------------------------------------------------
 
 func _add_torch(w: Worker) -> void:
+	w.flame = torch_flame()
+	add_child(w.flame)
+	w.light = torch_light()
+	add_child(w.light)
+
+
+## A carried torch's flame (particles; villagers', spearmen's).
+static func torch_flame() -> CPUParticles3D:
 	var p := CPUParticles3D.new()
 	p.amount = 8
 	p.lifetime = 0.3
@@ -631,15 +947,17 @@ func _add_torch(w: Worker) -> void:
 	p.initial_velocity_max = 0.5
 	p.color_ramp = WorldFire._ramp([[0.0, Color(1.0, 0.88, 0.45, 1.0)], [0.4, Color(1.0, 0.55, 0.12, 1.0)],
 		[1.0, Color(0.6, 0.12, 0.03, 0.0)]])
-	add_child(p)
-	w.flame = p
+	return p
+
+
+## A carried torch's light.
+static func torch_light() -> OmniLight3D:
 	var l := OmniLight3D.new()
 	l.light_color = Color(1.0, 0.62, 0.28)
 	l.omni_range = 5.0
 	l.omni_attenuation = 0.6
 	l.shadow_enabled = false
-	add_child(l)
-	w.light = l
+	return l
 
 
 ## Flame + light at the stick's tip (billboard space, so it follows the
@@ -676,6 +994,25 @@ func torch_points() -> Array:
 	return out
 
 
+## The villager at `index` (as picked / selected), or null.
+func worker(index: int) -> Worker:
+	return _workers[index] if index >= 0 and index < _workers.size() else null
+
+
+## Is this villager still alive (one of ours)?
+func has_worker(w: Object) -> bool:
+	return _workers.has(w)
+
+
+## The villagers who are out (not at home): villager -> map position.
+func outdoor() -> Dictionary:
+	var out := {}
+	for w in _workers:
+		if w.sprite.visible:
+			out[w] = w.pos
+	return out
+
+
 ## Dev: map position of the first visible worker with this job name.
 func worker_position(job_name: String) -> Variant:
 	for w in _workers:
@@ -708,26 +1045,30 @@ static func _door(b: WorldBuilding) -> Vector2:
 	return Vector2(p.x, p.z)
 
 
-## Beds: one entry (door position) per bed in every housing building.
+## Beds: one entry (the building) per bed in every housing building.
 func _beds() -> Array:
 	var out := []
 	for b in village.buildings:
 		for i in int(BEDS.get(b.def_id, 0)):
-			out.append(_door(b))
+			out.append(b)
 	return out
 
 
-## Nearest free bed to the workplace (or the workplace itself if none left).
-func _take_bed(beds: Array, work: Vector2) -> Vector2:
+## The building of the nearest free bed to the workplace (null if none is
+## left: the worker sleeps at work).
+func _take_bed(beds: Array, work: Vector2) -> WorldBuilding:
 	if beds.is_empty():
-		return work
+		return null
 	var best := 0
+	var best_d := INF
 	for i in beds.size():
-		if (beds[i] as Vector2).distance_to(work) < (beds[best] as Vector2).distance_to(work):
+		var d := _door(beds[i]).distance_to(work)
+		if d < best_d:
 			best = i
-	var p: Vector2 = beds[best]
+			best_d = d
+	var b: WorldBuilding = beds[best]
 	beds.remove_at(best)
-	return p
+	return b
 
 
 func _pick(spots: PackedVector2Array, fallback: Vector2) -> Vector2:
@@ -831,7 +1172,7 @@ func _sprite() -> Sprite3D:
 ## in the put-down row lowered with the head, then on the ground in front of
 ## the hands (behind the figure).
 func _make_sheets() -> void:
-	var src := _rgba(load(SHEET))
+	var src := rgba(load(SHEET))
 	_rows = maxi(1, src.get_height() / SRC_H)
 	_frame_h = SRC_H + PAD_TOP
 	# Widen every frame (figure centered) and add headroom, so a whole icon fits.
@@ -845,7 +1186,7 @@ func _make_sheets() -> void:
 	for key: String in keys:
 		var img := base.duplicate() as Image
 		if key != "":
-			var icon := _rgba(load(ICON % CARRY_ICON.get(key, key)))
+			var icon := rgba(load(ICON % CARRY_ICON.get(key, key)))
 			icon = icon.get_region(icon.get_used_rect())
 			var sz := icon.get_size()
 			for f in FRAMES:
@@ -869,7 +1210,7 @@ func _make_sheets() -> void:
 						_blend_behind(img, icon, at)
 					else:
 						img.blend_rect(icon, Rect2i(Vector2i.ZERO, sz), at)
-		_sheets[key] = ImageTexture.create_from_image(_outlined(img, _frame_h))
+		_sheets[key] = ImageTexture.create_from_image(outlined(img, FRAME_W, _frame_h))
 		# Torch variant: a stick held up in the other hand.
 		var ti := img.duplicate() as Image
 		_tips.clear()
@@ -883,7 +1224,7 @@ func _make_sheets() -> void:
 				if y >= r * _frame_h:
 					ti.set_pixel(x, y, Color(0.28, 0.19, 0.12))
 			_tips.append(Vector2i(x - f * FRAME_W, maxi(arms.y - 4 - r * _frame_h, 0)))
-		_sheets[key + "+t"] = ImageTexture.create_from_image(_outlined(ti, _frame_h))
+		_sheets[key + "+t"] = ImageTexture.create_from_image(outlined(ti, FRAME_W, _frame_h))
 
 
 ## Icon pixels where the image is still empty (the icon behind the figure).
@@ -896,7 +1237,7 @@ static func _blend_behind(img: Image, icon: Image, at: Vector2i) -> void:
 				img.set_pixel(q.x, q.y, c)
 
 
-static func _rgba(tex: Texture2D) -> Image:
+static func rgba(tex: Texture2D) -> Image:
 	var img := tex.get_image()
 	if img.is_compressed():
 		img.decompress()
@@ -904,22 +1245,23 @@ static func _rgba(tex: Texture2D) -> Image:
 	return img
 
 
-## A dark 1 px outline around the figure (within each frame of `frame_h`
-## rows), so workers read against any ground. Part of the sprite, so whatever
-## stands in front of a worker covers the outline too.
-static func _outlined(src: Image, frame_h: int) -> Image:
+## A dark 1 px outline around the figure (within each frame_w x frame_h
+## frame), so workers read against any ground. Part of the sprite, so
+## whatever stands in front of a worker covers the outline too. (Also the
+## spearmen's.)
+static func outlined(src: Image, frame_w: int, frame_h: int) -> Image:
 	var img := src.duplicate() as Image
 	var dark := Color(0.07, 0.05, 0.04)
 	for y in src.get_height():
 		for x in src.get_width():
 			if src.get_pixel(x, y).a > 0.5:
 				continue
-			var f := x / FRAME_W
+			var f := x / frame_w
 			var r := y / frame_h
 			for o: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 				var q := Vector2i(x, y) + o
 				if q.x < 0 or q.y < 0 or q.x >= src.get_width() or q.y >= src.get_height() \
-						or q.x / FRAME_W != f or q.y / frame_h != r:
+						or q.x / frame_w != f or q.y / frame_h != r:
 					continue
 				if src.get_pixel(q.x, q.y).a > 0.5:
 					img.set_pixel(x, y, dark)
@@ -1000,22 +1342,27 @@ func housing() -> int:
 	return _beds().size() if village else 0
 
 
-## Details for the building panel: {job, workers, max_workers, residents, beds}
-## (job "" when the building has no crew).
+## Details for the building panel: {job, workers, max_workers, residents,
+## beds, crew, people} - job "" when the building has no crew (the clan hall
+## lists the builders, who have no limit: max_workers 0); crew / people are
+## [villager index, name] of its workers / residents.
 func building_info(b: WorldBuilding) -> Dictionary:
-	var door := _door(b)
 	var info := {"job": "", "workers": 0, "max_workers": 0,
-		"residents": 0, "beds": int(BEDS.get(b.def_id, 0))}
-	var job := -1
+		"residents": 0, "beds": int(BEDS.get(b.def_id, 0)), "crew": [], "people": []}
+	var builders := b.def_id == "clan_hall"
 	if STAFF.has(b.def_id):
-		job = int(STAFF[b.def_id][0])
-		info.job = String(Job.keys()[job]).capitalize()
+		info.job = JOB_TITLES.get(int(STAFF[b.def_id][0]), "Worker")
 		info.max_workers = int(STAFF[b.def_id][1])
-	for w in _workers:
-		if job >= 0 and w.job == job and w.work.is_equal_approx(door):
-			info.workers += 1
-		if w.home.is_equal_approx(door):
-			info.residents += 1
+	elif builders:
+		info.job = JOB_TITLES[Job.BUILDER]
+	for i in _workers.size():
+		var w := _workers[i]
+		if w.workplace == b or (builders and w.job == Job.BUILDER):
+			info.crew.append([i, w.name])
+		if w.house == b:
+			info.people.append([i, w.name])
+	info.workers = info.crew.size()
+	info.residents = info.people.size()
 	return info
 
 
@@ -1035,7 +1382,7 @@ const JOB_TITLES := {
 const LOADS := {
 	"wood": "an armful of wood", "reed": "a bundle of reed", "grain": "a sheaf of grain",
 	"food": "a basket of food", "mud": "a load of mud", "water": "a bucket of water",
-	"planks": "a stack of planks",
+	"planks": "a stack of planks", "stone": "a load of stone", "turf": "a stack of turf",
 }
 ## Heading out to work / at work, per job (a villager keeps one variant).
 const OUT_LINES := {
@@ -1112,15 +1459,17 @@ func _update_marker(cam: Camera3D) -> void:
 			_marker.visible = false
 		return
 	if _marker == null:
-		_marker = _make_marker()
+		_marker = selection_marker()
 		add_child(_marker)
 	_marker.visible = true
 	var bob := roundf(sin(Time.get_ticks_msec() * 0.006) * 1.0)
 	var px := CameraController.SPRITE_PIXEL
-	_marker.position = w.sprite.position + cam.global_basis.y * (SRC_H + 4.0 + bob) * px
+	var lift := maxf(SRC_H + 4.0, _bar_lift(w) + BAR_H + 2.0) if w.bar.visible else SRC_H + 4.0
+	_marker.position = w.sprite.position + cam.global_basis.y * (lift + bob) * px
 
 
-static func _make_marker() -> Sprite3D:
+## The gold pixel arrow over a selected unit (villagers, spearmen).
+static func selection_marker() -> Sprite3D:
 	var rows := ["DDDDDDD", "DGGGGGD", ".DGGGD.", "..DGD..", "...D..."]
 	var img := Image.create_empty(7, rows.size(), false, Image.FORMAT_RGBA8)
 	for y in rows.size():
@@ -1158,20 +1507,29 @@ func _story(w: Worker, v: int) -> String:
 		St.TO_HOME:
 			line = _variant(["Heading home for the night.", "Walking home as the light fades.", "Done for the day, going home."], v)
 		St.TO_SOURCE:
-			if builder and w.site:
-				line = "Off to the stock at the clan hall to fetch %s for %s." % [load, "the new " + w.site.building.display_name()]
+			if builder and w.haul:
+				line = "Off to %s to carry %s into the storage." % [storage.place_name(w.from), load]
+			elif builder and w.site and w.res == "fell":
+				line = "Off to fell a tree where the new %s will stand." % w.site.building.display_name()
+			elif builder and w.site:
+				var stock := storage.place_name(w.from) if storage and Buildings.STORED.has(w.res) else "the stock at the clan hall"
+				line = "Off to %s to fetch %s for %s." % [stock, load, "the new " + w.site.building.display_name()]
 			elif builder:
 				line = _variant(["Wandering by the clan hall, looking for something to do.", "Idling near the clan hall."], v)
 			else:
 				line = _variant(OUT_LINES.get(w.job, ["Heading out to work."]), v)
 		St.GATHER, St.CRAFT:
 			line = _variant(WORK_LINES.get(w.job, ["Hard at work."]), v)
+		St.FELL:
+			line = "Felling a tree to make room for %s." % site
 		St.TO_WORKSHOP:
 			line = "Carrying wood to the workshop."
 		St.TO_DROP:
-			line = "Carrying %s to %s." % [load, site if builder else _drop_place(w)]
+			line = "Carrying %s to %s." % [load, "the storage" if w.haul else (site if builder else _drop_place(w))]
 		St.PUT:
-			if builder:
+			if builder and w.haul:
+				line = "Putting %s away in the storage." % load
+			elif builder:
 				line = "Setting %s down at %s." % [load, site] if w.carry != "" \
 					else "Working the material into %s." % site
 			else:
@@ -1185,6 +1543,8 @@ func _story(w: Worker, v: int) -> String:
 
 
 func _drop_place(w: Worker) -> String:
+	if w.into != null:
+		return "the storage"
 	if w.job != Job.CARPENTER and YIELD.has(w.job) and YIELD[w.job][3] == "camp":
 		return "the reedcamp" if w.job == Job.REEDCUTTER else "the woodcamp"
 	return "the clan hall"
