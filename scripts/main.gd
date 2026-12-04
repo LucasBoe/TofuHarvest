@@ -9,11 +9,11 @@ extends Node3D
 ##   Q/E: rotate   R/F: tilt   Wheel: zoom to cursor   Shift: fast   Home: reset
 ##   B: road tool (click to start, click to build, Shift+click removes,
 ##      Esc / right click cancels)
-##   G: grid   H: heat   1-4: speed 1x/2x/4x/8x   Space: pause
+##   G: grid   H: heat   1-4: speed 1x/2x/4x/8x   P: pause
 ##   Esc: close / cancel / deselect, else the pause menu (settings: fog
 ##        layers, god rays, zoom clouds, distance fog)
 ##   V: cycle trees (debug)   N: new map
-##   Left click: villager walks there   C: center on villager
+##   Left click: villager walks there   Space / C: follow main character
 ##   Left click a spearman: select him; then right click a building or
 ##   someone (the player, a villager, a spearman): he guards it
 ##
@@ -179,9 +179,11 @@ func _ready() -> void:
 	map.road_built.connect(func() -> void: audio.play("builder_placing"))
 	map.generated.connect(func(_s: Dictionary) -> void:
 		_frame_map()
-		_frame_village()) # a new map opens on its village too
+		_frame_village()
+		cam_rig.follow(villager)) # a new map opens following its character
 	_frame_map()
 	_frame_village()
+	cam_rig.follow(villager)
 	if args.has("fire"):
 		var fp := map.fire_position()
 		cam_rig.set_view(Vector3(fp.x, 0.0, fp.z), deg_to_rad(float(args.fire) if args.fire != "" else 30.0), float(args.get("zoom", "22.5")))
@@ -515,7 +517,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					map.randomize_seed()
 				KEY_1, KEY_2, KEY_3, KEY_4:
 					set_game_speed(GAME_SPEEDS[k.physical_keycode - KEY_1])
-				KEY_SPACE:
+				KEY_P:
 					set_game_speed(_last_speed if Engine.time_scale == 0.0 else 0.0)
 				KEY_V:
 					map.set_tree_mode((map.tree_mode() + 1) % WorldProps.TreeMode.size())
@@ -525,9 +527,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					map.set_overlay_visible(not map.overlay_visible())
 				KEY_H:
 					map.set_heat_overlay(not map.heat_overlay)
-				KEY_C:
-					var vp := villager.map_position()
-					cam_rig.set_view(Vector3(vp.x, 0.0, vp.y), cam_rig.rotation.y, cam_rig.target_zoom, false)
+				KEY_SPACE, KEY_C:
+					cam_rig.follow(villager)
 				KEY_ESCAPE:
 					if zone_ring.is_open():
 						_close_ring()

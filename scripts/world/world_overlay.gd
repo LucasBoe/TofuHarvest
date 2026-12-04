@@ -37,7 +37,7 @@ func sample_biome2(p: Vector2) -> Color:
 ## How fast one walks at p (1 = open ground; lush forest and swamp slow).
 func walk_factor(p: Vector2) -> float:
 	var b := sample_biome2(p)
-	return lerpf(1.0, 0.55, b.r) * lerpf(1.0, 0.45, b.g)
+	return lerpf(1.0, 0.55, b.r) * lerpf(1.0, 0.63, b.g)
 
 
 func _sample(data: PackedByteArray, p: Vector2) -> Color:

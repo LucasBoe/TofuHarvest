@@ -5,7 +5,7 @@ extends HBoxContainer
 
 const SPEEDS := [0.0, 1.0, 2.0, 4.0, 8.0]
 const LABELS := ["II", "1x", "2x", "4x", "8x"]
-const KEYS := ["Space", "1", "2", "3", "4"]
+const KEYS := ["P", "1", "2", "3", "4"]
 
 ## Called with the chosen speed (0 = paused).
 var set_speed: Callable

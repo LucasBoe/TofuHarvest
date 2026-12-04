@@ -20,6 +20,8 @@ extends Node3D
 @export var tilt_speed: float = 0.9          ## Radians per second (keys).
 @export var drag_rotate_speed: float = 0.006 ## Radians per pixel.
 @export var drag_tilt_speed: float = 0.004   ## Radians per pixel.
+## Wheel and pinch sensitivity; 0.5 takes twice as much input per zoom step.
+@export_range(0.1, 2.0, 0.1) var zoom_sensitivity: float = 0.5
 ## World units per low-res texel. Keep equal to PIXEL in pixel.gdshaderinc.
 const TEXEL := 0.09
 ## World units per pixel of the sprite art (rider, villagers): same as the
@@ -60,6 +62,10 @@ var _far_zoom_blend := 0.0
 var camera: Camera3D
 ## Terrain height lookup (Callable(Vector2) -> float); the rig rides on it.
 var ground_height: Callable
+
+## Following survives rotation / zoom; manually panning releases it.
+var follow_target: Node3D
+var following := false
 
 var _target_pos := Vector3.ZERO
 var _last_tick := 0
@@ -151,6 +157,7 @@ func set_max_view_height(h: float) -> void:
 
 
 func set_view(pos: Vector3, yaw: float, zoom: float, snap := true) -> void:
+	following = false
 	_target_pos = Vector3(pos.x, 0.0, pos.z)
 	_target_yaw = yaw
 	var extra_wide := zoom > (overview_zoom + zoom_max) * 0.5
@@ -167,7 +174,15 @@ func set_view(pos: Vector3, yaw: float, zoom: float, snap := true) -> void:
 		_apply()
 
 
+func follow(target: Node3D) -> void:
+	follow_target = target
+	following = is_instance_valid(target)
+	if following:
+		_target_pos = Vector3(target.position.x, 0.0, target.position.z)
+
+
 func reset_view() -> void:
+	following = false
 	if _home.is_empty():
 		return
 	_target_pos = _home.pos
@@ -196,7 +211,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _rotating:
 			_target_yaw -= mm.relative.x * drag_rotate_speed
 			_target_tilt += mm.relative.y * drag_tilt_speed
-		elif _panning:
+		elif _panning and mm.relative != Vector2.ZERO:
+			following = false
 			# Grab the ground: move exactly as far as the cursor moved on the map.
 			var k := _world_per_pixel()
 			_target_pos += _ground_basis() * Vector3(-mm.relative.x * k, 0.0, -mm.relative.y * k / sin(_pitch()))
@@ -205,6 +221,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_wheel(mg.position, (mg.factor - 1.0) * 8.0)
 	elif event is InputEventPanGesture:
 		var pg := event as InputEventPanGesture
+		if pg.delta != Vector2.ZERO:
+			following = false
 		var k := _world_per_pixel() * 8.0
 		_target_pos += _ground_basis() * Vector3(pg.delta.x * k, 0.0, pg.delta.y * k)
 	elif event is InputEventKey:
@@ -221,7 +239,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 ## Wheel / trackpad input accumulates until it is worth one zoom step.
 func _wheel(screen_pos: Vector2, amount: float) -> void:
-	_wheel_accum += amount
+	_wheel_accum += amount * zoom_sensitivity
 	while absf(_wheel_accum) >= 1.0:
 		var step := signi(int(signf(_wheel_accum)))
 		_wheel_accum -= step
@@ -236,6 +254,8 @@ func _set_zoom_step(step: int, screen_pos: Vector2) -> void:
 	_zoom_step = step
 	var old_zoom := _target_zoom
 	_target_zoom = _zoom_for_step(step)
+	if following:
+		return # Zoom around the character while locked.
 	var hit: Variant = _ground_point(screen_pos)
 	if hit == null:
 		return
@@ -292,8 +312,12 @@ func _process(_scaled_delta: float) -> void:
 	if Input.is_physical_key_pressed(KEY_F):
 		_target_tilt -= tilt_speed * delta
 	if input != Vector2.ZERO:
+		following = false
 		input = input.normalized() * _zoom * pan_speed * fast * delta
 		_target_pos += _ground_basis() * Vector3(input.x, 0.0, input.y)
+
+	if following and is_instance_valid(follow_target):
+		_target_pos = Vector3(follow_target.position.x, 0.0, follow_target.position.z)
 
 	var flat := Vector2(_target_pos.x, _target_pos.z)
 	if flat.length() > bounds_radius:
