@@ -1,0 +1,563 @@
+class_name WorldStorage
+extends Node3D
+## Where the building materials (Buildings.STORED) are, and what that looks
+## like. Each unit is either in a storage (up to CAPACITY units each, stacked
+## on its deck) or lying loose on the ground in a pile: the starting stock in
+## front of the clan hall, whatever is brought in while no storage has room
+## (left at the bringer's camp or the hall), wood from felled trees - until
+## jobless villagers carry it into a storage with room (take_haul ->
+## pick_up -> put_away: goods only move, the totals stay). The
+## totals stay the settlement's stock (WorldEconomy): every change of a
+## building material goes through deposit / withdraw here, which keep both
+## in step. Food and water are not kept here (the clan hall has them).
+##
+## Goods show as the resource icons (sprites/icons), cropped to the picture
+## and outlined like the goods the villagers carry, standing as billboards:
+## one stack per material on a deck (taller the more there is), piles of
+## stacks on the ground.
+
+## Units a storage holds.
+const CAPACITY := 30
+## Units one villager carries per haul from a loose pile into a storage.
+const HAUL_LOAD := 2
+const ICON := "res://sprites/icons/icon_%s.png"
+const ICON_FILE := {"reed": "grain"}
+## Units per icon, and the most icons one stack shows (loose piles grow more
+## stacks instead).
+const PER_ICON := 4
+const MAX_STACK := 4
+## Pixels each icon sits above the one below it, and the sideways nudge of
+## each layer (so a stack reads as a pile, not a column).
+const STEP := 4
+const NUDGE := [0, 1, -1, 1]
+## Stacks per row on a deck: the back row fills first, the front row sits
+## staggered in front of it.
+const PER_ROW := 3
+## Loose goods set down this close to a pile join it.
+const PILE_RADIUS := 1.4
+## Spacing of the stacks in a loose pile (world units).
+const PILE_GAP := 0.62
+## The starting piles keep this far from the fire (folk gather around it).
+const FIRE_CLEAR := 3.2
+const OUTLINE := Color(0.07, 0.05, 0.04)
+## The icons are unshaded (lit like a billboard facing the camera they would
+## go dark against the sun): tinted by day, dimmed blue at night instead.
+const DAY_TINT := Color(0.9, 0.87, 0.82)
+const NIGHT_TINT := Color(0.3, 0.33, 0.45)
+
+
+## Goods lying loose on the ground.
+class Pile:
+	var pos := Vector2.ZERO
+	var items := {} # resource -> units
+	## Units promised to haulers on their way (resource -> units).
+	var reserved := {}
+
+	func available(res: String) -> int:
+		return int(items.get(res, 0)) - int(reserved.get(res, 0))
+
+	func total() -> int:
+		var n := 0
+		for r: String in items:
+			n += int(items[r])
+		return n
+
+
+var village: WorldVillage
+var economy: WorldEconomy
+var gen: WorldGenerator
+## Storage building -> {resource: units}
+var _held := {}
+var _piles: Array[Pile] = []
+## Storage building -> units haulers are bringing (room promised to them).
+var _incoming := {}
+## Icon stacks, reused on every refresh (extra ones hidden).
+var _sprites: Array[Sprite3D] = []
+var _dirty := false
+var _tint := DAY_TINT
+
+static var _textures: Dictionary = {}
+static var _icons: Dictionary = {}
+
+
+## New map: no storage yet, the starting stock in piles in front of the hall.
+func setup(p_village: WorldVillage, p_economy: WorldEconomy, p_gen: WorldGenerator) -> void:
+	village = p_village
+	economy = p_economy
+	gen = p_gen
+	_held.clear()
+	_piles.clear()
+	_incoming.clear()
+	for b in village.buildings:
+		if b.def_id == "storage":
+			_held[b] = {}
+	_start_piles()
+	_dirty = true
+
+
+## A building was finished: a new storage is ready to take goods.
+func building_added(b: WorldBuilding) -> void:
+	if b.def_id == "storage":
+		_held[b] = {}
+		_dirty = true
+
+
+## From the day / night cycle (0 day .. 1 night).
+func set_night(night: float) -> void:
+	var t := DAY_TINT.lerp(NIGHT_TINT, night)
+	if t.is_equal_approx(_tint):
+		return
+	_tint = t
+	for s in _sprites:
+		s.modulate = _tint
+
+
+func _process(_delta: float) -> void:
+	if _dirty:
+		_dirty = false
+		_refresh()
+
+
+# ---------------------------------------------------------------------------
+# Where the goods are
+# ---------------------------------------------------------------------------
+
+## The finished storages (in the order they were built).
+func storages() -> Array[WorldBuilding]:
+	var out: Array[WorldBuilding] = []
+	for b: WorldBuilding in _held:
+		if is_instance_valid(b.node):
+			out.append(b)
+	return out
+
+
+## What storage `b` holds: {resource: units}, in display order.
+func contents(b: WorldBuilding) -> Dictionary:
+	var held: Dictionary = _held.get(b, {})
+	var out := {}
+	for r: String in Buildings.STORED:
+		if int(held.get(r, 0)) > 0:
+			out[r] = held[r]
+	return out
+
+
+func stored(b: WorldBuilding) -> int:
+	var n := 0
+	var held: Dictionary = _held.get(b, {})
+	for r: String in held:
+		n += int(held[r])
+	return n
+
+
+func room(b: WorldBuilding) -> int:
+	return CAPACITY - stored(b) if _held.has(b) else 0
+
+
+## Room not yet promised to haulers on their way.
+func free_room(b: WorldBuilding) -> int:
+	return room(b) - int(_incoming.get(b, 0))
+
+
+## The storage with free room nearest to `from`, or null.
+func storage_with_room(from: Vector2) -> WorldBuilding:
+	var best: WorldBuilding = null
+	var best_d := INF
+	for b in storages():
+		if free_room(b) <= 0:
+			continue
+		var d := from.distance_to(door(b))
+		if d < best_d:
+			best_d = d
+			best = b
+	return best
+
+
+## Where goods are handed in / taken out at storage `b`.
+static func door(b: WorldBuilding) -> Vector2:
+	return WorldVillagers._door(b)
+
+
+## `n` units of `res` arrive at `at`: into storage `into` as far as it has
+## room, the rest set down loose there (joining a pile close by).
+func deposit(res: String, n: int, at: Vector2, into: WorldBuilding = null) -> void:
+	if n <= 0:
+		return
+	economy.add(res, n)
+	if into != null and _held.has(into):
+		var k := mini(n, room(into))
+		if k > 0:
+			var held: Dictionary = _held[into]
+			held[res] = int(held.get(res, 0)) + k
+			n -= k
+	if n > 0:
+		var pile := _pile_at(at)
+		pile.items[res] = int(pile.items.get(res, 0)) + n
+	_dirty = true
+
+
+## The place holding `res` on the shortest way from `from` to `to`:
+## [walk-to position, place (a storage WorldBuilding or a Pile)], or [] if
+## none has any.
+func source(res: String, from: Vector2, to: Vector2) -> Array:
+	var best := []
+	var best_d := INF
+	for b in storages():
+		if int((_held[b] as Dictionary).get(res, 0)) > 0:
+			var p := door(b)
+			var d := from.distance_to(p) + p.distance_to(to)
+			if d < best_d:
+				best_d = d
+				best = [p, b]
+	for pile in _piles:
+		if pile.available(res) > 0:
+			var p := approach(pile, from)
+			var d := from.distance_to(p) + p.distance_to(to)
+			if d < best_d:
+				best_d = d
+				best = [p, pile]
+	return best
+
+
+## Takes `n` units of `res` from `place` (a storage or a Pile, from source());
+## false (and nothing taken) if it does not hold that many any more.
+func withdraw(place: Variant, res: String, n := 1) -> bool:
+	var items: Dictionary
+	if place is Pile:
+		if not _piles.has(place) or (place as Pile).available(res) < n:
+			return false
+		items = (place as Pile).items
+	elif place is WorldBuilding and _held.has(place):
+		items = _held[place]
+	else:
+		return false
+	if int(items.get(res, 0)) < n or not economy.take(res, n):
+		return false
+	items[res] = int(items[res]) - n
+	if int(items[res]) <= 0:
+		items.erase(res)
+	if place is Pile and (place as Pile).total() <= 0:
+		_piles.erase(place)
+	_dirty = true
+	return true
+
+
+## Where a villager coming from `from` stands to reach into a pile.
+static func approach(pile: Pile, from: Vector2) -> Vector2:
+	var away := from - pile.pos
+	return pile.pos + (away.normalized() * 0.5 if away.length() > 0.01 else Vector2.ZERO)
+
+
+# ---------------------------------------------------------------------------
+# Hauling: jobless villagers carry loose goods into storages with room
+# ---------------------------------------------------------------------------
+
+## Is there loose goods a storage has room for?
+func can_haul() -> bool:
+	if not storages().any(func(b: WorldBuilding) -> bool: return free_room(b) > 0):
+		return false
+	for pile in _piles:
+		for r: String in pile.items:
+			if pile.available(r) > 0:
+				return true
+	return false
+
+
+## A haul for a villager at `from`, reserved for them: the nearest loose
+## goods and the storage with room nearest to them, [Pile, resource, units,
+## storage], or [] if there is none.
+func take_haul(from: Vector2) -> Array:
+	var best: Pile = null
+	var best_res := ""
+	var best_d := INF
+	for pile in _piles:
+		var d := from.distance_to(pile.pos)
+		if d >= best_d:
+			continue
+		for r: String in Buildings.STORED:
+			if pile.available(r) > 0:
+				best = pile
+				best_res = r
+				best_d = d
+				break
+	if best == null:
+		return []
+	var into := storage_with_room(best.pos)
+	if into == null:
+		return []
+	var n := mini(HAUL_LOAD, mini(best.available(best_res), free_room(into)))
+	best.reserved[best_res] = int(best.reserved.get(best_res, 0)) + n
+	_incoming[into] = int(_incoming.get(into, 0)) + n
+	return [best, best_res, n, into]
+
+
+## The hauler picks the reserved goods up (they stay in the stock while
+## carried). False if the pile is gone (the reservation is dropped).
+func pick_up(pile: Pile, res: String, n: int) -> bool:
+	if not _piles.has(pile):
+		return false
+	pile.reserved[res] = maxi(int(pile.reserved.get(res, 0)) - n, 0)
+	var k := mini(n, int(pile.items.get(res, 0)))
+	if k < n:
+		return false
+	pile.items[res] = int(pile.items[res]) - n
+	if int(pile.items[res]) <= 0:
+		pile.items.erase(res)
+	if pile.total() <= 0:
+		_piles.erase(pile)
+	_dirty = true
+	return true
+
+
+## The hauler sets the goods down at storage `into` (anything it has no room
+## for after all lies loose at `at`).
+func put_away(into: WorldBuilding, res: String, n: int, at: Vector2) -> void:
+	_incoming[into] = maxi(int(_incoming.get(into, 0)) - n, 0)
+	var k := mini(n, room(into)) if _held.has(into) else 0
+	if k > 0:
+		var held: Dictionary = _held[into]
+		held[res] = int(held.get(res, 0)) + k
+	if n - k > 0:
+		var pile := _pile_at(at)
+		pile.items[res] = int(pile.items.get(res, 0)) + n - k
+	_dirty = true
+
+
+## A haul given up: before pick-up (`pile` set) its goods are free again;
+## the storage's promised room in any case.
+func cancel_haul(pile: Pile, res: String, n: int, into: WorldBuilding) -> void:
+	if pile != null and _piles.has(pile):
+		pile.reserved[res] = maxi(int(pile.reserved.get(res, 0)) - n, 0)
+	if into != null:
+		_incoming[into] = maxi(int(_incoming.get(into, 0)) - n, 0)
+
+
+## Goods a villager had in hand set down loose at `at` (still in the stock).
+func drop_loose(res: String, n: int, at: Vector2) -> void:
+	var pile := _pile_at(at)
+	pile.items[res] = int(pile.items.get(res, 0)) + n
+	_dirty = true
+
+
+## How a place reads in a villager's story.
+func place_name(place: Variant) -> String:
+	if place is WorldBuilding:
+		return "the storage"
+	if place is Pile:
+		var hall := _hall()
+		if hall and (place as Pile).pos.distance_to(door(hall)) < 6.0:
+			return "the pile by the clan hall"
+		return "a pile on the ground"
+	return "the stock"
+
+
+## The pile within PILE_RADIUS of `at` (the nearest), or a new one there.
+func _pile_at(at: Vector2) -> Pile:
+	var best: Pile = null
+	var best_d := PILE_RADIUS
+	for pile in _piles:
+		var d := pile.pos.distance_to(at)
+		if d < best_d:
+			best_d = d
+			best = pile
+	if best == null:
+		best = Pile.new()
+		best.pos = at
+		_piles.append(best)
+	return best
+
+
+func _hall() -> WorldBuilding:
+	for b in village.buildings:
+		if b.def_id == "clan_hall":
+			return b
+	return null
+
+
+## The starting stock: one pile per material in front of the clan hall,
+## beside the way to its door on the side away from the fire (the folk
+## gather there), clear of the buildings.
+func _start_piles() -> void:
+	var hall := _hall()
+	if hall == null:
+		return
+	var front := door(hall)
+	var c := Vector2(hall.node.global_position.x, hall.node.global_position.z)
+	var fwd := (front - c).normalized()
+	var side := Vector2(-fwd.y, fwd.x)
+	if (village.fire_pos - front).dot(side) > 0.0:
+		side = -side
+	var spots: Array[Vector2] = []
+	for sides: Array in [[1.4, 2.6, 3.8], [-1.4, -2.6, -3.8]]:
+		for row: float in [1.8, 3.0, 4.2]:
+			for s: float in sides:
+				var p := front + fwd * row + side * s
+				if _clear(p):
+					spots.append(p)
+	var k := 0
+	for r: String in Buildings.STORED:
+		var n := economy.amount(r)
+		if n <= 0 or k >= spots.size():
+			continue
+		var pile := Pile.new()
+		pile.pos = spots[k]
+		pile.items[r] = n
+		_piles.append(pile)
+		k += 1
+
+
+## Open ground for a pile: dry, off the buildings and away from the fire.
+func _clear(p: Vector2) -> bool:
+	if gen.water_at(p) > -INF or p.distance_to(village.fire_pos) < FIRE_CLEAR:
+		return false
+	for b in village.buildings:
+		var grown := Geometry2D.offset_polygon(b.footprint, 0.5)
+		if not grown.is_empty() and Geometry2D.is_point_in_polygon(p, grown[0]):
+			return false
+	return true
+
+
+# ---------------------------------------------------------------------------
+# Looks
+# ---------------------------------------------------------------------------
+
+func _refresh() -> void:
+	var used := 0
+	for b in storages():
+		var held := contents(b)
+		var deck: Vector3 = (b.node as MeshInstance3D).mesh.get_meta("deck", Vector3(1.7, 0.15, 1.15))
+		var xf := _rest_transform(b)
+		var slots := _slots(held.size(), deck)
+		var k := 0
+		for r: String in held:
+			var n := clampi(ceili(float(held[r]) / PER_ICON), 1, MAX_STACK)
+			_place_stack(used, r, n, xf * slots[k])
+			used += 1
+			k += 1
+	for pile in _piles:
+		# Every material in stacks of up to MAX_STACK icons, gathered around
+		# the pile's spot: the biggest share in the middle.
+		var stacks := []
+		for r: String in Buildings.STORED:
+			var icons := ceili(float(pile.items.get(r, 0)) / PER_ICON)
+			while icons > 0:
+				stacks.append([r, mini(icons, MAX_STACK)])
+				icons -= MAX_STACK
+		for j in stacks.size():
+			var p := pile.pos + _pile_offset(j, pile.pos)
+			_place_stack(used, stacks[j][0], stacks[j][1], Vector3(p.x, gen.surface_at(p), p.y))
+			used += 1
+	for i in range(used, _sprites.size()):
+		_sprites[i].visible = false
+
+
+## Stack `i` of the pool, showing `count` icons of `res` at `at` (world).
+func _place_stack(i: int, res: String, count: int, at: Vector3) -> void:
+	while _sprites.size() <= i:
+		var s := _sprite()
+		add_child(s)
+		_sprites.append(s)
+	var s := _sprites[i]
+	s.visible = true
+	s.texture = _stack_texture(res, count)
+	s.offset = Vector2(-s.texture.get_width() * 0.5, 0)
+	s.position = at
+
+
+## Where stack `j` of a loose pile stands relative to its spot: the first in
+## the middle, then around it in widening rings (a little uneven).
+static func _pile_offset(j: int, seed_pos: Vector2) -> Vector2:
+	if j == 0:
+		return Vector2.ZERO
+	var ring := 1
+	var first := 1
+	while j >= first + ring * 6:
+		first += ring * 6
+		ring += 1
+	var k := j - first
+	var a := TAU * k / (ring * 6) + ring * 0.6 + float(hash(Vector2i(roundi(seed_pos.x * 8.0), roundi(seed_pos.y * 8.0))) & 0xFF) / 255.0
+	return Vector2(cos(a), sin(a) * 0.8) * PILE_GAP * ring
+
+
+## Where the stacks stand on a deck (model units, on its top): the back row
+## first, then the front row staggered in front of it.
+static func _slots(n: int, deck: Vector3) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var gap := deck.x / (PER_ROW + 0.4)
+	var rows := [mini(n, PER_ROW), maxi(n - PER_ROW, 0)]
+	var zs := [-deck.z * 0.22, deck.z * 0.22]
+	for row in 2:
+		var m: int = rows[row]
+		for i in m:
+			out.append(Vector3((i - (m - 1) * 0.5) * gap, deck.y, zs[row]))
+	return out
+
+
+## The storage's transform at rest (its scale may still bounce from the
+## last delivery right after it was finished).
+func _rest_transform(b: WorldBuilding) -> Transform3D:
+	var sc := gen.settings.cell_size / 6.0 * WorldVillage.SCALE * WorldVillage._style_scale("storage")
+	return Transform3D(Basis(Vector3.UP, b.node.rotation.y).scaled(Vector3.ONE * sc), b.node.position)
+
+
+func _sprite() -> Sprite3D:
+	var s := Sprite3D.new()
+	s.pixel_size = CameraController.SPRITE_PIXEL
+	s.centered = false
+	s.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	s.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	s.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+	s.shaded = false
+	s.modulate = _tint
+	s.double_sided = true
+	s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	s.add_child(WorldVillagers.blob_shadow(0.75))
+	return s
+
+
+## A pile of `count` icons of `res`, bottom up, each outlined (the outline of
+## one over the icon below keeps them apart).
+static func _stack_texture(res: String, count: int) -> Texture2D:
+	var key := "%s:%d" % [res, count]
+	if _textures.has(key):
+		return _textures[key]
+	var icon := _icon(res)
+	var iw := icon.get_width()
+	var ih := icon.get_height()
+	var img := Image.create(iw + 2, ih + (count - 1) * STEP, false, Image.FORMAT_RGBA8)
+	for k in count:
+		var at := Vector2i(1 + int(NUDGE[k % NUDGE.size()]), img.get_height() - ih - k * STEP)
+		img.blend_rect(icon, Rect2i(Vector2i.ZERO, icon.get_size()), at)
+	var tex := ImageTexture.create_from_image(img)
+	_textures[key] = tex
+	return tex
+
+
+## The resource's icon cropped to its picture, with a dark 1 px outline.
+static func _icon(res: String) -> Image:
+	if _icons.has(res):
+		return _icons[res]
+	var path := ICON % ICON_FILE.get(res, res)
+	var src: Image
+	if ResourceLoader.exists(path):
+		src = WorldVillagers.rgba(load(path))
+		var used := src.get_used_rect()
+		if used.size.x > 0:
+			src = src.get_region(used)
+	else:
+		src = Image.create(6, 6, false, Image.FORMAT_RGBA8)
+		src.fill(Color(0.6, 0.5, 0.4))
+	var img := Image.create(src.get_width() + 2, src.get_height() + 2, false, Image.FORMAT_RGBA8)
+	img.blit_rect(src, Rect2i(Vector2i.ZERO, src.get_size()), Vector2i.ONE)
+	var out := img.duplicate() as Image
+	for y in img.get_height():
+		for x in img.get_width():
+			if img.get_pixel(x, y).a > 0.5:
+				continue
+			for o: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var q := Vector2i(x, y) + o
+				if q.x >= 0 and q.y >= 0 and q.x < img.get_width() and q.y < img.get_height() \
+						and img.get_pixel(q.x, q.y).a > 0.5:
+					out.set_pixel(x, y, OUTLINE)
+					break
+	_icons[res] = out
+	return out

@@ -11,6 +11,12 @@ extends Node
 ## (WorldVillage.finish_site) and `site_finished` fires (its crew moves in,
 ## paths and grass update).
 ##
+## Before any material comes, the trees standing where the site clears its
+## ground (WorldMap.trees_to_fell, via `tree_finder`) are felled: builders
+## take them as tasks first, chop each down (it falls away from the site,
+## `tree_felled`) and only then start bringing the materials - nothing falls
+## on a building going up.
+##
 ## The model goes up piece by piece (BuildingGen build timeline, shown with
 ## the `build_progress` instance parameter): each delivery moves the goal on
 ## by its share of the cost, and the shown progress follows it over the time
@@ -18,6 +24,14 @@ extends Node
 ## (hammer_puff). Models without a timeline rise from flat.
 
 signal site_finished(building: WorldBuilding)
+## A site was laid out / a unit worked into it (`progress`: delivered share
+## of its cost, 0..1) / removed (its plan cancelled) - the ground around it
+## is cleared as the work goes on (WorldMap).
+signal site_started(building: WorldBuilding)
+signal site_progress(building: WorldBuilding, progress: float)
+signal site_cancelled(building: WorldBuilding)
+## A builder felled the tree at `pos` (map position) for this site.
+signal tree_felled(building: WorldBuilding, pos: Vector2)
 ## A site was laid out or removed in this cell (paths around it change).
 signal sites_changed(cell_id: int)
 ## Every site of the cell is done.
@@ -66,6 +80,18 @@ class Site:
 	var bounce_tween: Tween
 	## Marks the planned building until its first load is set down.
 	var flag: Node3D
+	## Trees still to fell before the materials come (map positions), and
+	## how many builders are felling one right now.
+	var fell: Array[Vector2] = []
+	var felling := 0
+
+	func clearing() -> bool:
+		return not fell.is_empty() or felling > 0
+
+
+## Returns the trees a new site has to fell first: Callable(WorldBuilding)
+## -> Array of Vector2 (set by Main: WorldMap.trees_to_fell).
+var tree_finder: Callable
 
 
 func setup(p_village: WorldVillage) -> void:
@@ -103,6 +129,9 @@ func start(cell_id: int, b: String) -> bool:
 	s.flag.global_position = mi.global_position
 	_sites.append(s)
 	sites_changed.emit(cell_id)
+	site_started.emit(wb)
+	if tree_finder.is_valid():
+		s.fell.assign(tree_finder.call(wb))
 	return true
 
 
@@ -197,6 +226,7 @@ func cancel(cell_id: int) -> void:
 	for s in _sites.duplicate():
 		if s.cell == cell_id:
 			_remove_flag(s)
+			site_cancelled.emit(s.building)
 			village.remove_site(s.building)
 			_sites.erase(s)
 			sites_changed.emit(cell_id)
@@ -206,11 +236,24 @@ func has_sites(cell_id: int) -> bool:
 	return _sites.any(func(s: Site) -> bool: return s.cell == cell_id)
 
 
-## Next unit some site still needs, reserved for the asking builder:
-## [Site, resource], or [] if there is nothing to fetch (or none of it in
-## stock). The oldest site first.
-func take_task(economy: WorldEconomy) -> Array:
+## Next task for the asking builder (at `from`), reserved for them: a tree
+## a site has to fell first, [Site, "fell", Vector2 position] (the nearest),
+## else a unit some site still needs, [Site, resource] - only once its trees
+## are down. [] if there is nothing to do (or none of it in stock). The
+## oldest site first.
+func take_task(economy: WorldEconomy, from := Vector2.ZERO) -> Array:
 	for s in _sites:
+		if not s.fell.is_empty():
+			var best := 0
+			for i in s.fell.size():
+				if s.fell[i].distance_to(from) < s.fell[best].distance_to(from):
+					best = i
+			var pos := s.fell[best]
+			s.fell.remove_at(best)
+			s.felling += 1
+			return [s, "fell", pos]
+		if s.felling > 0:
+			continue # the materials come once the ground is clear
 		for i in s.todo.size():
 			if economy.amount(s.todo[i]) > 0:
 				var res := s.todo[i]
@@ -219,10 +262,25 @@ func take_task(economy: WorldEconomy) -> Array:
 	return []
 
 
-## A reserved unit that was not delivered (no stock left, evening).
-func release(s: Site, res: String) -> void:
-	if _sites.has(s):
+## A reserved task that was not done (no stock left, evening): a unit, or
+## the tree at `tree` ("fell").
+func release(s: Site, res: String, tree := Vector2.INF) -> void:
+	if not _sites.has(s):
+		return
+	if res == "fell":
+		s.felling -= 1
+		if tree != Vector2.INF:
+			s.fell.append(tree)
+	elif res != "":
 		s.todo.append(res)
+
+
+## A builder felled the tree at `pos` for site `s`.
+func fell_done(s: Site, pos: Vector2) -> void:
+	if not _sites.has(s):
+		return
+	s.felling -= 1
+	tree_felled.emit(s.building, pos)
 
 
 func alive(s: Site) -> bool:
@@ -232,6 +290,10 @@ func alive(s: Site) -> bool:
 ## Is there a unit some site needs that is in stock? (Idle builders check.)
 func has_task(economy: WorldEconomy) -> bool:
 	for s in _sites:
+		if not s.fell.is_empty():
+			return true
+		if s.felling > 0:
+			continue
 		for res in s.todo:
 			if economy.amount(res) > 0:
 				return true
@@ -246,6 +308,7 @@ func deliver(s: Site, work := 1.0) -> void:
 		return
 	s.delivered += 1
 	s.goal = maxf(s.goal, float(s.delivered) / s.total)
+	site_progress.emit(s.building, float(s.delivered) / s.total)
 	s.until = maxf(s.until, _clock + work)
 	_remove_flag(s)
 	if s.timeline:
@@ -279,7 +342,8 @@ func cell_progress(cell_id: int) -> float:
 func site_info(b: WorldBuilding) -> Dictionary:
 	for s in _sites:
 		if s.building == b:
-			return {"delivered": s.delivered, "total": s.total, "todo": s.todo.duplicate()}
+			return {"delivered": s.delivered, "total": s.total, "todo": s.todo.duplicate(),
+				"trees": s.fell.size() + s.felling}
 	return {}
 
 

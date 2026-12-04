@@ -725,6 +725,7 @@ func _add_attached(path: String, node: MeshInstance3D) -> void:
 	mi.mesh = _drape(am, node.transform)
 	mi.transform = node.transform
 	add_child(mi)
+	node.set_meta("attached_part", mi) # outlined with the building (Main)
 
 
 ## Free-standing deco from a building's pool (its style's deco entries: item
@@ -809,6 +810,7 @@ func _contact_shadow(node: MeshInstance3D) -> void:
 	var f: Vector2 = node.mesh.get_meta("footprint", Vector2(node.mesh.get_aabb().size.x, node.mesh.get_aabb().size.z))
 	var mi := MeshInstance3D.new()
 	mi.name = "ContactShadow"
+	mi.set_meta("no_outline", true) # the hover outline traces the building, not this
 	var q := QuadMesh.new()
 	q.orientation = PlaneMesh.FACE_Y
 	q.size = f * 1.45

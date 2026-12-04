@@ -144,6 +144,7 @@ static func _built(key: String) -> Array:
 		"gatherers": _gatherers(b)
 		"fishers": _fishers(b)
 		"woodcamp": _woodcamp(b)
+		"storage": _storage(b)
 		"digpit": _digpit(b, PackedFloat32Array())
 		"hay": _hay(b)
 		"bench": _bench(b)
@@ -555,6 +556,31 @@ static func _woodcamp(b: _B) -> void:
 	_log_pile(b, Vector3(0.14, 0.03, zb + 0.2), Vector3.BACK, 0.28, 0.042, 3)
 	b.attached = false
 	b.footprint = Vector2(w + 0.5, d + 0.62)
+
+
+## Storage: a plain platform of planks on short leaning posts, raised off the
+## wet ground on two log bearers, with a step at the front - where the clan
+## keeps its building materials. The deck stays bare: WorldStorage stacks
+## the stored goods on it (mesh meta "deck": Vector3(width, top height,
+## depth), model units).
+static func _storage(b: _B) -> void:
+	var st: Resource = style("storage")
+	var w: float = st.width
+	var d: float = st.depth
+	var h: float = st.deck_height
+	var r: float = st.post_radius
+	var t := 0.045
+	var under := h - t
+	var zs: Array[float] = [-d * 0.5 + 0.1, d * 0.5 - 0.1]
+	for x: float in [-w * 0.5 + 0.1, 0.0, w * 0.5 - 0.1]:
+		for z: float in zs:
+			_post(b, Vector3(x, 0, z), under - r, r, 0.015)
+	for z: float in zs:
+		b.beam(Vector3(-w * 0.5 - 0.05, under - r, z), Vector3(w * 0.5 + 0.05, under - r, z), r, 6, Mat.LOGS_H, Mat.LOG_END)
+	b.box(Vector3(0, under, 0), Vector3(w, t, d), Mat.PLANKS)
+	b.box(Vector3(0, 0, d * 0.5 + 0.09), Vector3(0.34, under * 0.5, 0.16), Mat.PLANKS)
+	b.meta["deck"] = Vector3(w, h, d)
+	b.footprint = Vector2(w + 0.2, d + 0.4)
 
 
 ## Digpit: a round hole dug into the ground (the terrain is cut away above

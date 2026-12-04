@@ -46,6 +46,7 @@ const DEFS := {
 	"woodcamp": {"name": "Woodcamp", "mesh": "gen://woodcamp", "roof": [], "props": []},
 	"fishers": {"name": "Fishers Hut", "mesh": "gen://fishers", "roof": [], "props": []},
 	"reedcamp": {"name": "Reedcamp", "mesh": "gen://reedcamp", "roof": [], "props": []},
+	"storage": {"name": "Storage", "mesh": "gen://storage", "roof": [], "props": []},
 }
 ## Buildings the lord can order (zone ring, WorldZones), in ring order:
 ## id -> {type: the cell type the cell becomes, needs: terrain tags, any one
@@ -61,7 +62,13 @@ const PLACEABLE := {
 	"fishers": {"type": CellType.SHORE, "needs": ["shore"], "cost": {"wood": 4, "reed": 1}},
 	"woodcamp": {"type": CellType.WOODLAND, "needs": ["forest"], "cost": {"wood": 3}},
 	"digpit": {"type": CellType.SETTLEMENT, "needs": ["swamp"], "cost": {"wood": 2}},
+	"storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 3}},
 }
+## Building materials, kept at the storages (WorldStorage) once there is one -
+## producers bring them there and builders fetch them from there; before
+## that (and for everything else: food, water) the clan hall holds the stock.
+## Display order on the storage deck.
+const STORED := ["wood", "planks", "reed", "stone", "turf", "mud"]
 ## Display names of the terrain tags (for "Needs meadow or swamp").
 const NEED_NAMES := {
 	"meadow": "meadow", "swamp": "swamp", "forest": "forest", "shore": "a water's edge",

@@ -50,9 +50,16 @@ var _preview: MeshInstance3D
 var _marker: MeshInstance3D
 var _props: WorldProps
 var _grass: WorldGrass
+## Grass, trees and rocks that construction clears go over a moment, bit by
+## bit as the work goes on (shared by props and grass).
+var _fader: InstanceFader
+## Site -> the trees its builders fell before it goes up (map positions).
+var _fell := {}
 var _village: WorldVillage
 var _fire: WorldFire
 var _villagers: WorldVillagers
+var _monsters: WorldMonsters
+var _spearmen: WorldSpearmen
 ## The settlement's resource stock (reset on every new map).
 var economy := WorldEconomy.new()
 ## Paths for the player (whole playable map; water, forest, buildings blocked).
@@ -106,9 +113,15 @@ func regenerate() -> void:
 	_village.build(generator)
 	_terrain_mat.set_shader_parameter("holes", _village.terrain_holes())
 	economy.reset()
+	_fader.clear()
+	_fell.clear()
 	_villagers.build(generator, _village, economy, overlay)
 	_fire.build(generator, _village.hearth_cell, _village.fire_pos)
 	_heat.build(generator, _village.hearth_cell)
+	_monsters.build(generator, _village)
+	# (The starting spearmen come with the player, see Main.)
+	_spearmen.build(generator, player_paths, _monsters, _villagers)
+	_spearmen.slow = overlay.walk_factor
 	if _village.hearth_cell >= 0:
 		# The fire is selectable like a building.
 		var k := settings.cell_size / 9.8
@@ -180,13 +193,54 @@ func _rebuild_player_paths() -> void:
 	player_paths.build(generator, _village, Rect2(lo, hi - lo).grow(1.0), 0.6, overlay, true, true)
 
 
-## A construction site became a building (WorldConstruction): clear trees
-## from its cell, keep grass out of it, cut a dig pit's hole, and let the
-## player route around it. Only the building's cell is updated - rebuilding
-## props, grass and the player's walk grid over the whole map stalls the
-## game for a second. (The villagers update their own paths.)
+## A construction site was laid out (WorldConstruction): the builders clear
+## its ground as they go - the grass and trees on its footprint at once, the
+## rest of what the finished building leaves no room for (its cell's trees,
+## three in four tufts of grass) from the site outward with the progress.
+func site_started(b: WorldBuilding) -> void:
+	var area := cell_rect(generator, b.cell_id)
+	_props.blocked_cells = _village.cells
+	_props.clear_spots = _village.clear_spots
+	_fell[b] = _props.plan_site(b, area)
+	_grass.plan_site(b, area)
+
+
+## The trees standing where site `b` clears its ground (WorldConstruction
+## has builders fell them before the materials come).
+func trees_to_fell(b: WorldBuilding) -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	out.assign(_fell.get(b, []))
+	return out
+
+
+## A builder felled the tree at `pos` for site `b`: it falls away from the
+## site.
+func fell_tree(b: WorldBuilding, pos: Vector2) -> void:
+	_props.fell(pos, Vector2(b.node.global_position.x, b.node.global_position.z))
+
+
+## Share of the site's cost worked in so far (0..1).
+func site_progress(b: WorldBuilding, progress: float) -> void:
+	_fader.progress(b, progress)
+
+
+## A site was cancelled: what is cleared stays cleared.
+func site_cancelled(b: WorldBuilding) -> void:
+	_fader.drop(b)
+	_fell.erase(b)
+	_grass.site_cancelled(b)
+
+
+## A construction site became a building (WorldConstruction): clear what is
+## left of its ground (trees from its cell, grass out of it), cut a dig pit's
+## hole, and let the player route around it. Only the building's cell is
+## updated - rebuilding props, grass and the player's walk grid over the
+## whole map stalls the game for a second. (The villagers update their own
+## paths.)
 func building_added(b: WorldBuilding) -> void:
 	var area := cell_rect(generator, b.cell_id)
+	_fader.flush(b)
+	_fell.erase(b)
 	_props.blocked_cells = _village.cells
 	_props.clear_spots = _village.clear_spots
 	_props.clear_cell(b.cell_id, area)
@@ -204,9 +258,24 @@ static func cell_rect(gen: WorldGenerator, id: int) -> Rect2:
 	return r.grow(1.0)
 
 
+## The ground mesh (e.g. an occluder for the building outlines).
+func terrain() -> MeshInstance3D:
+	return _terrain
+
+
 ## The workers (time of day is fed in from the day / night cycle).
 func villagers() -> WorldVillagers:
 	return _villagers
+
+
+## The swamp monsters (come out at night; night is fed in by set_light_level).
+func monsters() -> WorldMonsters:
+	return _monsters
+
+
+## The spearmen (guards; they walk the player's path grid).
+func spearmen() -> WorldSpearmen:
+	return _spearmen
 
 
 ## Shared material of all grass clusters (tweak its shader parameters live).
@@ -229,10 +298,14 @@ func is_night() -> bool:
 ## and trails it at dawn.
 func set_light_level(level: float, night: float, firelight: float = -1.0) -> void:
 	_night = night
+	if _monsters:
+		_monsters.night = night
 	if firelight < 0.0:
 		firelight = night
 	if _fire:
 		_fire.night = firelight
+	if _spearmen:
+		_spearmen.night = firelight
 	BuildingGen.material().set_shader_parameter("glow", firelight)
 	if _heat:
 		_heat.night = firelight
@@ -376,6 +449,11 @@ func _ensure_nodes() -> void:
 	_grass = WorldGrass.new()
 	_grass.name = "Grass"
 	add_child(_grass)
+	_fader = InstanceFader.new()
+	_fader.name = "GroundFader"
+	add_child(_fader)
+	_props.fader = _fader
+	_grass.fader = _fader
 
 	_village = WorldVillage.new()
 	_village.name = "Village"
@@ -384,6 +462,14 @@ func _ensure_nodes() -> void:
 	_villagers = WorldVillagers.new()
 	_villagers.name = "Villagers"
 	add_child(_villagers)
+
+	_monsters = WorldMonsters.new()
+	_monsters.name = "Monsters"
+	add_child(_monsters)
+
+	_spearmen = WorldSpearmen.new()
+	_spearmen.name = "Spearmen"
+	add_child(_spearmen)
 
 	_fire = WorldFire.new()
 	_fire.name = "Fire"

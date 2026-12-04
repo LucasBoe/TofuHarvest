@@ -30,8 +30,11 @@ var _gen: WorldGenerator
 var _overlay: WorldOverlay
 var _village: WorldVillage
 var _avoid: Array = [] # grown building footprints
-## Village cells whose grass is already thinned (see clear_building).
+## Village cells whose grass is already thinned (see plan_site; the value
+## is the site that does it while it is being built).
 var _thinned := {}
+## Animates the grass the builders trample (set by WorldMap).
+var fader: InstanceFader
 var _side := 0
 var _origin := Vector2.ZERO
 var _density := FastNoiseLite.new()
@@ -111,32 +114,91 @@ func build(gen: WorldGenerator, overlay: WorldOverlay, village: WorldVillage) ->
 		_chunks.append([(Vector2(key) + Vector2(0.5, 0.5)) * CHUNK, node])
 
 
-## A building went up (`area`: its cell's bounding box): removes the grass a
-## full build would no longer place - under its grown footprint, in clear
-## spots, and three in four tufts the first time its cell is village ground -
+## A construction site was laid out (`area`: its cell's bounding box): plans
+## the grass its builders trample (InstanceFader) - under its grown
+## footprint at once, then as the work goes on, from the site outward, in
+## its clear spots and three in four tufts of the cell the first time the
+## cell is village ground. The finished building leaves the same grass a
+## full build would place.
+func plan_site(b: WorldBuilding, area: Rect2) -> void:
+	if _gen == null or fader == null:
+		return
+	var gen := _gen
+	var id := b.cell_id
+	var center := Vector2(b.node.global_position.x, b.node.global_position.z)
+	var avoid := _grown(b)
+	var thin := _village.cells.has(id) and not _thinned.has(id)
+	if thin:
+		_thinned[id] = b
+	var reach := InstanceFader.reach(gen.cells[id].outline, center)
+	var spots: Array = _village.clear_spots.filter(func(cs: Array) -> bool: return area.has_point(cs[0]))
+	var items := []
+	for it: Array in fader.scan(self, area):
+		var p: Vector2 = it[2]
+		var thr := -1.0
+		if not avoid.is_empty() and Geometry2D.is_point_in_polygon(p, avoid):
+			thr = 0.0
+		else:
+			for cs: Array in spots:
+				var r: float = cs[1] * 0.6
+				if p.distance_to(cs[0]) < r:
+					thr = InstanceFader.ring_threshold(p.distance_to(cs[0]) / r, p)
+					break
+			if thr < 0.0 and thin and gen.cell_at(p) == id and _trampled(p):
+				thr = InstanceFader.ring_threshold(p.distance_to(center) / reach, p)
+		if thr >= 0.0:
+			items.append([it[0], it[1], p, thr])
+	fader.plan(b, items, center, InstanceFader.FLATTEN)
+
+
+## The site was cancelled: if it was thinning its cell, the next one will.
+func site_cancelled(b: WorldBuilding) -> void:
+	if is_same(_thinned.get(b.cell_id), b):
+		_thinned.erase(b.cell_id)
+
+
+## A building went up (`area`: its cell's bounding box): tramples what is
+## left of the grass a full build would no longer place - under its grown
+## footprint, in clear spots, and three in four tufts the first time its cell
+## is village ground (normally the site's plan took it all already) -
 ## without re-scattering the whole map.
 func clear_building(b: WorldBuilding, area: Rect2) -> void:
 	if _gen == null:
 		return
 	var gen := _gen
-	var grown := Geometry2D.offset_polygon(b.footprint, 0.5)
-	var avoid: PackedVector2Array = grown[0] if not grown.is_empty() else PackedVector2Array()
+	var avoid := _grown(b)
 	if not avoid.is_empty():
 		_avoid.append(avoid)
-	var thin := _village.cells.has(b.cell_id) and not _thinned.has(b.cell_id)
+	var thin := _village.cells.has(b.cell_id) and (not _thinned.has(b.cell_id) or is_same(_thinned[b.cell_id], b))
 	if thin:
-		_thinned[b.cell_id] = true
+		_thinned[b.cell_id] = true # (another site still thinning it keeps doing so)
 	var id := b.cell_id
+	var center := Vector2(b.node.global_position.x, b.node.global_position.z)
 	var spots: Array = _village.clear_spots.filter(func(cs: Array) -> bool: return area.has_point(cs[0]))
-	WorldProps.hide_instances(self, area, func(p: Vector2) -> bool:
+	var drop := func(p: Vector2) -> bool:
 		if not avoid.is_empty() and Geometry2D.is_point_in_polygon(p, avoid):
 			return true
 		for cs: Array in spots:
 			if p.distance_to(cs[0]) < cs[1] * 0.6:
 				return true
-		# Trampled village ground keeps a quarter (stable per position).
-		return thin and gen.cell_at(p) == id \
-			and float(hash(Vector2i(roundi(p.x * 64.0), roundi(p.y * 64.0))) & 0xFFFF) / 65535.0 > 0.25)
+		return thin and gen.cell_at(p) == id and _trampled(p)
+	if fader == null:
+		WorldProps.hide_instances(self, area, drop)
+		return
+	for it: Array in fader.scan(self, area):
+		if drop.call(it[2]):
+			fader.fade(it[0], it[1], InstanceFader._hash01(it[0], it[1]) * InstanceFader.STAGGER, InstanceFader.FLATTEN, center)
+
+
+## The footprint grown by the grass-free margin around buildings.
+static func _grown(b: WorldBuilding) -> PackedVector2Array:
+	var grown := Geometry2D.offset_polygon(b.footprint, 0.5)
+	return grown[0] if not grown.is_empty() else PackedVector2Array()
+
+
+## Trampled village ground keeps a quarter of its grass (stable per position).
+static func _trampled(p: Vector2) -> bool:
+	return float(hash(Vector2i(roundi(p.x * 64.0), roundi(p.y * 64.0))) & 0xFFFF) / 65535.0 > 0.25
 
 
 ## Shows chunks near the view; everything off when zoomed far out.

@@ -10,7 +10,7 @@ extends MeshInstance3D
 
 ## BuildingGen key (kind / variant): huts 0-1 stand on the ground, 2-3 on stilts.
 @export_enum("clan_hall", "hut/0", "hut/1", "hut/2", "hut/3", "reedcamp", "farm", "gatherers",
-		"fishers", "woodcamp", "digpit") var kind: String = "hut/0":
+		"fishers", "woodcamp", "digpit", "storage") var kind: String = "hut/0":
 	set(v):
 		kind = v
 		style = BuildingGen.style(v)

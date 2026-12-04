@@ -51,6 +51,8 @@ const SCALE_ROCK_SMALL := 0.6
 var blocked_cells: Dictionary = {}
 ## [[Vector2 center, radius], ...] kept free of props (e.g. around buildings).
 var clear_spots: Array = []
+## Animates the props construction clears (set by WorldMap).
+var fader: InstanceFader
 
 ## Chunk edge length in world units; view size (ortho) below which real
 ## models are shown.
@@ -169,9 +171,91 @@ func build(gen: WorldGenerator, overlay: WorldOverlay) -> void:
 		_build_chunk(key, chunks[key])
 
 
-## A building went up in cell `id` (`area`: its bounding box): removes the
-## props a full build would no longer place there - everything in the cell if
-## it is now village ground (blocked_cells), and everything in clear_spots -
+## A construction site was laid out (`area`: its cell's bounding box):
+## finds what its ground has to be cleared of - in and right around its
+## footprint, everything in the cell if it is village ground (blocked_cells)
+## and in its clear spots, plus any tree whose crown would hang over it.
+## Bushes and rocks are planned to sink away (InstanceFader: around the
+## footprint at once, the rest from the site outward as the work goes on).
+## Trees are returned instead (map positions): builders fell them before
+## building starts (fell()).
+func plan_site(b: WorldBuilding, area: Rect2) -> Array[Vector2]:
+	var trees: Array[Vector2] = []
+	if _gen == null or fader == null:
+		return trees
+	var gen := _gen
+	var id := b.cell_id
+	var center := Vector2(b.node.global_position.x, b.node.global_position.z)
+	var grown := Geometry2D.offset_polygon(b.footprint, SITE_MARGIN)
+	var near: PackedVector2Array = grown[0] if not grown.is_empty() else PackedVector2Array()
+	var whole := blocked_cells.has(id)
+	var reach := InstanceFader.reach(gen.cells[id].outline, center)
+	var spots: Array = clear_spots.filter(func(cs: Array) -> bool: return area.has_point(cs[0]))
+	var items := []
+	var seen := {}
+	# The site as a circle, for crowns reaching over it.
+	var site_r := 0.0
+	for q in b.footprint:
+		site_r = maxf(site_r, q.distance_to(center))
+	for it: Array in fader.scan(self, area.grow(CROWN_REACH)):
+		var p: Vector2 = it[2]
+		var thr := -1.0
+		var tall := InstanceFader.height_of(it[0], it[1]) > InstanceFader.TALL
+		if tall and p.distance_to(center) < site_r + _crown(it[0], it[1]) * 0.8:
+			thr = 0.0 # its crown would cover the building
+		elif not area.has_point(p):
+			continue
+		elif not near.is_empty() and Geometry2D.is_point_in_polygon(p, near):
+			thr = 0.0
+		elif whole and gen.cell_at(p) == id:
+			thr = InstanceFader.ring_threshold(p.distance_to(center) / reach, p)
+		else:
+			for cs: Array in spots:
+				if p.distance_to(cs[0]) < cs[1]:
+					thr = InstanceFader.ring_threshold(p.distance_to(cs[0]) / cs[1], p)
+					break
+		if thr < 0.0:
+			continue
+		if tall:
+			# A tree (both of its LOD copies share the spot): felled by hand.
+			var key := Vector2i(roundi(p.x * 20.0), roundi(p.y * 20.0))
+			if not seen.has(key):
+				seen[key] = true
+				trees.append(p)
+		else:
+			items.append([it[0], it[1], p, thr])
+	fader.plan(b, items, center)
+	return trees
+
+
+## A builder felled the tree standing at `pos`: it falls away from `from`
+## (the site) and sinks into the ground (every LOD copy of it).
+func fell(pos: Vector2, from: Vector2) -> void:
+	if fader == null:
+		return
+	for it: Array in fader.scan(self, Rect2(pos - Vector2(0.3, 0.3), Vector2(0.6, 0.6))):
+		if (it[2] as Vector2).distance_to(pos) < 0.1:
+			fader.fade(it[0], it[1], 0.0, InstanceFader.AUTO, from)
+
+
+## Props this close around a new site's footprint are cleared at once.
+const SITE_MARGIN := 0.8
+## How far beyond a site's cell trees are checked for crowns over it.
+const CROWN_REACH := 4.0
+
+
+## Crown radius of instance `i` of `mm` (world units, from its mesh bounds).
+static func _crown(mm: MultiMesh, i: int) -> float:
+	if mm.mesh == null:
+		return 0.0
+	var box := mm.mesh.get_aabb()
+	return maxf(box.size.x, box.size.z) * 0.5 * mm.get_instance_transform(i).basis.x.length()
+
+
+## A building went up in cell `id` (`area`: its bounding box): clears what
+## is left of the props a full build would no longer place there -
+## everything in the cell if it is now village ground (blocked_cells), and
+## everything in clear_spots (normally the site's plan took it all already) -
 ## without re-scattering the whole map.
 func clear_cell(id: int, area: Rect2) -> void:
 	if _gen == null:
@@ -179,13 +263,22 @@ func clear_cell(id: int, area: Rect2) -> void:
 	var gen := _gen
 	var whole := blocked_cells.has(id)
 	var spots: Array = clear_spots.filter(func(cs: Array) -> bool: return area.has_point(cs[0]))
-	hide_instances(self, area, func(p: Vector2) -> bool:
+	var drop := func(p: Vector2) -> bool:
 		if whole and gen.cell_at(p) == id:
 			return true
 		for cs: Array in spots:
 			if p.distance_to(cs[0]) < cs[1]:
 				return true
-		return false)
+		return false
+	if fader == null:
+		hide_instances(self, area, drop)
+		return
+	# Sinking only: nothing falls onto the finished building (its trees
+	# were felled before it went up).
+	var center := gen.cells[id].centroid
+	for it: Array in fader.scan(self, area):
+		if drop.call(it[2]):
+			fader.fade(it[0], it[1], InstanceFader._hash01(it[0], it[1]) * InstanceFader.STAGGER, InstanceFader.SINK, center)
 
 
 ## Hides (zero scale) every MultiMesh instance under `root` whose position
