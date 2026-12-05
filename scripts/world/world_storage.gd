@@ -33,6 +33,9 @@ const NUDGE := [0, 1, -1, 1]
 ## Stacks per row on a deck: the back row fills first, the front row sits
 ## staggered in front of it.
 const PER_ROW := 3
+## Pixels each item in the lord's pack sits above the one below (pack_texture:
+## tighter than a stack, it shows every item - up to PlayerRider.CARRY_MAX).
+const PACK_STEP := 3
 ## Loose goods set down this close to a pile join it.
 const PILE_RADIUS := 1.4
 ## Spacing of the stacks in a loose pile (world units).
@@ -180,10 +183,11 @@ static func door(b: WorldBuilding) -> Vector2:
 ## `n` units of `res` arrive at `at`: into storage `into` as far as it has
 ## room, the rest set down loose there (joining a pile close by).
 ## `building`: a load coming back from a building site (WorldEconomy.add).
-func deposit(res: String, n: int, at: Vector2, into: WorldBuilding = null, building := false) -> void:
+func deposit(res: String, n: int, at: Vector2, into: WorldBuilding = null, building := false,
+		activity := "") -> void:
 	if n <= 0:
 		return
-	economy.add(res, n, building)
+	economy.add(res, n, building, activity)
 	if into != null and _held.has(into):
 		var k := mini(n, room(into))
 		if k > 0:
@@ -196,21 +200,21 @@ func deposit(res: String, n: int, at: Vector2, into: WorldBuilding = null, build
 	_dirty = true
 
 
-## The place holding `res` on the shortest way from `from` to `to`:
-## [walk-to position, place (a storage WorldBuilding or a Pile)], or [] if
-## none has any.
-func source(res: String, from: Vector2, to: Vector2) -> Array:
+## The place holding `res` (at least `n` units of it) on the shortest way
+## from `from` to `to`: [walk-to position, place (a storage WorldBuilding or
+## a Pile)], or [] if none has that many.
+func source(res: String, from: Vector2, to: Vector2, n := 1) -> Array:
 	var best := []
 	var best_d := INF
 	for b in storages():
-		if int((_held[b] as Dictionary).get(res, 0)) > 0:
+		if int((_held[b] as Dictionary).get(res, 0)) >= n:
 			var p := door(b)
 			var d := from.distance_to(p) + p.distance_to(to)
 			if d < best_d:
 				best_d = d
 				best = [p, b]
 	for pile in _piles:
-		if pile.available(res) > 0:
+		if pile.available(res) >= n:
 			var p := approach(pile, from)
 			var d := from.distance_to(p) + p.distance_to(to)
 			if d < best_d:
@@ -222,7 +226,7 @@ func source(res: String, from: Vector2, to: Vector2) -> Array:
 ## Takes `n` units of `res` from `place` (a storage or a Pile, from source());
 ## false (and nothing taken) if it does not hold that many any more.
 ## `building`: material for a building site (WorldEconomy.take).
-func withdraw(place: Variant, res: String, n := 1, building := false) -> bool:
+func withdraw(place: Variant, res: String, n := 1, building := false, activity := "") -> bool:
 	var items: Dictionary
 	if place is Pile:
 		if not _piles.has(place) or (place as Pile).available(res) < n:
@@ -232,7 +236,7 @@ func withdraw(place: Variant, res: String, n := 1, building := false) -> bool:
 		items = _held[place]
 	else:
 		return false
-	if int(items.get(res, 0)) < n or not economy.take(res, n, building):
+	if int(items.get(res, 0)) < n or not economy.take(res, n, building, activity):
 		return false
 	items[res] = int(items[res]) - n
 	if int(items[res]) <= 0:
@@ -241,6 +245,29 @@ func withdraw(place: Variant, res: String, n := 1, building := false) -> bool:
 		_piles.erase(place)
 	_dirty = true
 	return true
+
+
+## A copy of the top icon of storage b's stack of `res`, where it lies on the
+## deck (null if b holds none), to show one item carried off: added here, the
+## caller moves it (its position is the icon's bottom middle) and frees it.
+func lift_item(b: WorldBuilding, res: String) -> Sprite3D:
+	var held := contents(b)
+	var k := held.keys().find(res)
+	if k < 0:
+		return null
+	var deck: Vector3 = (b.node as MeshInstance3D).mesh.get_meta("deck", Vector3(1.7, 0.15, 1.15))
+	var s := _sprite()
+	s.texture = _stack_texture(res, 1)
+	s.offset = Vector2(-s.texture.get_width() * 0.5, 0)
+	s.position = _rest_transform(b) * _slots(held.size(), deck)[k]
+	# Up the (billboard) stack to its top layer, nudged as it is.
+	var top := clampi(ceili(float(held[res]) / PER_ICON), 1, MAX_STACK) - 1
+	var cam := get_viewport().get_camera_3d()
+	if cam:
+		var px := CameraController.SPRITE_PIXEL
+		s.position += cam.global_basis.y * (top * STEP * px) + cam.global_basis.x * (int(NUDGE[top % NUDGE.size()]) * px)
+	add_child(s)
+	return s
 
 
 ## Where a villager coming from `from` stands to reach into a pile.
@@ -519,15 +546,39 @@ func _sprite() -> Sprite3D:
 ## A pile of `count` icons of `res`, bottom up, each outlined (the outline of
 ## one over the icon below keeps them apart).
 static func _stack_texture(res: String, count: int) -> Texture2D:
-	var key := "%s:%d" % [res, count]
+	var layers: Array[String] = []
+	for k in count:
+		layers.append(res)
+	return _layers_texture(layers)
+
+
+## What the lord carries ({resource: units}) as one pile on his horse's back:
+## an icon per item (in display order), PACK_STEP apart.
+static func pack_texture(cargo: Dictionary) -> Texture2D:
+	var layers: Array[String] = []
+	for r: String in Buildings.STORED:
+		for k in int(cargo.get(r, 0)):
+			layers.append(r)
+	return _layers_texture(layers, PACK_STEP)
+
+
+## Icons piled bottom up, one per layer (a resource each), `step` pixels
+## apart, each outlined and centered over the one below, nudged a little
+## sideways.
+static func _layers_texture(layers: Array[String], step := STEP) -> Texture2D:
+	var key := "%d:%s" % [step, ",".join(layers)]
 	if _textures.has(key):
 		return _textures[key]
-	var icon := _icon(res)
-	var iw := icon.get_width()
-	var ih := icon.get_height()
-	var img := Image.create(iw + 2, ih + (count - 1) * STEP, false, Image.FORMAT_RGBA8)
-	for k in count:
-		var at := Vector2i(1 + int(NUDGE[k % NUDGE.size()]), img.get_height() - ih - k * STEP)
+	var w := 1
+	var h := 1
+	for k in layers.size():
+		var icon := _icon(layers[k])
+		w = maxi(w, icon.get_width() + 2)
+		h = maxi(h, icon.get_height() + k * step)
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	for k in layers.size():
+		var icon := _icon(layers[k])
+		var at := Vector2i((w - icon.get_width()) / 2 + int(NUDGE[k % NUDGE.size()]), h - icon.get_height() - k * step)
 		img.blend_rect(icon, Rect2i(Vector2i.ZERO, icon.get_size()), at)
 	var tex := ImageTexture.create_from_image(img)
 	_textures[key] = tex

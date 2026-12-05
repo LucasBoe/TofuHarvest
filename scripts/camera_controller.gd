@@ -4,8 +4,9 @@ extends Node3D
 ## the camera orbits it.
 ##
 ##   WASD / arrows / screen edge   pan          (Shift = faster)
-##   Right mouse drag              grab & drag the ground
-##   Middle mouse drag             rotate (horizontal) + tilt (vertical)
+##   Middle mouse drag             grab & drag the ground
+##   Right mouse drag              rotate (horizontal) + tilt (vertical), once
+##                                 past DRAG_SLOP (a right click gives orders)
 ##   Q / E                         rotate        R / F  tilt
 ##   Mouse wheel / + -             zoom toward the cursor in steps
 ##   Home                          reset view
@@ -66,6 +67,13 @@ var ground_height: Callable
 ## Following survives rotation / zoom; manually panning releases it.
 var follow_target: Node3D
 var following := false
+## A talk being framed (frame()): the camera looks past _frame_at so it sits
+## _frame_low (fraction of the view height) below the middle of the screen.
+var _framing := false
+var _frame_at := Vector2.ZERO
+var _frame_low := 0.0
+## Panned away by hand during a talk: no framing until unframe().
+var _frame_let_go := false
 
 var _target_pos := Vector3.ZERO
 var _last_tick := 0
@@ -78,6 +86,11 @@ var _zoom := 120.0
 var _tilt := 0.0
 var _rotating := false
 var _panning := false
+## Where the right button went down (-1: up): the view turns only once the
+## cursor moved DRAG_SLOP window pixels from there, so a right click (Main:
+## orders) never nudges it.
+var _rmb_from := Vector2(-1, -1)
+const DRAG_SLOP := 6.0 # (Main.CLICK_SLOP)
 var _home := {}
 
 
@@ -181,6 +194,30 @@ func follow(target: Node3D) -> void:
 		_target_pos = Vector3(target.position.x, 0.0, target.position.z)
 
 
+## Frames a talk: the camera eases over to look past `at` (map space), so it
+## sits `low` (fraction of the view height) below the middle of the screen -
+## room above for a speech bubble. Call every frame while it lasts;
+## unframe() ends it (back to following, if it was). Panning by hand lets go
+## of it.
+func frame(at: Vector2, low: float) -> void:
+	if _frame_let_go:
+		return
+	_framing = true
+	_frame_at = at
+	_frame_low = low
+
+
+func unframe() -> void:
+	_framing = false
+	_frame_let_go = false
+
+
+func _let_go() -> void:
+	if _framing:
+		_framing = false
+		_frame_let_go = true
+
+
 func reset_view() -> void:
 	following = false
 	if _home.is_empty():
@@ -203,16 +240,20 @@ func _unhandled_input(event: InputEvent) -> void:
 				if mb.pressed:
 					_wheel(mb.position, -(mb.factor if mb.factor > 0.0 else 1.0))
 			MOUSE_BUTTON_MIDDLE:
-				_rotating = mb.pressed
-			MOUSE_BUTTON_RIGHT:
 				_panning = mb.pressed
+			MOUSE_BUTTON_RIGHT:
+				_rmb_from = mb.position if mb.pressed else Vector2(-1, -1)
+				_rotating = false
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
+		if _rmb_from.x >= 0.0 and not _rotating and mm.position.distance_to(_rmb_from) > DRAG_SLOP:
+			_rotating = true
 		if _rotating:
 			_target_yaw -= mm.relative.x * drag_rotate_speed
 			_target_tilt += mm.relative.y * drag_tilt_speed
 		elif _panning and mm.relative != Vector2.ZERO:
 			following = false
+			_let_go()
 			# Grab the ground: move exactly as far as the cursor moved on the map.
 			var k := _world_per_pixel()
 			_target_pos += _ground_basis() * Vector3(-mm.relative.x * k, 0.0, -mm.relative.y * k / sin(_pitch()))
@@ -223,6 +264,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var pg := event as InputEventPanGesture
 		if pg.delta != Vector2.ZERO:
 			following = false
+			_let_go()
 		var k := _world_per_pixel() * 8.0
 		_target_pos += _ground_basis() * Vector3(pg.delta.x * k, 0.0, pg.delta.y * k)
 	elif event is InputEventKey:
@@ -323,11 +365,16 @@ func _process(scaled_delta: float) -> void:
 		_target_tilt -= tilt_speed * delta
 	if input != Vector2.ZERO:
 		following = false
+		_let_go()
 		input = input.normalized() * _zoom * pan_speed * fast * delta
 		_target_pos += _ground_basis() * Vector3(input.x, 0.0, input.y)
 
 	if following and is_instance_valid(follow_target):
 		_target_pos = Vector3(follow_target.position.x, 0.0, follow_target.position.z)
+	if _framing:
+		# Ground straight ahead (screen up) shows sin(pitch) as tall on screen.
+		var ahead := _frame_low * _target_zoom / maxf(sin(_pitch()), 0.1)
+		_target_pos = Vector3(_frame_at.x, 0.0, _frame_at.y) + _ground_basis() * Vector3(0.0, 0.0, -ahead)
 
 	var flat := Vector2(_target_pos.x, _target_pos.z)
 	if flat.length() > bounds_radius:

@@ -16,6 +16,10 @@ const TEX_DIR := "res://sprites/ui/theme/"
 const THEME_PATH := "res://ui/default_theme.tres"
 const FONT_PATH := "res://fonts/Cuboid.ttf"
 const FONT_SIZE := 16
+## Headlines (HeaderLabel, TitleLabel at 16 and 32 px): Grape Soda, a 16 px
+## pixel font, so they stay pixel perfect - Cuboid is 13 px, uneven at those
+## sizes.
+const HEADLINE_FONT_PATH := "res://fonts/GrapeSoda.ttf"
 
 const P := preload("res://scripts/ui/ui_palette.gd")
 
@@ -502,10 +506,13 @@ func _build_theme() -> Theme:
 	t.set_stylebox("disabled", "SlotButton", slot)
 	t.set_stylebox("focus", "SlotButton", StyleBoxEmpty.new())
 	# Section headings ("EQUIPMENT", "STATS") and secondary text.
+	var headline: FontFile = load(HEADLINE_FONT_PATH)
 	t.set_type_variation("HeaderLabel", "Label")
+	t.set_font("font", "HeaderLabel", headline)
 	t.set_color("font_color", "HeaderLabel", P.FRAME_LIGHT)
 	t.set_font_size("font_size", "HeaderLabel", FONT_SIZE)
 	t.set_type_variation("TitleLabel", "Label")
+	t.set_font("font", "TitleLabel", headline)
 	t.set_color("font_color", "TitleLabel", P.GOLD)
 	t.set_font_size("font_size", "TitleLabel", FONT_SIZE * 2)
 	t.set_constant("shadow_offset_y", "TitleLabel", 2 * SCALE)

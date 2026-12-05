@@ -101,9 +101,11 @@ func setup(p_village: WorldVillage) -> void:
 
 
 ## Puts one site for b in the cell's next free slot (each order fills one
-## slot; ordering again fills the next). Returns false if it does not fit.
-func start(cell_id: int, b: String) -> bool:
-	var wb := village.add_site(cell_id, b)
+## slot; ordering again fills the next), or exactly on `at` (Vector3(x, z,
+## yaw): the spot peg it was ordered on, WorldSpots). Returns false if it
+## does not fit.
+func start(cell_id: int, b: String, at := Vector3.INF) -> bool:
+	var wb := village.add_site(cell_id, b, at)
 	if wb == null:
 		return false
 	var s := Site.new()
@@ -127,6 +129,10 @@ func start(cell_id: int, b: String) -> bool:
 	s.flag = WorldZones.make_flag(WorldZones.building_color(b))
 	mi.get_parent().add_child(s.flag)
 	s.flag.global_position = mi.global_position
+	# It grows out of the spot's peg (peg height -> flag post), with a bounce.
+	s.flag.scale = Vector3(1.0, WorldSpots.PEG_SIZE.y / WorldZones.FLAG_HEIGHT, 1.0)
+	s.flag.create_tween().set_ignore_time_scale(true).tween_property(s.flag, "scale", Vector3.ONE, 0.35) \
+		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	_sites.append(s)
 	sites_changed.emit(cell_id)
 	site_started.emit(wb)

@@ -4,8 +4,10 @@ extends Node3D
 ## (styled by ui/default_theme.tres).
 ##
 ## Controls:
-##   WASD / screen edges: pan   Right-drag: drag map   Middle-drag: rotate + tilt
-##   Right click (no drag): open the building ring on any eligible cell
+##   WASD / screen edges: pan   Middle-drag: drag map   Right-drag: rotate + tilt
+##   Left click (no drag) on the ground: open the building ring on any
+##      eligible cell (the player and spearmen stay selected)
+##   Hover: free building spots near the cursor show   Alt: show them all
 ##   Q/E: rotate   R/F: tilt   Wheel: zoom to cursor   Shift: fast   Home: reset
 ##   B: road tool (click to start, click to build, Shift+click removes,
 ##      Esc / right click cancels)
@@ -13,9 +15,14 @@ extends Node3D
 ##   Esc: close / cancel / deselect, else the pause menu (settings: fog
 ##        layers, god rays, zoom clouds, distance fog)
 ##   V: cycle trees (debug)   N: new map
-##   Left click: villager walks there   Space / C: follow main character
-##   Left click a spearman: select him; then right click a building or
-##   someone (the player, a villager, a spearman): he guards it
+##   Left click the player / Space: select him (Space also follows him,
+##   C only follows); then right click: he rides there (onto a storage: to
+##   its door, to look in). Left click a unit or building selects that.
+##   Left click a spearman: select him (Shift+click: add / remove one or
+##   the player; left-drag: box-select several, the player too); then right
+##   click a building or someone (the player, a villager, a spearman): they
+##   guard it. Selected with the player, they escort him where he rides.
+##   Units under the cursor get a light outline, selected ones a gold one
 ##
 ## Command line (after `--`):
 ##   --shot=<path.png>      render a screenshot after load and quit
@@ -26,7 +33,8 @@ extends Node3D
 ##   --perf                 print frame time / draw calls / triangles and quit
 ##   --village[=yaw] --zoom=n  frame the village
 ##   --monsters             swamp monsters out now (use with --time=0), view the first
-
+##   --nofow                no fog of war (the whole map and every monster shown)
+##   --seltest[=box|player|assign|ring|near]  box-select the spearmen and player (near: click beside him) with simulated mouse events
 @onready var map: WorldMap = $WorldMap
 @onready var cam_rig: CameraController = $CameraRig
 
@@ -35,16 +43,47 @@ var villager: PlayerRider
 var audio: AudioManager
 var zones: WorldZones
 var zone_ring: ZoneRing
+## Ghost markers on the free building spots (near the cursor; all with Alt).
+var spots: WorldSpots
+## Dev (--spots=all): show every spot without holding Alt.
+var _all_spots := false
 var construction: WorldConstruction
 ## Esc menu: pauses the game; holds the settings.
 var pause_menu: PauseMenu
 ## The stored building materials, shown on the storages' decks.
 var storage: WorldStorage
-## Right press position: a release close to it is a click, else it was a drag.
+## A click on a storage rides the player there; a bubble lists what it holds.
+var storage_visit: WorldStorageVisit
+## The neighbouring hamlet's folk (the one by the well has a word to say).
+var hamlet_folk: WorldHamletFolk
+## Right press position: a release close to it is a click; once dragged past
+## CLICK_SLOP it is a drag (it turns the view) and no click any more.
 var _rmb_down := Vector2(-1, -1)
 const CLICK_SLOP := 6.0
-## Cell the ring is open on.
+## Cell the ring is open on, and its spot peg (WorldSpots.NONE: the cell).
 var _ring_cell := -1
+var _ring_spot := WorldSpots.NONE
+## Left press position: a release close to it is a click, a drag past
+## CLICK_SLOP draws a selection box (spearmen).
+var _lmb_down := Vector2(-1, -1)
+var _boxing := false
+var _box: SelectionBox
+var _pixel_view: PixelView
+## The unit under the cursor: {kind: "spearman" / "villager" / "player",
+## index, sprite}, or empty.
+var _hover_unit := {}
+## Every kind of unit that can be hovered and picked.
+const UNIT_KINDS := ["spearman", "villager", "player"]
+## The cursor is over the HUD: nothing in the world is hovered.
+var _mouse_over_ui := false
+## Where the cursor last moved to (window pixels).
+var _mouse_pos := Vector2(-1000, -1000)
+## A unit counts as under the cursor this far (window pixels) outside its
+## sprite's frame - the small figures are easy to miss.
+const PICK_SLACK := 10.0
+## A click that hits nothing else takes the player this far (window pixels)
+## outside his frame - or half his height, when zoomed in closer.
+const PLAYER_NEAR_PX := 36.0
 
 
 func _ready() -> void:
@@ -58,6 +97,7 @@ func _ready() -> void:
 	pixel_view.name = "PixelView"
 	add_child(pixel_view)
 	pixel_view.setup(cam_rig)
+	_pixel_view = pixel_view
 	# Pixel outline around the hovered / selected building (with its attached
 	# parts: winch, awning, boat ...) - only what the ground leaves visible.
 	pixel_view.outline_occluders.append(map.terrain())
@@ -72,6 +112,10 @@ func _ready() -> void:
 			t.append([b.node, sel])
 			if b.node.has_meta("attached_part") and is_instance_valid(b.node.get_meta("attached_part")):
 				t.append([b.node.get_meta("attached_part"), sel])
+		# The spot peg a left click would take (selected look: the ring's).
+		var peg: Node3D = spots.focus_node() if spots else null
+		if peg:
+			t.append([peg, spots.chosen != WorldSpots.NONE, true]) # (no line at its foot)
 		pixel_view.set_outlines(t)
 	map.hovered_building_changed.connect(outline)
 	map.selected_building_changed.connect(outline)
@@ -92,6 +136,7 @@ func _ready() -> void:
 	heat_shade.torch = villager
 	heat_shade.villagers = map.villagers()
 	heat_shade.spearmen = map.spearmen()
+	_setup_fog_of_war(pixel_view, args.has("nofow"))
 	# Villagers' hearts: 2D over the low-res image (true colors, no tonemap).
 	var hearts := Node2D.new()
 	hearts.name = "Hearts"
@@ -132,7 +177,22 @@ func _ready() -> void:
 		return l
 	_set_cursor()
 	_build_hud()
+	# The hamlet's folk: their "!" on the hearts' layer, the bubble on the HUD.
+	hamlet_folk = WorldHamletFolk.new()
+	hamlet_folk.name = "HamletFolk"
+	map.add_child(hamlet_folk)
+	hamlet_folk.setup(map, villager, hearts, pixel_view.render_camera(), cam_rig, get_node("HUD"))
+	_box = SelectionBox.new()
+	_box.name = "SelectionBox"
+	_box.grid = cam_rig.pixel_scale
+	get_node("HUD").add_child(_box)
 	_build_zones()
+	spots.focus_changed.connect(func() -> void: outline.call(null))
+	# Looking into a storage: its bubble on the HUD.
+	storage_visit = WorldStorageVisit.new()
+	storage_visit.name = "StorageVisit"
+	map.add_child(storage_visit)
+	storage_visit.setup(storage, villager, pixel_view.render_camera(), cam_rig, get_node("HUD"))
 	# Details panel for the selected building (bottom left).
 	var details := BuildingDetails.new()
 	details.name = "BuildingDetails"
@@ -166,7 +226,14 @@ func _ready() -> void:
 	map.selected_building_changed.connect(func(b: WorldBuilding) -> void:
 		if b:
 			map.villagers().select_worker(-1)
-			map.spearmen().select(-1))
+			map.spearmen().select(-1)
+			villager.selected = false)
+	# The player is selected like the units: a villager (also picked from a
+	# building's panel) lets go of him. Spearmen can be selected with him.
+	map.villagers().selected_changed.connect(func(i: int) -> void:
+		if i >= 0:
+			villager.selected = false)
+	map.generated.connect(func(_s: Dictionary) -> void: villager.selected = false)
 	day_night = DayNightCycle.new()
 	day_night.name = "DayNight"
 	pixel_view.day_night = day_night
@@ -192,6 +259,22 @@ func _ready() -> void:
 	_frame_map()
 	_frame_village()
 	cam_rig.follow(villager)
+	if args.has("hamlet"):
+		# Dev: the hamlet up close; --hamlet=talk puts the player by the one
+		# with something to say (the bubble opens), --hamlet=near a few steps off.
+		var hc := map.village().hamlet_center
+		if args.hamlet == "talk" or args.hamlet == "near":
+			villager.teleport(map.player_paths.walkable_position(hc + (Vector2(2.3, 2.0) if args.hamlet == "talk" else Vector2(4.5, 4.0))))
+		cam_rig.set_view(Vector3(hc.x, 0.0, hc.y + 1.0), deg_to_rad(START_YAW), float(args.get("zoom", "14")))
+	if args.has("road"):
+		# Dev: the old road between the village and the hamlet, both in view.
+		var vl := map.village()
+		var mid := (vl.center + vl.hamlet_center) * 0.5
+		var span := vl.center.distance_to(vl.hamlet_center)
+		print("ROAD village %s hamlet %s edges %d forest %.2f" % [vl.center, vl.hamlet_center,
+			vl.road_edges.size(), vl._forest_share(vl.road_edges)])
+		cam_rig.set_view(Vector3(mid.x, 0.0, mid.y), deg_to_rad(float(args.road) if args.road != "" else START_YAW),
+			float(args.get("zoom", str(span * 1.1))))
 	if args.has("fire"):
 		var fp := map.fire_position()
 		cam_rig.set_view(Vector3(fp.x, 0.0, fp.z), deg_to_rad(float(args.fire) if args.fire != "" else 30.0), float(args.get("zoom", "22.5")))
@@ -302,6 +385,36 @@ func _ready() -> void:
 				zones.plan(best, bid)
 				construction.finish_now(best)
 				print("BUILT %s in cell %d" % [bid, best])
+	if args.has("stock"):
+		# Dev: N more wood and reed, lying by the village centre (e.g. to
+		# queue many boats).
+		var sc := map.village_center()
+		for res in ["wood", "reed"]:
+			storage.deposit(res, int(args.stock), sc, null, true)
+	if args.has("boats"):
+		# Dev: queue N boats at the first fishers hut (e.g. --build=fishers
+		# --boats=2), select it (its panel shows the queue) and frame it.
+		for b in map.village().buildings:
+			if b.def_id == "fishers" and is_instance_valid(b.node):
+				map.villagers().queue_boat(b, int(args.boats))
+				map.set_selected_building(b)
+				var bp := b.node.position
+				cam_rig.set_view(Vector3(bp.x, 0.0, bp.z), deg_to_rad(START_YAW), float(args.get("zoom", "12")))
+				print("BOATS queued %s at %s" % [args.boats, b.display_name()])
+				break
+	if args.has("train"):
+		# Dev: queue N spearmen at the first training camp (e.g.
+		# --build=training_camp --train=2), select it (not with --follow:
+		# its outline would hide the recruits) and frame it.
+		for b in map.village().buildings:
+			if b.def_id == "training_camp" and is_instance_valid(b.node):
+				map.villagers().queue_training(b, int(args.train))
+				if not args.has("follow"):
+					map.set_selected_building(b)
+				var bp := b.node.position
+				cam_rig.set_view(Vector3(bp.x, 0.0, bp.z), deg_to_rad(START_YAW), float(args.get("zoom", "12")))
+				print("TRAIN queued %s at %s" % [args.train, b.display_name()])
+				break
 	if args.has("sim"):
 		# Dev: run the settlement at 8x for N game seconds, print the stock.
 		day_night.paused = false
@@ -335,6 +448,11 @@ func _ready() -> void:
 		for id: int in zones.planned:
 			print("SITE cell %d %s progress %.2f" % [id, zones.planned[id], construction.cell_progress(id)])
 		print("BUILDINGS %d population %d/%d" % [map.village().buildings.size(), map.villagers().population(), map.villagers().housing()])
+		for b in map.village().buildings:
+			if b.def_id == "fishers":
+				print("BOATS %s stock boat %d" % [map.villagers().boat_info(b), map.economy.amount("boat")])
+			if b.def_id == "training_camp":
+				print("TRAIN %s spearmen %d" % [map.villagers().training_info(b), map.spearmen().count()])
 	if args.has("selnpc"):
 		map.villagers().select_worker(int(args.selnpc)) # dev: select villager n
 	if args.has("selplayer"):
@@ -361,12 +479,51 @@ func _ready() -> void:
 		await _perf_report()
 	if args.has("zonetest"):
 		await _zone_test()
+	if args.has("spots"):
+		await _spots_test(String(args.spots))
+	if args.has("storevisit"):
+		await _storage_visit_test()
 	if args.has("roadtest"):
 		await _road_test()
 	if args.has("camtest"):
 		await _camera_test()
+	if args.has("seltest"):
+		await _selection_test(String(args.seltest))
+	if args.has("settings"):
+		pause_menu.open() # dev: shoot the Esc menu's settings page
+		pause_menu._show_settings(true)
 	if args.has("shot"):
 		_take_shot(String(args.shot))
+
+
+## Fog of war: we see what our people see - the player, the villagers out,
+## the spearmen, and a little around every building. Never-seen ground is
+## dark, seen ground out of sight dimmed, and monsters show only in sight.
+func _setup_fog_of_war(pixel_view: PixelView, off: bool) -> void:
+	var fog := map.fog_of_war()
+	fog.enabled = not off
+	fog.sources = func() -> Dictionary:
+		var s := {}
+		var vp := villager.map_position()
+		s[villager] = Vector3(vp.x, vp.y, FogOfWar.SIGHT_PLAYER)
+		var people := map.villagers().outdoor()
+		for w: Object in people:
+			var p: Vector2 = people[w]
+			s[w] = Vector3(p.x, p.y, FogOfWar.SIGHT_VILLAGER)
+		var men := map.spearmen().people()
+		for m: Object in men:
+			var p: Vector2 = men[m]
+			s[m] = Vector3(p.x, p.y, FogOfWar.SIGHT_SPEARMAN)
+		for b in map.village().buildings:
+			if is_instance_valid(b.node):
+				var bp := b.node.global_position
+				s[b] = Vector3(bp.x, bp.z, FogOfWar.SIGHT_BUILDING)
+		return s
+	map.monsters().seen = fog.seen
+	var shade := FogOfWarShade.new()
+	shade.name = "FogOfWarShade"
+	shade.fog = fog
+	pixel_view.add_camera_child(shade)
 
 
 ## Pixel mouse cursor at 2x (nearest). The OS cursor is in logical points, so
@@ -377,13 +534,16 @@ func _set_cursor() -> void:
 	Input.set_custom_mouse_cursor(ImageTexture.create_from_image(img), Input.CURSOR_ARROW, Vector2.ZERO)
 
 
-## The Esc pause menu and its settings: one switch per fog layer, the god
-## rays, the clouds when zoomed far out and the distance fog (saved, applied
-## on start).
+## The Esc pause menu and its settings: the master volume (25% by default),
+## one switch per fog layer, the god rays, the clouds when zoomed far out and
+## the distance fog (saved, applied on start).
 func _build_pause_menu(pixel_view: PixelView) -> void:
 	pause_menu = PauseMenu.new()
 	pause_menu.name = "PauseMenu"
 	add_child(pause_menu)
+	pause_menu.add_slider("audio", "master_volume", "Volume", 0.25,
+		func(v: float) -> void: AudioServer.set_bus_volume_linear(0, v))
+	pause_menu.add_separator()
 	var fog := map.ground_fog()
 	for e in fog.emitters():
 		var n := String(e.name)
@@ -466,34 +626,53 @@ func _build_zones() -> void:
 		storage.building_added(b)
 		audio.play("builder_placing"))
 	construction.cell_finished.connect(zones.finish_cell)
+	spots = WorldSpots.new()
+	spots.name = "Spots"
+	map.add_child(spots)
+	spots.setup(zones)
+	spots.explored = map.fog_of_war().explored
+	construction.sites_changed.connect(spots.invalidate_cell)
 	map.generated.connect(func(_s: Dictionary) -> void:
 		_close_ring()
 		construction.setup(map.village())
 		storage.setup(map.village(), map.economy, map.generator)
-		zones.setup(map.generator, map.grid_overlay(), map.village()))
+		zones.setup(map.generator, map.grid_overlay(), map.village())
+		spots.setup(zones))
 	zone_ring = ZoneRing.new()
 	zone_ring.name = "ZoneRing"
 	zone_ring.camera = cam_rig.camera
+	zone_ring.economy = map.economy
 	get_node("HUD").add_child(zone_ring)
 	zone_ring.hovered.connect(func(b: String) -> void: zones.preview(_ring_cell, b))
 	zone_ring.picked.connect(func(b: String) -> void:
-		zones.plan(_ring_cell, b)
+		zones.plan(_ring_cell, b, _ring_spot)
+		if b != "":
+			spots.consume(_ring_spot) # the site's flag grows out of it
 		audio.play("builder_placing"))
 	zone_ring.closed.connect(func() -> void:
 		zones.active = false
 		zones.preview(-1, "")
-		_ring_cell = -1)
+		_ring_cell = -1
+		_ring_spot = WorldSpots.NONE
+		spots.chosen = WorldSpots.NONE)
 
 
-func _open_ring(id: int) -> void:
-	var opts := zones.options(id)
+## Opens the building ring on cell `id`: on its spot peg `spot` (Vector3(x,
+## z, yaw), WorldSpots - the building goes exactly there), or, for a cell
+## without pegs, on its middle. False if there is nothing to build there.
+func _open_ring(id: int, spot := WorldSpots.NONE) -> bool:
+	var opts := zones.options(id) if spot == WorldSpots.NONE else zones.options_at(id, spot)
 	if opts.is_empty():
-		return
+		return false
 	var c := map.cells[id]
 	_ring_cell = id
+	_ring_spot = spot
+	spots.chosen = spot
 	zones.active = true
-	zone_ring.open(Vector3(c.centroid.x, map.generator.surface_at(c.centroid), c.centroid.y), opts, c.terrain_name())
+	var at := c.centroid if spot == WorldSpots.NONE else Vector2(spot.x, spot.y)
+	zone_ring.open(Vector3(at.x, map.generator.surface_at(at), at.y), opts, c.terrain_name())
 	audio.play("plop_high")
+	return true
 
 
 func _close_ring() -> void:
@@ -501,13 +680,22 @@ func _close_ring() -> void:
 		zone_ring.close()
 
 
-## Right click (not a drag) on the ground: open the building ring immediately,
-## regardless of the lord's position.
-func _zone_click(screen_pos: Vector2) -> void:
+## Left click (not a drag) on the ground: open the building ring immediately,
+## regardless of the lord's position - on the nearest spot peg in the cell
+## (the one outlined), else on the cell. False if it didn't open.
+func _zone_click(screen_pos: Vector2) -> bool:
 	_close_ring()
 	var c := _pick(screen_pos)
-	if c != null:
-		_open_ring(c.id)
+	if c == null:
+		return false
+	var hit: Variant = _ground(screen_pos)
+	var spot := WorldSpots.NONE
+	if hit != null:
+		var hp := hit as Vector3
+		spot = spots.spot_near(Vector2(hp.x, hp.z))
+		if spot != WorldSpots.NONE and map.generator.cell_at(Vector2(spot.x, spot.y)) != c.id:
+			spot = WorldSpots.NONE # (the ray picked a neighbour)
+	return _open_ring(c.id, spot)
 
 
 ## Game speed (1x / 2x / 4x / 8x, 0 = paused): scales the simulation, the
@@ -526,8 +714,12 @@ func set_game_speed(s: float) -> void:
 
 
 func _process(_delta: float) -> void:
+	_update_unit_outlines()
 	villager.night = map.heat().night
 	zones.set_lord_position(villager.map_position())
+	spots.show_all = _all_spots or Input.is_physical_key_pressed(KEY_ALT)
+	# (Over a unit - or beside the player - a click takes it, not a peg.)
+	spots.suppressed = zone_ring.is_open() or map.road_tool or _mouse_over_ui or not _hover_unit.is_empty()
 	map.set_shaft_zoom(cam_rig.regular_zoom_fraction(cam_rig.camera.size))
 	if day_night:
 		map.villagers().time_of_day = day_night.time_of_day
@@ -583,7 +775,10 @@ func _unhandled_input(event: InputEvent) -> void:
 					map.set_overlay_visible(not map.overlay_visible())
 				KEY_H:
 					map.set_heat_overlay(not map.heat_overlay)
-				KEY_SPACE, KEY_C:
+				KEY_SPACE:
+					_select_player()
+					cam_rig.follow(villager)
+				KEY_C:
 					cam_rig.follow(villager)
 				KEY_K:
 					# Dev: one more spearman, guarding the player.
@@ -596,36 +791,59 @@ func _unhandled_input(event: InputEvent) -> void:
 						map.road_cancel()
 					elif map.road_tool:
 						map.set_road_tool(false)
+					elif villager.selected or map.spearmen().selected() >= 0:
+						villager.selected = false
+						map.spearmen().select(-1)
 					elif map.villagers().selected_worker() >= 0:
 						map.villagers().select_worker(-1)
-					elif map.spearmen().selected() >= 0:
-						map.spearmen().select(-1)
 					elif map.selected_building or map.selected:
 						map.set_selected_building(null)
 						map.set_selected(null)
 					else:
 						pause_menu.open()
 	elif event is InputEventMouseMotion:
-		var hit: Variant = _ground((event as InputEventMouseMotion).position)
+		_mouse_over_ui = false
+		var mpos := (event as InputEventMouseMotion).position
+		# Left-dragged past the slop: a selection box.
+		if _lmb_down.x >= 0.0 and not _boxing and mpos.distance_to(_lmb_down) > CLICK_SLOP:
+			_boxing = true
+		if _boxing:
+			_box.show_box(_lmb_down, mpos)
+		# Right-dragged past the slop: turning the view, not an order.
+		if _rmb_down.x >= 0.0 and mpos.distance_to(_rmb_down) > CLICK_SLOP:
+			_rmb_down = Vector2(-1, -1)
+		var hit: Variant = _ground(mpos)
 		map.set_cursor(hit)
+		spots.set_cursor(hit)
 		if map.road_tool:
 			map.road_hover(hit)
 		else:
-			# Buildings first: hovering one also hovers the cell it stands in.
-			var b := _pick_building((event as InputEventMouseMotion).position)
+			# Units first, then buildings: hovering one also hovers the cell
+			# it stands in.
+			_hover_unit = _unit_at(mpos, UNIT_KINDS)
+			var b := _pick_building(mpos) if _hover_unit.is_empty() and not _boxing else null
 			map.set_hovered_building(b)
 			map.set_hovered(map.cells[b.cell_id] if b else _cell_at(hit))
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_RIGHT and not map.road_tool:
-			# Right drag pans the map (CameraController); a click zones.
+			# Right drag turns the view (CameraController); a click gives the
+			# selected units their orders.
 			if mb.pressed:
 				_rmb_down = mb.position
 			elif _rmb_down.x >= 0.0 and mb.position.distance_to(_rmb_down) <= CLICK_SLOP:
-				if not _assign_click(mb.position, mb.shift_pressed):
-					_zone_click(mb.position)
+				_close_ring()
+				_command_click(mb.position, mb.shift_pressed)
 			if not mb.pressed:
 				_rmb_down = Vector2(-1, -1)
+			return
+		if mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed:
+			# Released: the end of a box, or a click.
+			if _boxing:
+				_finish_box(mb.shift_pressed)
+			elif _lmb_down.x >= 0.0:
+				_left_click(mb.position, mb.shift_pressed)
+			_lmb_down = Vector2(-1, -1)
 			return
 		if not mb.pressed:
 			return
@@ -638,34 +856,240 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif mb.button_index == MOUSE_BUTTON_RIGHT and map.road_drawing():
 				map.road_cancel()
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
+			_lmb_down = mb.position # (acts on release: a click, or a box)
+
+
+func _input(event: InputEvent) -> void:
+	# Cleared again in _unhandled_input - unless the HUD took the motion.
+	if event is InputEventMouseMotion:
+		_mouse_over_ui = true
+		_mouse_pos = (event as InputEventMouseMotion).position
+
+
+## Left click (released close to where it was pressed): the player, a
+## spearman or a villager is selected (Shift+click: the player or a spearman
+## joins or leaves the selection), else a building. On the ground the
+## building ring opens (else the cell is selected) - the player and the
+## spearmen stay selected.
+func _left_click(pos: Vector2, shift: bool) -> void:
+	var sp := map.spearmen()
+	# Units first: they stand in front of buildings and ground.
+	var u := _unit_at(pos, UNIT_KINDS)
+	var b := _pick_building(pos) if u.is_empty() else null
+	if u.is_empty() and b == null:
+		u = _near_player(pos) # (a miss beside him: he was meant)
+	if u.is_empty() and b == null:
+		map.villagers().select_worker(-1)
+		map.set_selected(_pick(pos))
+		if not _zone_click(pos): # (the ring plops itself)
 			audio.play("plop_high")
-			# Spearmen and villagers first: they stand in front of buildings and ground.
-			var cam := cam_rig.camera
-			var si := map.spearmen().pick(cam.project_ray_origin(mb.position),
-				cam.project_ray_normal(mb.position), cam.global_basis.y)
-			if si >= 0:
+		return
+	audio.play("plop_high")
+	match u.get("kind", ""):
+		"player":
+			if shift:
 				map.set_selected_building(null)
 				map.villagers().select_worker(-1)
-				map.spearmen().select(si)
-				return
-			map.spearmen().select(-1)
-			var wi := map.villagers().pick_worker(cam.project_ray_origin(mb.position),
-				cam.project_ray_normal(mb.position), cam.global_basis.y)
-			if wi >= 0:
-				map.set_selected_building(null)
-				map.villagers().select_worker(wi)
-				return
+				villager.selected = not villager.selected
+			else:
+				_select_player()
+		"spearman":
+			map.set_selected_building(null)
 			map.villagers().select_worker(-1)
-			var b := _pick_building(mb.position)
-			if b:
-				map.set_selected_building(b)
-				return
-			map.set_selected(_pick(mb.position))
-			# The villager walks to the clicked spot.
-			var hit: Variant = _ground(mb.position)
-			if hit != null:
-				var p: Vector3 = hit
-				villager.walk_to(Vector2(p.x, p.z))
+			if shift:
+				sp.toggle(u["index"])
+			else:
+				villager.selected = false
+				sp.select(u["index"])
+		"villager":
+			map.set_selected_building(null)
+			sp.select(-1)
+			map.villagers().select_worker(u["index"]) # (lets go of the player)
+		_:
+			map.set_selected_building(b) # (lets go of the player and spearmen)
+
+
+## Selects only the player (left click on him, Space): right clicks then
+## ride him about. Selecting a villager, a building or (without Shift) a
+## spearman lets go of him again.
+func _select_player() -> void:
+	map.set_selected_building(null)
+	map.villagers().select_worker(-1)
+	map.spearmen().select(-1)
+	villager.selected = true
+
+
+## Right click: orders for whoever is selected - the spearmen guard what is
+## under the cursor (_assign_click; `all`: every spearman), the player rides
+## there (_ride_click). Spearmen selected with him, given nothing to guard,
+## escort him.
+func _command_click(screen_pos: Vector2, all: bool) -> void:
+	var guarding := _assign_click(screen_pos, all)
+	if not villager.selected:
+		return
+	if not guarding:
+		var sp := map.spearmen()
+		for i in sp.selection():
+			if sp.man(i).charge != villager:
+				sp.assign(i, villager)
+	_ride_click(screen_pos)
+	if not guarding: # (else _assign_click plopped)
+		audio.play("plop_high")
+
+
+## The player rides to the spot - onto a storage, to its door to look in
+## (its bubble opens there).
+func _ride_click(screen_pos: Vector2) -> void:
+	var b := _pick_building(screen_pos)
+	if b and storage.storages().has(b):
+		storage_visit.visit(b)
+		return
+	var hit: Variant = _ground(screen_pos)
+	if hit == null:
+		return
+	var p: Vector3 = hit
+	storage_visit.end()
+	villager.walk_to(Vector2(p.x, p.z))
+
+
+## A selection box was dragged: the spearmen and the player in it are
+## selected (Shift: added to those selected). An empty box clears the
+## selection (Shift: keeps it).
+func _finish_box(add: bool) -> void:
+	var picked := _spearmen_in(_box.box())
+	var player := _in_box(villager.sprite(), _box.box())
+	_box.hide_box()
+	_boxing = false
+	if picked.is_empty() and not player and add:
+		return
+	if not picked.is_empty() or player:
+		map.set_selected_building(null)
+		map.villagers().select_worker(-1)
+		audio.play("plop_high")
+	map.spearmen().select_many(picked, add)
+	villager.selected = player or (add and villager.selected)
+
+
+## Spearmen whose figure's middle lies in `box` (window pixels).
+func _spearmen_in(box: Rect2) -> Array[int]:
+	var out: Array[int] = []
+	var sp := map.spearmen()
+	for i in sp.count():
+		if _in_box(sp.man(i).sprite, box):
+			out.append(i)
+	return out
+
+
+## The player as a picked unit ({kind, index, sprite}) if screen point `p`
+## is near him (PLAYER_NEAR_PX), else empty. For clicks that hit nothing.
+func _near_player(p: Vector2) -> Dictionary:
+	var r := _screen_rect(villager.sprite(), cam_rig.camera)
+	if r.size == Vector2.ZERO or not r.grow(maxf(PLAYER_NEAR_PX, r.size.y * 0.5)).has_point(p):
+		return {}
+	return {"kind": "player", "index": -1, "sprite": villager.sprite()}
+
+
+## Whether billboard sprite `s`'s figure has its middle in `box` (window
+## pixels).
+func _in_box(s: Sprite3D, box: Rect2) -> bool:
+	var r := _screen_rect(s, cam_rig.camera)
+	return r.size != Vector2.ZERO and box.grow(4.0).has_point(r.get_center())
+
+
+## The unit under screen point `p` among `kinds` ("spearman", "villager",
+## "player"): {kind, index, sprite} - the nearest whose sprite's frame is
+## within PICK_SLACK window pixels; empty if none.
+func _unit_at(p: Vector2, kinds: Array) -> Dictionary:
+	var cam := cam_rig.camera
+	var best := {}
+	var best_score := INF
+	for c: Dictionary in _units(kinds):
+		var r := _screen_rect(c.sprite, cam)
+		if r.size == Vector2.ZERO:
+			continue
+		var dx := maxf(maxf(r.position.x - p.x, 0.0), p.x - r.end.x)
+		var dy := maxf(maxf(r.position.y - p.y, 0.0), p.y - r.end.y)
+		var d := Vector2(dx, dy).length()
+		if d > PICK_SLACK:
+			continue
+		# The closest frame wins; among frames under the cursor, the
+		# closest middle.
+		var score := d * 100.0 + p.distance_to(r.get_center())
+		if score < best_score:
+			best_score = score
+			best = c
+	return best
+
+
+## The units of `kinds` that are out (shown): [{kind, index, sprite}].
+func _units(kinds: Array) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if kinds.has("spearman"):
+		var sp := map.spearmen()
+		for i in sp.count():
+			out.append({"kind": "spearman", "index": i, "sprite": sp.man(i).sprite})
+	if kinds.has("villager"):
+		var vs := map.villagers()
+		for i in vs.population():
+			var w := vs.worker(i)
+			if w and w.sprite.visible:
+				out.append({"kind": "villager", "index": i, "sprite": w.sprite})
+	if kinds.has("player") and villager.sprite():
+		out.append({"kind": "player", "index": -1, "sprite": villager.sprite()})
+	return out
+
+
+## Where billboard sprite `s` covers the screen (its whole frame, window
+## pixels); empty if it isn't shown.
+func _screen_rect(s: Sprite3D, cam: Camera3D) -> Rect2:
+	if not is_instance_valid(s) or not s.is_visible_in_tree():
+		return Rect2()
+	var ab := s.get_aabb()
+	var k := s.global_basis.get_scale()
+	var c := s.global_position + cam.global_basis.x * (ab.get_center().x * k.x) \
+		+ cam.global_basis.y * (ab.get_center().y * k.y)
+	var per_unit := get_viewport().get_visible_rect().size.y / maxf(cam.size, 0.01)
+	var half := Vector2(ab.size.x * k.x, ab.size.y * k.y) * 0.5 * per_unit
+	return Rect2(cam.unproject_position(c) - half, half * 2.0)
+
+
+## Outlines on units like the buildings': gold around the selected spearmen,
+## villager or player, warm white around the one under the cursor (or, while
+## a box is dragged, the spearmen and player in it).
+func _update_unit_outlines() -> void:
+	if _pixel_view == null:
+		return
+	var sp := map.spearmen()
+	if _mouse_over_ui or map.road_tool or _boxing or zone_ring.is_open():
+		_hover_unit = {}
+	else:
+		# (Units walk under a still cursor too.)
+		_hover_unit = _unit_at(_mouse_pos, UNIT_KINDS)
+		if _hover_unit.is_empty() and map.hovered_building == null:
+			_hover_unit = _near_player(_mouse_pos) # (what a click there takes)
+		if not _hover_unit.is_empty() and map.hovered_building:
+			map.set_hovered_building(null)
+	var targets := []
+	var shown := {}
+	for i in sp.selection():
+		targets.append([sp.man(i).sprite, true])
+		shown[sp.man(i).sprite] = true
+	var w := map.villagers().worker(map.villagers().selected_worker())
+	if w and w.sprite.visible:
+		targets.append([w.sprite, true])
+		shown[w.sprite] = true
+	if villager.selected and villager.sprite():
+		targets.append([villager.sprite(), true])
+		shown[villager.sprite()] = true
+	if _boxing:
+		for i in _spearmen_in(_box.box()):
+			if not shown.has(sp.man(i).sprite):
+				targets.append([sp.man(i).sprite, false])
+		if not shown.has(villager.sprite()) and _in_box(villager.sprite(), _box.box()):
+			targets.append([villager.sprite(), false])
+	elif not _hover_unit.is_empty() and not shown.has(_hover_unit.sprite):
+		targets.append([_hover_unit.sprite, false])
+	_pixel_view.set_sprite_outlines(targets)
 
 
 func _cell_at(hit: Variant) -> WorldCell:
@@ -676,34 +1100,38 @@ func _cell_at(hit: Variant) -> WorldCell:
 	return map.cells[id] if id >= 0 and map.cells[id].playable else null
 
 
-## With a spearman selected: right-clicking a building or someone (another
-## spearman, a villager, the player) makes it his charge - a monster nest,
-## he attacks it; with `all` (Shift) every spearman gets it. False if there
+## With spearmen selected: right-clicking a building or someone (another
+## spearman, a villager, the player) makes it their charge - a monster nest,
+## they attack it; with `all` (Shift) every spearman gets it. False if there
 ## was nothing to guard under the cursor (or no spearman selected).
 func _assign_click(screen_pos: Vector2, all := false) -> bool:
 	var sp := map.spearmen()
-	if sp.selected() < 0:
+	var chosen := sp.selection()
+	if chosen.is_empty():
 		return false
 	var cam := cam_rig.camera
-	var o := cam.project_ray_origin(screen_pos)
-	var d := cam.project_ray_normal(screen_pos)
-	var up := cam.global_basis.y
-	var target: Object = sp.man(sp.pick(o, d, up))
+	var target: Object = null
+	var u := _unit_at(screen_pos, UNIT_KINDS)
+	match u.get("kind", ""):
+		"spearman":
+			target = sp.man(u["index"])
+		"villager":
+			target = map.villagers().worker(u["index"])
+		"player":
+			target = villager
 	if target == null:
-		target = map.villagers().worker(map.villagers().pick_worker(o, d, up))
-	if target == null and villager.ray_distance(o, d, up) >= 0.0:
-		target = villager
-	if target == null:
-		target = map.nests().pick(o, d)
+		target = map.nests().pick(cam.project_ray_origin(screen_pos), cam.project_ray_normal(screen_pos))
 	if target == null:
 		target = _pick_building(screen_pos)
-	if target == null or target == sp.man(sp.selected()):
+	if target == null:
 		return false
-	if all:
-		for i in sp.count():
-			sp.assign(i, target) # (not the one it is: assign skips him)
-	else:
-		sp.assign(sp.selected(), target)
+	var given := false
+	for i: int in (range(sp.count()) if all else chosen):
+		if sp.man(i) != target: # (not the one it is)
+			sp.assign(i, target)
+			given = true
+	if not given:
+		return false
 	audio.play("plop_high")
 	return true
 
@@ -757,16 +1185,145 @@ func _zone_test() -> void:
 		if opts.any(func(o: Dictionary) -> bool: return o.ok and o.id != ""):
 			usable.append(id)
 	if usable.size() >= 2:
-		var first := zones.options(usable[0]).filter(func(o: Dictionary) -> bool: return o.ok)
-		zones.plan(usable[0], first[0].id)
+		# Ordered on a spot peg (the first cell that has one, not the ring's):
+		# the site must stand exactly on it.
+		var pid := usable[0]
+		for id in usable.slice(0, usable.size() - 1):
+			if not spots.free_spots(id).is_empty():
+				pid = id
+				break
+		var pegs := spots.free_spots(pid)
+		var at0 := pegs[0] if not pegs.is_empty() else WorldSpots.NONE
+		var opts0 := zones.options(pid) if at0 == WorldSpots.NONE else zones.options_at(pid, at0)
+		var first := opts0.filter(func(o: Dictionary) -> bool: return o.ok and o.id != "")
+		if not first.is_empty():
+			zones.plan(pid, first[0].id, at0)
+			spots.consume(at0)
+			var n: Node3D = map.village()._last_node
+			print("PLANNED %s in cell %d on peg %s -> site at %s" % [first[0].id, pid, at0, Vector2(n.position.x, n.position.z)])
 	if not usable.is_empty():
-		_open_ring(usable[-1])
+		var pegs := spots.free_spots(usable[-1])
+		_open_ring(usable[-1], pegs[0] if not pegs.is_empty() else WorldSpots.NONE)
+		print("RING cell %d on peg %s" % [usable[-1], _ring_spot])
 		# --zonetest=ok / =locked: hover an available / locked button.
 		var mode := String(_user_args().get("zonetest", ""))
 		if mode != "":
 			zone_ring.debug_hover(zone_ring.first_button(mode == "ok"))
 	for i in 10:
 		await get_tree().process_frame
+
+
+## Dev check for --spots=hover / =all: the free building spots near a cursor
+## put beside the player / all of them, framed on the player. Prints how
+## long the background work-out over frames took and its longest frame
+## (waits for it up to --prewarm=<s>, default 60), then how long working
+## out the rest at once takes.
+func _spots_test(mode: String) -> void:
+	var lp := villager.map_position()
+	cam_rig.set_view(Vector3(lp.x, 0.0, lp.y), deg_to_rad(30.0), float(_user_args().get("zoom", "32")))
+	var w0 := Time.get_ticks_usec()
+	var wait := float(_user_args().get("prewarm", "60")) * 1e6
+	while spots.prewarming() and Time.get_ticks_usec() - w0 < wait:
+		await get_tree().process_frame
+	print("SPOTS prewarm took %.1f s, longest spots frame %.1f ms" % [
+		(Time.get_ticks_usec() - w0) / 1e6, spots.worst_us / 1000.0])
+	var t0 := Time.get_ticks_usec()
+	var n := 0
+	var worst := 0
+	for c in map.cells:
+		var tc := Time.get_ticks_usec()
+		n += spots.free_spots(c.id).size()
+		worst = maxi(worst, Time.get_ticks_usec() - tc)
+	print("SPOTS %d free spots in %d cells, worked out in %.1f ms (slowest cell %.1f ms)" % [n, map.cells.size(),
+		(Time.get_ticks_usec() - t0) / 1000.0, worst / 1000.0])
+	if mode == "all":
+		_all_spots = true
+	else:
+		var p := lp + Vector2(4.0, 3.0)
+		spots.set_cursor(Vector3(p.x, 0.0, p.y))
+	# The pegs rise over real time.
+	await get_tree().create_timer(1.0, true, false, true).timeout
+
+
+## Dev check for --storevisit: builds a storage in the cell nearest the
+## village where one fits (if there is none yet), puts a few materials in it,
+## selects the player, right-clicks it and waits for him to ride there and
+## its bubble to open.
+func _storage_visit_test() -> void:
+	cam_rig.edge_scroll = false # (the real mouse may rest on the window's edge)
+	for i in 3:
+		await get_tree().process_frame
+	if storage.storages().is_empty():
+		var vc := map.village_center()
+		var ids := range(map.cells.size())
+		ids.sort_custom(func(a: int, c: int) -> bool:
+			return map.cells[a].centroid.distance_to(vc) < map.cells[c].centroid.distance_to(vc))
+		for id: int in ids:
+			if zones.options(id).any(func(o: Dictionary) -> bool: return o.ok and o.id == "storage"):
+				zones.plan(id, "storage")
+				if construction.has_sites(id):
+					construction.finish_now(id)
+					break
+	var list := storage.storages()
+	if list.is_empty():
+		print("STOREVISIT no storage fits anywhere")
+		return
+	var b := list[0]
+	var door := WorldStorage.door(b)
+	for item: Array in [["wood", 7], ["reed", 12], ["stone", 3]]:
+		storage.deposit(item[0], item[1], door, b, true)
+	# The player a ride away (his guards with him, out of the way of the click).
+	villager.teleport(map.player_paths.walkable_position(door + Vector2(9.0, 5.0)))
+	var bp := b.node.position
+	cam_rig.set_view(Vector3(bp.x, 0.0, bp.z), deg_to_rad(START_YAW), float(_user_args().get("zoom", "16")))
+	for i in 30:
+		await get_tree().process_frame
+	# Clicked where it shows (not behind someone standing in front of it).
+	var box := b.local_box
+	var spos := Vector2(-1, -1)
+	for fy: float in [0.5, 0.8, 0.3, 0.95]:
+		for fx: float in [0.5, 0.25, 0.75]:
+			var q := cam_rig.camera.unproject_position(b.node.global_transform * (box.position + box.size * Vector3(fx, fy, 0.5)))
+			if spos.x < 0.0 and _unit_at(q, ["spearman", "villager"]).is_empty() and _pick_building(q) == b:
+				spos = q
+	_select_player()
+	_ride_click(spos)
+	var t0 := Time.get_ticks_msec()
+	var start_d := villager.map_position().distance_to(door)
+	while Time.get_ticks_msec() - t0 < 30000 and not storage_visit._bubble.visible:
+		await get_tree().process_frame
+	print("STOREVISIT rode %.1f -> %.1f from the door, bubble %s after %.1f s" % [
+		start_d, villager.map_position().distance_to(door),
+		"open" if storage_visit._bubble.visible else "NOT open", (Time.get_ticks_msec() - t0) / 1000.0])
+	# Let it pop open.
+	await get_tree().create_timer(0.5, true, false, true).timeout
+	if _user_args().has("take"):
+		# --take=<row>[:<clicks>]: click that row of the bubble (real mouse
+		# events) that often, 0.1 s apart: an item of its material into the
+		# lord's pack per click (up to his limit), flying onto the horse.
+		var bb := storage_visit._bubble
+		var take := String(_user_args().take).split(":")
+		var row := int(take[0])
+		for c in (int(take[1]) if take.size() > 1 else 1):
+			var at := bb.get_global_transform() * Vector2(bb._box.x * 0.5,
+					bb._box_top() + bb._items_top + (row + 0.5) * bb._item_h)
+			var mm := InputEventMouseMotion.new()
+			mm.position = at
+			Input.parse_input_event(mm)
+			await get_tree().process_frame
+			for down: bool in [true, false]:
+				var click := InputEventMouseButton.new()
+				click.button_index = MOUSE_BUTTON_LEFT
+				click.pressed = down
+				click.position = at
+				Input.parse_input_event(click)
+				await get_tree().process_frame
+			if c < int(take[1] if take.size() > 1 else "1") - 1:
+				await get_tree().create_timer(0.1, true, false, true).timeout
+		print("STOREVISIT clicked row %d %s times: storage now holds %s" % [row, take[1] if take.size() > 1 else "1", storage.contents(b)])
+		if not _user_args().has("burst"): # (with --burst: shoot the flight)
+			await get_tree().create_timer(1.0, true, false, true).timeout
+			print("STOREVISIT pack %s, bubble rows %d" % [villager.cargo, bb._items.size()])
 
 
 ## Simulates the road tool with real mouse events (dev check for --roadtest).
@@ -797,6 +1354,100 @@ func _road_test() -> void:
 	print("ROADS built edges: ", map.generator.roads.size())
 
 
+## Dev check for --seltest: drags a selection box over the spearmen and the
+## player with real mouse events, then moves the cursor onto the first
+## villager out (hover). --seltest=box stops mid-drag (the box and what it
+## would take show); --seltest=player hovers the player instead;
+## --seltest=assign then right-clicks the villager (both spearmen guard
+## them); --seltest=ring left-clicks the ground beside them instead (the
+## building ring opens, they stay selected); --seltest=near only clicks
+## beside the player (it takes him).
+func _selection_test(mode: String) -> void:
+	for i in 20:
+		await get_tree().process_frame
+	var cam := cam_rig.camera
+	var sp := map.spearmen()
+	var r := _screen_rect(villager.sprite(), cam)
+	for i in sp.count():
+		r = r.merge(_screen_rect(sp.man(i).sprite, cam))
+	r = r.grow(24.0)
+	var send := func(e: InputEvent) -> void:
+		Input.parse_input_event(e)
+		await get_tree().process_frame
+	if mode == "near":
+		# A click beside the player, on nothing else: it takes him.
+		var pr := _screen_rect(villager.sprite(), cam)
+		var at := Vector2(-1, -1)
+		for off: Vector2 in [Vector2(-30, 0), Vector2(30, 0), Vector2(0, 30), Vector2(0, -30)]:
+			var q := pr.get_center() + off + Vector2(signf(off.x) * pr.size.x, signf(off.y) * pr.size.y) * 0.5
+			if at.x < 0.0 and _unit_at(q, UNIT_KINDS).is_empty() and _pick_building(q) == null:
+				at = q
+		var mm := InputEventMouseMotion.new()
+		mm.position = at
+		await send.call(mm)
+		await get_tree().process_frame
+		print("SELTEST near %s off his frame %s: hover %s" % [at, pr, _hover_unit.get("kind", "none")])
+		for pressed in [true, false]:
+			var lc := InputEventMouseButton.new()
+			lc.button_index = MOUSE_BUTTON_LEFT
+			lc.pressed = pressed
+			lc.position = at
+			await send.call(lc)
+		print("SELTEST near: player %s, ring %s" % [villager.selected, zone_ring.is_open()])
+		return
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = r.position
+	await send.call(press)
+	for k in range(1, 9):
+		var mm := InputEventMouseMotion.new()
+		mm.position = r.position + r.size * (k / 8.0)
+		mm.button_mask = MOUSE_BUTTON_MASK_LEFT
+		await send.call(mm)
+	if mode == "box":
+		print("SELTEST box %s takes %s, player %s" % [_box.box(), _spearmen_in(_box.box()), _in_box(villager.sprite(), _box.box())])
+		return
+	var rel := InputEventMouseButton.new()
+	rel.button_index = MOUSE_BUTTON_LEFT
+	rel.pressed = false
+	rel.position = r.end
+	await send.call(rel)
+	print("SELTEST selected %s of %d, player %s" % [sp.selection(), sp.count(), villager.selected])
+	if mode == "ring":
+		for pressed in [true, false]:
+			var lc := InputEventMouseButton.new()
+			lc.button_index = MOUSE_BUTTON_LEFT
+			lc.pressed = pressed
+			lc.position = r.end + Vector2(140, 30)
+			await send.call(lc)
+		print("SELTEST ring %s, selected %s, player %s" % [zone_ring.is_open(), sp.selection(), villager.selected])
+		return
+	var target := Vector2(-1, -1)
+	if mode == "player":
+		target = _screen_rect(villager.sprite(), cam).get_center()
+	else:
+		for u: Dictionary in _units(["villager"]):
+			target = _screen_rect(u.sprite, cam).get_center()
+			break
+	if target.x >= 0.0:
+		var hover := InputEventMouseMotion.new()
+		hover.position = target + Vector2(PICK_SLACK * 0.5, 0) # (a little beside it)
+		await send.call(hover)
+		await get_tree().process_frame
+		print("SELTEST hover %s" % [_hover_unit.get("kind", "none")])
+		if mode == "assign":
+			# Right-click there: every selected spearman guards the villager.
+			for pressed in [true, false]:
+				var rc := InputEventMouseButton.new()
+				rc.button_index = MOUSE_BUTTON_RIGHT
+				rc.pressed = pressed
+				rc.position = hover.position
+				await send.call(rc)
+			for i in sp.count():
+				print("SELTEST %s: %s" % [sp.man(i).name, sp.describe(i).text])
+
+
 ## Feeds real input events through the camera (dev check for --camtest).
 func _camera_test() -> void:
 	await get_tree().process_frame
@@ -815,8 +1466,8 @@ func _camera_test() -> void:
 	print("CAM zoom-to-cursor moved rig ", before, " -> ", cam_rig.position,
 		" pixel_scale ", cam_rig.pixel_scale, " cam size ", cam_rig.camera.size,
 		" texel ", cam_rig.camera.size * cam_rig.pixel_scale / get_viewport().get_visible_rect().size.y)
-	# Right-drag (grab ground) then middle-drag (rotate + tilt).
-	for btn in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
+	# Middle-drag (grab ground) then right-drag (rotate + tilt).
+	for btn in [MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_RIGHT]:
 		var press := InputEventMouseButton.new()
 		press.button_index = btn
 		press.pressed = true
@@ -835,6 +1486,31 @@ func _camera_test() -> void:
 		for i in 40:
 			await get_tree().process_frame
 		print("CAM after drag ", btn, ": pos ", cam_rig.position, " yaw ", rad_to_deg(cam_rig.rotation.y))
+	# A shaky right click while following the selected player: he rides off,
+	# the view neither turns nor lets go of him.
+	_select_player()
+	cam_rig.follow(villager)
+	var yaw := cam_rig.rotation.y
+	var at := center + Vector2(160, 0)
+	for step: Array in [[true, Vector2.ZERO], [true, Vector2(3, 2)], [false, Vector2(4, 1)]]:
+		if step[1] != Vector2.ZERO:
+			var mm := InputEventMouseMotion.new()
+			mm.position = at + step[1]
+			mm.relative = Vector2(1, 1)
+			mm.button_mask = MOUSE_BUTTON_MASK_RIGHT
+			Input.parse_input_event(mm)
+			await get_tree().process_frame
+		if step[1] == Vector2.ZERO or not step[0]:
+			var e := InputEventMouseButton.new()
+			e.button_index = MOUSE_BUTTON_RIGHT
+			e.pressed = step[0]
+			e.position = at + step[1]
+			Input.parse_input_event(e)
+			await get_tree().process_frame
+	for i in 10:
+		await get_tree().process_frame
+	print("CAM shaky right click: following %s, yaw turned %.2f deg, player riding %s" % [
+		cam_rig.following, rad_to_deg(cam_rig.rotation.y - yaw), villager.is_moving()])
 
 
 func _take_shot(path: String) -> void:

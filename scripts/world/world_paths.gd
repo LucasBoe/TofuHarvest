@@ -14,7 +14,9 @@ const STEP := 0.4
 var strict := false
 var _step := STEP
 ## Cost of open ground vs. roads (roads = 1.0, keeps the heuristic admissible).
-const GROUND_COST := 1.6
+## A bit above the speed gain on roads (WorldOverlay.ROAD_SPEED): walkers
+## take a road even when it is a fair detour.
+const GROUND_COST := 2.0
 
 var _grid := AStarGrid2D.new()
 var _origin := Vector2.ZERO

@@ -15,7 +15,6 @@ signal selected_building_changed(building: WorldBuilding)
 
 const TERRAIN_SHADER := preload("res://shaders/terrain.gdshader")
 const WATER_SHADER := preload("res://shaders/water.gdshader")
-const PROPS_SHADER := preload("res://shaders/props.gdshader")
 
 @export var settings: WorldGenSettings
 @export_tool_button("Regenerate", "Reload") var regenerate_action := regenerate
@@ -45,10 +44,11 @@ var _terrain: MeshInstance3D
 var _water: MeshInstance3D
 ## Particle ground fog over water, swamp and forest (fades out at midday).
 var _fog: WorldFog
-var _roads: MeshInstance3D
 var _preview: MeshInstance3D
 var _marker: MeshInstance3D
 var _props: WorldProps
+## Fog of war (see fog_of_war()).
+var _vision: FogOfWar
 var _grass: WorldGrass
 ## Grass, trees and rocks that construction clears go over a moment, bit by
 ## bit as the work goes on (shared by props and grass).
@@ -140,6 +140,7 @@ func regenerate() -> void:
 	_props.blocked_cells = _village.cells
 	_props.clear_spots = _village.clear_spots
 	_props.build(generator, overlay)
+	_vision.build(generator, _props.tree_spots())
 	_grass.build(generator, overlay, _village)
 	_rebuild_player_paths()
 	if _village.hearth_cell >= 0:
@@ -182,6 +183,7 @@ func set_tree_mode(mode: int) -> void:
 	_props.tree_mode = mode
 	_timber.clear() # (its lying trees are gone with the old props)
 	_props.build(generator, overlay)
+	_vision.set_trees(_props.tree_spots())
 
 
 func tree_mode() -> int:
@@ -298,6 +300,11 @@ static func cell_rect(gen: WorldGenerator, id: int) -> Rect2:
 ## The ground mesh (e.g. an occluder for the building outlines).
 func terrain() -> MeshInstance3D:
 	return _terrain
+
+
+## What our people see (and have seen) of the map.
+func fog_of_war() -> FogOfWar:
+	return _vision
 
 
 ## The workers (time of day is fed in from the day / night cycle).
@@ -468,15 +475,6 @@ func _ensure_nodes() -> void:
 		_fog.name = "GroundFog"
 		add_child(_fog)
 
-	_roads = MeshInstance3D.new()
-	_roads.name = "Roads"
-	var rmat := ShaderMaterial.new()
-	rmat.shader = PROPS_SHADER
-	rmat.set_shader_parameter("albedo", Color(0.50, 0.37, 0.21))
-	_roads.material_override = rmat
-	_roads.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(_roads)
-
 	_preview = MeshInstance3D.new()
 	_preview.name = "RoadPreview"
 	_preview_mat = StandardMaterial3D.new()
@@ -511,6 +509,10 @@ func _ensure_nodes() -> void:
 	_timber.fader = _fader
 	add_child(_timber)
 	_props.timber = _timber
+	_vision = FogOfWar.new()
+	_vision.name = "FogOfWar"
+	add_child(_vision)
+	_props.tree_removed.connect(_vision.tree_removed)
 
 	_village = WorldVillage.new()
 	_village.name = "Village"
@@ -534,6 +536,8 @@ func _ensure_nodes() -> void:
 	_spearmen.name = "Spearmen"
 	_spearmen.nests = _nests
 	add_child(_spearmen)
+	# Villagers trained at a training camp join the spearmen.
+	_villagers.trained.connect(_spearmen.enlist)
 
 	_fire = WorldFire.new()
 	_fire.name = "Fire"
@@ -710,8 +714,19 @@ func road_drawing() -> bool:
 	return _road_start >= 0
 
 
+## Built roads are painted into the ground (a slim worn track, see
+## terrain_color.gdshaderinc) from a distance mask; the grass base matches.
+## The same mask makes walking on them faster (WorldOverlay.walk_factor).
 func _rebuild_roads() -> void:
-	_roads.mesh = WorldTerrainBuilder.new(generator).build_roads(generator.roads.keys(), settings.road_width)
+	var img := WorldTerrainBuilder.new(generator).build_road_mask(generator.roads.keys(),
+		overlay.biome_origin, overlay.biome_size)
+	overlay.set_roads(img.get_data(), img.get_width(), WorldTerrainBuilder.ROAD_RANGE,
+		settings.road_width * 0.5)
+	var mask := ImageTexture.create_from_image(img)
+	for m: ShaderMaterial in [_terrain_mat, _grass.material]:
+		m.set_shader_parameter("road_mask", mask)
+		m.set_shader_parameter("road_range", WorldTerrainBuilder.ROAD_RANGE)
+		m.set_shader_parameter("road_half", WorldTerrainBuilder.ROAD_TRACK_HALF)
 
 
 ## Sun shafts at forest edges: big fans of soft rays toward the sun (they

@@ -4,8 +4,9 @@ shader_type canvas_item;
 // or silhouette on both sides along a row, a column or a diagonal within GAP
 // pixels - gaps up to 2 * GAP - 1 px wide (between posts, stilts, a pole and
 // a wall) fill in, straight edges and right-angle corners stay as they are.
-// Keeps the mask's channels (red = hovered, green = selected); outside is
-// left transparent. outline.gdshader traces the result.
+// Keeps the mask's channels (red = hovered, green = selected, blue = no line
+// along its foot); outside is left transparent. outline.gdshader traces the
+// result.
 
 uniform sampler2D mask : filter_nearest, repeat_disable;
 uniform vec2 texel = vec2(0.001);
@@ -35,7 +36,7 @@ bool hits(vec2 uv, vec2 step, inout vec4 col) {
 void fragment() {
 	vec4 m = texture(mask, UV);
 	if (inside(m) > 0.5) {
-		COLOR = vec4(m.rg, 0.0, 1.0);
+		COLOR = vec4(m.rgb, 1.0);
 	} else {
 		vec2 h = vec2(texel.x, 0.0);
 		vec2 v = vec2(0.0, texel.y);
@@ -52,6 +53,6 @@ void fragment() {
 		if (!filled) {
 			discard;
 		}
-		COLOR = vec4(col.rg, 0.0, 1.0);
+		COLOR = vec4(col.rgb, 1.0);
 	}
 }

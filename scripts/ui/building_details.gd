@@ -2,7 +2,9 @@ class_name BuildingDetails
 extends PanelContainer
 ## Details of the selected building (bottom left): name, the cell type it
 ## stands in, its crew and residents by name (click a name to select that
-## villager), and while under construction the build progress and cost.
+## villager), and while under construction the build progress and cost. A
+## fishers hut also shows its boats, a training camp the spearmen it trains,
+## each with a button to queue more.
 ## Checked a few times a second while shown; the rows are rebuilt only when
 ## their content changed (so the name buttons stay clickable).
 
@@ -19,6 +21,11 @@ var _building: WorldBuilding
 var _title: Label
 var _subtitle: Label
 var _rows: VBoxContainer
+## Production queues (kept across row rebuilds so the queue animates): boats
+## at a fishers hut, spearmen at a training camp. Each {box, add, costs
+## (resource -> Label), cost, tip} (_queue_box).
+var _boats: Dictionary
+var _spearmen: Dictionary
 var _timer := 0.0
 ## What the rows currently show (rebuilt when this changes).
 var _shown: Array = []
@@ -40,6 +47,13 @@ func _ready() -> void:
 	_rows = VBoxContainer.new()
 	_rows.add_theme_constant_override("separation", 2)
 	box.add_child(_rows)
+	_boats = _queue_box(box, ProductionQueue.boat_icon(), "Queue boat", WorldVillagers.BOAT_COST,
+		"While a boat is built, fishers can not fish.\n"
+		+ "Boats can be used by fishers for more efficient fishing, but also to traverse rivers.",
+		_boat_state, _queue_boat)
+	_spearmen = _queue_box(box, ZoneRing.spears_icon(), "Train spearman", WorldVillagers.SPEAR_COST,
+		"A free villager fetches wood for a spear, drills here and joins the spearmen.",
+		_training_state, _queue_training)
 	visible = false
 
 
@@ -68,6 +82,11 @@ func _refresh() -> void:
 	_title.text = _building.display_name()
 	var cell: WorldCell = map.cells[_building.cell_id]
 	_subtitle.text = Buildings.TYPE_NAMES.get(cell.cell_type, "")
+	var built := construction == null or construction.site_info(_building).is_empty()
+	_update_queue_box(_boats, built and _building.def_id == "fishers",
+		map.villagers().boat_shortfall(_building) if _building.def_id == "fishers" else {})
+	_update_queue_box(_spearmen, built and _building.def_id == "training_camp",
+		map.villagers().training_shortfall(_building) if _building.def_id == "training_camp" else {})
 	var spec := _spec()
 	if spec == _shown:
 		return
@@ -111,6 +130,22 @@ func _spec() -> Array:
 		elif storage and storage.room(_building) <= 0:
 			out.append(["note", "Full - more is left lying loose."])
 		return out
+	if _building.def_id == "training_camp":
+		# Spearmen: queued here; free villagers train and join them.
+		var ti := map.villagers().training_info(_building)
+		out.append(["row", "Spearmen trained", str(ti.trained), ""])
+		var recruits: Array = ti.recruits
+		if not recruits.is_empty():
+			out.append(["row", "Recruits", str(recruits.size()), ""])
+			out.append(["names", recruits])
+		match String(ti.waiting):
+			"wood":
+				out.append(["note", "Waiting for wood for a spear."])
+			"villager":
+				out.append(["note", "Waiting for a free villager - everyone has a job."])
+		if int(ti.queued) == 0:
+			out.append(["note", "Queue spearmen: a free villager trains here, then guards the camp."])
+		return out
 	var info := map.villagers().building_info(_building)
 	if info.job != "":
 		var count := "%d / %d" % [info.workers, info.max_workers] if info.max_workers > 0 else str(info.workers)
@@ -120,6 +155,13 @@ func _spec() -> Array:
 		var open := int(info.max_workers) - int(info.workers)
 		if open > 0:
 			out.append(["note", "%d %s open - newcomers will take %s" % [open, "place" if open == 1 else "places", "it" if open == 1 else "them"]])
+	if _building.def_id == "fishers":
+		# Boats: queued here, a fisher builds them instead of fishing.
+		var bi := map.villagers().boat_info(_building)
+		out.append(["row", "Boats built", str(bi.built), ""])
+		if int(bi.queued) > 0:
+			if not bi.crafting and String(bi.waiting) != "":
+				out.append(["note", "Waiting for %s - the fishers fish meanwhile." % bi.waiting])
 	if info.beds > 0:
 		out.append(["row", "Residents", "%d / %d" % [info.residents, info.beds], ""])
 		if not info.people.is_empty():
@@ -184,6 +226,104 @@ func _add_names(people: Array) -> void:
 	pad.add_theme_constant_override("margin_left", 8)
 	pad.add_child(flow)
 	_rows.add_child(pad)
+
+
+## A production queue row, added to `box` (hidden): the queue (left; right-
+## click takes the last one off), a button to queue one more and its cost.
+## `state`: Callable -> {count, progress} (ProductionQueue.source);
+## `change`: Callable(n) queuing n more (negative: fewer). Returns {box, add,
+## costs (resource -> Label), cost, tip} for _update_queue_box.
+func _queue_box(box: VBoxContainer, icon: Texture2D, text: String, cost: Dictionary, tip: String,
+		state: Callable, change: Callable) -> Dictionary:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	var queue := ProductionQueue.new()
+	queue.icon = icon
+	queue.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	queue.source = state
+	queue.remove_last = func() -> void: change.call(-1)
+	row.add_child(queue)
+	var side := VBoxContainer.new()
+	side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	side.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_child(side)
+	var add := Button.new()
+	add.text = text
+	add.focus_mode = Control.FOCUS_NONE
+	add.pressed.connect(func() -> void: change.call(1))
+	side.add_child(add)
+	var costs := HBoxContainer.new()
+	costs.add_theme_constant_override("separation", 4)
+	costs.alignment = BoxContainer.ALIGNMENT_CENTER
+	side.add_child(costs)
+	var labels := {}
+	for r: String in cost:
+		var v := Label.new()
+		v.text = str(cost[r])
+		v.theme_type_variation = "GoldLabel"
+		costs.add_child(v)
+		labels[r] = v
+		var path := ICON_DIR % ICON_FILE.get(r, r)
+		if ResourceLoader.exists(path):
+			var t := TextureRect.new()
+			t.texture = load(path)
+			t.custom_minimum_size = Vector2(24, 24)
+			t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			t.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			costs.add_child(t)
+	box.add_child(row)
+	row.visible = false
+	return {"box": row, "add": add, "costs": labels, "cost": cost, "tip": tip}
+
+
+## Shows a queue row (`shown`); its button only while the stock can pay for
+## one more (`short`: what it lacks, resource -> units; missing costs in red).
+func _update_queue_box(q: Dictionary, shown: bool, short: Dictionary) -> void:
+	(q.box as Control).visible = shown
+	if not shown:
+		return
+	var cost: Dictionary = q.cost
+	var add: Button = q.add
+	add.disabled = not short.is_empty()
+	add.tooltip_text = String(q.tip) + "\nCost: " \
+		+ ", ".join(cost.keys().map(func(r: String) -> String: return "%d %s" % [cost[r], r]))
+	if not short.is_empty():
+		add.tooltip_text += "\nNot enough: " + ", ".join(short.keys().map(func(r: String) -> String: return "%d more %s" % [short[r], r]))
+	for r: String in q.costs:
+		var l: Label = q.costs[r]
+		if short.has(r):
+			l.add_theme_color_override("font_color", UIPalette.XP) # what's missing, in red
+		else:
+			l.remove_theme_color_override("font_color")
+
+
+## What the boat queue shows: boats queued, progress of the front one.
+func _boat_state() -> Dictionary:
+	if _building == null or _building.def_id != "fishers" or not is_instance_valid(_building.node):
+		return {"count": 0, "progress": 0.0}
+	var bi := map.villagers().boat_info(_building)
+	return {"count": int(bi.queued), "progress": float(bi.progress)}
+
+
+func _queue_boat(n: int) -> void:
+	if _building:
+		map.villagers().queue_boat(_building, n)
+		_refresh()
+
+
+## What the spearman queue shows: spearmen queued, how far along the recruit
+## furthest in training is.
+func _training_state() -> Dictionary:
+	if _building == null or _building.def_id != "training_camp" or not is_instance_valid(_building.node):
+		return {"count": 0, "progress": 0.0}
+	var ti := map.villagers().training_info(_building)
+	return {"count": int(ti.queued), "progress": float(ti.progress)}
+
+
+func _queue_training(n: int) -> void:
+	if _building:
+		map.villagers().queue_training(_building, n)
+		_refresh()
 
 
 func _add_note(text: String) -> void:

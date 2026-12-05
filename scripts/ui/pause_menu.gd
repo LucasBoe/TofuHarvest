@@ -2,8 +2,8 @@ class_name PauseMenu
 extends CanvasLayer
 ## Esc pause menu: pauses the game (the whole tree; this menu keeps running)
 ## behind a dimmed screen, with Resume, Settings and Quit. Settings lists
-## on/off options (add_toggle), which are saved in user://settings.cfg and
-## applied again on the next start. Esc goes back from Settings, then
+## level sliders (add_slider) and on/off options (add_toggle), which are saved
+## in user://settings.cfg and applied again on the next start. Esc goes back from Settings, then
 ## resumes.
 
 const SAVE_PATH := "user://settings.cfg"
@@ -71,6 +71,44 @@ func open() -> void:
 func close() -> void:
 	visible = false
 	get_tree().paused = false
+
+
+## A setting: a 0..1 level under `key` in `section`, shown as a slider with
+## its percentage; `default` until changed. `apply` runs now with the saved
+## (or default) value, and again whenever it is moved.
+func add_slider(section: String, key: String, label: String, default: float, apply: Callable) -> void:
+	var v: float = _config.get_value(section, key, default)
+	apply.call(v)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	var name_label := Label.new()
+	name_label.text = label
+	row.add_child(name_label)
+	var s := HSlider.new()
+	s.min_value = 0.0
+	s.max_value = 1.0
+	s.step = 0.01
+	s.value = v
+	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	s.focus_mode = Control.FOCUS_NONE
+	row.add_child(s)
+	var pct := Label.new()
+	pct.custom_minimum_size.x = 36
+	pct.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	pct.text = "%d%%" % roundi(v * 100.0)
+	row.add_child(pct)
+	s.value_changed.connect(func(nv: float) -> void:
+		apply.call(nv)
+		pct.text = "%d%%" % roundi(nv * 100.0)
+		_config.set_value(section, key, nv)
+		_config.save(SAVE_PATH))
+	_toggles.add_child(row)
+
+
+## A divider line between groups of settings.
+func add_separator() -> void:
+	_toggles.add_child(HSeparator.new())
 
 
 ## A setting: on/off under `key`, `default` until changed. `apply` runs now

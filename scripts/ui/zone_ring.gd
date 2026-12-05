@@ -22,7 +22,10 @@ const ICON := 36 # 12 px icons at 3x
 ## Backdrop band around the buttons.
 const DISC_PAD := 10.0
 const ICON_DIR := "res://sprites/icons/icon_%s.png"
-## Building -> icon file of what it yields (hut, storage and cancel are drawn
+## Resource -> icon file, where they differ (cost row).
+const RESOURCE_ICON := {"reed": "grain"}
+const COST_ICON := 24
+## Building -> icon file of what it yields (hut, storage, training camp and cancel are drawn
 ## below).
 const ICONS := {
 	"reedcamp": "grain",
@@ -75,17 +78,37 @@ const CROSS := [
 	".kk......kk.",
 	"............",
 ]
+## Training camp: two crossed spears.
+const SPEARS := [
+	"mmk......kmm",
+	"mmk......kmm",
+	".kwk....kwk.",
+	"..kwk..kwk..",
+	"...kwkkwk...",
+	"....kwwk....",
+	"....kwwk....",
+	"...kwkkwk...",
+	"..kwk..kwk..",
+	".kwk....kwk.",
+	"kwk......kwk",
+	"kk........kk",
+]
 const PIXEL_COLORS := {
 	"k": Color("120c10"), "r": Color("c9a45a"), "R": Color("e6cf9c"),
 	"w": Color("8a6a44"), "d": Color("3a2418"), "x": Color("d24a40"),
+	"m": Color("d6dae0"),
 }
 
 ## Where the ring sits: a world point, projected each frame by `camera`.
 var world_point := Vector3.ZERO
 var camera: Camera3D
+## Stock the cost row is checked against (set by Main; null: no check).
+var economy: WorldEconomy
 var _disc: Control
 var _panel: PanelContainer
 var _title: Label
+## The hovered building's cost: amount + resource icon per resource.
+var _cost: HBoxContainer
 var _detail: Label
 var _buttons: Array[Button] = []
 ## Shown while no button is hovered (the cell's terrain).
@@ -115,6 +138,11 @@ func _ready() -> void:
 	_title.theme_type_variation = "HeaderLabel"
 	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(_title)
+	_cost = HBoxContainer.new()
+	_cost.alignment = BoxContainer.ALIGNMENT_CENTER
+	_cost.add_theme_constant_override("separation", 12)
+	_cost.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(_cost)
 	_detail = Label.new()
 	_detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(_detail)
@@ -150,7 +178,9 @@ func open(point: Vector3, options: Array, title := "") -> void:
 ## Info panel text: the hovered building (`name`, empty: the cell itself) and
 ## why it is locked (`reason`, empty: available). Available buildings show how
 ## many fit when the cell has fewer slots than usual (e.g. a river).
-func _show_info(name_text := "", reason := "", ok := true, slots := 0, max_slots := 0) -> void:
+## `building` (Buildings.PLACEABLE id) adds its cost row.
+func _show_info(name_text := "", reason := "", ok := true, slots := 0, max_slots := 0, building := "") -> void:
+	_show_cost(building)
 	if name_text == "":
 		_title.text = _cell_title if _cell_title != "" else "Build here"
 		_detail.text = "Choose a building" if _buttons.any(func(b: Button) -> bool: return not b.disabled) \
@@ -164,6 +194,40 @@ func _show_info(name_text := "", reason := "", ok := true, slots := 0, max_slots
 			_detail.text = "%d of %d slots free - click to plan" % [slots, max_slots]
 		_detail.theme_type_variation = ""
 		_detail.add_theme_color_override("font_color", UIPalette.HP if ok else UIPalette.XP)
+
+
+## Fills the cost row (amount + icon per resource); hidden for no building.
+## Amounts the stock can't cover right now are red (sites already planned
+## don't reserve stock, so they aren't counted).
+func _show_cost(building: String) -> void:
+	for c in _cost.get_children():
+		_cost.remove_child(c)
+		c.queue_free()
+	var cost: Dictionary = Buildings.PLACEABLE.get(building, {}).get("cost", {})
+	_cost.visible = not cost.is_empty()
+	for r: String in cost:
+		# Amount and icon sit tight together; the pairs further apart.
+		var pair := HBoxContainer.new()
+		pair.add_theme_constant_override("separation", 2)
+		pair.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_cost.add_child(pair)
+		var v := Label.new()
+		v.text = str(cost[r])
+		v.theme_type_variation = "GoldLabel"
+		if economy and economy.amount(r) < int(cost[r]):
+			v.add_theme_color_override("font_color", UIPalette.XP)
+		pair.add_child(v)
+		var path := ICON_DIR % RESOURCE_ICON.get(r, r)
+		if ResourceLoader.exists(path):
+			var t := TextureRect.new()
+			t.texture = load(path)
+			t.custom_minimum_size = Vector2(COST_ICON, COST_ICON)
+			t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			t.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			pair.add_child(t)
+		else:
+			v.text += " " + r
 
 
 ## Simulates hovering the i-th button (dev screenshots).
@@ -204,7 +268,7 @@ func _make_button(o: Dictionary) -> Button:
 	b.add_theme_color_override("icon_disabled_color", Color(1.0, 0.95, 0.9, 0.7))
 	var name_text := "Cancel plan" if t == "" else Buildings.building_name(t)
 	b.mouse_entered.connect(func() -> void:
-		_show_info(name_text, o.reason, o.ok, o.get("slots", 0), o.get("max_slots", 0))
+		_show_info(name_text, o.reason, o.ok, o.get("slots", 0), o.get("max_slots", 0), t)
 		hovered.emit(t if o.ok else ""))
 	b.mouse_exited.connect(func() -> void:
 		_show_info()
@@ -271,10 +335,15 @@ func _icon(t: String) -> Texture2D:
 		var path: String = ICON_DIR % ICONS[t]
 		if ResourceLoader.exists(path):
 			return load(path)
-	var key := "cross" if t == "" else ("storage" if t == "storage" else "hut")
+	var key := "cross" if t == "" else (t if t in ["storage", "training_camp"] else "hut")
 	if not _drawn.has(key):
-		_drawn[key] = _draw_icon({"cross": CROSS, "storage": STORE, "hut": HUT}[key])
+		_drawn[key] = _draw_icon({"cross": CROSS, "storage": STORE, "hut": HUT, "training_camp": SPEARS}[key])
 	return _drawn[key]
+
+
+## The training camp's crossed spears (also the spearman queue's icon).
+static func spears_icon() -> Texture2D:
+	return _draw_icon(SPEARS)
 
 
 static func _draw_icon(rows: Array) -> Texture2D:

@@ -3,7 +3,8 @@ shader_type canvas_item;
 // `mask` is PixelView's outline mask after outline_close.gdshader (same
 // low-res size and camera; narrow gaps already filled in): a pixel is
 // outline when it is outside the silhouette but touches it (4-neighborhood).
-// Channels: red = hovered, green = selected; transparent = outside.
+// Channels: red = hovered, green = selected; transparent = outside. Blue on
+// a silhouette: it stands in the ground (a spot peg) - no line under it.
 // Holes inside a silhouette (ground seen through it, like between a dig pit
 // and its rim, or a pocket closed off by filled gaps) get no line - only the
 // outer edge is traced.
@@ -43,6 +44,11 @@ void fragment() {
 	vec4 n = max(max(texture(mask, UV + h), texture(mask, UV - h)),
 		max(texture(mask, UV + v), texture(mask, UV - v)));
 	if (inside(n) < 0.5) {
+		discard;
+	}
+	// Right under a silhouette that stands in the ground: no line.
+	vec4 above = texture(mask, UV - v);
+	if (inside(above) > 0.5 && above.b > 0.5) {
 		discard;
 	}
 	// Enclosed on all four sides: a hole, not the outside.

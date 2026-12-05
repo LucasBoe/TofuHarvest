@@ -349,6 +349,8 @@ func _sprite(tex: Texture2D, shaded: bool) -> Sprite3D:
 	s.shaded = shaded
 	s.double_sided = true
 	s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if shaded:
+		WorldVillagers.lit(s)
 	return s
 
 

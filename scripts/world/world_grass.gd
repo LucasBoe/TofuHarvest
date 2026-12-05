@@ -220,7 +220,7 @@ func _scatter_row(zi: int) -> void:
 	rng.seed = hash(Vector2i(s.world_seed + 9, zi))
 	var out := []
 	var r2 := pow(_side * STEP * 0.5, 2.0)
-	var road_clear := s.road_width * 0.5 + 0.35
+	var road_clear := WorldTerrainBuilder.ROAD_TRACK_HALF + 0.2 # up to the slim track
 	for xi in _side:
 		var p := _origin + (Vector2(xi, zi) + Vector2(rng.randf(), rng.randf())) * STEP
 		if p.length_squared() > r2:

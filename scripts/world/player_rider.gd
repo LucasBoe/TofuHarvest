@@ -1,13 +1,15 @@
 class_name PlayerRider
 extends Node3D
 ## The player: the lord on horseback (pixel sprite, 1 texel = 1 world texel so
-## it stays pixel-perfect). Click on the ground to ride there: rides an A*
+## it stays pixel-perfect). Selected (Main: left click on him / Space; a gold
+## arrow over his head), a right click on the ground rides him there: an A*
 ## path (WorldMap.player_paths) around rivers, ponds, forests and buildings,
 ## or as close as he can get. Faces the way it rides and bobs while moving.
 ## Carries a torch: a small flame and a flickering light. Plays the horse loop
 ## while riding. Monster stings hurt him (a health bar over his head while
 ## hurt); it heals slowly, faster in the fire's warmth; at 0 health he comes
-## to again by the fire, healed.
+## to again by the fire, healed. What he takes out of storages (cargo) rides
+## packed on the horse's back.
 
 const SPRITE := "res://sprites/characters/player.png"
 const HORSE := "res://audio/horse_loop.wav"
@@ -22,6 +24,33 @@ const REGEN_WARM := 1.0
 const BAR_LIFT_PX := 20.0
 ## The drawn figure (horse and rider): height and half width in pixels.
 const FIGURE_PX := Vector2(17, 9)
+## The horse's legs in the sprite: x of the near (right-hand) leg of the hind
+## and of the front pair (the far leg stands one column left of it), and the
+## first row (from the top) below the belly.
+const LEGS_X := [9, 15]
+const LEG_TOP := 20
+## His pack's bottom middle: on the horse's back behind him (pixels from the
+## sprite's bottom-left), drawn a little behind the figure (world units) so
+## he sits in front of it.
+const PACK_PX := Vector2(8, 8)
+const PACK_BEHIND := 0.1
+## The most items he carries (taken out of storages one at a time).
+const CARRY_MAX := 5
+## The trot (sheet frames 1.., frame 0 stands still): per frame the pose of
+## the hind near, hind far, front near and front far leg, and how many pixels
+## the body rides up. Strides (each pair spread, the near leg forward, the far
+## one back: they never cross, which at a pixel wide only flickers) and,
+## between them, the body up over the legs with a diagonal pair lifted.
+enum Leg { PLANT, FWD, BACK, LIFT }
+const TROT := [
+	[Leg.FWD, Leg.BACK, Leg.FWD, Leg.BACK, 0],
+	[Leg.PLANT, Leg.LIFT, Leg.LIFT, Leg.PLANT, 1],
+	[Leg.FWD, Leg.BACK, Leg.FWD, Leg.BACK, 0],
+	[Leg.LIFT, Leg.PLANT, Leg.PLANT, Leg.LIFT, 1],
+]
+## World units ridden per trot frame (the legs keep pace with the ground,
+## slower in swamp and forest).
+const TROT_STEP := 0.3
 
 @export var speed: float = 2.9
 
@@ -36,6 +65,8 @@ var _target := Vector2.ZERO
 var _moving := false
 var _walk_t := 0.0
 var _sprite: Sprite3D
+## The torch hand (rides up and down with the body).
+var _hand: Node3D
 var _light: OmniLight3D
 ## 0 = day, 1 = night: the torch burns brighter and wider in the dark.
 var night := 0.0
@@ -44,8 +75,17 @@ var _flicker := FastNoiseLite.new()
 var _t := 0.0
 var health := MAX_HEALTH
 var _bar: Sprite3D
+## Selected (Main): the gold arrow bobs over his head, as over a selected
+## villager or spearman.
+var selected := false
+var _marker: Sprite3D
 ## Where he comes to after falling (by the fire).
 var _home := Vector2.ZERO
+## What he carries ({resource: units}, taken out of storages), and its pile
+## on the horse's back.
+var cargo := {}
+var _pack: Sprite3D
+var _art_w := 24
 
 
 func setup(p_gen: WorldGenerator, start: Vector2) -> void:
@@ -54,6 +94,8 @@ func setup(p_gen: WorldGenerator, start: Vector2) -> void:
 		_build()
 	_home = start
 	health = MAX_HEALTH
+	cargo = {}
+	_pack.visible = false
 	teleport(start)
 
 
@@ -61,35 +103,56 @@ func _build() -> void:
 	var texel := CameraController.SPRITE_PIXEL
 	_sprite = Sprite3D.new()
 	_sprite.name = "Sprite"
-	_sprite.texture = load(SPRITE)
+	var art := WorldVillagers.rgba(load(SPRITE))
+	var w := art.get_width()
+	_art_w = w
+	_sprite.texture = ImageTexture.create_from_image(sheet(art))
+	_sprite.hframes = 1 + TROT.size()
 	_sprite.pixel_size = texel
 	_sprite.centered = false
-	var w := _sprite.texture.get_width()
-	_sprite.offset = Vector2(-w * 0.5, 0)
+	# (Frames have a pixel of room around the art, for the outline.)
+	_sprite.offset = Vector2(-w * 0.5 - 1, -1)
 	_sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	_sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
 	_sprite.shaded = true
 	_sprite.double_sided = true
+	WorldVillagers.lit(_sprite)
 	_sprite.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(_sprite)
 	add_child(WorldVillagers.blob_shadow(2.4))
 	_bar = WorldVillagers.health_bar()
 	add_child(_bar)
+	_marker = WorldVillagers.selection_marker()
+	_marker.visible = false
+	add_child(_marker)
+	_pack = Sprite3D.new()
+	_pack.name = "Pack"
+	_pack.pixel_size = texel
+	_pack.centered = false
+	_pack.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_pack.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	_pack.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+	_pack.shaded = true
+	_pack.double_sided = true
+	_pack.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_pack.visible = false
+	WorldVillagers.lit(_pack) # lit like him (his torch too)
+	add_child(_pack)
 
 	# Torch flame + light at the hand (in sprite space, so it follows flips).
-	var hand := Node3D.new()
-	hand.name = "Torch"
-	_sprite.add_child(hand)
-	hand.position = Vector3((TORCH_PX.x - w * 0.5) * texel, TORCH_PX.y * texel, 0.02)
-	hand.add_child(_flame())
+	_hand = Node3D.new()
+	_hand.name = "Torch"
+	_sprite.add_child(_hand)
+	_hand.position = Vector3((TORCH_PX.x - w * 0.5) * texel, TORCH_PX.y * texel, 0.02)
+	_hand.add_child(_flame())
 	_light = OmniLight3D.new()
 	_light.name = "TorchLight"
 	_light.light_color = Color(1.0, 0.62, 0.28)
 	_light.omni_range = 12.0
 	_light.omni_attenuation = 0.35
 	_light.position = Vector3(0, 1.0, 0)
-	hand.add_child(_light)
+	_hand.add_child(_light)
 	_flicker.frequency = 3.0
 
 	# Positional: heard where he rides (Main registers it with the AudioManager).
@@ -139,6 +202,11 @@ func ray_distance(origin: Vector3, dir: Vector3, up: Vector3) -> float:
 	return -1.0
 
 
+## His figure (picking, the hover outline).
+func sprite() -> Sprite3D:
+	return _sprite
+
+
 func is_moving() -> bool:
 	return _moving
 
@@ -158,6 +226,7 @@ func _process(delta: float) -> void:
 	var here := map_position()
 	if _moving:
 		var step := speed * delta * (slow.call(here) as float if slow.is_valid() else 1.0)
+		_walk_t += step / TROT_STEP
 		while _path_i < _path.size():
 			var to := _path[_path_i] - here
 			var d := to.length()
@@ -170,12 +239,11 @@ func _process(delta: float) -> void:
 			_path_i += 1
 		if _path_i >= _path.size():
 			_moving = false
-		_walk_t += delta * 10.0
 	position = Vector3(here.x, gen.surface_at(here) + 0.05, here.y)
-	# Trot: small bob, snapped to whole texels so the sprite stays crisp.
-	var texel := CameraController.SPRITE_PIXEL
-	var bob := absf(sin(_walk_t)) * 2.0 if _moving else 0.0
-	_sprite.position.y = roundf(bob) * texel
+	# Trot frames while riding (the torch rides up and down with him).
+	var f := int(_walk_t) % TROT.size() if _moving else -1
+	_sprite.frame = f + 1
+	_hand.position.y = (TORCH_PX.y + (TROT[f][4] as int if f >= 0 else 0)) * CameraController.SPRITE_PIXEL
 	_light.light_energy = lerpf(1.4, 3.4, night) + 0.35 * _flicker.get_noise_1d(_t * 12.0)
 	_light.omni_range = lerpf(12.0, 16.0, night)
 	# Horse sound while riding.
@@ -187,6 +255,45 @@ func _process(delta: float) -> void:
 		var warm := gen.cells[gen.cell_at(here)].heat != WorldHeat.Level.COLD
 		health = minf(MAX_HEALTH, health + delta * (REGEN_WARM if warm else REGEN))
 	_update_bar()
+	_update_marker()
+	if _pack.visible:
+		_pack.position = _pack_offset()
+
+
+## Items he carries.
+func carried() -> int:
+	var n := 0
+	for r: String in cargo:
+		n += int(cargo[r])
+	return n
+
+
+## Packs `n` units of `res` onto the horse's back (taken out of a storage).
+func carry(res: String, n: int) -> void:
+	cargo[res] = int(cargo.get(res, 0)) + n
+	_pack.texture = WorldStorage.pack_texture(cargo)
+	_pack.offset = Vector2(-floorf(_pack.texture.get_width() * 0.5), 0)
+	_pack.position = _pack_offset()
+	_pack.visible = true
+
+
+## Where his pack's bottom middle is (world): on the horse's back.
+func back_position() -> Vector3:
+	return global_position + _pack_offset()
+
+
+## The pack's place from him: PACK_PX in the sprite's pixels (mirrored when he
+## faces left, riding up with the trot), set back from the figure.
+func _pack_offset() -> Vector3:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return _sprite.position
+	var texel := CameraController.SPRITE_PIXEL
+	var x := (PACK_PX.x - _art_w * 0.5) * (-1.0 if _sprite.flip_h else 1.0)
+	var f := int(_walk_t) % TROT.size() if _moving else -1
+	var y := PACK_PX.y + (TROT[f][4] as int if f >= 0 else 0)
+	var b := cam.global_basis
+	return _sprite.position + (b.x * x + b.y * y) * texel - b.z * PACK_BEHIND
 
 
 ## The health bar over his head while hurt (bobbing with the sprite).
@@ -199,6 +306,18 @@ func _update_bar() -> void:
 	_bar.position = _sprite.position + cam.global_basis.y * BAR_LIFT_PX * CameraController.SPRITE_PIXEL
 
 
+## The gold arrow over his head while selected (over the health bar while it
+## shows), bobbing like the villagers' and spearmen's.
+func _update_marker() -> void:
+	var cam := get_viewport().get_camera_3d()
+	_marker.visible = selected and cam != null
+	if not _marker.visible:
+		return
+	var bob := roundf(sin(Time.get_ticks_msec() * 0.006))
+	var lift := BAR_LIFT_PX + WorldVillagers.BAR_H + 2.0 if _bar.visible else BAR_LIFT_PX + 2.0
+	_marker.position = _sprite.position + cam.global_basis.y * (lift + bob) * CameraController.SPRITE_PIXEL
+
+
 ## Flip the sprite so it faces the screen direction it rides in.
 func _face(dir: Vector2) -> void:
 	var cam := get_viewport().get_camera_3d()
@@ -208,6 +327,57 @@ func _face(dir: Vector2) -> void:
 	var sx := dir.x * right.x + dir.y * right.z
 	if absf(sx) > 0.05:
 		_sprite.flip_h = sx < 0.0 # sprite art faces right
+
+
+## The sprite sheet from the art (`art`: him standing still): frame 0 the
+## art, then the trot (TROT) - the body ridden up, the legs redrawn in each
+## pose; every frame with a pixel of room around it for the dark outline
+## (WorldVillagers.outlined, as the villagers have).
+static func sheet(art: Image) -> Image:
+	var w := art.get_width()
+	var h := art.get_height()
+	var fw := w + 2
+	var out := Image.create_empty(fw * (1 + TROT.size()), h + 2, false, Image.FORMAT_RGBA8)
+	out.blit_rect(art, Rect2i(0, 0, w, h), Vector2i(1, 1))
+	# The legs, from the belly down - hind near, hind far, front near, front
+	# far: [x, colors top to bottom]. The body is the art without them.
+	var body := art.duplicate() as Image
+	var legs := []
+	for x0: int in LEGS_X:
+		for x: int in [x0, x0 - 1]:
+			var cols: Array[Color] = []
+			for y in range(LEG_TOP, h):
+				if art.get_pixel(x, y).a > 0.5:
+					cols.append(art.get_pixel(x, y))
+				body.set_pixel(x, y, Color(0, 0, 0, 0))
+			legs.append([x, cols])
+	for i in TROT.size():
+		var o := Vector2i(fw * (i + 1) + 1, 1)
+		var lift: int = TROT[i][4]
+		out.blit_rect(body, Rect2i(0, 0, w, h), o - Vector2i(0, lift))
+		for k: int in [1, 3, 0, 2]: # far legs first, the near ones over them
+			_draw_leg(out, o, legs[k][0], legs[k][1], TROT[i][k], lift)
+	return WorldVillagers.outlined(out, fw, h + 2)
+
+
+## One leg into the frame at `o`: hanging from the belly (ridden up `lift`
+## pixels, the leg that much longer) down to the ground - reaching forward
+## or pushing back with its lower half, or lifted a pixel off the ground.
+static func _draw_leg(img: Image, o: Vector2i, x: int, cols: Array[Color], pose: Leg, lift: int) -> void:
+	if cols.is_empty():
+		return
+	var px: Array[Color] = []
+	for j in lift:
+		px.append(cols[0])
+	px.append_array(cols)
+	if pose == Leg.LIFT:
+		px.remove_at(0)
+	var n := px.size()
+	for j in n:
+		var dx := 0
+		if j >= (n + 1) / 2:
+			dx = 1 if pose == Leg.FWD else -1 if pose == Leg.BACK else 0
+		img.set_pixelv(o + Vector2i(x + dx, LEG_TOP - lift + j), px[j])
 
 
 func _flame() -> CPUParticles3D:

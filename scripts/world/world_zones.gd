@@ -2,7 +2,7 @@ class_name WorldZones
 extends Node3D
 ## Building orders: the lord picks a building for a cell, the folk build it.
 ##
-## A right click on any eligible cell opens the ring (ZoneRing) with the placeable buildings (Buildings.PLACEABLE); picking
+## A left click on any eligible cell opens the ring (ZoneRing) with the placeable buildings (Buildings.PLACEABLE); picking
 ## one orders one building in the cell's next free slot (ordering again fills
 ## the next slot; a zoned cell only takes buildings of its type).
 ## Each building's terrain tags decide where it fits.
@@ -28,6 +28,7 @@ const COLORS := {
 	"woodcamp": Color("4f9a3a"),
 	"digpit": Color("a06a44"),
 	"storage": Color("b3a68e"),
+	"training_camp": Color("c8584a"),
 }
 ## Fallback color (building_color of an unknown id).
 const REACH_COLOR := Color(1.0, 0.94, 0.80)
@@ -98,16 +99,23 @@ func in_reach(id: int) -> bool:
 	return id in reach
 
 
+## The cell can be ordered at all (not the wild rim, a pond or the
+## neighbouring hamlet): options() lists its buildings.
+func orderable(id: int) -> bool:
+	if id < 0 or id >= gen.cells.size():
+		return false
+	var c := gen.cells[id]
+	return c.playable and not c.rim and c.terrain != WorldCell.Terrain.LAKE and not village.hamlet_ids.has(id)
+
+
 ## Building options for a cell: [{id, ok, reason, slots, max_slots}] in ring
 ## order (`id`: Buildings.PLACEABLE key), or empty if the cell can't be
-## ordered at all (wild rim, pond). Storage also fits the hall and fields. A planned
+## ordered at all (wild rim, pond, the neighbouring hamlet). Storage also fits the hall and fields. A planned
 ## cell offers only to cancel its plan (id "").
 func options(id: int) -> Array:
-	if id < 0 or id >= gen.cells.size():
+	if not orderable(id):
 		return []
 	var c := gen.cells[id]
-	if not c.playable or c.rim or c.terrain == WorldCell.Terrain.LAKE:
-		return []
 	var zoned := c.cell_type != Buildings.CellType.NONE
 	var tags := _terrain_tags(c)
 	var used := c.buildings.size() - c.buildings.count("storage")
@@ -127,12 +135,16 @@ func options(id: int) -> Array:
 			reason = "Needs " + " or ".join(needs.map(func(n: String) -> String: return Buildings.NEED_NAMES.get(n, n)))
 		# Building slots that really fit on the cell's dry land (a river
 		# through the cell can leave fewer than the type has); each order
-		# fills the next free one.
-		var cap := village.slot_capacity(c, def.type)
-		var free := maxi(cap - used, 0)
+		# fills the next free one. Only searched for a building not ruled
+		# out already (the search is slow, the shore one very).
+		var cap := 0
+		var free := 0
 		if b == "storage":
 			cap = Buildings.slots(Buildings.CellType.SETTLEMENT)
 			free = maxi(cap - c.buildings.count("storage"), 0)
+		elif reason == "":
+			cap = village.slot_capacity(c, def.type)
+			free = maxi(cap - used, 0)
 		if reason == "" and b == "fishers" and not village.fits_on_shore(c):
 			reason = "Needs open water at the bank"
 		if reason == "" and free == 0:
@@ -160,16 +172,28 @@ func _terrain_tags(c: WorldCell) -> Array:
 	return tags
 
 
+## options() for one spot peg (`at`: Vector3(x, z, yaw), WorldSpots): a
+## building that would fit the cell but not exactly on this spot is locked.
+func options_at(id: int, at: Vector3) -> Array:
+	var out := options(id)
+	for o: Dictionary in out:
+		if o.ok and o.id != "" and not village.fits_at(id, o.id, at):
+			o.ok = false
+			o.reason = "Does not fit on this spot"
+	return out
+
+
 ## Plans a cell for a building; "" cancels its plan.
-## Each order puts one construction site in the next free slot right away;
-## cancelling removes the cell's unfinished ones.
-func plan(id: int, building: String) -> void:
+## Each order puts one construction site right away: exactly on `at` (the
+## spot peg it was ordered on), else in the next free slot; cancelling
+## removes the cell's unfinished ones.
+func plan(id: int, building: String, at := Vector3.INF) -> void:
 	if building == "":
 		if construction:
 			construction.cancel(id)
 		planned.erase(id)
 	else:
-		if construction and not construction.start(id, building):
+		if construction and not construction.start(id, building, at):
 			return # nothing fits after all
 		planned[id] = building
 	_rebuild_planned()
@@ -213,7 +237,7 @@ func _refresh_reach() -> void:
 		var ids := PackedInt32Array([lord_cell])
 		ids.append_array(gen.cells[lord_cell].neighbors)
 		for id in ids:
-			if not options(id).is_empty():
+			if orderable(id): # (= options() not empty, without its slot searches)
 				reach.append(id)
 
 
@@ -254,6 +278,10 @@ func _band_mesh(items: Array, alpha: float) -> ArrayMesh:
 	return st.commit()
 
 
+## Height of the flag's post.
+const FLAG_HEIGHT := 2.6
+
+
 ## A wooden post with a pennant in the zone's color (base at the origin):
 ## marks where a building is planned.
 static func make_flag(col: Color) -> Node3D:
@@ -263,10 +291,10 @@ static func make_flag(col: Color) -> Node3D:
 	wood.albedo_color = Color("5a3b1e")
 	var post := MeshInstance3D.new()
 	var box := BoxMesh.new()
-	box.size = Vector3(0.16, 2.6, 0.16)
+	box.size = Vector3(0.16, FLAG_HEIGHT, 0.16)
 	post.mesh = box
 	post.material_override = wood
-	post.position.y = 1.3
+	post.position.y = FLAG_HEIGHT * 0.5
 	root.add_child(post)
 	# Pennant: a flat triangle off the top of the post, seen from both sides.
 	var st := SurfaceTool.new()

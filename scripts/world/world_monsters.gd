@@ -177,6 +177,8 @@ var lights: Callable
 ## Optional: (AudioStreamPlayer3D) -> void, called with each monster's flap
 ## player (the AudioManager's register_3d: range follows the zoom).
 var register_sound: Callable
+## Fog of war: func(Vector2) -> bool, is that spot in sight? (Unset: all are.)
+var seen: Callable
 ## The swamps' nests (set by WorldMap): whose monsters are whose, and the
 ## angry ones send theirs out.
 var nests: WorldNests
@@ -212,6 +214,7 @@ var _rng := RandomNumberGenerator.new()
 class Monster:
 	var root: Node3D # on the ground (carries the shadow)
 	var sprite: Sprite3D
+	var lit: ShaderMaterial # the sprite's lighting (WorldVillagers.lit; off while it flashes)
 	var eyes: Sprite3D # glowing eye pixels (unshaded), over the sprite
 	var shadow: Node3D
 	var flap: AudioStreamPlayer3D # wing flap loop, on the sprite (null: no sound)
@@ -297,6 +300,10 @@ func _process(delta: float) -> void:
 		if m.state != St.HIDDEN:
 			_think(m, delta, people)
 			_animate(m, delta, _cam)
+	# Fog of war: only those in our people's sight are shown (still heard).
+	for m in _monsters:
+		if m.state != St.HIDDEN and is_instance_valid(m.root):
+			m.root.visible = not seen.is_valid() or seen.call(m.pos)
 
 
 ## Out at this time of day (from RISE_AT through midnight until `dawn`)?
@@ -395,6 +402,7 @@ func _new_monster(at: Vector2) -> Monster:
 	m.spin = 1.0 if _rng.randf() < 0.5 else -1.0
 	m.root = Node3D.new()
 	m.sprite = _sprite(_tex["fly"], true)
+	m.lit = WorldVillagers.lit(m.sprite)
 	m.root.add_child(m.sprite)
 	m.eyes = _sprite(_eyes["fly"], false)
 	m.root.add_child(m.eyes)
@@ -1050,6 +1058,7 @@ func _place(m: Monster, p: Vector2) -> void:
 ## to normal.
 func _flash(m: Monster, on: bool) -> void:
 	m.sprite.shaded = not on
+	m.sprite.material_override = null if on else m.lit # (unshaded: the sprite's own material)
 	m.sprite.texture = (_white if on else _tex)[m.anim]
 	m.eyes.visible = not on
 

@@ -1,0 +1,639 @@
+class_name SpeechBubble
+extends Control
+## A speech bubble: what someone says, typed out letter by letter, and/or
+## answers to pick from - the marked one with an arrow reaching in from the
+## bubble's left edge (hover with the mouse, click or Enter picks it; a click
+## while typing shows the whole line at once). Over a speaker's head (tail
+## down), or with `tail_up` under someone's feet; `fill` tints it (the other
+## person vs the player).
+## Its shape - box, corners, tail, arrow - is pixel art in the world's
+## pixels: `unit` screen pixels each, on the world's own grid (`grid`), so
+## it sits on the same pixels as the world under it. The text is in screen
+## pixels at the font's native 16 px: Boiled Pasta for what is said, Grape
+## Soda for interface bubbles (`font` = UI_FONT, e.g. what a storage holds) -
+## or, with `pixel_text`, in the world's pixels too.
+## A bit bouncy: it pops open out of its tail (and bounces a little for
+## every new line), each letter hops into place as it is typed, words
+## between tildes (~like this~) wave and stand out, and the arrow nudges.
+## And chatty: it plops open, the speaker mumbles while a line is typed (in
+## their `voice`), marking an answer or skipping the typing clicks, and a
+## pick plops.
+
+## An answer was picked, or an item row (show_items) clicked.
+signal picked(index: int)
+
+## Dialogue (what someone says), and interface bubbles (what a storage
+## holds, and the like): both 16 px pixel fonts.
+const FONT := preload("res://fonts/BoiledPasta.ttf")
+const UI_FONT := preload("res://fonts/GrapeSoda.ttf")
+const FONT_SIZE := 16
+## Least room around the text (screen pixels; the font's line box adds a
+## little above and below). The box rounds up to whole world pixels.
+const PAD := Vector2i(8, 5)
+## Extra room between lines (screen pixels).
+const LEADING := 2
+## Longest text line before it wraps (screen pixels, about 34 letters).
+const MAX_W := 306
+## Gap between what is said and the answers (screen pixels).
+const GAP := 6
+## In world pixels: rows of the stepped tail (each one 2 narrower), and how
+## far each row from the top (and bottom) is cut in for the rounded corners.
+const TAIL := 2
+const CORNER := [1]
+## The arrow left of the marked answer, in world pixels: ARROW_H rows tall
+## (odd; (ARROW_H + 1) / 2 wide), its tip ARROW_IN columns into the bubble
+## (one more as it nudges), drawn over it; the answers move right if needed
+## to keep ARROW_ROOM (screen pixels) clear of its tip.
+const ARROW_H := 5
+const ARROW_IN := 1
+const ARROW_ROOM := 2
+## Half the font's x-height: the arrow centers on the answer's small letters.
+const X_MID := 4
+## Item rows (show_items): icons at 2x like the resource bar's (with
+## pixel_text one icon pixel per world pixel), and the room between icon,
+## count and name (screen pixels).
+const ICON_SCALE := 2
+const ITEM_GAP := 6
+## With pixel_text, in world pixels: room around the text, between lines,
+## between what is said and the rest / the item columns, and the longest line.
+const PIXEL_PAD := Vector2i(3, 2)
+const PIXEL_LEADING := 2
+const PIXEL_GAP := 2
+const PIXEL_MAX_W := 60
+## A typed letter hops this high; waving words go this far up and down
+## (screen pixels).
+const HOP := 3.0
+const WAVE := 2.0
+
+const MARGIN := 8.0
+const TOP_MARGIN := 44.0
+const TYPE_SPEED := 25.0 # letters per second
+## Dark, like the UI panels (UIPalette): plum (someone else) or night blue
+## (the player), no rim, cream text.
+const FILL := UIPalette.BG
+const FILL_PLAYER := Color("1c2838")
+const TEXT := UIPalette.TEXT
+const TEXT_DIM := UIPalette.TEXT_DIM
+const ARROW := UIPalette.GOLD
+## Waving words (~like this~).
+const WAVE_TEXT := UIPalette.GOLD
+## Opening grows from OPEN_SCALE, a new line bounces from NEXT_SCALE; both
+## overshoot a little and settle within POP_TIME.
+const POP_TIME := 0.3
+const OPEN_SCALE := 0.3
+const NEXT_SCALE := 0.9
+const OVERSHOOT := 2.0
+const HOP_TIME := 0.12
+const WAVE_SPEED := 7.0
+const WAVE_STEP := 0.8
+## The arrow nudges toward the answer (a world pixel) this often per second.
+const NUDGE := 3.0
+## The mumble: random clips one after another (never the same twice in a
+## row) while a line is typed, faded out over TALK_FADE once it is.
+const TALK: Array[AudioStream] = [
+	preload("res://audio/talk1.wav"), preload("res://audio/talk2.wav"),
+	preload("res://audio/talk3.wav"), preload("res://audio/talk4.wav"),
+	preload("res://audio/talk5.wav"), preload("res://audio/talk6.wav"),
+]
+const TALK_DB := -4.0
+const TALK_FADE := 0.1
+## The UI's own hover tick and click plop (as AudioManager plays them).
+const CLICK := preload("res://audio/hover.wav")
+const CLICK_DB := -20.0
+const PLOP := preload("res://audio/plop_high.wav")
+const PLOP_DB := -8.0
+
+## Screen pixels per world pixel (the shape's pixel size), and the screen
+## point of a world pixel's corner (the shape snaps to that grid). Set them
+## before the anchor; 1 and (0, 0): plain screen pixels.
+var unit := 1:
+	set(u):
+		u = maxi(u, 1)
+		if u != unit:
+			unit = u
+			_layout()
+var grid := Vector2.ZERO
+## The text's font: FONT (dialogue) or UI_FONT (interface bubbles).
+var font: Font = FONT:
+	set(f):
+		if f != font:
+			font = f
+			_layout()
+## Text and icons in the world's pixels instead (TinyFont, one letter or
+## icon pixel per world pixel, on the shape's grid): they grow and shrink
+## with the world like the shape (interface bubbles, e.g. what a storage holds).
+var pixel_text := false:
+	set(v):
+		if v != pixel_text:
+			pixel_text = v
+			_layout()
+## With pixel_text, the longest line (world pixels; set before `say`):
+## PIXEL_MAX_W, or wider for people talking.
+var pixel_max_w := PIXEL_MAX_W
+## Screen point the tip of the tail touches (over a head, or under the feet
+## with tail_up).
+var anchor := Vector2.ZERO:
+	set(p):
+		anchor = p
+		_place()
+## Hangs under the anchor, tail on top.
+var tail_up := false
+var fill := FILL
+## Another bubble's rect to keep clear of (pushed away past it, on the side
+## of its tail); empty: none.
+var avoid := Rect2()
+var marked := 0
+## Pitch of the speaker's mumble (lower: a deeper voice); 0: silent.
+var voice := 1.0
+
+## What is said without the tildes, and per letter whether it waves.
+var _text := ""
+var _wavy := PackedByteArray()
+## Lines as (start in _text, length).
+var _lines: Array[Vector2i] = []
+var _answers: PackedStringArray = []
+## Item rows [icon, count, name] (show_items); their height, the icon and
+## count columns' widths and the rows' top (screen pixels).
+var _items: Array = []
+var _item_h := 0
+var _icon_w := 0
+var _count_w := 0
+var _items_top := 0
+## The item row under the mouse (-1: none): its name lights up.
+var _item_hover := -1
+## Letters typed so far (runs on a little past the end: the last hops land).
+var _shown := 0.0
+var _total := 0
+## The box in world pixels, and in screen pixels.
+var _cells := Vector2i.ONE
+var _box := Vector2i.ONE
+## The text's top left in the box, the answers' top (screen pixels).
+var _text_at := Vector2i.ZERO
+var _answers_top := 0
+## How far the answers sit right of the text, to clear the arrow's tip.
+var _indent := 0
+var _line_h := 16
+## The text's measures (screen pixels; whole world pixels with pixel_text):
+## ascent, leading, room around it, gap after what is said, item column gap.
+var _asc := 12
+var _lead := LEADING
+var _pad := PAD
+var _gap := GAP
+var _igap := ITEM_GAP
+## The column (world pixels from the box's left) the tail comes out of.
+var _tail_x := 0
+## The shape's offset from the control's whole-pixel position: on the world's
+## grid, which need not fall on whole screen pixels (the text does).
+var _snap := Vector2.ZERO
+var _pop := 1.0
+var _pop_from := 1.0
+var _time := 0.0
+var _talk: AudioStreamPlayer
+var _talk_last := -1
+var _click: AudioStreamPlayer
+var _plop: AudioStreamPlayer
+
+
+func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	_talk = _player(null, TALK_DB)
+	_click = _player(CLICK, CLICK_DB)
+	_plop = _player(PLOP, PLOP_DB)
+
+
+func _player(stream: AudioStream, db: float) -> AudioStreamPlayer:
+	var p := AudioStreamPlayer.new()
+	p.stream = stream
+	p.volume_db = db
+	add_child(p)
+	return p
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_MOUSE_EXIT and _item_hover >= 0:
+		_item_hover = -1
+		queue_redraw()
+	if what == NOTIFICATION_VISIBILITY_CHANGED and _talk != null:
+		if visible:
+			_sound(_plop)
+		else:
+			_talk.stop()
+
+
+func _sound(p: AudioStreamPlayer) -> void:
+	p.pitch_scale = randf_range(0.95, 1.05)
+	p.play()
+
+
+## Starts a new line (typed out from the first letter - or with `typed`
+## false all there at once, no bounce) with its answers (either may be
+## empty); ~tildes~ mark waving words.
+func say(text: String, answers: PackedStringArray, typed := true) -> void:
+	if typed:
+		_pop_from = NEXT_SCALE if visible else OPEN_SCALE
+		_pop = 0.0
+	_answers = answers
+	_items = []
+	marked = 0
+	_shown = 0.0
+	_text = ""
+	_wavy = PackedByteArray()
+	var wave := false
+	for c in text:
+		if c == "~":
+			wave = not wave
+			continue
+		_text += c
+		_wavy.append(1 if wave else 0)
+	_lines = _wrap()
+	_total = 0
+	for l in _lines:
+		_total += l.y
+	_layout()
+	if typed:
+		_scale_pop()
+	else:
+		_finish()
+
+
+## Shows rows of things instead of a line - [[icon (Texture2D or null),
+## count, name], ...]: the icon, the count (right-aligned) and the name next
+## to it. Shown at once (nothing typed); showing new rows bounces it a little.
+## A row lights up under the mouse; clicking it emits `picked` with its index.
+func show_items(rows: Array) -> void:
+	_pop_from = NEXT_SCALE if visible else OPEN_SCALE
+	_pop = 0.0
+	_items = rows
+	if _item_hover >= rows.size():
+		_item_hover = -1
+	_answers = PackedStringArray()
+	marked = 0
+	_text = ""
+	_wavy = PackedByteArray()
+	_lines = []
+	_total = 0
+	_shown = 0.0
+	_layout()
+	_scale_pop()
+
+
+## The box around the text, in whole world pixels (the text centered in it).
+func _layout() -> void:
+	if pixel_text:
+		_asc = TinyFont.HEIGHT * unit
+		_lead = PIXEL_LEADING * unit
+		_line_h = _asc + _lead
+		_pad = PIXEL_PAD * unit
+		_gap = PIXEL_GAP * unit
+		_igap = PIXEL_GAP * unit
+	else:
+		_asc = floori(font.get_ascent(FONT_SIZE))
+		_lead = LEADING
+		_line_h = ceili(font.get_height(FONT_SIZE)) + LEADING
+		_pad = PAD
+		_gap = GAP
+		_igap = ITEM_GAP
+	var w := 0
+	for l in _lines:
+		w = maxi(w, _text_w(_text.substr(l.x, l.y)))
+	_indent = maxi((ARROW_IN + 1) * unit + ARROW_ROOM - _pad.x, 0)
+	if pixel_text:
+		_indent = ceili(float(_indent) / unit) * unit
+	for a in _answers:
+		w = maxi(w, _indent + _text_w(a))
+	_icon_w = 0
+	_count_w = 0
+	_item_h = _line_h
+	var name_w := 0
+	for it: Array in _items:
+		var icon: Texture2D = it[0]
+		if icon:
+			_icon_w = maxi(_icon_w, icon.get_width() * _icon_scale())
+			_item_h = maxi(_item_h, icon.get_height() * _icon_scale())
+		_count_w = maxi(_count_w, _text_w(it[1]))
+		name_w = maxi(name_w, _text_w(it[2]))
+	if not _items.is_empty():
+		w = maxi(w, _icon_w + _igap + _count_w + _igap + name_w)
+	var both := not _lines.is_empty() and not (_answers.is_empty() and _items.is_empty())
+	var said_h := _lines.size() * _line_h + (_gap if both else 0)
+	var items_h := _items.size() * _item_h
+	# The last line's leading is not needed under it (item rows have none).
+	var last_line := not _answers.is_empty() or (_items.is_empty() and not _lines.is_empty())
+	var h := maxi(said_h + items_h + _answers.size() * _line_h - (_lead if last_line else 0), 0)
+	_cells = Vector2i(ceili(float(w + _pad.x * 2) / unit), ceili(float(h + _pad.y * 2) / unit))
+	_box = _cells * unit
+	if pixel_text: # centered in whole world pixels
+		_text_at = (_cells - Vector2i(w, h) / unit) / 2 * unit
+	else:
+		_text_at = (_box - Vector2i(w, h)) / 2
+	_items_top = _text_at.y + said_h
+	_answers_top = _items_top + items_h
+	size = Vector2(_box.x, _box.y + TAIL * unit)
+	_place()
+	queue_redraw()
+
+
+## Screen pixels per icon pixel: a world pixel with pixel_text.
+func _icon_scale() -> int:
+	return unit if pixel_text else ICON_SCALE
+
+
+func typing() -> bool:
+	return _shown < _total
+
+
+## The whole line at once (no hops).
+func _finish() -> void:
+	_shown = _total + HOP_TIME * TYPE_SPEED
+	queue_redraw()
+
+
+func _process(delta: float) -> void:
+	if not visible:
+		return
+	_time += delta
+	_shown = minf(_shown + delta * TYPE_SPEED, _total + HOP_TIME * TYPE_SPEED)
+	if typing() and voice > 0.0:
+		if not _talk.playing:
+			_mumble()
+	elif _talk.playing:
+		var v := _talk.volume_linear - db_to_linear(TALK_DB) * delta / TALK_FADE
+		if v > 0.0:
+			_talk.volume_linear = v
+		else:
+			_talk.stop()
+	if _pop < 1.0:
+		_pop = minf(_pop + delta / POP_TIME, 1.0)
+		_scale_pop()
+	queue_redraw()
+
+
+## The next mumble clip, in the speaker's voice.
+func _mumble() -> void:
+	var i := randi() % TALK.size()
+	if _talk_last >= 0: # any but the last one
+		i = (_talk_last + 1 + randi() % (TALK.size() - 1)) % TALK.size()
+	_talk_last = i
+	_talk.stream = TALK[i]
+	_talk.pitch_scale = voice * randf_range(0.95, 1.05)
+	_talk.volume_db = TALK_DB
+	_talk.play()
+
+
+func _scale_pop() -> void:
+	var t := _pop - 1.0
+	var k := 1.0 + (OVERSHOOT + 1.0) * t * t * t + OVERSHOOT * t * t
+	scale = Vector2.ONE * lerpf(_pop_from, 1.0, k)
+
+
+## Hovering marks an answer or lights up an item row, a click finishes the
+## typing or picks the answer / item row under it.
+func _gui_input(event: InputEvent) -> void:
+	accept_event()
+	if event is InputEventMouseMotion:
+		var i := _answer_at(event.position)
+		if i >= 0 and i != marked:
+			marked = i
+			_sound(_click)
+			queue_redraw()
+		var j := _item_at(event.position)
+		if j != _item_hover:
+			_item_hover = j
+			if j >= 0:
+				_sound(_click)
+			queue_redraw()
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			if typing():
+				_skip()
+			else:
+				var i := _answer_at(mb.position)
+				if i < 0:
+					i = _item_at(mb.position)
+				if i >= 0:
+					_pick(i)
+
+
+## Enter finishes the typing or picks the marked answer.
+func _input(event: InputEvent) -> void:
+	if not visible or not (event is InputEventKey) or not event.pressed or event.echo:
+		return
+	var k := (event as InputEventKey).keycode
+	if k != KEY_ENTER and k != KEY_KP_ENTER:
+		return
+	if typing():
+		_skip()
+	elif not _answers.is_empty():
+		_pick(marked)
+	else:
+		return
+	get_viewport().set_input_as_handled()
+
+
+func _skip() -> void:
+	_sound(_click)
+	_finish()
+
+
+func _pick(i: int) -> void:
+	_sound(_plop)
+	picked.emit(i)
+
+
+## The box's top (in the control, screen pixels): under the tail if tail_up.
+func _box_top() -> int:
+	return TAIL * unit if tail_up else 0
+
+
+## Answer row under a local point (-1: none, or still typing).
+func _answer_at(p: Vector2) -> int:
+	if typing() or _answers.is_empty():
+		return -1
+	var y := int(p.y) - _box_top() - _answers_top
+	if y < 0 or p.x < 0 or p.x > _box.x:
+		return -1
+	var i := y / _line_h
+	return i if i < _answers.size() else -1
+
+
+## Item row under a local point (-1: none, or still typing).
+func _item_at(p: Vector2) -> int:
+	if typing() or _items.is_empty():
+		return -1
+	var y := int(p.y) - _box_top() - _items_top
+	if y < 0 or p.x < 0 or p.x > _box.x:
+		return -1
+	var i := y / _item_h
+	return i if i < _items.size() else -1
+
+
+## Tail tip on the anchor - but kept in view, under the top bar and clear of
+## `avoid` (then the tail slides along the edge to stay at the speaker;
+## pushed off, it may cover them a little) - and on the world's grid.
+func _place() -> void:
+	var u := float(unit)
+	var tail_h := TAIL * u
+	var p := anchor - Vector2(_box.x * 0.5, 0.0 if tail_up else _box.y + tail_h)
+	if is_inside_tree():
+		p = _on_screen(p)
+		if avoid.has_area() and Rect2(p, size).intersects(avoid):
+			p.y = avoid.end.y + MARGIN if tail_up else avoid.position.y - size.y - MARGIN
+			p = _on_screen(p)
+	p = grid + ((p - grid) / u).round() * u
+	position = p.round()
+	_snap = p - position
+	# The tail's widest row stays clear of the rounded corners.
+	var edge: int = TAIL - 1 + int(CORNER[0])
+	var tail := clampi(floori((anchor.x - p.x) / u), edge, maxi(edge, _cells.x - 1 - edge))
+	if tail != _tail_x:
+		_tail_x = tail
+		queue_redraw()
+	pivot_offset = _snap + Vector2((_tail_x + 0.5) * u, 0.0 if tail_up else _box.y + tail_h)
+
+
+func _on_screen(p: Vector2) -> Vector2:
+	var view := get_viewport_rect().size
+	# Room on the left for the part of the arrow outside the bubble.
+	var arrow_w := ((ARROW_H + 1) / 2 - ARROW_IN) * unit
+	var left := MARGIN + (float(arrow_w) if not _answers.is_empty() else 0.0)
+	p.x = clampf(p.x, left, maxf(left, view.x - MARGIN - size.x))
+	p.y = clampf(p.y, TOP_MARGIN, maxf(TOP_MARGIN, view.y - MARGIN - size.y))
+	return p
+
+
+## Width as drawn: letter by letter (at small sizes the whole string's
+## measure drifts from the letters' advances).
+func _text_w(s: String) -> int:
+	if pixel_text:
+		return TinyFont.width(s) * unit
+	var w := 0.0
+	for c in s:
+		w += font.get_char_size(c.unicode_at(0), FONT_SIZE).x
+	return ceili(w)
+
+
+## Lines of _text as (start, length), broken at spaces before max_w.
+func _wrap() -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var line := Vector2i(-1, 0)
+	var n := _text.length()
+	var i := 0
+	while i < n:
+		if _text[i] == " ":
+			i += 1
+			continue
+		var j := i
+		while j < n and _text[j] != " ":
+			j += 1
+		if line.x < 0:
+			line = Vector2i(i, j - i)
+		elif _text_w(_text.substr(line.x, j - line.x)) > (pixel_max_w * unit if pixel_text else MAX_W):
+			out.append(line)
+			line = Vector2i(i, j - i)
+		else:
+			line.y = j - line.x
+		i = j
+	if line.x >= 0:
+		out.append(line)
+	return out
+
+
+## Text letter by letter from (x, baseline), as _text_w measures it.
+func _draw_text(s: String, x: float, base: float, col: Color) -> void:
+	for c in s:
+		x += _put(c, x, base, col)
+
+
+## One letter at (x, baseline); returns its advance. With pixel_text on the
+## shape's grid (x and the baseline are whole world pixels in the box).
+func _put(c: String, x: float, base: float, col: Color) -> float:
+	if pixel_text:
+		return TinyFont.draw_char(self, _snap + Vector2(x, base - _asc), c, unit, col)
+	draw_char(font, Vector2(x, base), c, FONT_SIZE, col)
+	return font.get_char_size(c.unicode_at(0), FONT_SIZE).x
+
+
+## A block of world pixels (in world pixels from the shape's origin).
+func _cell(x: int, y: int, w: int, h: int, col: Color) -> void:
+	draw_rect(Rect2(_snap + Vector2(x, y) * unit, Vector2(w, h) * unit), col)
+
+
+func _draw() -> void:
+	var cw := _cells.x
+	var ch := _cells.y
+	var top := TAIL if tail_up else 0
+	# Rounded box, no outline: the corner rows cut in, the middle full width.
+	for r in CORNER.size():
+		var cut: int = CORNER[r]
+		_cell(cut, top + r, cw - cut * 2, 1, fill)
+		_cell(cut, top + ch - 1 - r, cw - cut * 2, 1, fill)
+	_cell(0, top + CORNER.size(), cw, ch - CORNER.size() * 2, fill)
+	# The tail: a stepped triangle, pointing down from the box (or up).
+	for r in TAIL:
+		var half := TAIL - 1 - r
+		_cell(_tail_x - half, TAIL - 1 - r if tail_up else ch + r, half * 2 + 1, 1, fill)
+	# What is said, typed out so far: fresh letters hop, ~words~ wave.
+	var b := _box_top()
+	var asc := _asc
+	var shown := int(_shown)
+	var k := 0
+	for i in _lines.size():
+		var l := _lines[i]
+		var x := float(_text_at.x)
+		var y := float(b + _text_at.y + i * _line_h + asc)
+		for j in l.y:
+			if k >= shown:
+				break
+			var c := _text[l.x + j]
+			var dy := 0.0
+			var age := (_shown - k) / TYPE_SPEED
+			if age < HOP_TIME:
+				dy -= roundf(sin(age / HOP_TIME * PI) * HOP)
+			var wavy := _wavy[l.x + j] == 1
+			if wavy:
+				dy += roundf(sin(_time * WAVE_SPEED - k * WAVE_STEP) * WAVE)
+			if pixel_text: # hops and waves by whole world pixels
+				dy = roundf(dy / HOP) * unit
+			x += _put(c, x, y + dy, WAVE_TEXT if wavy else TEXT)
+			k += 1
+	if typing():
+		return
+	# The item rows: icon, count (right-aligned, bright), name (dim), each
+	# centered on its row.
+	var font_h := _line_h - _lead
+	for i in _items.size():
+		var it: Array = _items[i]
+		var row_top := b + _items_top + i * _item_h
+		var icon: Texture2D = it[0]
+		if icon:
+			var sz := Vector2i(icon.get_size()) * _icon_scale()
+			var off := Vector2i(_icon_w - sz.x, _item_h - sz.y) / 2
+			var at := Vector2(_text_at.x, row_top)
+			if pixel_text: # on the shape's grid
+				at += _snap + Vector2(off / unit * unit)
+			else:
+				at += Vector2(off)
+			draw_texture_rect(icon, Rect2(at, Vector2(sz)), false)
+		var mid := (_item_h - font_h) / 2
+		if pixel_text:
+			mid = mid / unit * unit
+		var base := row_top + mid + asc
+		var cx := _text_at.x + _icon_w + _igap
+		_draw_text(it[1], cx + _count_w - _text_w(it[1]), base, TEXT)
+		_draw_text(it[2], cx + _count_w + _igap, base, TEXT if i == _item_hover else TEXT_DIM)
+	# The answers; the marked one bright, with the arrow reaching into the bubble
+	# from the left (on the grid, level with the answer's small letters),
+	# nudging toward it.
+	for i in _answers.size():
+		var base := b + _answers_top + i * _line_h + asc
+		var on := i == marked
+		if on:
+			var cols := (ARROW_H + 1) / 2
+			var ax := ARROW_IN - cols + int(_time * NUDGE) % 2
+			# Centered on the small letters (TinyFont's capitals with pixel_text).
+			var mid := TinyFont.HEIGHT * 0.5 * unit if pixel_text else float(X_MID)
+			var ay := roundi((base - mid - _snap.y) / unit - ARROW_H * 0.5)
+			for c in cols:
+				_cell(ax + c, ay + c, 1, ARROW_H - c * 2, ARROW)
+		_draw_text(_answers[i], _text_at.x + _indent, base, TEXT if on else TEXT_DIM)

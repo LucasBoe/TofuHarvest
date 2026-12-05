@@ -110,8 +110,11 @@ var _fw := 0
 var _fh := 0
 var _feet := 0
 var _aims := PackedFloat32Array()
-var _selected := -1
-var _marker: Sprite3D
+## The selected spearmen (box / Shift+click select several); the first is
+## the one the details panel shows (selected()).
+var _sel: Array[Spearman] = []
+## Gold arrows over the selected, one each (pooled).
+var _markers: Array[Sprite3D] = []
 var _rng := RandomNumberGenerator.new()
 
 
@@ -156,9 +159,9 @@ func build(p_gen: WorldGenerator, p_paths: WorldPaths, p_monsters: WorldMonsters
 	for c in get_children():
 		c.queue_free()
 	_men.clear()
-	_marker = null # freed with the other children
-	if _selected >= 0:
-		_selected = -1
+	_markers.clear() # freed with the other children
+	if not _sel.is_empty():
+		_sel.clear()
 		selected_changed.emit(-1)
 	_rng.seed = gen.settings.world_seed + 77
 	if _sheet == null:
@@ -177,6 +180,15 @@ func spawn_defaults(charge: Object, at: Vector2) -> void:
 func recruit(charge: Object, at: Vector2) -> void:
 	var s := _spawn(charge, at + Vector2.from_angle(_rng.randf() * TAU) * GUARD_DIST, 0.0)
 	assign(_men.find(s), charge)
+
+
+## A villager trained at a training camp joins (WorldVillagers.trained): a
+## new spearman with their name at `at`, guarding the camp beside any others
+## there.
+func enlist(person: String, at: Vector2, camp: Object) -> void:
+	var s := _spawn(camp, at, 0.0)
+	s.name = person
+	assign(_men.find(s), camp)
 
 
 func _spawn(charge: Object, at: Vector2, angle: float) -> Spearman:
@@ -554,12 +566,8 @@ func _die(s: Spearman) -> void:
 	for n: Node in [s.sprite, s.bar, s.flame, s.light]:
 		n.queue_free()
 	_men.remove_at(i)
-	if _selected == i:
-		_selected = -1
-		selected_changed.emit(-1)
-	elif _selected > i:
-		_selected -= 1
-		selected_changed.emit(_selected)
+	_sel.erase(s)
+	selected_changed.emit(selected()) # (indices after him moved down)
 
 
 func _heal(s: Spearman, delta: float) -> void:
@@ -620,31 +628,69 @@ func pick(origin: Vector3, dir: Vector3, up: Vector3) -> int:
 	return best
 
 
+## Selects only spearman `index` (-1: none).
 func select(index: int) -> void:
-	index = index if index < _men.size() else -1
-	if index == _selected:
+	select_many([index] if man(index) else [])
+
+
+## Selects these spearmen (indices); with `add` on top of those selected.
+func select_many(indices: Array, add := false) -> void:
+	var before := _sel.duplicate()
+	if not add:
+		_sel.clear()
+	for i: int in indices:
+		var s := man(i)
+		if s and not _sel.has(s):
+			_sel.append(s)
+	if _sel != before:
+		selected_changed.emit(selected())
+
+
+## Shift+click: spearman `index` joins the selection, or leaves it.
+func toggle(index: int) -> void:
+	var s := man(index)
+	if s == null:
 		return
-	_selected = index
-	selected_changed.emit(_selected)
+	if _sel.has(s):
+		_sel.erase(s)
+	else:
+		_sel.append(s)
+	selected_changed.emit(selected())
 
 
+## The first selected spearman (the one the details panel shows), or -1.
 func selected() -> int:
-	return _selected
+	return _men.find(_sel[0]) if not _sel.is_empty() else -1
+
+
+## Every selected spearman's index.
+func selection() -> Array[int]:
+	var out: Array[int] = []
+	for s in _sel:
+		out.append(_men.find(s))
+	return out
+
+
+func is_selected(index: int) -> bool:
+	var s := man(index)
+	return s != null and _sel.has(s)
 
 
 func _update_marker(cam: Camera3D) -> void:
-	var s := man(_selected)
-	if s == null or cam == null:
-		if _marker:
-			_marker.visible = false
+	for k in _markers.size():
+		_markers[k].visible = k < _sel.size() and cam != null
+	if cam == null:
 		return
-	if _marker == null:
-		_marker = WorldVillagers.selection_marker()
-		add_child(_marker)
-	_marker.visible = true
 	var bob := roundf(sin(Time.get_ticks_msec() * 0.006))
-	var lift := BAR_LIFT_PX + WorldVillagers.BAR_H + 2.0 if s.bar.visible else SRC + 4.0
-	_marker.position = s.sprite.position + cam.global_basis.y * (lift + bob) * CameraController.SPRITE_PIXEL
+	for k in _sel.size():
+		if k >= _markers.size():
+			var m := WorldVillagers.selection_marker()
+			add_child(m)
+			_markers.append(m)
+		var s := _sel[k]
+		var lift := BAR_LIFT_PX + WorldVillagers.BAR_H + 2.0 if s.bar.visible else SRC + 4.0
+		_markers[k].visible = true
+		_markers[k].position = s.sprite.position + cam.global_basis.y * (lift + bob) * CameraController.SPRITE_PIXEL
 
 
 ## Name, title and what he is doing, for the HUD (NpcDetails).
@@ -661,7 +707,10 @@ func describe(index: int) -> Dictionary:
 		text = "Poking the monster nest with his spear!"
 	else:
 		text = "Keeping close to %s." % _charge_name(s.charge)
-	return {"name": s.name, "job": "Spearman · right-click to assign (Shift: all)", "text": text}
+	var job := "Spearman · right-click to assign (Shift: all)"
+	if _sel.size() > 1 and _sel.has(s):
+		job = "Spearman · %d selected · right-click to assign" % _sel.size()
+	return {"name": s.name, "job": job, "text": text}
 
 
 func _charge_name(t: Object) -> String:
@@ -818,5 +867,6 @@ func _make_sprite() -> Sprite3D:
 	s.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
 	s.shaded = true
 	s.double_sided = true
+	WorldVillagers.lit(s)
 	s.add_child(WorldVillagers.blob_shadow(0.7))
 	return s

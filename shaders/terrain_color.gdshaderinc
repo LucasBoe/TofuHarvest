@@ -24,6 +24,12 @@ uniform float biome_size = 1.0;
 // Second mask: r = lush forest, g = swamp.
 uniform sampler2D biome2 : filter_linear, repeat_disable;
 
+// --- Built roads (WorldTerrainBuilder.build_road_mask) ---
+// Distance to the nearest road center line / road_range, over the biome area.
+uniform sampler2D road_mask : filter_linear, repeat_disable, hint_default_white;
+uniform float road_range = 1.25;
+uniform float road_half = 0.45;
+
 float hash12(vec2 p) {
 	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
 	p3 += dot(p3, p3.yzx + 33.33);
@@ -122,6 +128,19 @@ vec3 terrain_albedo(vec3 world_pos, vec3 world_nrm) {
 	// River banks / shores: dark, damp mud-green instead of pale pebbles.
 	vec3 bank = mix(swamp_mud, forest_floor, 0.5) * (0.92 + floor(r2 * 3.0) * 0.05);
 	col = mix(col, bank, px_mask(b2.a, 0.5, r) * 0.8);
+	// Old roads: one slim footpath worn into the ground, its edge wandering
+	// in and out, the grass beside it trampled thin in patches.
+	float rd = texture(road_mask, (xz - biome_origin) / biome_size).r * road_range;
+	if (rd < road_range * 0.98) {
+		float edge = road_half * (1.0 + (fbm(xz * 0.9 + 3.0) - 0.5) * 0.5);
+		float ragged = (fbm(xz * 2.6 + 11.0) - 0.5) * 0.5;
+		float verge = 1.0 - rd / (edge * 3.0) + (fbm(xz * 1.8 + 29.0) - 0.5) * 0.7;
+		col = mix(col, mix(col, vec3(0.36, 0.3, 0.22), 0.45), px_mask(verge, 0.45, r));
+		vec3 road = vec3(0.44, 0.36, 0.25) * (0.94 + px_band(fbm(xz * 0.8 + 61.0), 3.0) * 0.1);
+		road = mix(road, mud_color * 1.1, px_mask(fbm(xz * 0.45 + 17.0), 0.68, r2) * 0.5); // darker damp stretches
+		road = mix(road, rock_color * 1.15, step(0.95, r2) * 0.6); // pebbles
+		col = mix(col, road, px_mask(1.0 - rd / edge + ragged * 0.4, 0.0, r));
+	}
 	// Mud band at the water line.
 	col = mix(col, mud_color * 0.8, 1.0 - step(water_level + 0.25 + r * 0.15, world_pos.y));
 

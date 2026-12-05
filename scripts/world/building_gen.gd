@@ -145,6 +145,7 @@ static func _built(key: String) -> Array:
 		"fishers": _fishers(b, variant)
 		"woodcamp": _woodcamp(b)
 		"storage": _storage(b)
+		"training_camp": _training_camp(b)
 		"digpit": _digpit(b, PackedFloat32Array())
 		"hay": _hay(b)
 		"bench": _bench(b)
@@ -621,6 +622,81 @@ static func _storage(b: _B) -> void:
 	b.box(Vector3(0, 0, d * 0.5 + 0.09), Vector3(0.34, under * 0.5, 0.16), Mat.PLANKS)
 	b.meta["deck"] = Vector3(w, h, d)
 	b.footprint = Vector2(w + 0.2, d + 0.4)
+
+
+## Training Camp: a yard of trodden earth where the clan drills with the
+## spear - a cloth tent at the back left (ridge front to back, a dark
+## opening in its front gable), a rack of spears leaning on a rail at the
+## back right, straw dummies on posts along the front (crossed arms, a sack
+## for a head). Mesh meta "dummies": where the dummies stand (model units,
+## on the ground) - trainees drill beside them (WorldVillagers).
+static func _training_camp(b: _B) -> void:
+	var st: Resource = style("training_camp")
+	var w: float = st.width
+	var d: float = st.depth
+	var zb := -d * 0.5
+	var zf := d * 0.5
+	var g := 0.025
+	b.tint = Color(0.85, 0.75, 0.62)
+	b.box(Vector3.ZERO, Vector3(w, g, d), Mat.SOIL)
+	b.tint = Color.WHITE
+	# The tent.
+	var tw: float = st.tent_width
+	var td: float = st.tent_depth
+	var th: float = st.tent_height
+	var xc := -w * 0.5 + tw * 0.5 + 0.06
+	var x0 := xc - tw * 0.5
+	var x1 := xc + tw * 0.5
+	var z0 := zb + 0.06
+	var z1 := z0 + td
+	var yt := g + th
+	b.tint = st.tent_color
+	_sheet_quad(b, [Vector3(x0, g, z1), Vector3(x0, g, z0), Vector3(xc, yt, z0), Vector3(xc, yt, z1)], Mat.CLOTH)
+	_sheet_quad(b, [Vector3(x1, g, z0), Vector3(x1, g, z1), Vector3(xc, yt, z1), Vector3(xc, yt, z0)], Mat.CLOTH)
+	var size := Vector2(tw, th)
+	var ua := Vector2(0, 0)
+	var ub := Vector2(tw, 0)
+	var uc := Vector2(tw * 0.5, th)
+	b.begin_piece()
+	b.tri(Vector3(x1, g, z0), Vector3(x0, g, z0), Vector3(xc, yt, z0), ua, ub, uc, Vector3.FORWARD, size, Mat.CLOTH)
+	b.tri(Vector3(x0, g, z0), Vector3(x1, g, z0), Vector3(xc, yt, z0), ua, ub, uc, Vector3.BACK, size, Mat.CLOTH)
+	b.tri(Vector3(x0, g, z1), Vector3(x1, g, z1), Vector3(xc, yt, z1), ua, ub, uc, Vector3.BACK, size, Mat.CLOTH)
+	b.end_piece()
+	b.tint = Color.WHITE
+	var ow := tw * 0.2
+	b.tri(Vector3(xc - ow, g, z1 + 0.004), Vector3(xc + ow, g, z1 + 0.004), Vector3(xc, g + th * 0.62, z1 + 0.004),
+		Vector2(0, 0), Vector2(ow * 2.0, 0), Vector2(ow, th * 0.62), Vector3.BACK, Vector2(ow * 2.0, th * 0.62), Mat.DARK)
+	b.beam(Vector3(xc, yt + 0.01, z0 - 0.06), Vector3(xc, yt + 0.01, z1 + 0.06), 0.014, 4, Mat.TIMBER)
+	for z: float in [z0 - 0.02, z1 + 0.02]:
+		b.beam(Vector3(xc, 0, z), Vector3(xc, yt + 0.02, z), 0.012, 4, Mat.TIMBER)
+	# The spear rack: a rail on two posts, spears leaning on it.
+	var rx := w * 0.5 - 0.3
+	var rz := zb + 0.12
+	for x: float in [rx - 0.17, rx + 0.17]:
+		_post(b, Vector3(x, 0, rz), 0.3, 0.018, 0.01)
+	b.beam(Vector3(rx - 0.22, 0.27, rz), Vector3(rx + 0.22, 0.27, rz), 0.012, 4, Mat.TIMBER)
+	for k in 4:
+		var foot := Vector3(rx - 0.14 + k * 0.095 + b.rng.randf_range(-0.01, 0.01), g, rz + 0.11)
+		var top := Vector3(foot.x + b.rng.randf_range(-0.03, 0.03), 0.6 + b.rng.randf_range(-0.03, 0.03), rz - 0.05)
+		var dir := (top - foot).normalized()
+		b.beam(foot, top, 0.008, 4, Mat.TIMBER)
+		b.beam(top, top + dir * 0.07, 0.015, 4, Mat.METAL)
+	# The dummies along the front.
+	var n: int = st.dummies
+	var h: float = st.dummy_height
+	var spots := PackedVector3Array()
+	for i in n:
+		var x := 0.0 if n == 1 else lerpf(-w * 0.3, w * 0.3, float(i) / (n - 1))
+		var p := Vector3(x, 0, zf - 0.2)
+		spots.append(p)
+		b.begin_piece()
+		b.beam(p, p + Vector3(0, h, 0), 0.016, 5, Mat.TIMBER, Mat.LOG_END)
+		b.frustum(p + Vector3(0, h * 0.34, 0), 0.05, 0.062, h * 0.42, 7, Mat.THATCH)
+		b.beam(p + Vector3(-0.13, h * 0.68, 0), p + Vector3(0.13, h * 0.68, 0), 0.011, 4, Mat.TIMBER)
+		b.end_piece()
+		_sack(b, p + Vector3(0, h * 0.8, 0), 0.04, 0.1)
+	b.meta["dummies"] = spots
+	b.footprint = Vector2(w + 0.1, d + 0.1)
 
 
 ## Digpit: a round hole dug into the ground (the terrain is cut away above

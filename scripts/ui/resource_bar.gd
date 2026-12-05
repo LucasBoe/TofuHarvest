@@ -3,9 +3,8 @@ extends PanelContainer
 ## Top HUD bar: one icon + amount per settlement resource (WorldEconomy.START,
 ## in that order), then population. Follows WorldEconomy.changed; amounts
 ## flash on change. Beside each amount its net change per in-game day, in
-## brackets: production minus running consumption (WorldEconomy.flowed - not
-## building costs), averaged over the last day; only while not zero (hover:
-## details).
+## brackets: production minus running consumption averaged over the last day.
+## The tooltip breaks down deliveries, upkeep, and construction by activity.
 ## Anything else in the stock (intermediate goods like planks) is not shown.
 
 const ICON_DIR := "res://sprites/icons/icon_%s.png"
@@ -30,7 +29,8 @@ var roster: Callable
 var _row: HBoxContainer
 var _right: HBoxContainer
 ## resource -> {label, tween, box; resources also: net (label), flows:
-## [[game day, delta], ...] within FLOW_WINDOW, since: game day of the reset}
+## [[game day, delta, activity, construction], ...] within FLOW_WINDOW,
+## since: game day of the reset, producers and building costs}
 var _entries := {}
 ## In-game days passed (the clock's time of day, accumulated).
 var _days := 0.0
@@ -61,8 +61,15 @@ func add_right(c: Control) -> void:
 func setup(p_economy: WorldEconomy) -> void:
 	economy = p_economy
 	for r: String in WorldEconomy.START:
-		_entries[r] = _add_entry(r)
-		_add_flows(_entries[r])
+		var entry := _add_entry(r)
+		_entries[r] = entry
+		_add_flows(entry)
+		entry.producers = WorldVillagers.resource_producers(r)
+		entry.building_costs = {}
+		for id: String in Buildings.PLACEABLE:
+			var cost: Dictionary = Buildings.PLACEABLE[id].cost
+			if cost.has(r):
+				entry.building_costs[Buildings.building_name(id)] = cost[r]
 		_on_changed(r, economy.amount(r), 0)
 	economy.changed.connect(_on_changed)
 	economy.flowed.connect(_on_flowed)
@@ -95,10 +102,10 @@ func _on_changed(resource: String, amount: int, delta: int) -> void:
 		e.since = _days
 
 
-func _on_flowed(resource: String, delta: int) -> void:
+func _on_flowed(resource: String, delta: int, activity: String, construction: bool) -> void:
 	var e: Dictionary = _entries.get(resource, {})
-	if not e.is_empty():
-		e.flows.append([_days, delta])
+	if not e.is_empty() and delta != 0:
+		e.flows.append([_days, delta, activity if not activity.is_empty() else "Other", construction])
 
 
 ## Per in-game day of each resource: production (deliveries) and running
@@ -113,11 +120,20 @@ func _update_flows() -> void:
 			flows.pop_front()
 		var made := 0
 		var used := 0
+		var producers := {}
+		var consumers := {}
+		var construction := {}
 		for f: Array in flows:
-			if int(f[1]) > 0:
-				made += int(f[1])
+			var delta: int = f[1]
+			var activity: String = f[2]
+			if f[3]:
+				construction[activity] = int(construction.get(activity, 0)) - delta
+			elif delta > 0:
+				made += delta
+				producers[activity] = int(producers.get(activity, 0)) + delta
 			else:
-				used -= int(f[1])
+				used -= delta
+				consumers[activity] = int(consumers.get(activity, 0)) - delta
 		var span := clampf(_days - float(e.since), FLOW_MIN_SPAN, FLOW_WINDOW)
 		var per_made := roundi(made / span)
 		var per_used := roundi(used / span)
@@ -126,8 +142,38 @@ func _update_flows() -> void:
 		net_l.text = "(%s%d)" % ["+" if net > 0 else "", net]
 		net_l.visible = net != 0
 		net_l.add_theme_color_override("font_color", UIPalette.HP if net > 0 else UIPalette.XP)
-		(e.box as Control).tooltip_text = "%s: %d\nProduced: %d per day\nUsed: %d per day\nNet: %s%d per day\n(average over the last day, not counting building)" % [
-			r.capitalize(), economy.amount(r), per_made, per_used, "+" if net > 0 else "", net]
+		var tip := "%s: %d\n\nProduced: %d per day" % [r.capitalize(), economy.amount(r), per_made]
+		if not producers.is_empty():
+			tip += _activity_lines(producers, span)
+		elif not e.producers.is_empty():
+			tip += "\n  Sources: " + ", ".join(e.producers)
+		else:
+			tip += "\n  No producer"
+		tip += "\n\nUsed: %d per day" % per_used
+		if not consumers.is_empty():
+			tip += _activity_lines(consumers, span)
+		elif WorldVillagers.UPKEEP_USES.has(r):
+			tip += "\n  Used for: " + WorldVillagers.UPKEEP_USES[r]
+		else:
+			tip += "\n  No regular use"
+		tip += "\n\nNet: %s%d per day\n(Average over the last game day)" % ["+" if net > 0 else "", net]
+		if not construction.is_empty():
+			tip += "\n\nConstruction used in the last game day" + _activity_lines(construction)
+		elif not e.building_costs.is_empty():
+			tip += "\n\nConstruction cost per building" + _activity_lines(e.building_costs)
+		var box: Control = e.box
+		if box.tooltip_text != tip:
+			box.tooltip_text = tip
+
+
+## Indented rows of units per day, or actual units when there is no rate span.
+static func _activity_lines(activities: Dictionary, span := 0.0) -> String:
+	var text := ""
+	for activity: String in activities:
+		var units: int = activities[activity]
+		var amount := "%d per day" % roundi(units / span) if span > 0.0 else str(units)
+		text += "\n  %s: %s" % [activity, amount]
+	return text
 
 
 ## Population as "villagers/beds" after the resources (red when no bed is free).
@@ -183,6 +229,7 @@ func _add_entry(resource: String, icon_name := "") -> Dictionary:
 	var path := ICON_DIR % icon_name
 	if ResourceLoader.exists(path):
 		var icon := TextureRect.new()
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		icon.texture = load(path)
 		icon.custom_minimum_size = Vector2(ICON_SIZE, ICON_SIZE)
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE

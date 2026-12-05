@@ -2,7 +2,8 @@
 class_name WorldTerrainBuilder
 extends RefCounted
 ## Meshes for the world: the terrain itself, the frozen rivers on it and the
-## player-built roads. Everything is draped on WorldGenerator.surface_at, which
+## road tool's preview ribbons (built roads are painted into the ground from
+## build_road_mask). Everything is draped on WorldGenerator.surface_at, which
 ## matches the terrain triangles exactly.
 
 var gen: WorldGenerator
@@ -134,11 +135,7 @@ func _water_row(zi: int) -> void:
 func build_roads(edges: Array, width: float, lift := 0.1) -> ArrayMesh:
 	var st := _Strip.new()
 	var half := width * 0.5
-	for chain in _chains(edges):
-		# Coarse resample first, so the smoothing rounds corners at the scale of
-		# the grid's rounded corners instead of only shaving tiny segments.
-		var coarse := WorldGenerator._resample(chain[0], 1.3)
-		var line := WorldGenerator._chaikin(coarse, 3)
+	for line in road_lines(edges):
 		var ys := PackedFloat32Array()
 		for p in line:
 			ys.append(_road_y(p) + lift)
@@ -147,6 +144,54 @@ func build_roads(edges: Array, width: float, lift := 0.1) -> ArrayMesh:
 		var p := gen.road_nodes[nd]
 		st.disc(p, _road_y(p) + lift, half)
 	return st.commit()
+
+
+## The smooth center lines of a set of road edges, one per chain.
+func road_lines(edges: Array) -> Array[PackedVector2Array]:
+	var out: Array[PackedVector2Array] = []
+	for chain in _chains(edges):
+		# Coarse resample first, so the smoothing rounds corners at the scale of
+		# the grid's rounded corners instead of only shaving tiny segments.
+		var coarse := WorldGenerator._resample(chain[0], 1.3)
+		out.append(WorldGenerator._chaikin(coarse, 3))
+	return out
+
+
+## How far (world units) the road mask's distances reach; beyond is "no road".
+const ROAD_RANGE := 1.25
+## Half width of the worn track drawn for a road: a slim single footpath
+## (the walkable band, settings.road_width, is wider). Grass and undergrowth
+## grow right up to it.
+const ROAD_TRACK_HALF := 0.18
+const ROAD_MASK_RES := 1024
+
+
+## The built roads painted into the ground (terrain_color.gdshaderinc): per
+## texel the distance to the nearest road center line / ROAD_RANGE (L8,
+## 1 = no road near), over the square origin .. origin + size (the biome
+## masks' area). Linear filtering keeps the distances smooth between texels.
+## WorldOverlay reads the same bytes for the walking speed on roads.
+func build_road_mask(edges: Array, origin: Vector2, size: float) -> Image:
+	var res := ROAD_MASK_RES
+	var data := PackedByteArray()
+	data.resize(res * res)
+	data.fill(255)
+	var texel := size / res
+	var reach := Vector2.ONE * ROAD_RANGE
+	for line in road_lines(edges):
+		for k in line.size() - 1:
+			var a := line[k]
+			var b := line[k + 1]
+			var lo := (a.min(b) - reach - origin) / texel
+			var hi := (a.max(b) + reach - origin) / texel
+			for y in range(maxi(0, floori(lo.y)), mini(res, ceili(hi.y))):
+				var row := y * res
+				for x in range(maxi(0, floori(lo.x)), mini(res, ceili(hi.x))):
+					var p := origin + Vector2(x + 0.5, y + 0.5) * texel
+					var v := int(Geometry2D.get_closest_point_to_segment(p, a, b).distance_to(p) / ROAD_RANGE * 255.0)
+					if v < data[row + x]:
+						data[row + x] = v
+	return Image.create_from_data(res, res, false, Image.FORMAT_L8, data)
 
 
 ## Splits a set of edges into polylines running between nodes of degree != 2.

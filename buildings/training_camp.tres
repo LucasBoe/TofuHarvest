@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="TrainingCampStyle" load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/styles/deco_entry.gd" id="1_tcdeco"]
+[ext_resource type="Script" path="res://scripts/world/styles/training_camp_style.gd" id="2_tcstyle"]
+
+[sub_resource type="Resource" id="Resource_tc1"]
+script = ExtResource("1_tcdeco")
+item = "barrels"
+chance = 0.8
+
+[sub_resource type="Resource" id="Resource_tc2"]
+script = ExtResource("1_tcdeco")
+item = "firewood"
+chance = 0.6
+
+[sub_resource type="Resource" id="Resource_tc3"]
+script = ExtResource("1_tcdeco")
+item = "sacks"
+chance = 0.5
+
+[resource]
+script = ExtResource("2_tcstyle")
+deco = Array[ExtResource("1_tcdeco")]([SubResource("Resource_tc1"), SubResource("Resource_tc2"), SubResource("Resource_tc3")])

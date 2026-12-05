@@ -17,11 +17,41 @@ var _biome_rows: Array[PackedByteArray] = []
 var _biome_data := PackedByteArray()
 var _biome2_rows: Array[PackedByteArray] = []
 var _biome2_data := PackedByteArray()
+## Built roads (WorldTerrainBuilder.build_road_mask, set_roads): per texel the
+## distance to the nearest road center line, over the biome area.
+var _road_data := PackedByteArray()
+var _road_res := 0
+var _road_reach := 1.0
+var _road_band := 0.45
+
+## Walking speed on a road (open ground = 1).
+const ROAD_SPEED := 1.6
 
 
 func build(p_gen: WorldGenerator) -> void:
 	gen = p_gen
 	_build_biome()
+
+
+## The roads changed: the road mask's bytes (L8, res x res over the biome
+## area), the distance a byte of 255 stands for, and the half width of the
+## band walked as road.
+func set_roads(data: PackedByteArray, res: int, reach: float, band: float) -> void:
+	_road_data = data
+	_road_res = res
+	_road_reach = reach
+	_road_band = band
+
+
+## Distance from p to the nearest road center line (INF far from any road).
+func road_distance(p: Vector2) -> float:
+	if _road_res == 0:
+		return INF
+	var g := (p - biome_origin) / biome_size * _road_res
+	var x := clampi(int(g.x), 0, _road_res - 1)
+	var z := clampi(int(g.y), 0, _road_res - 1)
+	var v := _road_data[z * _road_res + x]
+	return INF if v == 255 else v / 255.0 * _road_reach
 
 
 ## Bilinear lookup in the baked vegetation masks (cheap; used by the props).
@@ -34,10 +64,15 @@ func sample_biome2(p: Vector2) -> Color:
 	return _sample(_biome2_data, p)
 
 
-## How fast one walks at p (1 = open ground; lush forest and swamp slow).
+## How fast one walks at p (1 = open ground; lush forest and swamp slow,
+## roads are quicker - also where they cross slow ground).
 func walk_factor(p: Vector2) -> float:
 	var b := sample_biome2(p)
-	return lerpf(1.0, 0.55, b.r) * lerpf(1.0, 0.63, b.g)
+	var f := lerpf(1.0, 0.55, b.r) * lerpf(1.0, 0.63, b.g)
+	var d := road_distance(p)
+	if d < _road_band + 0.3:
+		f = lerpf(ROAD_SPEED, f, smoothstep(_road_band - 0.1, _road_band + 0.3, d))
+	return f
 
 
 func _sample(data: PackedByteArray, p: Vector2) -> Color:

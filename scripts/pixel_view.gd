@@ -53,6 +53,16 @@ var _mask_mats: Array[StandardMaterial3D] = []
 ## what they hide drops out of the silhouettes (see outline_occluder.gdshader).
 var outline_occluders: Array[MeshInstance3D] = []
 var _occluder_mat: ShaderMaterial
+## The occluders' copies in the mask (kept apart from the outlined meshes,
+## so moving sprites can be outlined without rebuilding them).
+var _occluder_root: Node3D
+## Outlined sprites (units): [[Sprite3D, selected: bool]], set each frame;
+## their flat copies in the mask follow them in _process.
+var _sprite_targets: Array = []
+var _sprite_root: Node3D
+var _mesh_outlines := false
+## Sprite texture -> the same texture with every opaque pixel white.
+var _white_textures := {}
 
 
 func setup(p_rig: CameraController) -> void:
@@ -108,7 +118,13 @@ func setup(p_rig: CameraController) -> void:
 	_mask_sub.add_child(_mask_cam)
 	_mask_root = Node3D.new()
 	_mask_sub.add_child(_mask_root)
-	for col in [Color(1, 0, 0), Color(0, 1, 0)]:
+	_occluder_root = Node3D.new()
+	_mask_sub.add_child(_occluder_root)
+	_sprite_root = Node3D.new()
+	_mask_sub.add_child(_sprite_root)
+	# Hovered (red), selected (green); blue added: no line under it (see
+	# set_outlines).
+	for col in [Color(1, 0, 0), Color(0, 1, 0), Color(1, 0, 1), Color(0, 1, 1)]:
 		var m := StandardMaterial3D.new()
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		m.albedo_color = col
@@ -153,9 +169,11 @@ func add_camera_child(node: Node3D) -> void:
 	_cam.add_child(node)
 
 
-## Pixel outlines around 3D objects: `targets` is [[Node3D, selected: bool]]
-## - every visible mesh in each one's subtree, except helpers that opt out
-## with meta "no_outline" (contact shadows: flat quads around the base).
+## Pixel outlines around 3D objects: `targets` is [[Node3D, selected: bool
+## (, no_base: bool)]] - every visible mesh in each one's subtree, except
+## helpers that opt out with meta "no_outline" (contact shadows: flat quads
+## around the base). no_base: no line along its foot (a spot peg standing
+## in the ground).
 ## Parts hidden in the ground (outline_occluders) are left out. The mask is
 ## only rendered while there is an outline.
 func set_outlines(targets: Array) -> void:
@@ -166,7 +184,7 @@ func set_outlines(targets: Array) -> void:
 		var node: Node3D = t[0]
 		if not is_instance_valid(node):
 			continue
-		var mat: StandardMaterial3D = _mask_mats[1 if t[1] else 0]
+		var mat: StandardMaterial3D = _mask_mats[(1 if t[1] else 0) + (2 if t.size() > 2 and t[2] else 0)]
 		var stack: Array[Node] = [node]
 		while not stack.is_empty():
 			var n: Node = stack.pop_back()
@@ -183,14 +201,88 @@ func set_outlines(targets: Array) -> void:
 			_mask_root.add_child(copy)
 			copy.global_transform = mi.global_transform
 			any = true
-	if any:
-		for src in outline_occluders:
-			if is_instance_valid(src) and src.mesh:
-				_mask_root.add_child(_occluder(src))
+	_mesh_outlines = any
+	_rebuild_occluders() # (the terrain may be new: called on every new map)
+	_update_outline_mode()
+
+
+## Pixel outlines around sprites (units) the same way: `targets` is
+## [[Sprite3D, selected: bool]]. Call every frame they may change; flat
+## copies of their current frames follow them in the mask (see _process).
+func set_sprite_outlines(targets: Array) -> void:
+	_sprite_targets = targets
+	if not targets.is_empty() and _occluder_root.get_child_count() == 0:
+		_rebuild_occluders()
+	_update_outline_mode()
+
+
+func _rebuild_occluders() -> void:
+	for c in _occluder_root.get_children():
+		c.queue_free()
+	for src in outline_occluders:
+		if is_instance_valid(src) and src.mesh:
+			_occluder_root.add_child(_occluder(src))
+
+
+## The mask is only rendered while something is outlined.
+func _update_outline_mode() -> void:
+	var any := _mesh_outlines or not _sprite_targets.is_empty()
 	_outline.visible = any
 	var mode := SubViewport.UPDATE_ALWAYS if any else SubViewport.UPDATE_DISABLED
 	_mask_sub.render_target_update_mode = mode
 	_close_sub.render_target_update_mode = mode
+
+
+## The sprite copies take each target's current frame, flip and place.
+func _sync_sprite_outlines() -> void:
+	var copies := _sprite_root.get_children()
+	for i in maxi(copies.size(), _sprite_targets.size()):
+		var copy: Sprite3D = copies[i] if i < copies.size() else null
+		if i >= _sprite_targets.size():
+			copy.visible = false
+			continue
+		if copy == null:
+			copy = Sprite3D.new()
+			copy.shaded = false
+			copy.double_sided = true
+			copy.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+			copy.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+			copy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_sprite_root.add_child(copy)
+		var src: Sprite3D = _sprite_targets[i][0]
+		copy.visible = is_instance_valid(src) and src.is_visible_in_tree() and src.texture != null
+		if not copy.visible:
+			continue
+		copy.texture = _white(src.texture)
+		copy.hframes = src.hframes
+		copy.vframes = src.vframes
+		copy.frame = src.frame
+		copy.region_enabled = src.region_enabled
+		copy.region_rect = src.region_rect
+		copy.flip_h = src.flip_h
+		copy.flip_v = src.flip_v
+		copy.centered = src.centered
+		copy.offset = src.offset
+		copy.pixel_size = src.pixel_size
+		copy.billboard = src.billboard
+		copy.global_transform = src.global_transform
+		copy.modulate = _mask_mats[1 if _sprite_targets[i][1] else 0].albedo_color
+
+
+## `tex` with every opaque pixel white (kept per texture).
+func _white(tex: Texture2D) -> Texture2D:
+	if _white_textures.has(tex):
+		return _white_textures[tex]
+	var img := tex.get_image()
+	if img.is_compressed():
+		img.decompress()
+	img.convert(Image.FORMAT_RGBA8)
+	for y in img.get_height():
+		for x in img.get_width():
+			img.set_pixel(x, y, Color(1, 1, 1, 1) if img.get_pixel(x, y).a > 0.5 else Color(0, 0, 0, 0))
+	var white := ImageTexture.create_from_image(img)
+	_white_textures[tex] = white
+	return white
 
 
 ## A black copy of `src` for the mask (sharing its mesh), cutting the same
@@ -286,9 +378,16 @@ func _process(_delta: float) -> void:
 	_mask_cam.size = _cam.size
 	_mask_cam.near = _cam.near
 	_mask_cam.far = _cam.far
+	if not _sprite_targets.is_empty() or _sprite_root.get_child_count() > 0:
+		_sync_sprite_outlines()
 	# Put the snapped-off fraction back on screen. The true camera sits
 	# (fx, fy) texels right/up of the snapped one, so the image moves left/down.
-	_rect.position = Vector2(-(MARGIN + fx), -(MARGIN - fy)) * pixel_scale
+	# And center it on the window as the source camera's view is: it spans
+	# whole texels (rounded up), so it overhangs the window a little - split
+	# that overhang to both sides, or the world sits a few pixels off from where
+	# the source camera projects it (bubbles placed with it miss the grid).
+	var overhang := Vector2(_low * pixel_scale) - get_viewport().get_visible_rect().size
+	_rect.position = Vector2(-(MARGIN + fx), -(MARGIN - fy)) * pixel_scale - overhang * 0.5
 	_outline.position = _rect.position
 
 	var cloud_amount := rig.far_zoom_blend() if clouds_enabled else 0.0

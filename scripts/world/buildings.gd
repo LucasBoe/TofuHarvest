@@ -47,6 +47,7 @@ const DEFS := {
 	"fishers": {"name": "Fishers Hut", "mesh": "gen://fishers", "roof": [], "props": []},
 	"reedcamp": {"name": "Reedcamp", "mesh": "gen://reedcamp", "roof": [], "props": []},
 	"storage": {"name": "Storage", "mesh": "gen://storage", "roof": [], "props": []},
+	"training_camp": {"name": "Training Camp", "mesh": "gen://training_camp", "roof": [], "props": []},
 }
 ## Buildings the lord can order (zone ring, WorldZones), in ring order:
 ## id -> {type: the cell type the cell becomes, needs: terrain tags, any one
@@ -63,6 +64,7 @@ const PLACEABLE := {
 	"woodcamp": {"type": CellType.WOODLAND, "needs": ["forest"], "cost": {"wood": 6}},
 	"digpit": {"type": CellType.SETTLEMENT, "needs": ["swamp"], "cost": {"wood": 4}},
 	"storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6}},
+	"training_camp": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 8, "reed": 2}},
 }
 ## Building materials, kept at the storages (WorldStorage) once there is one -
 ## producers bring them there and builders fetch them from there; before

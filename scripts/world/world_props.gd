@@ -102,6 +102,12 @@ static var _overrides: Dictionary = {}
 ## they were set on wrapper scenes): {glb path: {surface index: material path}}.
 const OVERRIDES_PATH := "res://meshes/material_overrides.json"
 
+## A tree is gone from `pos` (felled, cleared away): the fog of war's
+## forests thin.
+signal tree_removed(pos: Vector2)
+## Where the trees stood when built (map positions; see tree_spots).
+var _tree_spots := PackedVector2Array()
+
 
 func build(gen: WorldGenerator, overlay: WorldOverlay) -> void:
 	_gen = gen
@@ -113,6 +119,7 @@ func build(gen: WorldGenerator, overlay: WorldOverlay) -> void:
 	_origin = Vector2(-r, -r)
 	_rows.clear()
 	_rows.resize(_side)
+	_tree_spots = PackedVector2Array()
 	var task := WorkerThreadPool.add_group_task(_scatter_row, _side)
 	WorkerThreadPool.wait_for_group_task_completion(task)
 
@@ -145,6 +152,7 @@ func build(gen: WorldGenerator, overlay: WorldOverlay) -> void:
 				var key := Vector2i(floori(xf.origin.x / CHUNK), floori(xf.origin.z / CHUNK))
 				var chunk: Dictionary = chunks.get_or_add(key, {})
 				chunk.get_or_add(path, []).append(xf)
+				_tree_spots.append(Vector2(xf.origin.x, xf.origin.z))
 	if not fir.is_empty():
 		var fxf: Transform3D = fir[1]
 		chunks.get_or_add(Vector2i(floori(fxf.origin.x / CHUNK), floori(fxf.origin.z / CHUNK)), {}).get_or_add(fir[0], []).append(fxf)
@@ -277,6 +285,7 @@ func fell(pos: Vector2, from: Vector2) -> WorldTimber.Felled:
 		fader.fade(mm, i, 0.0, InstanceFader.LIE, from)
 	if lying.is_empty():
 		return null
+	tree_removed.emit(pos)
 	return timber.add(pos, dir, height, bark, lying)
 
 
@@ -358,9 +367,21 @@ func clear_cell(id: int, area: Rect2) -> void:
 	# Sinking only: nothing falls onto the finished building (its trees
 	# were felled before it went up).
 	var center := gen.cells[id].centroid
+	var gone := {}
 	for it: Array in fader.scan(self, area):
 		if drop.call(it[2]):
 			fader.fade(it[0], it[1], InstanceFader._hash01(it[0], it[1]) * InstanceFader.STAGGER, InstanceFader.SINK, center)
+			var p: Vector2 = it[2]
+			if InstanceFader.height_of(it[0], it[1]) > InstanceFader.TALL:
+				gone[Vector2i(roundi(p.x * 20.0), roundi(p.y * 20.0))] = p
+	for p: Vector2 in gone.values():
+		tree_removed.emit(p) # (each tree once, not each LOD copy)
+
+
+## Where the trees (the large and slim models, not bushes or swamp snags)
+## stood when the props were built: one per tree, not per LOD copy.
+func tree_spots() -> PackedVector2Array:
+	return _tree_spots
 
 
 ## Hides (zero scale) every MultiMesh instance under `root` whose position
@@ -899,7 +920,10 @@ func _scatter_row(zi: int) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(Vector2i(s.world_seed, zi))
 	var out := {}
-	var road_clear := s.road_width * 0.5 + 0.7 * sc
+	# Roads: nothing on the slim track itself; big trees stand well back (their
+	# crowns would hide it from the camera), slim trees and bushes line it.
+	var road_clear := WorldTerrainBuilder.ROAD_TRACK_HALF + 0.45
+	var big_clear := 1.8 * sc
 	var r2 := pow(_side * _step * 0.5, 2.0)
 	for xi in _side:
 		var p := _origin + (Vector2(xi, zi) + Vector2(rng.randf(), rng.randf())) * _step
@@ -916,7 +940,8 @@ func _scatter_row(zi: int) -> void:
 		# Steep ground stays bare.
 		var slope := absf(gen.surface_at(p + Vector2(0.6, 0)) - y) + absf(gen.surface_at(p + Vector2(0, 0.6)) - y)
 		var roll := rng.randf()
-		if not gen.roads.is_empty() and gen.road_distance(p) < road_clear:
+		var road_d := gen.road_distance(p) if not gen.roads.is_empty() else INF
+		if road_d < road_clear:
 			continue
 		var blocked := false
 		var cleared := false
@@ -962,7 +987,8 @@ func _scatter_row(zi: int) -> void:
 		elif _overlay.sample_biome2(p).r > 0.35 and slope < 1.2:
 			# Lush forest: a looser broadleaf canopy over thick undergrowth.
 			if roll < 0.14:
-				_add(out, _pick(TREES_LARGE, rng), yaw, pos, SCALE_TREE_LARGE * sc * rng.randf_range(0.85, 1.2))
+				if road_d >= big_clear:
+					_add(out, _pick(TREES_LARGE, rng), yaw, pos, SCALE_TREE_LARGE * sc * rng.randf_range(0.85, 1.2))
 			elif roll < 0.5:
 				_add(out, _pick(BUSHES, rng), yaw, pos, SCALE_BUSH * sc * rng.randf_range(0.9, 1.5))
 			elif roll < 0.55:
@@ -970,7 +996,8 @@ func _scatter_row(zi: int) -> void:
 		elif b.r > 0.35 and slope < 1.2:
 			# Woodland: big crowns with slim trees in between, a little undergrowth.
 			if roll < 0.24 * b.r:
-				_add(out, _pick(TREES_LARGE, rng), yaw, pos, SCALE_TREE_LARGE * sc * rng.randf_range(0.8, 1.15))
+				if road_d >= big_clear:
+					_add(out, _pick(TREES_LARGE, rng), yaw, pos, SCALE_TREE_LARGE * sc * rng.randf_range(0.8, 1.15))
 			elif roll < 0.64 * b.r:
 				_add(out, _pick(TREES_SLIM, rng), yaw, pos, SCALE_TREE_SLIM * sc * rng.randf_range(0.8, 1.25))
 			elif roll < 0.8:
@@ -996,7 +1023,8 @@ func _scatter_row(zi: int) -> void:
 				_add(out, _pick(ROCKS_SMALL, rng), Basis(Vector3.UP, rng.randf() * TAU), pos + off, SCALE_ROCK_SMALL * sc * rng.randf_range(0.5, 1.1))
 		elif b.g < 0.2 and slope < 0.8 and roll < 0.006:
 			# Lone trees on the open meadows (parkland).
-			_add(out, _pick(TREES_LARGE, rng), yaw, pos, SCALE_TREE_LARGE * sc * rng.randf_range(0.85, 1.2))
+			if road_d >= big_clear:
+				_add(out, _pick(TREES_LARGE, rng), yaw, pos, SCALE_TREE_LARGE * sc * rng.randf_range(0.85, 1.2))
 		elif b.g < 0.2 and slope < 0.8 and roll < 0.055:
 			# Grass tufts and bushes on the meadows.
 			for j in rng.randi_range(1, 3):
