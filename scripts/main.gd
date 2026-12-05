@@ -92,6 +92,12 @@ func _ready() -> void:
 	heat_shade.torch = villager
 	heat_shade.villagers = map.villagers()
 	heat_shade.spearmen = map.spearmen()
+	# Villagers' hearts: 2D over the low-res image (true colors, no tonemap).
+	var hearts := Node2D.new()
+	hearts.name = "Hearts"
+	pixel_view.add_overlay(hearts)
+	map.villagers().heart_layer = hearts
+	map.villagers().heart_camera = pixel_view.render_camera()
 	_spawn_villager()
 	map.generated.connect(func(_s: Dictionary) -> void: _spawn_villager())
 	# The starting spearmen guard the player (a new map brings new ones).
@@ -166,6 +172,7 @@ func _ready() -> void:
 	pixel_view.day_night = day_night
 	add_child(day_night)
 	day_night.setup($Sun, ($WorldEnvironment as WorldEnvironment).environment, map)
+	($HUD/ResourceBar as ResourceBar).clock = day_night # rates per in-game day
 	_build_pause_menu(pixel_view)
 	if args.has("time"):
 		day_night.time_of_day = float(args.time)
@@ -413,6 +420,7 @@ func _build_hud() -> void:
 	speed_control.name = "SpeedControl"
 	speed_control.set_speed = set_game_speed
 	bar.add_right(speed_control)
+	bar.roster = map.villagers().roster
 	var pop := func(_s: Dictionary = {}) -> void:
 		bar.set_population(map.villagers().population(), map.villagers().housing())
 	pop.call()
@@ -444,11 +452,11 @@ func _build_zones() -> void:
 	map.villagers().prop_finder = map.find_props
 	map.villagers().tree_feller = map.fell_tree_at
 	map.villagers().mushroom_picker = map.pick_mushroom_at
-	# Trees where a site goes are felled first; each leaves a log lying there.
+	# Trees where a site goes are felled first - only felled: they stay
+	# lying for the woodcutters to cut up and carry off (WorldTimber).
 	construction.tree_finder = map.trees_to_fell
-	construction.tree_felled.connect(func(b: WorldBuilding, pos: Vector2) -> void:
-		map.fell_tree(b, pos)
-		storage.deposit("wood", 1, pos))
+	construction.tree_felled.connect(map.fell_tree)
+	map.villagers().timber = map.timber()
 	construction.site_started.connect(map.site_started)
 	construction.site_progress.connect(map.site_progress)
 	construction.site_cancelled.connect(map.site_cancelled)
@@ -577,6 +585,10 @@ func _unhandled_input(event: InputEvent) -> void:
 					map.set_heat_overlay(not map.heat_overlay)
 				KEY_SPACE, KEY_C:
 					cam_rig.follow(villager)
+				KEY_K:
+					# Dev: one more spearman, guarding the player.
+					map.spearmen().recruit(villager, villager.map_position())
+					audio.play("plop_high")
 				KEY_ESCAPE:
 					if zone_ring.is_open():
 						_close_ring()
@@ -610,7 +622,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if mb.pressed:
 				_rmb_down = mb.position
 			elif _rmb_down.x >= 0.0 and mb.position.distance_to(_rmb_down) <= CLICK_SLOP:
-				if not _assign_click(mb.position):
+				if not _assign_click(mb.position, mb.shift_pressed):
 					_zone_click(mb.position)
 			if not mb.pressed:
 				_rmb_down = Vector2(-1, -1)
@@ -665,9 +677,10 @@ func _cell_at(hit: Variant) -> WorldCell:
 
 
 ## With a spearman selected: right-clicking a building or someone (another
-## spearman, a villager, the player) makes it his charge. False if there
+## spearman, a villager, the player) makes it his charge - a monster nest,
+## he attacks it; with `all` (Shift) every spearman gets it. False if there
 ## was nothing to guard under the cursor (or no spearman selected).
-func _assign_click(screen_pos: Vector2) -> bool:
+func _assign_click(screen_pos: Vector2, all := false) -> bool:
 	var sp := map.spearmen()
 	if sp.selected() < 0:
 		return false
@@ -681,10 +694,16 @@ func _assign_click(screen_pos: Vector2) -> bool:
 	if target == null and villager.ray_distance(o, d, up) >= 0.0:
 		target = villager
 	if target == null:
+		target = map.nests().pick(o, d)
+	if target == null:
 		target = _pick_building(screen_pos)
 	if target == null or target == sp.man(sp.selected()):
 		return false
-	sp.assign(sp.selected(), target)
+	if all:
+		for i in sp.count():
+			sp.assign(i, target) # (not the one it is: assign skips him)
+	else:
+		sp.assign(sp.selected(), target)
 	audio.play("plop_high")
 	return true
 

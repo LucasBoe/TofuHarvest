@@ -277,10 +277,20 @@ func _world_per_pixel() -> float:
 	var vh := get_viewport().get_visible_rect().size.y
 	return camera.size / maxf(vh, 1.0)
 
-func _process(_scaled_delta: float) -> void:
+func _process(scaled_delta: float) -> void:
 	# Real time: the camera must not speed up (or freeze) with the game speed.
+	# The engine's delta, unscaled, rather than the clock: it is smoothed to
+	# the display's frame interval, while the clock between two _process
+	# calls jitters with the work done in each frame - moving the camera by
+	# that made it advance unevenly from one shown frame to the next (stutter
+	# while panning). Paused (time scale 0) there is no engine delta: clock.
 	var now := Time.get_ticks_usec()
-	var delta := clampf((now - _last_tick) / 1e6, 0.0, 0.1) if _last_tick > 0 else 0.016
+	var delta := 0.016
+	if Engine.time_scale > 0.0:
+		delta = scaled_delta / Engine.time_scale
+	elif _last_tick > 0:
+		delta = (now - _last_tick) / 1e6
+	delta = clampf(delta, 0.0, 0.1)
 	_last_tick = now
 	var input := Vector2.ZERO
 	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP):
@@ -333,7 +343,7 @@ func _process(_scaled_delta: float) -> void:
 	var w := 1.0 - exp(-smoothing * delta)
 	var ground_y := position.y
 	if ground_height.is_valid():
-		ground_y = maxf(ground_height.call(Vector2(position.x, position.z)), 0.0)
+		ground_y = _ground_level(Vector2(position.x, position.z))
 	var goal := Vector3(_target_pos.x, ground_y, _target_pos.z)
 	position = position.lerp(goal, w)
 	_yaw = lerp_angle(_yaw, _target_yaw, w)
@@ -344,6 +354,19 @@ func _process(_scaled_delta: float) -> void:
 		_far_zoom_blend = far_zoom_target
 	_tilt = lerpf(_tilt, _target_tilt, w)
 	_apply()
+
+
+## The height the rig rides at: the ground averaged over a patch around it
+## (scaled with the view), not the single point under it - over banks and
+## bumps the point jumps, and every jump moved the whole view up or down
+## while panning.
+func _ground_level(at: Vector2) -> float:
+	var r := clampf(_zoom * 0.12, 1.5, 12.0)
+	var sum := 0.0
+	for o: Vector2 in [Vector2.ZERO, Vector2(r, 0), Vector2(-r, 0), Vector2(0, r), Vector2(0, -r),
+			Vector2(r, r) * 0.7, Vector2(-r, r) * 0.7, Vector2(r, -r) * 0.7, Vector2(-r, -r) * 0.7]:
+		sum += maxf(ground_height.call(at + o), 0.0)
+	return sum / 9.0
 
 
 func _window_has_mouse() -> bool:

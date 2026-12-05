@@ -7,6 +7,8 @@ render_mode cull_disabled, diffuse_burley;
 
 uniform sampler2D atlas : filter_nearest;
 uniform vec3 bark : source_color = vec3(0.30, 0.22, 0.16);
+// Cut faces of felled wood (stumps, logs).
+uniform vec3 cut_wood : source_color = vec3(0.7, 0.55, 0.36);
 // Wrap lighting: the shaded side of a crown stays readable, not black.
 uniform float wrap = 0.5;
 // Leaf color, matched 1:1 to the reference art: saturation (1 = as painted,
@@ -99,6 +101,12 @@ void fragment() {
 			float h = fract(sin(dot(floor(gn * 6.0 + 0.5), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
 			ALBEDO = vec3(0.25) + 0.75 * vec3(fract(h * 3.1), fract(h * 7.3), fract(h * 13.7));
 		}
+	} else if (UV.x > 2.0) {
+		// Cut face (stumps, logs of felled trees; TreeCards.CUT_UV): fresh
+		// pale wood, a ring of bark round the edge (UV - CUT_UV runs -1..1
+		// across the face).
+		float r = length(UV - vec2(4.0, 0.0));
+		ALBEDO = r > 0.78 ? bark_col * 0.8 : cut_wood * (r < 0.3 ? 0.86 : 1.0);
 	} else {
 		float r = px_noise(world_pos, world_nrm);
 		ALBEDO = bark_col * (0.85 + floor(r * 3.0) * 0.08);

@@ -9,9 +9,9 @@ extends Node3D
 ## DayNightCycle), along with the light level and fog color.
 ##
 ## The wisps are billboards from the mist atlas (sprites/fx/mist_animation.png),
-## drawn per texel in dithered bands by fog_particle.gdshader.
+## drawn per texel with clean opacity bands (no dithering) by fog_particle.gdshader.
 
-const ATLAS := preload("res://sprites/fx/mist_animation.png")
+const ATLAS := preload("res://sprites/fx/mist_animation_simplified.png")
 
 ## Sample spacing for the spawn points (fraction of cell_size).
 const SAMPLE_STEP := 0.32

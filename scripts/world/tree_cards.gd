@@ -30,6 +30,10 @@ const ATLAS := Vector2(128, 80)
 ## darkens (0 = off: the leaf texture's own light carries the form).
 const CROWN_SHADE := 0.0
 
+## UV offset marking the cut faces of felled wood (_Mesh.caps; the shader
+## takes UV.x > 2 as cut wood).
+const CUT_UV := Vector2(4, 0)
+
 static var _material: ShaderMaterial
 static var _cache: Dictionary = {}
 
@@ -123,6 +127,37 @@ static func log_meshes() -> Array:
 		out.append(b.commit())
 	_cache["logs"] = out
 	return out
+
+
+## A log cut from a felled tree (WorldTimber): straight, a little tapered,
+## both ends cut (pale wood), a branch stub. Along X from -0.5 to 0.5, radius
+## 1 (instances scale it to the trunk).
+static func cut_log_mesh() -> ArrayMesh:
+	if _cache.has("cut_log"):
+		return _cache["cut_log"]
+	var b := _Mesh.new()
+	var a := Vector3(-0.5, 0, 0)
+	var e := Vector3(0.5, 0, 0.04)
+	b.prism(a, e, 1.0, 0.88)
+	b.caps(a, e, 1.0, 0.88, true, true)
+	var m := a.lerp(e, 0.62)
+	b.prism(m + Vector3(0, 0.7, 0), m + Vector3(0.12, 1.5, 0.25), 0.32, 0.18)
+	_cache["cut_log"] = b.commit()
+	return _cache["cut_log"]
+
+
+## The stump a felled tree leaves: a wider foot, a flat cut top (pale wood).
+## Height 1, radius 1 (instances scale it to the trunk).
+static func stump_mesh() -> ArrayMesh:
+	if _cache.has("stump"):
+		return _cache["stump"]
+	var b := _Mesh.new()
+	b.prism(Vector3(0, -0.4, 0), Vector3(0, 0.35, 0), 1.45, 1.0)
+	var top := Vector3(0.04, 1.0, 0.0)
+	b.prism(Vector3(0, 0.3, 0), top, 1.0, 0.94)
+	b.caps(Vector3(0, 0.3, 0), top, 1.0, 0.94, false, true)
+	_cache["stump"] = b.commit()
+	return _cache["stump"]
 
 
 # ---------------------------------------------------------------------------
@@ -301,6 +336,28 @@ class _Mesh:
 			var d1 := ux * cos(a1) + uy * sin(a1)
 			_tri(a + d0 * r0, a + d1 * r0, e + d1 * r1, d0, d1, d1, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, false)
 			_tri(a + d0 * r0, e + d1 * r1, e + d0 * r1, d0, d1, d0, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, false)
+
+	## The cut faces closing a prism(a, e, r0, r1) at a (`at_a`) and / or e.
+	## Marked by their UV (bark has UV 0, leaves 0..1): CUT_UV + the spot on
+	## the face (-1..1, center 0) - not by vertex color, which the MultiMeshes
+	## multiply with their instance colors.
+	func caps(a: Vector3, e: Vector3, r0: float, r1: float, at_a: bool, at_e: bool) -> void:
+		var dir := (e - a).normalized()
+		var ref := Vector3.RIGHT if absf(dir.y) > 0.9 else Vector3.UP
+		var ux := dir.cross(ref).normalized()
+		var uy := ux.cross(dir).normalized()
+		var sides := 5
+		for i in sides:
+			var a0 := TAU * i / sides
+			var a1 := TAU * (i + 1) / sides
+			var d0 := ux * cos(a0) + uy * sin(a0)
+			var d1 := ux * cos(a1) + uy * sin(a1)
+			var u0 := CUT_UV + Vector2(cos(a0), sin(a0))
+			var u1 := CUT_UV + Vector2(cos(a1), sin(a1))
+			if at_a:
+				_tri(a, a + d1 * r0, a + d0 * r0, -dir, -dir, -dir, CUT_UV, u1, u0, false)
+			if at_e:
+				_tri(e, e + d0 * r1, e + d1 * r1, dir, dir, dir, CUT_UV, u0, u1, false)
 
 	## One leaf cluster: two crossed cards around p, facing out of the crown
 	## (biased upward, so the cluster reads from above), spherical normals.

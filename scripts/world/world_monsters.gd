@@ -10,15 +10,27 @@ extends Node3D
 ## (and recoils from it afterwards). The fire's light (the heated cells) is
 ## never braved; it
 ## and carried torches keep them out; caught in light they recoil and flee. With
-## nobody about they lurk around the settlement or roam. In the morning sun
-## they recoil and burst. Speared by a spearman (`spear`) one flashes white
-## for a frame and bursts at once, knocked back.
+## nobody about they lurk around the settlement or roam. At daybreak they fly
+## to a dark swamp nearby, land and sink into it, hidden through the day; at
+## dusk they rise from there again (new ones rise too, to make up the night's
+## number). Speared by a spearman (`spear`) one flashes white for a frame and
+## bursts at once, knocked back.
+##
+## Nests (WorldNests): each swamp area's monsters are its nest's. Poked by
+## spearmen, a nest turns angry and its monsters come out of it, shrieking
+## (by day too: those hiding in its swamp first, then new ones) - FIRST_WAVE
+## at once, then one every ROUSE_EVERY s while fewer than DEFENDERS of them
+## are out. Few, but fierce: they dive from farther, far more often, and
+## torches don't scare them (the fire's light still does). They stay out, sun
+## or not, until the nest calms down. A nest poked to pieces takes its
+## monsters with it (they burst), and its swamp stays empty.
 ##
 ## Animations: horizontal strips of FRAME x FRAME frames, played at FPS
 ## (sprites/characters/monster_<name>.png).
 ##   fly     loop while hovering and flying
 ##   attack  the dive (back to fly when it ends)
-##   hurt    recoil: caught in light, and struck by the morning sun
+##   hurt    recoil: caught in light (and struck by the morning sun, if no
+##           swamp is left to hide in)
 ##   death   bursts into green slime; the monster is gone after the last frame
 ## The eyes glow in the dark: their pixels (bright yellow) are copied into an
 ## unshaded layer drawn over the moonlit body.
@@ -29,6 +41,11 @@ extends Node3D
 
 ## A dive hit `target` (a key of `prey`) for `damage`.
 signal stung(target: Object, damage: float)
+## Came out of its nest, angry.
+signal shrieked(pos: Vector2)
+## Spear impact or the start of sunlight damage (once, not per animation loop;
+## the sun only gets those with no swamp left to hide in).
+signal damaged(pos: Vector2)
 
 const SHEET := "res://sprites/characters/monster_%s.png"
 const FRAME := 24
@@ -39,24 +56,34 @@ const ATTACK_FPS := 12.0
 ## diving it beats faster (pitch times FLAP_DIVE, eased in / out at
 ## FLAP_EASE per second).
 const FLAP := "res://audio/flying_monster_flap.wav"
-const FLAP_DB := -10.0
+const FLAP_DB := -16.0
 const FLAP_PITCH := Vector2(0.9, 1.1)
 const FLAP_DIVE := 1.3
 const FLAP_EASE := 8.0
 
 ## Time of day they come out (dusk, before the villagers' work ends at 0.74)
-## and burst (morning, after work starts at 0.27); each monster bursts a
-## little earlier or later (BURST_SPREAD), so they don't all go at once.
+## and go to hide (morning, after work starts at 0.27); each monster goes a
+## little earlier or later (HIDE_SPREAD), so they don't all go at once.
 const RISE_AT := 0.70
-const BURST_AT := 0.29
-const BURST_SPREAD := 0.025
+const HIDE_AT := 0.29
+const HIDE_SPREAD := 0.025
 ## One monster per this many swamp cells, at most MAX_MONSTERS.
 const CELLS_PER_MONSTER := 1.25
 const MAX_MONSTERS := 40
 ## Seconds over which the night's monsters appear, and how long one takes to
-## rise from the ground to its hover height.
+## rise out of the swamp to its hover height.
 const RISE_SPREAD := 20.0
 const RISE_TIME := 1.6
+## Daybreak: the speed home to the swamp (hurrying out of the sun), re-aimed
+## after HOME_RETRY s if it can't get there (someone's light in the way); how
+## long landing and sinking in takes; under, the sprite center is SINK_PX art
+## pixels below the ground (the whole body gone). They hide in one of the
+## HIDE_CHOICES dark swamp cells nearest them.
+const HOME_SPEED := 3.5
+const HOME_RETRY := 8.0
+const LAND_TIME := 2.2
+const SINK_PX := -12.0
+const HIDE_CHOICES := 3
 
 ## Heights in art pixels above the ground or water (sprite center): hovering
 ## (the legs ~7 px clear of the reeds), and the bob.
@@ -107,15 +134,34 @@ const TORCH_CORE := 0.75
 const LOOKAHEAD := 1.2
 const FLEE_SPEED := 4.5
 const FLEE_TIME := 2.0
-## Times the hurt recoil plays before the burst at dawn.
+## Times the hurt recoil plays before the burst (no swamp left at dawn,
+## their nest destroyed).
 const HURT_LOOPS := 2
+## An angry nest's monsters: FIRST_WAVE come out WAVE_GAP s apart as it
+## turns angry, then one every ROUSE_EVERY s while fewer than DEFENDERS of
+## them are out. They rise out of its top to RISE_ABOVE art pixels above it.
+const FIRST_WAVE := 3
+const WAVE_GAP := 0.4
+const ROUSE_EVERY := 2.0
+const DEFENDERS := 5
+const RISE_ABOVE := 10.0
+## The defenders' fierceness: people within DEFEND_RANGE get dived at, a
+## defender dives every DEFEND_COOLDOWN s, a person is dived at by them
+## every DEFEND_PERSON_COOLDOWN s, and their sting does DEFEND_STING damage.
+const DEFEND_RANGE := 7.0
+const DEFEND_STING := 3.0
+const DEFEND_COOLDOWN := Vector2(0.7, 1.4)
+const DEFEND_PERSON_COOLDOWN := Vector2(1.2, 2.2)
 ## Speared: drawn as a white silhouette (unshaded) for the frame it is hit,
 ## then the burst - knocked back away from the spear at KNOCKBACK, slowing
 ## as it bursts.
 const KNOCKBACK := 7.0
 
-## SCARED: caught in light, fleeing out of it. HURT: the morning sun (then DIE).
-enum St { RISE, IDLE, FLY, ATTACK, SCARED, HURT, DIE }
+## SCARED: caught in light, fleeing out of it. HOME: daybreak, off to the
+## swamp to hide in; LAND: landing there and sinking in; HIDDEN: in the swamp
+## until dusk (not drawn). HURT: the morning sun, with no swamp left to hide
+## in (then DIE).
+enum St { RISE, IDLE, FLY, ATTACK, SCARED, HOME, LAND, HIDDEN, HURT, DIE }
 
 ## Set every frame from the day / night cycle: time of day (0 midnight,
 ## 0.5 noon) decides when they are out, night (0 day .. 1 night) the eye glow.
@@ -131,6 +177,9 @@ var lights: Callable
 ## Optional: (AudioStreamPlayer3D) -> void, called with each monster's flap
 ## player (the AudioManager's register_3d: range follows the zoom).
 var register_sound: Callable
+## The swamps' nests (set by WorldMap): whose monsters are whose, and the
+## angry ones send theirs out.
+var nests: WorldNests
 
 var gen: WorldGenerator
 var village: WorldVillage
@@ -146,6 +195,9 @@ var _clock := 0.0
 var _person_ready := {}
 ## This frame's camera (billboard space for lining up the sting).
 var _cam: Camera3D
+## Angry nests sending out monsters: nest -> [seconds to the next one, how
+## many of the first wave are still to come].
+var _rousing := {}
 ## Stinger tip in the strike frame: art pixels from the sprite center
 ## (x right, y up; the art faces left).
 var _tip := Vector2(-6.5, -7.5)
@@ -175,7 +227,16 @@ class Monster:
 	var height := 0.0
 	var phase := 0.0
 	var cooldown := 0.0
-	var dawn := BURST_AT
+	var dawn := HIDE_AT
+	## Its height as it began to land.
+	var land_from := 0.0
+	## Rising: from and to this height.
+	var rise_from := 0.0
+	var rise_to := 0.0
+	## Its nest (whose swamp it rose from / hid in; null: none), and the nest
+	## it came out of to defend (while that is angry).
+	var nest: WorldNests.Nest
+	var defends: WorldNests.Nest
 	## Angle around the person it circles, and which way it goes round.
 	var orbit := 0.0
 	var spin := 1.0
@@ -202,6 +263,7 @@ func build(p_gen: WorldGenerator, p_village: WorldVillage) -> void:
 	_monsters.clear()
 	_pending.clear()
 	_person_ready.clear()
+	_rousing.clear()
 	_tonight = false
 	_rng.seed = gen.settings.world_seed + 666
 	if _tex.is_empty():
@@ -209,7 +271,7 @@ func build(p_gen: WorldGenerator, p_village: WorldVillage) -> void:
 			var t: Texture2D = load(SHEET % a)
 			_tex[a] = t
 			_frames[a] = maxi(1, t.get_width() / FRAME)
-			_eyes[a] = _eye_layer(t)
+			_eyes[a] = eye_layer(t)
 			_white[a] = _silhouette(t)
 		_tip = _stinger_tip(_tex["attack"])
 	if _flap == null and ResourceLoader.exists(FLAP):
@@ -224,54 +286,91 @@ func _process(delta: float) -> void:
 		return
 	_clock += delta
 	_schedule(delta)
-	if _monsters.is_empty():
-		return
+	_defend_nests(delta)
+	if count() == 0:
+		return # (all hidden: nothing to do by day)
 	_cam = get_viewport().get_camera_3d()
 	var people: Dictionary = prey.call() if prey.is_valid() else {}
 	_torches = lights.call() if lights.is_valid() else PackedVector4Array()
 	_crowd_attacks(people)
 	for m in _monsters.duplicate():
-		_think(m, delta, people)
-		_animate(m, delta, _cam)
+		if m.state != St.HIDDEN:
+			_think(m, delta, people)
+			_animate(m, delta, _cam)
 
 
 ## Out at this time of day (from RISE_AT through midnight until `dawn`)?
-func _out(dawn := BURST_AT) -> bool:
+func _out(dawn := HIDE_AT) -> bool:
 	return time_of_day >= RISE_AT or time_of_day < dawn
 
 
-## Dusk: schedule tonight's monsters; day: forget the night.
+## Dusk: tonight's monsters rise - the hidden ones where they hid, new ones
+## to make up the night's number (staggered); day: forget the night.
 func _schedule(delta: float) -> void:
 	if _out() and not _tonight:
 		_tonight = true
 		_person_ready.clear()
-		for i in _night_count():
+		var hidden := 0
+		var night := _night_count()
+		for m in _monsters.duplicate():
+			if m.state != St.HIDDEN:
+				continue
+			if hidden >= night:
+				_remove(m) # (more hid than the swamps feed: nests' defenders)
+				continue
+			hidden += 1
+			m.timer = 0.0
+			m.wait = _rng.randf_range(0.0, RISE_SPREAD)
+		for i in maxi(0, night - hidden):
 			_pending.append(_rng.randf_range(0.0, RISE_SPREAD))
 	elif not _out() and _tonight:
 		_pending.clear()
-		if _monsters.is_empty():
+		if count() == 0:
 			_tonight = false
 	for i in range(_pending.size() - 1, -1, -1):
 		_pending[i] -= delta
 		if _pending[i] <= 0.0:
 			_pending.remove_at(i)
 			_rise()
+	if _tonight:
+		for m in _monsters.duplicate():
+			if m.state == St.HIDDEN and _out(m.dawn):
+				m.timer += delta
+				if m.timer >= m.wait:
+					_wake(m)
 
 
-## How many monsters come out tonight.
+## How many monsters come out tonight: one per CELLS_PER_MONSTER dark swamp
+## cells (at most MAX_MONSTERS) - times the share of them whose nest still
+## stands, so every nest destroyed makes the nights quieter.
 func _night_count() -> int:
-	return mini(MAX_MONSTERS, ceili(_swamps().size() / CELLS_PER_MONSTER))
+	var dark := 0
+	var fed := 0
+	for c in gen.cells:
+		if _dark_swamp(c, false):
+			dark += 1
+			if nests == null or nests.alive_at(c.id):
+				fed += 1
+	if dark == 0:
+		return 0
+	return ceili(mini(MAX_MONSTERS, ceili(dark / CELLS_PER_MONSTER)) * float(fed) / dark)
 
 
-## Swamp cells monsters come out of: dark (outside the fire's heat and light)
-## and not part of the settlement.
+## Swamp cells monsters come out of and hide in: dark (outside the fire's
+## heat and light) and not part of the settlement.
 func _swamps() -> PackedInt32Array:
 	var out := PackedInt32Array()
 	for c in gen.cells:
-		if c.terrain == WorldCell.Terrain.SWAMP and c.heat == WorldHeat.Level.COLD \
-				and not (village and village.cells.has(c.id)):
+		if _dark_swamp(c):
 			out.append(c.id)
 	return out
+
+
+## (`fed`: and its nest standing - a cleared swamp feeds none.)
+func _dark_swamp(c: WorldCell, fed := true) -> bool:
+	return c.terrain == WorldCell.Terrain.SWAMP and c.heat == WorldHeat.Level.COLD \
+			and not (village and village.cells.has(c.id)) \
+			and (not fed or nests == null or nests.alive_at(c.id))
 
 
 ## A new monster rises in a swamp cell.
@@ -279,9 +378,18 @@ func _rise() -> Monster:
 	var cells := _swamps()
 	if cells.is_empty():
 		return null
+	var cell := cells[_rng.randi() % cells.size()]
+	var m := _new_monster(_spot_in(cell))
+	m.nest = nests.at_cell(cell) if nests else null
+	_start_rise(m, _px(SINK_PX), _px(HOVER_PX))
+	return m
+
+
+## A new monster at `at` (map position).
+func _new_monster(at: Vector2) -> Monster:
 	var m := Monster.new()
 	m.phase = _rng.randf() * TAU
-	m.dawn = BURST_AT + _rng.randf_range(-0.5, 0.5) * BURST_SPREAD
+	m.dawn = HIDE_AT + _rng.randf_range(-0.5, 0.5) * HIDE_SPREAD
 	m.cooldown = _rng.randf_range(COOLDOWN.x, COOLDOWN.y)
 	m.orbit = _rng.randf() * TAU
 	m.spin = 1.0 if _rng.randf() < 0.5 else -1.0
@@ -294,31 +402,88 @@ func _rise() -> Monster:
 	m.root.add_child(m.shadow)
 	add_child(m.root)
 	_add_flap(m)
-	m.state = St.RISE
-	m.timer = 0.0
-	_place(m, _spot_in(cells[_rng.randi() % cells.size()]))
+	_place(m, at)
 	_monsters.append(m)
 	return m
+
+
+## Rises (RISE) from height `from` to `to`.
+func _start_rise(m: Monster, from: float, to: float) -> void:
+	m.state = St.RISE
+	m.timer = 0.0
+	m.vel = Vector2.ZERO
+	m.rise_from = from
+	m.rise_to = to
+	m.height = from
+	_place(m, m.pos)
+
+
+func _remove(m: Monster) -> void:
+	m.root.queue_free()
+	_monsters.erase(m)
+
+
+## A hidden monster rises again where it hid (somewhere else in the swamps if
+## that spot isn't dark swamp any more - the settlement grew; gone if no
+## swamp is left). False if gone.
+func _wake(m: Monster) -> bool:
+	if not _dark_swamp(gen.cells[gen.cell_at(m.pos)]):
+		var cells := _swamps()
+		if cells.is_empty():
+			_remove(m)
+			return false
+		var cell := cells[_rng.randi() % cells.size()]
+		_place(m, _spot_in(cell))
+		m.nest = nests.at_cell(cell) if nests else null
+	m.cooldown = _rng.randf_range(COOLDOWN.x, COOLDOWN.y)
+	_unhide(m)
+	_start_rise(m, _px(SINK_PX), _px(HOVER_PX))
+	return true
+
+
+## Seen and heard again (out of hiding), with a new time to hide.
+func _unhide(m: Monster) -> void:
+	m.dawn = HIDE_AT + _rng.randf_range(-0.5, 0.5) * HIDE_SPREAD
+	m.root.visible = true
+	_play(m, "fly")
+	if m.flap:
+		m.flap.volume_db = FLAP_DB
+		m.flap.play(_rng.randf() * _flap.get_length())
 
 
 ## Dev: everyone rises at once (skips the stagger and the rise).
 func spawn_now() -> void:
 	_tonight = true
 	_pending.clear()
-	for i in _night_count():
+	var hidden := 0
+	for m in _monsters.duplicate():
+		if m.state == St.HIDDEN:
+			hidden += 1
+			if _wake(m):
+				_idle(m)
+				m.height = _px(HOVER_PX)
+	for i in maxi(0, _night_count() - hidden):
 		var m := _rise()
 		if m:
 			_idle(m)
 			m.height = _px(HOVER_PX)
 
 
-## Dev: map position of the first monster (null if none).
+## Dev: map position of the first monster out (null if none).
 func first_position() -> Variant:
-	return _monsters[0].pos if not _monsters.is_empty() else null
+	for m in _monsters:
+		if m.state != St.HIDDEN:
+			return m.pos
+	return null
 
 
+## Monsters out (not hidden in the swamps).
 func count() -> int:
-	return _monsters.size()
+	var n := 0
+	for m in _monsters:
+		if m.state != St.HIDDEN:
+			n += 1
+	return n
 
 
 ## The monsters diving at someone right now (spearmen stab these).
@@ -335,9 +500,9 @@ func body_position(m: Monster) -> Vector3:
 	return m.root.position + m.sprite.position
 
 
-## Is the monster still about (not bursting / gone)?
+## Is the monster still about (not bursting / gone / hidden)?
 func alive(m: Monster) -> bool:
-	return _monsters.has(m) and m.state not in [St.HURT, St.DIE]
+	return _monsters.has(m) and m.state not in [St.HIDDEN, St.HURT, St.DIE]
 
 
 ## Stabbed with a spear thrust from `from` (map position): the dive (and its
@@ -346,6 +511,7 @@ func alive(m: Monster) -> bool:
 func spear(m: Monster, from: Vector2) -> void:
 	if not alive(m):
 		return
+	damaged.emit(m.pos)
 	m.victim = null
 	m.striking = false
 	m.state = St.DIE
@@ -365,16 +531,14 @@ func spear(m: Monster, from: Vector2) -> void:
 func _think(m: Monster, delta: float, people: Dictionary) -> void:
 	m.timer += delta
 	m.cooldown -= delta
-	if not _out(m.dawn) and m.state not in [St.HURT, St.DIE]:
-		m.state = St.HURT
-		m.timer = 0.0
-		_play(m, "hurt")
+	if not _out(m.dawn) and not _defending(m) and m.state not in [St.HOME, St.LAND, St.HURT, St.DIE]:
+		_go_hide(m)
 	elif (m.state in [St.IDLE, St.FLY] or (m.state == St.ATTACK and not m.brave)) \
-			and _repel(m.pos) != Vector2.ZERO:
+			and _light(m, m.pos) != Vector2.ZERO:
 		_scare(m)
 	match m.state:
 		St.RISE:
-			m.height = _px(HOVER_PX) * smoothstep(0.0, 1.0, m.timer / RISE_TIME)
+			m.height = lerpf(m.rise_from, m.rise_to, smoothstep(0.0, 1.0, m.timer / RISE_TIME))
 			if m.timer >= RISE_TIME:
 				_idle(m)
 		St.IDLE:
@@ -400,9 +564,27 @@ func _think(m: Monster, delta: float, people: Dictionary) -> void:
 			_hover(m, delta)
 			if m.anim == "hurt" and m.anim_t * FPS >= _frames["hurt"]:
 				_play(m, "fly")
-			if m.timer >= FLEE_TIME or (m.pos.distance_to(m.target) < 0.5 and _repel(m.pos) == Vector2.ZERO):
+			if m.timer >= FLEE_TIME or (m.pos.distance_to(m.target) < 0.5 and _light(m, m.pos) == Vector2.ZERO):
 				_play(m, "fly")
 				_idle(m)
+		St.HOME:
+			_steer(m, m.target, delta, HOME_SPEED)
+			_hover(m, delta)
+			if m.pos.distance_to(m.target) < 0.3:
+				m.state = St.LAND
+				m.timer = 0.0
+				m.land_from = m.height
+			elif m.timer >= HOME_RETRY:
+				_go_hide(m) # (another spot)
+		St.LAND:
+			_steer(m, m.target, delta, SPEED)
+			var k := clampf(m.timer / LAND_TIME, 0.0, 1.0)
+			m.height = lerpf(m.land_from, _px(SINK_PX), smoothstep(0.0, 1.0, k))
+			if m.flap:
+				m.flap.volume_db = FLAP_DB + linear_to_db(maxf(1.0 - k, 0.001))
+			if k >= 1.0:
+				_hide(m)
+				return
 		St.HURT:
 			_steer(m, m.pos, delta, SPEED)
 			if m.anim_t * FPS >= _frames["hurt"] * HURT_LOOPS:
@@ -445,8 +627,51 @@ func _scare(m: Monster) -> void:
 	m.striking = false
 	m.circling = null
 	m.cooldown = maxf(m.cooldown, COOLDOWN.x)
-	m.target = _unlit(m.pos + _repel(m.pos).normalized() * 2.0)
+	m.target = _unlit(m.pos + _light(m, m.pos).normalized() * 2.0, not _defending(m))
 	_play(m, "hurt")
+
+
+## Daybreak: off to a dark swamp nearby to hide in (any dive is off); with no
+## swamp left, the sun gets it.
+func _go_hide(m: Monster) -> void:
+	m.timer = 0.0
+	m.victim = null
+	m.brave = false
+	m.striking = false
+	m.circling = null
+	var spot := _hide_spot(m.pos)
+	if spot == Vector2.INF:
+		m.state = St.HURT
+		damaged.emit(m.pos)
+		_play(m, "hurt")
+		return
+	m.state = St.HOME
+	m.target = spot
+	if m.anim != "fly":
+		_play(m, "fly")
+
+
+## A spot in one of the HIDE_CHOICES dark swamp cells nearest `from` (INF:
+## none left).
+func _hide_spot(from: Vector2) -> Vector2:
+	var cells := Array(_swamps())
+	if cells.is_empty():
+		return Vector2.INF
+	cells.sort_custom(func(a: int, b: int) -> bool:
+		return gen.cells[a].centroid.distance_squared_to(from) < gen.cells[b].centroid.distance_squared_to(from))
+	return _spot_in(cells[_rng.randi() % mini(HIDE_CHOICES, cells.size())])
+
+
+## Sunk into the swamp: gone from sight (and silent) until dusk (_schedule);
+## that swamp's nest is its nest now.
+func _hide(m: Monster) -> void:
+	m.nest = nests.at_cell(gen.cell_at(m.pos)) if nests else null
+	m.state = St.HIDDEN
+	m.timer = 0.0
+	m.wait = INF
+	m.vel = Vector2.ZERO
+	m.root.visible = false
+	_silence(m)
 
 
 ## Where to fly next: round the nearest person about who isn't crowded yet;
@@ -456,7 +681,7 @@ func _next_target(m: Monster, people: Dictionary) -> Vector2:
 	if m.circling != null:
 		var person: Vector2 = people[m.circling]
 		m.orbit += _rng.randf_range(0.6, 1.5) * m.spin
-		return _unlit(person + Vector2.from_angle(m.orbit) * _rng.randf_range(ORBIT.x, ORBIT.y))
+		return _unlit(person + Vector2.from_angle(m.orbit) * _rng.randf_range(ORBIT.x, ORBIT.y), not _defending(m))
 	var places := _places()
 	if not places.is_empty() and _rng.randf() < LURK:
 		var at := places[_rng.randi() % places.size()]
@@ -494,16 +719,17 @@ func _places() -> PackedVector2Array:
 	return out
 
 
-## Dive at the nearest person in range who stands in the dark.
+## Dive at the nearest person in range who stands in the dark (defenders:
+## out of the fire's light; from DEFEND_RANGE).
 func _try_attack(m: Monster, people: Dictionary) -> bool:
 	if m.cooldown > 0.0:
 		return false
 	var best: Object = null
-	var best_d := ATTACK_RANGE
+	var best_d := DEFEND_RANGE if _defending(m) else ATTACK_RANGE
 	for key: Object in people:
 		var p: Vector2 = people[key]
 		if p.distance_to(m.pos) < best_d and _clock >= _person_ready.get(key, 0.0) \
-				and _repel(p) == Vector2.ZERO:
+				and _light(m, p) == Vector2.ZERO:
 			best = key
 			best_d = p.distance_to(m.pos)
 	if best == null:
@@ -546,7 +772,8 @@ func _attack(m: Monster, key: Object, brave: bool, at: Vector2) -> void:
 	m.struck = false
 	var right := _screen_right()
 	m.side = 1.0 if (m.pos - at).dot(right) >= 0.0 else -1.0
-	_person_ready[key] = _clock + _rng.randf_range(PERSON_COOLDOWN.x, PERSON_COOLDOWN.y)
+	var wait := DEFEND_PERSON_COOLDOWN if _defending(m) else PERSON_COOLDOWN
+	_person_ready[key] = _clock + _rng.randf_range(wait.x, wait.y)
 
 
 ## The dive: swoop in until alongside the victim, then strike there (the
@@ -571,7 +798,7 @@ func _dive(m: Monster, delta: float, people: Dictionary) -> void:
 	m.sprite.flip_h = m.side < 0.0
 	if not m.struck and int(m.anim_t * ATTACK_FPS) >= STING_FRAME:
 		m.struck = true
-		stung.emit(m.victim, STING)
+		stung.emit(m.victim, DEFEND_STING if _defending(m) else STING)
 	if m.anim_t * ATTACK_FPS >= _frames["attack"]:
 		_end_dive(m, people)
 
@@ -600,15 +827,99 @@ func _screen_right() -> Vector2:
 
 
 func _end_dive(m: Monster, people: Dictionary) -> void:
-	m.cooldown = _rng.randf_range(COOLDOWN.x, COOLDOWN.y)
+	var wait := DEFEND_COOLDOWN if _defending(m) else COOLDOWN
+	m.cooldown = _rng.randf_range(wait.x, wait.y)
 	m.victim = null
 	m.brave = false
 	m.striking = false
 	_play(m, "fly")
-	if _repel(m.pos) != Vector2.ZERO:
+	if _light(m, m.pos) != Vector2.ZERO:
 		_scare(m)
 	else:
 		_fly(m, people)
+
+
+# ---------------------------------------------------------------------------
+# Nests
+# ---------------------------------------------------------------------------
+
+## Angry nests send out their monsters (see the top); calm again, those are
+## ordinary monsters again (by day they go and hide).
+func _defend_nests(delta: float) -> void:
+	if nests == null:
+		return
+	for n in nests.list():
+		if not nests.angry(n):
+			if _rousing.has(n):
+				_rousing.erase(n)
+				for m in _monsters:
+					if m.defends == n:
+						m.defends = null
+			continue
+		if not _rousing.has(n):
+			_rousing[n] = [0.0, FIRST_WAVE]
+		var r: Array = _rousing[n]
+		r[0] -= delta
+		if r[0] > 0.0:
+			continue
+		var out := 0
+		for m in _monsters:
+			if m.defends == n and alive(m):
+				out += 1
+		if out >= DEFENDERS:
+			continue
+		_emerge(n)
+		r[1] -= 1
+		r[0] = WAVE_GAP if r[1] > 0 else ROUSE_EVERY
+
+
+## One of the nest's monsters climbs out of it, shrieking - one hiding in
+## its swamp if there is one, else a new one - ready to dive soon.
+func _emerge(n: WorldNests.Nest) -> void:
+	var m: Monster = null
+	for o in _monsters:
+		if o.state == St.HIDDEN and o.nest == n:
+			m = o
+			break
+	if m:
+		_place(m, n.pos)
+		_unhide(m)
+	else:
+		m = _new_monster(n.pos)
+	m.nest = n
+	m.defends = n
+	m.cooldown = _rng.randf_range(0.6, 1.5)
+	# From just behind the hive (seen from the camera), hidden by it at first,
+	# climbing out over its top.
+	if _cam:
+		_place(m, n.pos - Vector2(_cam.global_basis.z.x, _cam.global_basis.z.z).normalized() * 0.4)
+	var top := nests.top(n).y - _ground(n.pos)
+	_start_rise(m, top - _px(FRAME * 0.5 + 2.0), top + _px(RISE_ABOVE))
+	shrieked.emit(n.pos)
+
+
+## Out to defend its nest, and the nest still angry?
+func _defending(m: Monster) -> bool:
+	return m.defends != null and nests != null and nests.angry(m.defends)
+
+
+## A nest was poked to pieces: its monsters burst - those hiding in its
+## swamp at once, those out recoiling first.
+func nest_destroyed(n: WorldNests.Nest) -> void:
+	_rousing.erase(n)
+	for m in _monsters.duplicate():
+		if m.nest != n and m.defends != n:
+			continue
+		if m.state == St.HIDDEN:
+			_remove(m)
+		elif alive(m):
+			m.victim = null
+			m.striking = false
+			m.circling = null
+			m.state = St.HURT
+			m.timer = 0.0
+			damaged.emit(m.pos)
+			_play(m, "hurt")
 
 
 # ---------------------------------------------------------------------------
@@ -617,11 +928,13 @@ func _end_dive(m: Monster, people: Dictionary) -> void:
 
 ## Which way light pushes a monster at p (ZERO in the dark): away from the
 ## fire inside the heated cells, away from each torch within its bright core
-## (harder toward the flame).
-func _repel(p: Vector2) -> Vector2:
+## (harder toward the flame) - unless not `torches`.
+func _repel(p: Vector2, torches := true) -> Vector2:
 	var out := Vector2.ZERO
 	if _fire_lit(p):
 		out += (p - village.fire_pos).normalized()
+	if not torches:
+		return out
 	for t in _torches:
 		var r := t.z * TORCH_CORE
 		var d := p.distance_to(Vector2(t.x, t.y))
@@ -655,10 +968,17 @@ func _guard(p: Vector2) -> Vector4:
 	return best
 
 
-## p, or the nearest dark spot pushed out of the light from there.
-func _unlit(p: Vector2) -> Vector2:
+## The light that pushes monster `m` at p: _repel - a nest's defender only
+## minds the fire's.
+func _light(m: Monster, p: Vector2) -> Vector2:
+	return _repel(p, not _defending(m))
+
+
+## p, or the nearest dark spot pushed out of the light from there (with
+## `torches`, theirs too).
+func _unlit(p: Vector2, torches := true) -> Vector2:
 	for i in 40:
-		var away := _repel(p)
+		var away := _repel(p, torches)
 		if away == Vector2.ZERO:
 			return p
 		p += away.normalized() * 0.75
@@ -672,7 +992,7 @@ func _steer(m: Monster, to: Vector2, delta: float, speed: float, grip := 3.0, av
 	var d := to - m.pos
 	var want := d.normalized() * speed * clampf(d.length() / 0.8, 0.0, 1.0)
 	if avoid and want != Vector2.ZERO:
-		var away := _repel(m.pos + want.normalized() * LOOKAHEAD)
+		var away := _light(m, m.pos + want.normalized() * LOOKAHEAD)
 		if away != Vector2.ZERO:
 			var out := away.normalized()
 			var side := out.orthogonal() * signf(out.orthogonal().dot(want) + 0.001)
@@ -715,9 +1035,15 @@ func _ground(p: Vector2) -> float:
 
 func _place(m: Monster, p: Vector2) -> void:
 	m.root.position = Vector3(p.x, _ground(p), p.y)
-	var bob := sin(Time.get_ticks_msec() * 0.0028 + m.phase) * _px(BOB_PX) if m.state not in [St.ATTACK, St.DIE] else 0.0
+	var up := m.height / _px(HOVER_PX) # (below 0: sunk in)
+	# The bob dies down near the ground (rising, landing).
+	var bob := sin(Time.get_ticks_msec() * 0.0028 + m.phase) * _px(BOB_PX) * clampf(up, 0.0, 1.0) \
+			if m.state not in [St.ATTACK, St.DIE] else 0.0
 	m.sprite.position.y = m.height + bob
-	m.shadow.scale = Vector3.ONE * lerpf(1.0, 0.7, clampf(m.height / _px(HOVER_PX), 0.0, 1.0))
+	# The shadow shrinks as it flies higher, and as it sinks in.
+	var shadow := lerpf(1.0, 0.7, clampf(up, 0.0, 1.0)) if up >= 0.0 \
+			else clampf(1.0 - m.height / _px(SINK_PX), 0.01, 1.0)
+	m.shadow.scale = Vector3.ONE * shadow
 
 
 ## Drawn as a white silhouette of its current frame (a spear hit), or back
@@ -825,8 +1151,9 @@ static func _silhouette(tex: Texture2D) -> Texture2D:
 	return ImageTexture.create_from_image(img)
 
 
-## The strip with everything but the eyes (bright yellow) cleared.
-static func _eye_layer(tex: Texture2D) -> Texture2D:
+## The strip with everything but the eyes (bright yellow) cleared (also the
+## nests', WorldNests).
+static func eye_layer(tex: Texture2D) -> Texture2D:
 	var img := tex.get_image()
 	if img.is_compressed():
 		img.decompress()

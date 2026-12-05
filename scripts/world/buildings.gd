@@ -55,14 +55,14 @@ const DEFS := {
 ## The folk build as many of it as fit the cell's slots. `cost`: what builders
 ## carry from the stock to the site, one unit per trip, per building.
 const PLACEABLE := {
-	"hut": {"type": CellType.SETTLEMENT, "needs": ["meadow", "swamp", "shore"], "cost": {"wood": 4, "reed": 2}},
-	"reedcamp": {"type": CellType.SHORE, "needs": ["swamp", "shore"], "cost": {"wood": 3}},
-	"farm": {"type": CellType.AGRICULTURE, "needs": ["meadow"], "cost": {"wood": 5, "reed": 2}},
-	"gatherers": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 3, "reed": 1}},
-	"fishers": {"type": CellType.SHORE, "needs": ["shore"], "cost": {"wood": 4, "reed": 1}},
-	"woodcamp": {"type": CellType.WOODLAND, "needs": ["forest"], "cost": {"wood": 3}},
-	"digpit": {"type": CellType.SETTLEMENT, "needs": ["swamp"], "cost": {"wood": 2}},
-	"storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 3}},
+	"hut": {"type": CellType.SETTLEMENT, "needs": ["meadow", "swamp", "shore"], "cost": {"wood": 8, "reed": 4}},
+	"reedcamp": {"type": CellType.SHORE, "needs": ["swamp", "shore"], "cost": {"wood": 6}},
+	"farm": {"type": CellType.AGRICULTURE, "needs": ["meadow"], "cost": {"wood": 10, "reed": 4}},
+	"gatherers": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6, "reed": 2}},
+	"fishers": {"type": CellType.SHORE, "needs": ["shore"], "cost": {"wood": 8, "reed": 2}},
+	"woodcamp": {"type": CellType.WOODLAND, "needs": ["forest"], "cost": {"wood": 6}},
+	"digpit": {"type": CellType.SETTLEMENT, "needs": ["swamp"], "cost": {"wood": 4}},
+	"storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6}},
 }
 ## Building materials, kept at the storages (WorldStorage) once there is one -
 ## producers bring them there and builders fetch them from there; before

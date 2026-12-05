@@ -8,7 +8,7 @@
 [ext_resource type="Script" uid="uid://d2oxbhyf8tucl" path="res://scripts/world/world_fog.gd" id="7_fog"]
 [ext_resource type="Script" uid="uid://67i24fnd0w02" path="res://scripts/world/fog_emitter.gd" id="8_fogemitter"]
 [ext_resource type="Shader" uid="uid://cgo364ysx2bw6" path="res://shaders/fog_particle.gdshader" id="9_fogshader"]
-[ext_resource type="Texture2D" path="res://sprites/fx/mist_animation.png" id="10_mist"]
+[ext_resource type="Texture2D" path="res://sprites/fx/mist_animation_simplified.png" id="10_mist"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_1"]
 sky_top_color = Color(0.26, 0.31, 0.36, 1)
@@ -49,7 +49,7 @@ shader_parameter/amount = 1.0
 shader_parameter/light = 1.0
 shader_parameter/tint = Color(0.78, 0.8, 0.82, 1)
 shader_parameter/layer_tint = Color(0.92, 0.98, 0.9, 1)
-shader_parameter/opacity = 0.12
+shader_parameter/opacity = 0.18
 shader_parameter/erosion = 0.0
 shader_parameter/erosion_speed = 0.05
 shader_parameter/soft_distance = 1.5
@@ -74,7 +74,7 @@ shader_parameter/amount = 0.9801749
 shader_parameter/light = 1.0
 shader_parameter/tint = Color(0.78, 0.8, 0.82, 1)
 shader_parameter/layer_tint = Color(1, 1, 1, 1)
-shader_parameter/opacity = 0.12
+shader_parameter/opacity = 0.18
 shader_parameter/erosion = 0.0
 shader_parameter/erosion_speed = 0.05
 shader_parameter/soft_distance = 1.5
@@ -95,7 +95,7 @@ shader_parameter/amount = 0.9
 shader_parameter/light = 1.0
 shader_parameter/tint = Color(0.78, 0.8, 0.82, 1)
 shader_parameter/layer_tint = Color(0.92, 0.95, 1.02, 1)
-shader_parameter/opacity = 0.12
+shader_parameter/opacity = 0.18
 shader_parameter/erosion = 0.0
 shader_parameter/erosion_speed = 0.05
 shader_parameter/soft_distance = 1.5
@@ -127,6 +127,7 @@ shadow_enabled = true
 shadow_bias = 0.04
 shadow_normal_bias = 1.2
 shadow_opacity = 0.62
+directional_shadow_mode = 0
 directional_shadow_max_distance = 400.0
 
 [node name="WorldMap" type="Node3D" parent="."]

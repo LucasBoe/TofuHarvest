@@ -100,26 +100,28 @@ func in_reach(id: int) -> bool:
 
 ## Building options for a cell: [{id, ok, reason, slots, max_slots}] in ring
 ## order (`id`: Buildings.PLACEABLE key), or empty if the cell can't be
-## ordered at all (wild rim, pond, clan hall, fields). A planned
+## ordered at all (wild rim, pond). Storage also fits the hall and fields. A planned
 ## cell offers only to cancel its plan (id "").
 func options(id: int) -> Array:
 	if id < 0 or id >= gen.cells.size():
 		return []
 	var c := gen.cells[id]
-	if not c.playable or c.rim or c.terrain == WorldCell.Terrain.LAKE \
-			or id == village.hearth_cell:
+	if not c.playable or c.rim or c.terrain == WorldCell.Terrain.LAKE:
 		return []
 	var zoned := c.cell_type != Buildings.CellType.NONE
-	if zoned and Buildings.slots(c.cell_type) == 0:
-		return [] # fields: no building slots
 	var tags := _terrain_tags(c)
-	var used := c.buildings.size()
+	var used := c.buildings.size() - c.buildings.count("storage")
 	var out: Array = []
 	for b: String in Buildings.PLACEABLE:
 		var def: Dictionary = Buildings.PLACEABLE[b]
 		var needs: Array = def.needs
 		var reason := ""
-		if zoned and def.type != c.cell_type:
+		if b == "storage":
+			if c.has_river:
+				reason = "Cannot build storage on a river cell"
+		elif id == village.hearth_cell or (zoned and Buildings.slots(c.cell_type) == 0):
+			continue
+		elif zoned and def.type != c.cell_type:
 			reason = "This is a %s cell" % Buildings.type_name(c.cell_type)
 		elif not needs.has("any") and not needs.any(func(n: String) -> bool: return tags.has(n)):
 			reason = "Needs " + " or ".join(needs.map(func(n: String) -> String: return Buildings.NEED_NAMES.get(n, n)))
@@ -128,6 +130,9 @@ func options(id: int) -> Array:
 		# fills the next free one.
 		var cap := village.slot_capacity(c, def.type)
 		var free := maxi(cap - used, 0)
+		if b == "storage":
+			cap = Buildings.slots(Buildings.CellType.SETTLEMENT)
+			free = maxi(cap - c.buildings.count("storage"), 0)
 		if reason == "" and b == "fishers" and not village.fits_on_shore(c):
 			reason = "Needs open water at the bank"
 		if reason == "" and free == 0:
@@ -198,7 +203,7 @@ static func building_color(building: String) -> Color:
 ## Zoned or planned cell type (NONE if neither).
 func zone_of(id: int) -> int:
 	if planned.has(id):
-		return Buildings.PLACEABLE[planned[id]].type
+		return gen.cells[id].cell_type if planned[id] == "storage" else Buildings.PLACEABLE[planned[id]].type
 	return gen.cells[id].cell_type
 
 

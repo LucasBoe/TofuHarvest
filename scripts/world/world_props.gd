@@ -59,6 +59,8 @@ var blocked_cells: Dictionary = {}
 var clear_spots: Array = []
 ## Animates the props construction clears (set by WorldMap).
 var fader: InstanceFader
+## Where felled trees go on (set by WorldMap).
+var timber: WorldTimber
 
 ## Chunk edge length in world units; view size (ortho) below which real
 ## models are shown.
@@ -182,6 +184,15 @@ func build(gen: WorldGenerator, overlay: WorldOverlay) -> void:
 		add_child(mmi)
 	for key: Vector2i in chunks:
 		_build_chunk(key, chunks[key])
+	# Trees and rocks cast no shadow from the fire light (WorldMap.LAYER_PROPS).
+	_set_layers(self, WorldMap.LAYER_PROPS)
+
+
+static func _set_layers(n: Node, layers: int) -> void:
+	for c in n.get_children():
+		if c is GeometryInstance3D:
+			(c as GeometryInstance3D).layers = layers
+		_set_layers(c, layers)
 
 
 ## A construction site was laid out (`area`: its cell's bounding box):
@@ -241,14 +252,32 @@ func plan_site(b: WorldBuilding, area: Rect2) -> Array[Vector2]:
 	return trees
 
 
-## A builder felled the tree standing at `pos`: it falls away from `from`
-## (the site) and sinks into the ground (every LOD copy of it).
-func fell(pos: Vector2, from: Vector2) -> void:
-	if fader == null:
-		return
+## The tree standing at `pos` is felled (a builder clearing a site, a
+## woodcutter): it falls away from `from` and stays lying there, every LOD
+## copy of it - WorldTimber takes it on from there (cut into logs, carried
+## off). Returns the felled tree, null if none stood there.
+func fell(pos: Vector2, from: Vector2) -> WorldTimber.Felled:
+	if fader == null or timber == null:
+		return null
+	var lying := []
+	var height := 0.0
+	var bark := Color(0, 0, 0, 0)
+	var dir := Vector2.RIGHT
 	for it: Array in fader.scan(self, Rect2(pos - Vector2(0.3, 0.3), Vector2(0.6, 0.6))):
-		if (it[2] as Vector2).distance_to(pos) < 0.1:
-			fader.fade(it[0], it[1], 0.0, InstanceFader.AUTO, from)
+		var mm: MultiMesh = it[0]
+		var i: int = it[1]
+		if (it[2] as Vector2).distance_to(pos) >= 0.1 or InstanceFader.height_of(mm, i) <= InstanceFader.TALL:
+			continue
+		if lying.is_empty():
+			height = InstanceFader.height_of(mm, i)
+			dir = InstanceFader.fall_dir(mm, i, from)
+			if mm.use_custom_data:
+				bark = mm.get_instance_custom_data(i)
+		lying.append([mm, i])
+		fader.fade(mm, i, 0.0, InstanceFader.LIE, from)
+	if lying.is_empty():
+		return null
+	return timber.add(pos, dir, height, bark, lying)
 
 
 ## Work targets for the villagers within `radius` of `center` (map

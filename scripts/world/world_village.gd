@@ -1090,18 +1090,21 @@ func site_shapes() -> Array[PackedVector2Array]:
 ## WorldBuilding, or null if it does not fit.
 func add_site(cell_id: int, b: String) -> WorldBuilding:
 	var c := gen.cells[cell_id]
-	var type: int = Buildings.PLACEABLE[b].type
+	var storage := b == "storage"
+	if storage and (c.has_river or c.buildings.count("storage") >= Buildings.slots(Buildings.CellType.SETTLEMENT)):
+		return null
+	var type: int = c.cell_type if storage and c.cell_type != Buildings.CellType.NONE else Buildings.PLACEABLE[b].type
 	var area := build_area(c)
 	if area.size() < 3:
 		return null
 	var slots := _slots(c, type)
-	var i := c.buildings.size()
-	if i >= slots.size():
+	var i := c.buildings.count("storage") if storage else c.buildings.size() - c.buildings.count("storage")
+	if not storage and i >= slots.size():
 		return null # every slot is taken
 	var n := maxi(slots.size(), 1)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(Vector3i(gen.settings.world_seed, cell_id, i))
-	var shore := type == Buildings.CellType.SHORE
+	var shore := not storage and type == Buildings.CellType.SHORE
 	var def: Dictionary = Buildings.DEFS[b]
 	var path: String = _variants_by_size(b, _platform_hut(c, b))[0]
 	var bsc := gen.settings.cell_size / 6.0 * SCALE * _style_scale(b)
@@ -1111,7 +1114,7 @@ func add_site(cell_id: int, b: String) -> WorldBuilding:
 	for o in buildings:
 		placed.append(o.footprint)
 	placed.append_array(_site_shapes)
-	var at := slots[i] if i < slots.size() else Vector3.INF
+	var at := slots[i] if not storage and i < slots.size() else Vector3.INF
 	var p: Variant = _place_building(c, area, path, bsc, _slot_base(c, shore) + TAU * i / n,
 		n == 1, rng, placed, true, turn, shore, at)
 	if p == null:

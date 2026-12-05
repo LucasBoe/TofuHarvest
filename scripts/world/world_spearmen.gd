@@ -10,13 +10,20 @@ extends Node3D
 ## spearman dies) and carry a torch at night in the other hand, lighting a
 ## small circle like a villager's. STARTING of them guard the player at
 ## first; select one (left click) and right-click a building or someone to
-## give him a new charge (assign).
+## give him a new charge (assign; Shift: all of them).
+##
+## Sent at a monster nest (WorldNests) instead, he takes a spot around it and
+## pokes it with his spear, over and over (still going for monsters diving
+## close by first). Once it is destroyed he goes back to whom he guarded.
 ##
 ## Sprites: the NPC sheet's walk row and its spear-attack row, each frame with
 ## a spear from sprites/weapons/spear_spritesheet.png laid in at the front
 ## hand - upright while walking, lowered step by step through the attack, and
 ## the thrust aimed at the monster: one of the art's angles, or one of them
 ## mirrored downward. The art faces right.
+
+## A hit that took health, including a lethal hit.
+signal damaged(pos: Vector2)
 
 signal selected_changed(index: int)
 
@@ -72,13 +79,20 @@ const BAR_LIFT_PX := 13.0
 ## The torch stick in the back hand: its color and length (pixels).
 const STICK := Color(0.28, 0.19, 0.12)
 const STICK_PX := 4
+## At a nest: seconds between his pokes (plus up to POKE_JITTER, so a ring
+## of them doesn't poke in step).
+const POKE_COOLDOWN := 0.35
+const POKE_JITTER := 0.3
 
-enum St { GUARD, WALK, CHASE, STAB }
+## POKE: a stab at the nest he was sent at.
+enum St { GUARD, WALK, CHASE, STAB, POKE }
 
 var gen: WorldGenerator
 var paths: WorldPaths
 var monsters: WorldMonsters
 var villagers: WorldVillagers
+## The monster nests (set by WorldMap): what he pokes when sent at one.
+var nests: WorldNests
 ## Ground speed factor at a map point (like the player's).
 var slow: Callable
 ## Firelight / night amount (0..1, from the day / night cycle): torches burn
@@ -105,8 +119,10 @@ class Spearman:
 	var sprite: Sprite3D
 	var name := ""
 	## What he guards: a WorldBuilding, the PlayerRider, a
-	## WorldVillagers.Worker or another Spearman.
+	## WorldVillagers.Worker or another Spearman - or the WorldNests.Nest he
+	## attacks (then `before`: whom he guarded before, to go back to).
 	var charge: Object
+	var before: Object
 	## His spot's direction around the charge.
 	var angle := 0.0
 	var state: int = St.GUARD
@@ -156,6 +172,13 @@ func spawn_defaults(charge: Object, at: Vector2) -> void:
 		_spawn(charge, at + Vector2.from_angle(a) * GUARD_DIST, a)
 
 
+## Dev: one more spearman next to `at`, guarding `charge` beside the others
+## there.
+func recruit(charge: Object, at: Vector2) -> void:
+	var s := _spawn(charge, at + Vector2.from_angle(_rng.randf() * TAU) * GUARD_DIST, 0.0)
+	assign(_men.find(s), charge)
+
+
 func _spawn(charge: Object, at: Vector2, angle: float) -> Spearman:
 	var s := Spearman.new()
 	s.name = _new_name()
@@ -192,6 +215,11 @@ func assign(index: int, charge: Object) -> void:
 	for o in _men:
 		if o != s and o.charge == charge:
 			others += 1
+	if charge is WorldNests.Nest:
+		if not (s.charge is WorldNests.Nest):
+			s.before = s.charge
+	else:
+		s.before = null
 	s.charge = charge
 	s.angle = 0.6 + others * 2.4 # the golden angle spreads them round
 	s.goal = Vector2.INF
@@ -217,8 +245,16 @@ func _process(delta: float) -> void:
 func _think(s: Spearman, delta: float, cam: Camera3D) -> void:
 	s.cooldown -= delta
 	s.moving = false
+	if s.charge is WorldNests.Nest and not (s.charge as WorldNests.Nest).alive:
+		# The nest is done for: back to whom he guarded.
+		s.charge = s.before
+		s.before = null
+		s.goal = Vector2.INF
 	if s.state == St.STAB:
 		_stab(s, delta, cam)
+		return
+	if s.state == St.POKE:
+		_poke(s, delta, cam)
 		return
 	# A monster diving close by: go for it.
 	if s.cooldown <= 0.0 and monsters and s.state != St.CHASE:
@@ -251,6 +287,8 @@ func _think(s: Spearman, delta: float, cam: Camera3D) -> void:
 		if s.pos.distance_to(spot) > LEAVE and (spot as Vector2).distance_to(s.goal) > REPLAN:
 			_set_out(s, spot)
 			s.state = St.WALK
+		elif _can_poke(s):
+			_start_poke(s, cam)
 		return
 	if (spot as Vector2).distance_to(s.goal) > REPLAN:
 		_set_out(s, spot) # the charge moved on
@@ -327,9 +365,16 @@ func _start_stab(s: Spearman, cam: Camera3D) -> void:
 func _aim(s: Spearman, cam: Camera3D) -> void:
 	if cam == null or s.prey == null or not monsters.alive(s.prey):
 		return
+	_aim_at(s, cam, monsters.body_position(s.prey))
+
+
+## The same for any point (world space).
+func _aim_at(s: Spearman, cam: Camera3D, target: Vector3) -> void:
+	if cam == null:
+		return
 	var px := CameraController.SPRITE_PIXEL
 	var hand := s.sprite.position + cam.global_basis.y * BODY_PX * px
-	var d := monsters.body_position(s.prey) - hand
+	var d := target - hand
 	var sx := d.dot(cam.global_basis.x)
 	var sy := d.dot(cam.global_basis.y)
 	s.sprite.flip_h = sx < 0.0
@@ -364,6 +409,37 @@ func _stab(s: Spearman, delta: float, cam: Camera3D) -> void:
 		s.cooldown = COOLDOWN
 
 
+## Sent at a nest, standing close enough to it, and ready?
+func _can_poke(s: Spearman) -> bool:
+	if not (s.charge is WorldNests.Nest) or nests == null or s.cooldown > 0.0:
+		return false
+	var n := s.charge as WorldNests.Nest
+	return n.alive and s.pos.distance_to(n.pos) <= WorldNests.RADIUS + WorldNests.REACH
+
+
+func _start_poke(s: Spearman, cam: Camera3D) -> void:
+	s.state = St.POKE
+	s.stab_t = 0.0
+	s.struck = false
+	s.path = PackedVector2Array()
+	_aim_at(s, cam, nests.body_point(s.charge))
+
+
+## A poke: the stab animation at the nest; the thrust hits it (WorldNests
+## .poke). Then a moment before the next.
+func _poke(s: Spearman, delta: float, cam: Camera3D) -> void:
+	s.stab_t += delta
+	var n := s.charge as WorldNests.Nest
+	if not s.struck and int(s.stab_t * STAB_FPS) >= FRAMES - 1:
+		s.struck = true
+		if n and n.alive:
+			_aim_at(s, cam, nests.body_point(n))
+			nests.poke(n, s.pos)
+	if s.stab_t >= FRAMES / STAB_FPS + STAB_HOLD:
+		_stand(s)
+		s.cooldown = POKE_COOLDOWN + _rng.randf() * POKE_JITTER
+
+
 ## His spot around the charge (null if the charge is gone).
 func _spot(s: Spearman) -> Variant:
 	var c: Variant = _charge_pos(s.charge)
@@ -384,6 +460,8 @@ func _charge_pos(t: Object) -> Variant:
 		return (t as Spearman).pos if _men.has(t) else null
 	if t is WorldVillagers.Worker:
 		return (t as WorldVillagers.Worker).pos if villagers and villagers.has_worker(t) else null
+	if t is WorldNests.Nest:
+		return (t as WorldNests.Nest).pos if (t as WorldNests.Nest).alive else null
 	if t is Node3D:
 		return Vector2((t as Node3D).position.x, (t as Node3D).position.z)
 	return null
@@ -399,6 +477,8 @@ func _charge_radius(t: Object) -> float:
 		for p in b.footprint:
 			r = maxf(r, p.distance_to(c))
 		return r + GUARD_MARGIN
+	if t is WorldNests.Nest:
+		return WorldNests.RADIUS + WorldNests.STAND
 	return GUARD_DIST
 
 
@@ -421,7 +501,7 @@ func _face(s: Spearman, dir: Vector2) -> void:
 
 
 func _animate(s: Spearman, delta: float, _cam: Camera3D) -> void:
-	if s.state == St.STAB:
+	if s.state in [St.STAB, St.POKE]:
 		s.sprite.frame = s.aim_row * FRAMES + mini(int(s.stab_t * STAB_FPS), FRAMES - 1)
 	elif s.moving:
 		s.walk_t += delta * (12.0 if s.state == St.CHASE else 8.0)
@@ -456,10 +536,11 @@ func torch_points() -> Array:
 
 ## A spearman takes `amount` damage (anyone else is ignored); at 0 he dies.
 func hurt(target: Object, amount: float) -> void:
-	if not (target is Spearman) or not _men.has(target):
+	if amount <= 0.0 or not (target is Spearman) or not _men.has(target):
 		return
 	var s := target as Spearman
 	s.health -= amount
+	damaged.emit(s.pos)
 	if s.health <= 0.0:
 		_die(s)
 
@@ -575,10 +656,12 @@ func describe(index: int) -> Dictionary:
 	if s.state in [St.CHASE, St.STAB]:
 		text = "Going for a diving monster with his spear!"
 	elif _charge_pos(s.charge) == null:
-		text = "Standing watch. Right-click a building or someone for him to guard."
+		text = "Standing watch. Right-click a building or someone for him to guard, or a monster nest to attack."
+	elif s.charge is WorldNests.Nest:
+		text = "Poking the monster nest with his spear!"
 	else:
 		text = "Keeping close to %s." % _charge_name(s.charge)
-	return {"name": s.name, "job": "Spearman · right-click to assign", "text": text}
+	return {"name": s.name, "job": "Spearman · right-click to assign (Shift: all)", "text": text}
 
 
 func _charge_name(t: Object) -> String:
@@ -588,6 +671,8 @@ func _charge_name(t: Object) -> String:
 		return (t as Spearman).name
 	if t is WorldVillagers.Worker:
 		return (t as WorldVillagers.Worker).name
+	if t is WorldNests.Nest:
+		return "the monster nest"
 	return "you"
 
 

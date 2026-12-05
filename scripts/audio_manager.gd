@@ -9,7 +9,7 @@ extends Node
 ##     builders' hammer knocks, the rider's horse, and the swamp monsters' wing
 ##     flaps (players they own). The listener stands on the ground at the camera's
 ##     focus point, turned with the camera (screen left = left ear); range and
-##     falloff follow the zoom, so zoomed in you hear only what is near.
+##     falloff cover the visible ground, keeping screen-edge sounds audible.
 
 const DIR := "res://audio/"
 
@@ -37,6 +37,9 @@ var _hammer_stop: Array[int] = []
 ## All positional players whose range follows the zoom.
 var _spatial: Array[AudioStreamPlayer3D] = []
 var _forest_mix := 0.0
+## Separate pools keep simultaneous combat hits audible and survive unit deaths.
+const DAMAGE_POOL := 6
+var _damage_players: Dictionary = {}
 
 
 func setup(p_map: WorldMap, p_rig: CameraController, p_day_night: DayNightCycle) -> void:
@@ -86,6 +89,27 @@ func setup(p_map: WorldMap, p_rig: CameraController, p_day_night: DayNightCycle)
 		_hammers.append(p)
 		_hammer_stop.append(0)
 	map.villagers().hammered.connect(_on_hammer)
+	for sound: String in ["npc_hit", "monster_shreak", "monster_hit"]:
+		var players: Array[AudioStreamPlayer3D] = []
+		for i in DAMAGE_POOL:
+			var p := AudioStreamPlayer3D.new()
+			p.stream = load(DIR + ("npc_hit" if sound == "monster_hit" else sound) + ".wav")
+			p.volume_db = -6.0
+			map.add_child(p)
+			register_3d(p)
+			players.append(p)
+		_damage_players[sound] = players
+	map.villagers().damaged.connect(func(pos: Vector2) -> void: _on_damage("npc_hit", pos))
+	map.spearmen().damaged.connect(func(pos: Vector2) -> void: _on_damage("npc_hit", pos))
+	map.monsters().damaged.connect(func(pos: Vector2) -> void:
+		_on_damage("monster_shreak", pos)
+		_on_damage("monster_hit", pos))
+	# Nests: a monster comes out of one shrieking; a poke; one collapsing.
+	map.monsters().shrieked.connect(func(pos: Vector2) -> void: _on_damage("monster_shreak", pos))
+	map.nests().damaged.connect(func(pos: Vector2) -> void: _on_damage("monster_hit", pos))
+	map.nests().destroyed.connect(func(n: WorldNests.Nest) -> void:
+		_on_damage("monster_shreak", n.pos)
+		_on_damage("npc_hit", n.pos))
 	map.hovered_cell_changed.connect(func(c: WorldCell) -> void:
 		if c != null:
 			play("hover"))
@@ -160,20 +184,28 @@ func _process(delta: float) -> void:
 func _update_listener(center: Vector2) -> void:
 	var y := map.generator.surface_at(center) + 2.0
 	_listener.global_transform = Transform3D(Basis(Vector3.UP, cam_rig.global_rotation.y), Vector3(center.x, y, center.y))
-	# Hearing range ~ the visible area: full volume near the focus, silent
-	# beyond about one screen.
-	var size := cam_rig.camera.size
+	# Cover the whole visible ground, including wide windows and low camera
+	# angles. The old height-only radius made screen edges almost silent.
+	var radius := _visible_ground_radius()
 	for i in range(_spatial.size() - 1, -1, -1):
 		if not is_instance_valid(_spatial[i]):
 			_spatial.remove_at(i) # freed with its owner (a burst monster)
 			continue
 		var p := _spatial[i]
-		p.unit_size = size * 0.22
-		p.max_distance = size * 1.3
-	# Keep the fire local even when a wide view includes much of the map.
-	var cell_size := map.settings.cell_size
-	_fire_sound.unit_size = minf(_fire_sound.unit_size, cell_size * 0.35)
-	_fire_sound.max_distance = minf(_fire_sound.max_distance, cell_size * 2.0)
+		# Inverse-distance loss starts outside the visible ground. Godot also
+		# fades toward max_distance; leave enough room for gentle edge loss.
+		p.unit_size = radius * 2.0
+		p.max_distance = radius * 4.0
+
+
+func _visible_ground_radius() -> float:
+	var camera := cam_rig.camera
+	var viewport_size := cam_rig.get_viewport().get_visible_rect().size
+	var aspect := viewport_size.x / maxf(viewport_size.y, 1.0)
+	var half_height := camera.size * 0.5
+	var half_width := half_height * aspect
+	var ground_depth := half_height / maxf(absf(camera.global_basis.z.y), 0.1)
+	return maxf(Vector2(half_width, ground_depth).length(), 1.0)
 
 
 ## A woodcutter's axe stroke at `pos`: played there (positional).
@@ -197,3 +229,18 @@ func _on_chop(pos: Vector2) -> void:
 			p.pitch_scale = randf_range(0.92, 1.08)
 			p.play()
 			return
+
+
+## A damage cry at its unit's position. Reuse a voice if the whole pool is busy.
+func _on_damage(sound: String, pos: Vector2) -> void:
+	var players: Array = _damage_players.get(sound, [])
+	if players.is_empty():
+		return
+	var chosen: AudioStreamPlayer3D = players[0]
+	for p: AudioStreamPlayer3D in players:
+		if not p.playing:
+			chosen = p
+			break
+	chosen.global_position = Vector3(pos.x, map.generator.surface_at(pos) + 1.0, pos.y)
+	chosen.pitch_scale = randf_range(1.45, 1.55) if sound == "monster_hit" else randf_range(0.95, 1.05)
+	chosen.play()

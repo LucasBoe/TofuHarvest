@@ -229,6 +229,30 @@ func _resize() -> void:
 	_outline.size = _rect.size
 
 
+## How far anything visible rises above / sinks below the rig (which rides
+## the ground): terrain, trees, roofs - and the sun shafts, rays reaching up
+## to ~75 units toward the sun.
+const DEPTH_ABOVE := 90.0
+const DEPTH_BELOW := 16.0
+
+
+## Near / far planes just around what can be on screen. An orthographic
+## image doesn't care, but the sun's shadow map is fitted to near..far (for
+## orthographic cameras Godot ignores the shadow max distance): left at
+## 0.05..2000 its cascades spread over air and underground, each drawing the
+## trees of half the map into shadow maps. Fitted, a single map covers the
+## view sharper than the old cascade did, at a fraction of the draw calls.
+func _fit_depth(back: Vector3) -> void:
+	var s := clampf(back.y, 0.2, 1.0) # sine of the pitch
+	var c := sqrt(1.0 - s * s)
+	# Flat ground from the bottom to the top of the view spans this much depth
+	# on either side of the rig (half view height * cos / sin of the pitch).
+	var spread := _cam.size * 0.5 * c / s
+	var depth := (rig.global_position - _cam.global_position).dot(-back)
+	_cam.near = maxf(depth - spread - DEPTH_ABOVE / s, 0.05)
+	_cam.far = depth + spread + DEPTH_BELOW / s
+
+
 ## Runs after the camera rig moved (process_priority is raised in setup).
 func _process(_delta: float) -> void:
 	if source == null or _sub == null:
@@ -249,15 +273,15 @@ func _process(_delta: float) -> void:
 	var fx := px - roundf(px)
 	var fy := py - roundf(py)
 	# Depth along the view axis doesn't change an orthographic image, but it
-	# does move shadow cascades and depth fog - keep it on a coarse grid too.
+	# does move depth fog - keep it on a coarse grid too (near / far follow
+	# the rig, see _fit_depth).
 	var back := xf.basis.z.normalized()
 	var d := xf.origin.dot(back)
 	var d_snapped := roundf(d / DEPTH_STEP) * DEPTH_STEP
 	var origin := xf.origin - right * fx * texel - up * fy * texel + back * (d_snapped - d)
 	_cam.global_transform = Transform3D(xf.basis, origin)
 	_cam.size = texel * _sub.size.y
-	_cam.near = maxf(source.near - DEPTH_STEP, 0.05)
-	_cam.far = source.far + DEPTH_STEP
+	_fit_depth(back)
 	_mask_cam.global_transform = _cam.global_transform
 	_mask_cam.size = _cam.size
 	_mask_cam.near = _cam.near

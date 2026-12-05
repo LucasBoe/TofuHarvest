@@ -53,12 +53,15 @@ var _grass: WorldGrass
 ## Grass, trees and rocks that construction clears go over a moment, bit by
 ## bit as the work goes on (shared by props and grass).
 var _fader: InstanceFader
+## Felled trees lying, cut logs, stumps (WorldTimber).
+var _timber: WorldTimber
 ## Site -> the trees its builders fell before it goes up (map positions).
 var _fell := {}
 var _village: WorldVillage
 var _fire: WorldFire
 var _villagers: WorldVillagers
 var _monsters: WorldMonsters
+var _nests: WorldNests
 var _spearmen: WorldSpearmen
 ## The settlement's resource stock (reset on every new map).
 var economy := WorldEconomy.new()
@@ -111,9 +114,15 @@ func regenerate() -> void:
 	_grid.build(generator)
 	# The village picks the central (hearth) cell; fire and heat need it.
 	_village.build(generator)
+	# A monster nest in each swamp, kept clear of trees and grass.
+	_nests.build(generator, _village)
+	for n in _nests.list():
+		_village.clear_spots.append([n.pos, WorldNests.CLEAR])
 	_terrain_mat.set_shader_parameter("holes", _village.terrain_holes())
 	economy.reset()
 	_fader.clear()
+	_timber.gen = generator
+	_timber.clear()
 	_fell.clear()
 	_villagers.build(generator, _village, economy, overlay)
 	_fire.build(generator, _village.hearth_cell, _village.fire_pos)
@@ -171,6 +180,7 @@ func update_prop_lod(center: Vector2, radius: float, zoom: float) -> void:
 ## Debug: tree look (WorldProps.TreeMode: cards / stylized / simple / models).
 func set_tree_mode(mode: int) -> void:
 	_props.tree_mode = mode
+	_timber.clear() # (its lying trees are gone with the old props)
 	_props.build(generator, overlay)
 
 
@@ -214,9 +224,15 @@ func trees_to_fell(b: WorldBuilding) -> Array[Vector2]:
 
 
 ## A builder felled the tree at `pos` for site `b`: it falls away from the
-## site.
+## site and stays lying there for the woodcutters (that is all clearing a
+## site takes - cutting it up and carrying it off is their work).
 func fell_tree(b: WorldBuilding, pos: Vector2) -> void:
 	_props.fell(pos, Vector2(b.node.global_position.x, b.node.global_position.z))
+
+
+## Felled trees, their logs and stumps (the woodcutters' work, WorldTimber).
+func timber() -> WorldTimber:
+	return _timber
 
 
 ## Trees ("tree") / mushrooms ("mushroom") near `center` for the villagers'
@@ -226,9 +242,9 @@ func find_props(kind: String, center: Vector2, radius: float) -> Array[Vector2]:
 
 
 ## A woodcutter felled the tree at `pos`: it falls away from `from` (where
-## they stand).
-func fell_tree_at(pos: Vector2, from: Vector2) -> void:
-	_props.fell(pos, from)
+## they stand) and lies there (null if no tree stood there any more).
+func fell_tree_at(pos: Vector2, from: Vector2) -> WorldTimber.Felled:
+	return _props.fell(pos, from)
 
 
 ## A gatherer picked the mushroom at `pos` (it grows back later).
@@ -261,6 +277,10 @@ func building_added(b: WorldBuilding) -> void:
 	_props.blocked_cells = _village.cells
 	_props.clear_spots = _village.clear_spots
 	_props.clear_cell(b.cell_id, area)
+	# Felled trees, logs and stumps on its footprint go (the rest stay for
+	# the woodcutters).
+	var grown := Geometry2D.offset_polygon(b.footprint, 0.3)
+	_timber.clear_in(grown[0] if not grown.is_empty() else b.footprint)
 	_grass.clear_building(b, area)
 	_terrain_mat.set_shader_parameter("holes", _village.terrain_holes())
 	player_paths.refresh(area)
@@ -293,6 +313,11 @@ func monsters() -> WorldMonsters:
 ## The spearmen (guards; they walk the player's path grid).
 func spearmen() -> WorldSpearmen:
 	return _spearmen
+
+
+## The monster nests, one per swamp.
+func nests() -> WorldNests:
+	return _nests
 
 
 ## Shared material of all grass clusters (tweak its shader parameters live).
@@ -407,11 +432,21 @@ func _apply_terrain_uniforms() -> void:
 		m.set_shader_parameter("height_hi", settings.water_level + settings.terrain_amplitude * 2.0 + settings.basin_lift)
 
 
+## Render layers (bit values). Everything is drawn on every layer; they only
+## tell the fire light (WorldFire) what not to cast shadows from: the terrain
+## and the trees / rocks. In its cube shadow (six passes) those were most of
+## the draw calls - whole 56-unit tree chunks touching its range - for shadows
+## nobody sees.
+const LAYER_TERRAIN := 2
+const LAYER_PROPS := 4
+
+
 func _ensure_nodes() -> void:
 	if _terrain:
 		return
 	_terrain = MeshInstance3D.new()
 	_terrain.name = "Terrain"
+	_terrain.layers = LAYER_TERRAIN
 	_terrain_mat = ShaderMaterial.new()
 	_terrain_mat.shader = TERRAIN_SHADER
 	_terrain.material_override = _terrain_mat
@@ -471,6 +506,11 @@ func _ensure_nodes() -> void:
 	add_child(_fader)
 	_props.fader = _fader
 	_grass.fader = _fader
+	_timber = WorldTimber.new()
+	_timber.name = "Timber"
+	_timber.fader = _fader
+	add_child(_timber)
+	_props.timber = _timber
 
 	_village = WorldVillage.new()
 	_village.name = "Village"
@@ -480,12 +520,19 @@ func _ensure_nodes() -> void:
 	_villagers.name = "Villagers"
 	add_child(_villagers)
 
+	_nests = WorldNests.new()
+	_nests.name = "Nests"
+	add_child(_nests)
+
 	_monsters = WorldMonsters.new()
 	_monsters.name = "Monsters"
+	_monsters.nests = _nests
 	add_child(_monsters)
+	_nests.destroyed.connect(_monsters.nest_destroyed)
 
 	_spearmen = WorldSpearmen.new()
 	_spearmen.name = "Spearmen"
+	_spearmen.nests = _nests
 	add_child(_spearmen)
 
 	_fire = WorldFire.new()

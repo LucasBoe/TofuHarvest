@@ -1,7 +1,7 @@
 shader_type spatial;
 // Fog wisp for the fog particles (FogEmitter): a camera-facing quad showing
 // one wisp from the mist atlas. Evaluated per texel of the wisp (grid fixed
-// to the quad, so it never crawls), opacity in flat dithered bands, three
+// to the quad, so it never crawls), clean opacity bands without dithering, three
 // flat tones. A slow noise erodes the wisp so it keeps changing shape.
 // Use a square QuadMesh; particle scale sets its size.
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
@@ -17,6 +17,8 @@ uniform vec3 tint : source_color = vec3(0.78, 0.8, 0.82);
 uniform vec3 layer_tint : source_color = vec3(1.0);
 // Opacity of a single wisp (thickness builds up where wisps overlap).
 uniform float opacity = 0.5;
+// Broad flat density levels: structure without a speckled dither pattern.
+uniform float density_steps : hint_range(2.0, 12.0, 1.0) = 6.0;
 // How much the drifting noise eats into the wisp (0 = plain texture).
 uniform float erosion : hint_range(0.0, 1.0) = 0.6;
 // Speed of the erosion drift.
@@ -66,10 +68,12 @@ void fragment() {
 	vec4 vp = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
 	float soft = clamp((-vp.z / vp.w + VERTEX.z) / soft_distance, 0.0, 1.0);
 
-	float band = mist_band(dens * soft * amount * v_alpha, cell);
-	if (band <= 0.0) {
+	float density = floor(clamp(dens * soft, 0.0, 1.0) * density_steps + 0.5) / density_steps;
+	// Keep time-of-day and lifetime fades continuous so bands do not pop.
+	density *= amount * v_alpha;
+	if (density <= 0.0) {
 		discard;
 	}
 	ALBEDO = tint * layer_tint * light * mist_tone(m.r);
-	ALPHA = band * opacity;
+	ALPHA = density * opacity;
 }

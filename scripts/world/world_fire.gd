@@ -11,6 +11,9 @@ const LOG := "res://meshes/decoration/1_plank.glb"
 
 ## 0 = full day, 1 = deep night (set by DayNightCycle).
 var night := 0.0
+## The fire's shadows fade in from this `night` value, full at SHADOW_FULL.
+const SHADOW_FROM := 0.15
+const SHADOW_FULL := 0.5
 
 var _light: OmniLight3D
 var _flicker := FastNoiseLite.new()
@@ -81,7 +84,11 @@ func build(gen: WorldGenerator, cell_id: int, at: Vector2) -> void:
 	# Reaches the adjacent cells (about 1.5 cells from the center), no further.
 	_light.omni_range = s.cell_size * (0.5 + s.heat_rings) * 1.05
 	_light.omni_attenuation = 0.9
+	# Shadows from the buildings and people only (not the terrain, trees and
+	# rocks: WorldMap.LAYER_*), and only toward night (_process) - a cube
+	# shadow is six passes of draw calls, the priciest thing in the frame.
 	_light.shadow_enabled = true
+	_light.shadow_caster_mask = 0xFFFFFFFF & ~(WorldMap.LAYER_TERRAIN | WorldMap.LAYER_PROPS)
 	_light.position = Vector3(0, 2.2 * k, 0)
 	add_child(_light)
 	_flicker.seed = s.world_seed
@@ -95,6 +102,10 @@ func _process(delta: float) -> void:
 	var f := 0.85 + 0.15 * _flicker.get_noise_1d(_t * 10.0) + 0.06 * sin(_t * 23.0)
 	# Barely noticeable by day, the main light source at night.
 	_light.light_energy = lerpf(0.9, 4.0, night) * f
+	# By day the sun's shadows rule and the fire's are lost in them: fade them
+	# in with the evening, off (no shadow passes at all) in daylight.
+	_light.shadow_opacity = smoothstep(SHADOW_FROM, SHADOW_FULL, night)
+	_light.shadow_enabled = night > SHADOW_FROM
 	_light.position.x = _flicker.get_noise_1d(_t * 6.0 + 50.0) * 0.12
 
 

@@ -6,7 +6,10 @@ extends Node3D
 ## gather at a source, carry the goods (visible on their heads) to where they
 ## are delivered, which adds to the stock - and go home at dusk.
 ##
-##   woodcutter  fells a tree near camp  -> wood  -> woodcamp     +2 wood
+##   woodcutter  a tree near camp, in    -> wood  -> woodcamp     +2 wood
+##               three phases: fell it,     a log per load
+##               cut it into logs, carry
+##               them off (WorldTimber)
 ##   farmer      field cells             -> grain -> clan hall    +2 food
 ##   gatherer    mushrooms in the woods  -> food  -> clan hall    +1 food
 ##   fisher      water's edge near hut   -> fish  -> clan hall    +2 food
@@ -16,7 +19,9 @@ extends Node3D
 ## into the NPC frames - axe, hoe, rod, sickle, spade - or picking by hand),
 ## turned toward what they work at: the woodcutter chops at a real tree
 ## (WorldProps.find, claimed so two don't share one) until it falls away
-## from them (TIMBER: watching it come down), the gatherer picks a mushroom (it grows back later),
+## from them (TIMBER: watching it come down), chops the lying trunk into
+## logs and carries those off one by one (PICK: bending down for one) -
+## trees builders felled come first, the gatherer picks a mushroom (it grows back later),
 ## fisher and reedcutter face the water - the fisher's line runs to a float
 ## on it - and the digger faces into the pit. Each strike throws a few bits
 ## (chips, clods, reed, a splash).
@@ -38,6 +43,9 @@ extends Node3D
 ## torch from dusk to
 ## morning (a flame + light at the stick's tip, and a lit circle in the
 ## night darkening, see torch_points).
+
+## A hit that took health, including a lethal hit.
+signal damaged(pos: Vector2)
 
 signal chop(pos: Vector2)
 signal delivered(resource: String, amount: int, pos: Vector2)
@@ -81,7 +89,11 @@ enum Job { WOODCUTTER, FARMER, CARPENTER, WATER, GATHERER, FISHER, REEDCUTTER, D
 ## at the bottom), then standing up again.
 ## FELL: a builder chopping down a tree that stands where a site goes.
 ## TIMBER: the tree they felled is coming down; they watch, axe lowered.
-enum St { HOME, TO_SOURCE, GATHER, TO_WORKSHOP, CRAFT, TO_DROP, WAIT, TO_HOME, PUT, FELL, TIMBER }
+## PICK: a woodcutter bending down for a log, coming up with it.
+enum St { HOME, TO_SOURCE, GATHER, TO_WORKSHOP, CRAFT, TO_DROP, WAIT, TO_HOME, PUT, FELL, TIMBER, PICK }
+## A woodcutter's phase of the tree they work (WorldTimber): felling it,
+## cutting it into logs, carrying the logs off.
+enum Step { FELL, CUT, CARRY }
 ## Seconds of the put-down: bending down, crouched (the load is handed in
 ## halfway), standing up again.
 const PUT_DOWN := 0.45
@@ -98,8 +110,14 @@ const HAMMER_FRAMES := [2, 1, 2, 3]
 const FELL_TIME := 3.2
 const FELL_REACH := 0.75
 ## Seconds the feller watches the tree come down (InstanceFader: it tips
-## over, then sinks away).
+## over and lies there).
 const TIMBER_TIME := 1.5
+## Woodcutters: seconds chopping a felled tree into logs, how far from a log
+## they bend down for it, and how far from the camp (cell sizes) they go for
+## a felled tree (farther than for a standing one - builders fell them).
+const CUT_TIME := 4.5
+const PICK_REACH := 0.35
+const TIMBER_REACH := 2.5
 ## How far from a mushroom the gatherer crouches.
 const MUSHROOM_REACH := 0.3
 
@@ -174,13 +192,37 @@ const YIELD := {
 }
 ## Housing: only huts and the clan hall provide beds; workplaces house nobody.
 const BEDS := {"hut": 6, "clan_hall": 8}
+## Upkeep per villager and in-game day: food, eaten all day long; wood for
+## the torches, burnt at this rate while they burn (night > TORCH_ON) - over
+## a day that is TORCH_WOOD_PER_DAY x the share of the day they burn (_upkeep).
+const FOOD_PER_DAY := 1.0
+const TORCH_WOOD_PER_DAY := 1.0
 const STARTING_VILLAGERS := 4
 ## Work hours (time of day): out in the morning, home at dusk.
 const WORK_START := 0.27
 const WORK_END := 0.74
-## Newcomers: while beds are free, one moves in every ARRIVAL_INTERVAL
-## seconds of daytime (they step out of their new home).
-const ARRIVAL_INTERVAL := 30.0
+## Newcomers, drawn by the free beds: each free bed adds this much to the
+## daily rate (4 free beds: one newcomer a day); they come during work hours,
+## out of a couple's house (or their new home while there is no couple).
+const ARRIVALS_PER_BED := 0.25
+## Love: two villagers meet when they come within MEET_RADIUS of each other
+## outdoors - again only after parting (beyond MEET_APART, or one going in).
+const MEET_RADIUS := 1.2
+const MEET_APART := 2.0
+## Game seconds between checks for meetings.
+const MEET_CHECK := 0.25
+## Two single villagers fall in love once they have met this often, if each
+## has met the other more than anyone else still single.
+const LOVE_MEETINGS := 30
+## Past this many meetings, hearts show every time two singles (or a couple)
+## meet - a crush growing, love kept up.
+const HEART_MEETINGS := 15
+## The heart animation over a villager's head (drawn on heart_layer).
+const HEART := preload("res://sprites/icons/icon_hearts_animation_spritesheet.png")
+## Its frames (11 px each): grows, holds full, bursts into small hearts
+## drifting up; seconds per frame.
+const HEART_FRAMES := [0.08, 0.08, 0.6, 0.1, 0.1, 0.12, 0.12, 0.12]
+const HEART_W := 11
 
 @export var speed: float = 1.3
 ## Set every frame from the day / night cycle.
@@ -213,6 +255,13 @@ var storage: WorldStorage
 var prop_finder: Callable
 var tree_feller: Callable
 var mushroom_picker: Callable
+## Felled trees lying, their logs (set by Main: WorldMap.timber).
+var timber: WorldTimber
+## Where the hearts are drawn (set by Main): a 2D layer over the low-res image
+## (PixelView.add_overlay) and the camera rendering that image. Drawn there,
+## not in 3D, they keep the art's colors - the tonemapper mutes the world's.
+var heart_layer: Node2D
+var heart_camera: Camera3D
 ## Trees and mushrooms someone is working at (_prop_key -> true).
 var _claims := {}
 var _workers: Array[Worker] = []
@@ -221,6 +270,7 @@ var _free_beds: Array = []
 ## Jobs of new buildings nobody took yet ([job, door, spots] per worker):
 ## newcomers fill them before becoming builders.
 var _open_jobs: Array = []
+## In-game days counted toward the next newcomer.
 var _arrival := 0.0
 var _sheets: Dictionary = {} # carried item ("" = none) -> Texture2D
 ## Rows in the built sheets (1 if the source sheet has no put-down row yet)
@@ -287,6 +337,11 @@ class Worker:
 	var haul_n := 0
 	## Woodcutters / gatherers: the tree / mushroom they work at (claimed).
 	var prop := Vector2.INF
+	## Woodcutters: the felled tree they work on (claimed by its stump, as
+	## `prop`), their phase of it, and the log they went to pick up.
+	var felled: WorldTimber.Felled
+	var step: int = Step.FELL
+	var log_at := Vector2.INF
 	## The work animation's last frame (a strike lands as its frame begins).
 	var beat := -1
 	## Fishers: where the float lies (map position), the float and the line.
@@ -295,8 +350,22 @@ class Worker:
 	var line: MeshInstance3D
 	var health := MAX_HEALTH
 	var bar: Sprite3D
+	## Love: their id, how often they met each other villager (id -> count),
+	## the one they are in love with (id, -1: nobody), newcomers born to
+	## them; the heart over the head (playing while heart_t >= 0).
+	var uid := 0
+	var met := {}
+	var partner := -1
+	var children := 0
+	var heart: Sprite2D
+	var heart_t := -1.0
 	var pos: Vector2:
 		get: return Vector2(sprite.position.x, sprite.position.z)
+
+
+func _ready() -> void:
+	# Hearts go where the camera is as the frame is drawn (it moves late).
+	RenderingServer.frame_pre_draw.connect(_place_hearts)
 
 
 func build(p_gen: WorldGenerator, p_village: WorldVillage, p_economy: WorldEconomy, overlay: WorldOverlay) -> void:
@@ -306,6 +375,9 @@ func build(p_gen: WorldGenerator, p_village: WorldVillage, p_economy: WorldEcono
 	_overlay = overlay
 	for c in get_children():
 		c.queue_free()
+	for w in _workers:
+		if w.heart:
+			w.heart.queue_free() # (on heart_layer)
 	_workers.clear()
 	_doors.clear()
 	_open_jobs.clear()
@@ -315,6 +387,12 @@ func build(p_gen: WorldGenerator, p_village: WorldVillage, p_economy: WorldEcono
 		_selected = -1
 		selected_changed.emit(-1)
 	_arrival = 0.0
+	_by_uid.clear()
+	_together.clear()
+	_meet_t = 0.0
+	_last_tod = -1.0
+	_food_due = 0.0
+	_wood_due = 0.0
 	_rng.seed = gen.settings.world_seed + 99
 	if _sheets.is_empty():
 		_make_sheets()
@@ -348,15 +426,20 @@ func build(p_gen: WorldGenerator, p_village: WorldVillage, p_economy: WorldEcono
 
 ## A new villager with a job, a workplace and the nearest free bed (or the
 ## workplace if no bed is left). `at_home`: a newcomer, who steps out of
-## their new home instead of starting at work. `place`: the building they
-## work for (null for builders).
-func _spawn(job: int, work: Vector2, spots: PackedVector2Array, at_home := false, place: WorldBuilding = null) -> Worker:
+## their new home instead of starting at work - or out of `born_at` (a
+## couple's house; their bed then the free one nearest to it). `place`: the
+## building they work for (null for builders).
+func _spawn(job: int, work: Vector2, spots: PackedVector2Array, at_home := false, place: WorldBuilding = null,
+		born_at: WorldBuilding = null) -> Worker:
 	var w := Worker.new()
 	w.job = job
 	w.work = work
 	w.spots = spots
 	w.workplace = place
-	w.house = _take_bed(_free_beds, w.work)
+	w.uid = _next_uid
+	_next_uid += 1
+	_by_uid[w.uid] = w
+	w.house = _take_bed(_free_beds, _door(born_at) if born_at else w.work)
 	w.home = _door(w.house) if w.house else w.work
 	w.shift = _rng.randf_range(-0.012, 0.012)
 	w.name = _new_name()
@@ -368,6 +451,8 @@ func _spawn(job: int, work: Vector2, spots: PackedVector2Array, at_home := false
 	_workers.append(w)
 	if _working_hours(w):
 		var at := w.home if at_home else w.work + Vector2(_rng.randf_range(-0.5, 0.5), _rng.randf_range(-0.5, 0.5))
+		if at_home and born_at:
+			at = _door(born_at)
 		_place(w, at)
 		_next_cycle(w)
 	else:
@@ -378,20 +463,23 @@ func _spawn(job: int, work: Vector2, spots: PackedVector2Array, at_home := false
 	return w
 
 
-## Newcomers move in over time while beds are free (daytime only): each takes
-## an open job of a new building first, else becomes a builder.
-func _arrivals(delta: float) -> void:
-	if _free_beds.is_empty() or time_of_day < WORK_START or time_of_day > WORK_END:
+## Newcomers move in over time, the faster the more beds are free (`days`:
+## in-game days since the last frame; ARRIVALS_PER_BED): each takes an open
+## job of a new building first, else becomes a builder. They step out of a
+## couple's house (_birthplace). One due at night comes in the morning.
+func _arrivals(days: float) -> void:
+	if _free_beds.is_empty():
 		return
-	_arrival += delta
-	if _arrival < ARRIVAL_INTERVAL:
+	_arrival += days * _free_beds.size() * ARRIVALS_PER_BED
+	if _arrival < 1.0 or time_of_day < WORK_START or time_of_day > WORK_END:
 		return
 	_arrival = 0.0
+	var born_at := _birthplace()
 	if _open_jobs.is_empty():
-		_spawn(Job.BUILDER, _hall(), PackedVector2Array(), true)
+		_spawn(Job.BUILDER, _hall(), PackedVector2Array(), true, null, born_at)
 	else:
 		var j: Array = _open_jobs.pop_front()
-		_spawn(j[0], j[1], j[2], true, j[3])
+		_spawn(j[0], j[1], j[2], true, j[3], born_at)
 
 
 func _hall() -> Vector2:
@@ -430,16 +518,16 @@ func _fetch(w: Worker) -> bool:
 ## Takes the builder's unit where they stand (see _fetch).
 func _take(w: Worker) -> bool:
 	if not Buildings.STORED.has(w.res) or storage == null:
-		return economy.take(w.res, 1)
-	return storage.withdraw(w.from, w.res)
+		return economy.take(w.res, 1, true)
+	return storage.withdraw(w.from, w.res, 1, true)
 
 
 ## A load that has nowhere to go (its site was cancelled) is set down loose.
 func _return_load(w: Worker) -> void:
 	if Buildings.STORED.has(w.carry) and storage:
-		storage.deposit(w.carry, 1, w.pos)
+		storage.deposit(w.carry, 1, w.pos, null, true)
 	else:
-		economy.add(w.carry, 1)
+		economy.add(w.carry, 1, true)
 	w.carry = ""
 
 
@@ -480,6 +568,7 @@ func add_building(b: WorldBuilding) -> void:
 	for i in int(BEDS.get(b.def_id, 0)):
 		_free_beds.append(b)
 	_build_paths(WorldMap.cell_rect(gen, b.cell_id))
+	_relocate_homes()
 	population_changed.emit()
 
 
@@ -511,7 +600,10 @@ func _drop_task(w: Worker) -> void:
 func _process(delta: float) -> void:
 	if gen == null:
 		return
-	_arrivals(delta)
+	var days := _days_passed()
+	_arrivals(days)
+	_upkeep(days)
+	_meetings(delta)
 	var cam := get_viewport().get_camera_3d()
 	for w in _workers:
 		_think(w, delta)
@@ -521,6 +613,7 @@ func _process(delta: float) -> void:
 		_update_torch(w, cam)
 		_heal(w, delta)
 		_update_bar(w, cam)
+		_update_heart(w, delta)
 	_update_marker(cam)
 
 
@@ -544,7 +637,7 @@ func _think(w: Worker, delta: float) -> void:
 				w.sprite.visible = false
 			return
 	# Evening: finish the delivery in hand, then go home.
-	if not day and w.carry == "" and w.state not in [St.TO_DROP, St.PUT, St.FELL, St.TIMBER]:
+	if not day and w.carry == "" and w.state not in [St.TO_DROP, St.PUT, St.FELL, St.TIMBER, St.PICK]:
 		_drop_task(w)
 		_go(w, St.TO_HOME, w.home)
 		return
@@ -578,6 +671,18 @@ func _think(w: Worker, delta: float) -> void:
 				w.tree = Vector2.INF
 				w.state = St.TIMBER
 				w.timer = TIMBER_TIME
+		St.PICK:
+			# Bent down, the log comes up with them (gone from the ground).
+			w.timer += delta
+			if w.log_at != Vector2.INF and w.timer >= PUT_DOWN + PUT_HOLD * 0.5:
+				if _timber_alive(w) and timber.take_log(w.felled, w.log_at):
+					w.carry = "wood"
+				w.log_at = Vector2.INF
+			if w.timer >= PUT_DOWN + PUT_HOLD + PUT_UP:
+				if w.carry != "":
+					_carry_off(w)
+				else:
+					_next_cycle(w) # someone else's, or cleared away
 		St.PUT:
 			w.timer += delta
 			if w.carry != "" and w.timer >= PUT_DOWN + PUT_HOLD * 0.5:
@@ -641,9 +746,17 @@ func _next_cycle(w: Worker) -> void:
 		Job.FARMER:
 			_go(w, St.TO_SOURCE, _pick(_fields, w.work))
 		Job.WOODCUTTER:
-			# A tree among the nearest around the camp (the clearing grows out
-			# from it), stood beside; none left in reach: deadwood in the woods.
-			if _claim_prop(w, "tree", w.work, gen.settings.cell_size * 1.1, 3):
+			# A tree in three phases: fell, cut into logs, carry them off one
+			# by one (WorldTimber). Carrying on with their tree, else one lying
+			# felled already (by builders, or left last evening), else a
+			# standing one among the nearest around the camp (the clearing
+			# grows out from it), stood beside; none in reach: deadwood in
+			# the woods.
+			var cs := gen.settings.cell_size
+			if _timber_alive(w) or _claim_felled(w, w.work, cs * TIMBER_REACH, 3):
+				_to_felled(w)
+			elif _claim_prop(w, "tree", w.work, cs * 1.1, 3):
+				w.step = Step.FELL
 				_go(w, St.TO_SOURCE, _beside(w.prop, FELL_REACH, w.pos), true)
 			else:
 				_go(w, St.TO_SOURCE, _pick(w.spots, w.work))
@@ -694,6 +807,9 @@ func _arrive(w: Worker) -> void:
 ## water, into the pit; else side-on), the work animation from its start; a
 ## fisher casts the float onto the water.
 func _start_work(w: Worker) -> void:
+	if w.job == Job.WOODCUTTER and w.felled != null:
+		_start_timber_work(w)
+		return
 	w.state = St.GATHER
 	w.timer = float(YIELD[w.job][4]) * _rng.randf_range(0.8, 1.2)
 	w.anim = 0.0
@@ -850,21 +966,17 @@ func _done_working(w: Worker) -> void:
 		St.WAIT:
 			_next_cycle(w)
 		St.GATHER:
-			var tree := w.prop if w.job == Job.WOODCUTTER else Vector2.INF
+			if w.job == Job.WOODCUTTER and (w.felled != null or w.prop != Vector2.INF):
+				_timber_done(w)
+				return
 			if w.job == Job.GATHERER and w.prop != Vector2.INF and mushroom_picker.is_valid():
 				mushroom_picker.call(w.prop)
 			_unclaim(w)
-			if tree != Vector2.INF:
-				# The last strike: the tree falls away from them; they watch it
-				# come down before taking the wood.
-				if tree_feller.is_valid():
-					tree_feller.call(tree, w.pos)
-				w.state = St.TIMBER
-				w.timer = TIMBER_TIME
-				return
 			_carry_off(w)
 		St.TIMBER:
-			if w.job != Job.BUILDER:
+			if w.job == Job.WOODCUTTER and _timber_alive(w):
+				_to_felled(w) # on to cutting it up
+			elif w.job != Job.BUILDER:
 				_carry_off(w)
 			elif _working_hours(w):
 				_next_cycle(w)
@@ -965,7 +1077,7 @@ func _animate(w: Worker, delta: float, cam: Camera3D) -> void:
 		# Others (carpenter, water carrier): a steady two-frame swing.
 		w.anim += delta * 3.2
 		w.sprite.frame = (int(w.anim) % 2) * 2 + 1
-	elif w.state == St.PUT and _rows > ROW_PUT:
+	elif (w.state == St.PUT or w.state == St.PICK) and _rows > ROW_PUT:
 		# Down through the row with the load, crouched, (builders: a few
 		# strikes,) back up without it.
 		var t := w.timer
@@ -1027,7 +1139,8 @@ func _work_hit(w: Worker, kind: String) -> void:
 	match kind:
 		"axe":
 			chop.emit(w.pos)
-			_burst(w.pos + dir * minf(to.length(), FELL_REACH) * 0.8, 0.35, BIT_CHIPS, 4)
+			var low := w.felled != null # cutting up a trunk on the ground
+			_burst(w.pos + dir * minf(to.length(), FELL_REACH) * 0.8, 0.12 if low else 0.35, BIT_CHIPS, 4)
 		"hoe":
 			_burst(w.pos + dir * 0.4, 0.04, BIT_DIRT, 4)
 		"spade":
@@ -1248,6 +1361,96 @@ func _unclaim(w: Worker) -> void:
 	if w.prop != Vector2.INF:
 		_claims.erase(_prop_key(w.prop))
 	w.prop = Vector2.INF
+	w.felled = null
+	w.log_at = Vector2.INF
+
+
+## Claims a felled tree (WorldTimber) for the woodcutter: at random among the
+## `among` nearest to `center` within `radius` nobody else works on (claimed
+## by its stump, like a standing tree). False if there is none.
+func _claim_felled(w: Worker, center: Vector2, radius: float, among: int) -> bool:
+	_unclaim(w)
+	if timber == null:
+		return false
+	var free := timber.find(center, radius).filter(func(f: WorldTimber.Felled) -> bool:
+		return not _claims.has(_prop_key(f.base)) and _dry(f.along(0.45)))
+	if free.is_empty():
+		return false
+	w.felled = free[_rng.randi() % mini(among, free.size())]
+	w.prop = w.felled.base
+	_claims[_prop_key(w.prop)] = true
+	return true
+
+
+## The woodcutter's felled tree is still there (not cleared away under a new
+## building, not carried off to the last log); if not, they let it go.
+func _timber_alive(w: Worker) -> bool:
+	if w.felled != null and timber != null and timber.alive(w.felled):
+		return true
+	if w.felled != null:
+		_unclaim(w)
+	return false
+
+
+## Off to the next phase of the woodcutter's felled tree: beside the trunk
+## to cut it into logs, or to the nearest log to carry it off.
+func _to_felled(w: Worker) -> void:
+	var f := w.felled
+	if not f.cut:
+		w.step = Step.CUT
+		_go(w, St.TO_SOURCE, _paths.walkable_position(timber.cut_spot(f, w.pos)), true)
+		return
+	w.step = Step.CARRY
+	w.log_at = timber.next_log(f, w.pos)
+	if w.log_at == Vector2.INF:
+		_unclaim(w)
+		_go(w, St.TO_SOURCE, _pick(w.spots, w.work))
+		return
+	var off := w.pos - w.log_at
+	var stand := w.log_at + (off.normalized() if off.length() > 0.01 else Vector2.RIGHT) * PICK_REACH
+	_go(w, St.TO_SOURCE, _paths.walkable_position(stand), true)
+
+
+## At the felled tree: chopping the trunk into logs (GATHER, the axe), or
+## bending down for a log (PICK).
+func _start_timber_work(w: Worker) -> void:
+	if not _timber_alive(w):
+		_next_cycle(w)
+		return
+	w.anim = 0.0
+	w.beat = -1
+	w.timer = 0.0
+	if w.step == Step.CARRY:
+		w.state = St.PICK
+		w.face = w.log_at
+	else:
+		w.state = St.GATHER
+		w.timer = CUT_TIME * _rng.randf_range(0.85, 1.15)
+		w.face = w.felled.along(0.45)
+	_turn_to(w, w.face)
+
+
+## The woodcutter's chopping is done: the standing tree falls (they watch it
+## come down, TIMBER), or the felled one lies cut into logs (off to the first).
+func _timber_done(w: Worker) -> void:
+	if w.felled != null:
+		if _timber_alive(w) and timber.cut(w.felled):
+			_to_felled(w)
+		else:
+			_next_cycle(w)
+		return
+	# The last strike: the tree falls away from them.
+	var f: WorldTimber.Felled = tree_feller.call(w.prop, w.pos) if tree_feller.is_valid() else null
+	if f == null and timber:
+		f = timber.at(w.prop) # a builder felled it first
+	if f == null:
+		_unclaim(w)
+		_next_cycle(w)
+		return
+	w.felled = f # (still claimed by its stump, w.prop)
+	w.step = Step.CUT
+	w.state = St.TIMBER
+	w.timer = TIMBER_TIME
 
 
 static func _prop_key(p: Vector2) -> Vector2i:
@@ -1261,10 +1464,11 @@ static func _prop_key(p: Vector2) -> Vector2i:
 ## A villager takes `amount` damage (anyone else, e.g. the player, is
 ## ignored); at 0 health they die.
 func hurt(target: Object, amount: float) -> void:
-	if not (target is Worker) or not _workers.has(target):
+	if amount <= 0.0 or not (target is Worker) or not _workers.has(target):
 		return
 	var w: Worker = target
 	w.health -= amount
+	damaged.emit(w.pos)
 	if w.health <= 0.0:
 		_die(w)
 
@@ -1286,9 +1490,13 @@ func _die(w: Worker) -> void:
 		_free_beds.append(w.house)
 	if w.workplace and STAFF.has(w.workplace.def_id):
 		_open_jobs.append([w.job, w.work, w.spots, w.workplace])
-	for n: Node in [w.sprite, w.bar, w.flame, w.light, w.bobber, w.line]:
+	for n: Node in [w.sprite, w.bar, w.flame, w.light, w.bobber, w.line, w.heart]:
 		if n:
 			n.queue_free()
+	_by_uid.erase(w.uid)
+	var partner: Worker = _by_uid.get(w.partner)
+	if partner:
+		partner.partner = -1 # (free to fall in love again)
 	_workers.remove_at(i)
 	if _selected == i:
 		_selected = -1
@@ -1321,30 +1529,37 @@ func _bar_lift(w: Worker) -> float:
 
 ## Bar art for `health` of `max_health`: a pixel per step, at least one
 ## while alive.
-static func health_bar_texture(health: float, max_health: float) -> Texture2D:
-	return _bar_textures()[clampi(ceili(health / max_health * BAR_W), 1, BAR_W)]
+## `enemy`: an enemy's bar (monster nests), in its own color.
+static func health_bar_texture(health: float, max_health: float, enemy := false) -> Texture2D:
+	return _bar_textures(enemy)[clampi(ceili(health / max_health * BAR_W), 1, BAR_W)]
 
 
 static var _bars: Array[ImageTexture] = []
+static var _enemy_bars: Array[ImageTexture] = []
 
-## Bar art for 0..BAR_W filled steps: a dark rim, the fill (green, gold at
-## half, red at a quarter) over an empty slot.
-static func _bar_textures() -> Array[ImageTexture]:
-	if _bars.is_empty():
+## Bar art for 0..BAR_W filled steps: a dark rim, the fill over an empty
+## slot - for friends green, gold at half, red at a quarter; for enemies
+## always UIPalette.ENEMY (never mistaken for a friend's).
+static func _bar_textures(enemy := false) -> Array[ImageTexture]:
+	var bars := _enemy_bars if enemy else _bars
+	if bars.is_empty():
 		for n in BAR_W + 1:
 			var img := Image.create(BAR_W + 2, BAR_H, false, Image.FORMAT_RGBA8)
 			img.fill(UIPalette.INK)
 			var f := float(n) / BAR_W
 			var fill := UIPalette.HP if f > 0.5 else (UIPalette.GOLD if f > 0.25 else UIPalette.XP)
+			if enemy:
+				fill = UIPalette.ENEMY
 			for x in BAR_W:
 				for y in range(1, BAR_H - 1):
 					img.set_pixel(x + 1, y, fill if x < n else UIPalette.SLOT)
-			_bars.append(ImageTexture.create_from_image(img))
-	return _bars
+			bars.append(ImageTexture.create_from_image(img))
+	return bars
 
 
 ## A pixel health bar (billboard, unshaded, hidden), anchored at its bottom
-## center; give it a health_bar_texture. Villagers' and the player's.
+## center; give it a health_bar_texture. Villagers' and the player's (and
+## the monster nests', in enemy colors).
 static func health_bar() -> Sprite3D:
 	var s := Sprite3D.new()
 	s.pixel_size = CameraController.SPRITE_PIXEL
@@ -1357,6 +1572,194 @@ static func health_bar() -> Sprite3D:
 	s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	s.visible = false
 	return s
+
+
+# ---------------------------------------------------------------------------
+# Love: villagers who meet often fall in love; newcomers are born to couples
+# ---------------------------------------------------------------------------
+
+var _next_uid := 1
+var _by_uid := {} # uid -> Worker
+## Pairs near each other right now (key: _pair_key): met, not parted yet.
+var _together := {}
+var _meet_t := 0.0
+
+
+static func _pair_key(a: Worker, b: Worker) -> int:
+	return mini(a.uid, b.uid) * 65536 + maxi(a.uid, b.uid)
+
+
+## Every MEET_CHECK: pairs coming close outdoors meet (once, until they part).
+func _meetings(delta: float) -> void:
+	_meet_t += delta
+	if _meet_t < MEET_CHECK:
+		return
+	_meet_t = 0.0
+	for i in _workers.size():
+		var a := _workers[i]
+		for j in range(i + 1, _workers.size()):
+			var b := _workers[j]
+			var key := _pair_key(a, b)
+			var was := _together.has(key)
+			var near := a.sprite.visible and b.sprite.visible \
+				and a.pos.distance_to(b.pos) < (MEET_APART if was else MEET_RADIUS)
+			if near and not was:
+				_together[key] = true
+				_meet(a, b)
+			elif was and not near:
+				_together.erase(key)
+
+
+## `a` and `b` met: one more meeting - hearts over both heads once they met
+## often (HEART_MEETINGS; not with someone in love with another); two singles
+## who met each other most (and often enough) fall in love.
+func _meet(a: Worker, b: Worker) -> void:
+	var n := int(a.met.get(b.uid, 0)) + 1
+	a.met[b.uid] = n
+	b.met[a.uid] = n
+	var single := a.partner < 0 and b.partner < 0
+	if n > HEART_MEETINGS and (single or a.partner == b.uid):
+		_show_heart(a)
+		_show_heart(b)
+	if not single or n < LOVE_MEETINGS:
+		return
+	if not _met_most(a, b.uid, n) or not _met_most(b, a.uid, n):
+		return
+	a.partner = b.uid
+	b.partner = a.uid
+	_show_heart(a)
+	_show_heart(b)
+
+
+## Whether `w` met nobody single (other than `uid`) more than `n` times.
+func _met_most(w: Worker, uid: int, n: int) -> bool:
+	for other: int in w.met:
+		var o: Worker = _by_uid.get(other)
+		if other != uid and o and o.partner < 0 and int(w.met[other]) > n:
+			return false
+	return true
+
+
+## Where the next newcomer steps out: the house of the couple with the fewest
+## newcomers born to them so far (a free bed of theirs if they have one);
+## null while there is no couple.
+func _birthplace() -> WorldBuilding:
+	var best: Worker = null
+	for w in _workers:
+		var p: Worker = _by_uid.get(w.partner)
+		if p == null or w.uid > p.uid or (w.house == null and p.house == null):
+			continue
+		if best == null or w.children < best.children:
+			best = w
+	if best == null:
+		return null
+	var p: Worker = _by_uid[best.partner]
+	best.children += 1
+	p.children += 1
+	var houses := [best.house, p.house].filter(func(h: WorldBuilding) -> bool: return h != null)
+	for h: WorldBuilding in houses:
+		if _free_beds.has(h):
+			return h
+	return houses[0]
+
+
+## The heart animation plays over `w`'s head (from the start, if it was
+## still playing). Needs heart_layer.
+func _show_heart(w: Worker) -> void:
+	if heart_layer == null or heart_camera == null:
+		return
+	if w.heart == null:
+		w.heart = Sprite2D.new()
+		w.heart.texture = HEART
+		w.heart.hframes = HEART_FRAMES.size()
+		w.heart.centered = false
+		# Anchored at its bottom center.
+		w.heart.offset = Vector2(-floorf(HEART_W * 0.5), -HEART.get_height())
+		w.heart.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		heart_layer.add_child(w.heart)
+	w.heart_t = 0.0
+	_update_heart(w, 0.0)
+	_place_heart(w)
+
+
+## Frame by frame; hidden indoors and once played.
+func _update_heart(w: Worker, delta: float) -> void:
+	if w.heart == null or w.heart_t < 0.0:
+		return
+	w.heart_t += delta
+	var frame := 0
+	var t := w.heart_t
+	while frame < HEART_FRAMES.size() and t >= float(HEART_FRAMES[frame]):
+		t -= float(HEART_FRAMES[frame])
+		frame += 1
+	if frame >= HEART_FRAMES.size():
+		w.heart_t = -1.0
+		w.heart.visible = false
+		return
+	w.heart.frame = frame
+	w.heart.visible = w.sprite.visible
+
+
+## Before each frame is drawn: the playing hearts onto the heads.
+func _place_hearts() -> void:
+	for w in _workers:
+		if w.heart and w.heart.visible:
+			_place_heart(w)
+
+
+## Over the head (above the health bar if it shows), on whole pixels of the
+## low-res image.
+func _place_heart(w: Worker) -> void:
+	var cam := heart_camera
+	var lift := _bar_lift(w) + 1.0 + (BAR_H + 1.0 if w.bar.visible else 0.0)
+	var at := w.sprite.position + cam.global_basis.y * lift * CameraController.SPRITE_PIXEL
+	w.heart.position = cam.unproject_position(at).round()
+
+
+# ---------------------------------------------------------------------------
+# Upkeep
+
+## Time of day last frame (-1: not yet), and what is eaten / burnt but not
+## taken out yet (stock goes by whole units).
+var _last_tod := -1.0
+var _food_due := 0.0
+var _wood_due := 0.0
+
+
+## In-game days passed since the last frame (by time_of_day; 0 on the first
+## frame and when the clock was set by hand).
+func _days_passed() -> float:
+	var d := fposmod(time_of_day - _last_tod, 1.0)
+	var first := _last_tod < 0.0
+	_last_tod = time_of_day
+	return 0.0 if first or d >= 0.5 else d
+
+
+## Food and torch wood (FOOD_PER_DAY, TORCH_WOOD_PER_DAY) for `days` passed:
+## running consumption (WorldEconomy.flowed).
+func _upkeep(days: float) -> void:
+	var n := population()
+	_food_due = _consume("food", _food_due + n * FOOD_PER_DAY * days)
+	if night > TORCH_ON:
+		_wood_due = _consume("wood", _wood_due + n * TORCH_WOOD_PER_DAY * days)
+
+
+## Takes the whole units of `due` of `res` out of the stock (wood from the
+## store nearest the clan hall); returns what is still due - at most one
+## unit while there is none (no debt piling up, the next one goes at once).
+func _consume(res: String, due: float) -> float:
+	while due >= 1.0:
+		var ok := false
+		if Buildings.STORED.has(res) and storage:
+			var hall: Vector2 = _doors.get("clan_hall", Vector2.ZERO)
+			var src := storage.source(res, hall, hall)
+			ok = not src.is_empty() and storage.withdraw(src[1], res)
+		else:
+			ok = economy.take(res, 1)
+		if not ok:
+			return minf(due, 1.0)
+		due -= 1.0
+	return due
 
 
 # ---------------------------------------------------------------------------
@@ -1510,6 +1913,36 @@ func _beds() -> Array:
 		for i in int(BEDS.get(b.def_id, 0)):
 			out.append(b)
 	return out
+
+
+## Move into closer free beds after housing or workplaces change. Releasing
+## the old bed lets another worker improve their commute on the next pass.
+func _relocate_homes() -> void:
+	var changed := true
+	while changed:
+		changed = false
+		for w in _workers:
+			var best := -1
+			var distance := w.home.distance_squared_to(w.work) if w.house else INF
+			for i in _free_beds.size():
+				var d := _door(_free_beds[i]).distance_squared_to(w.work)
+				if d + 0.01 < distance:
+					best = i
+					distance = d
+			if best < 0:
+				continue
+			var old := w.house
+			w.house = _free_beds.pop_at(best)
+			w.home = _door(w.house)
+			if old:
+				_free_beds.append(old)
+			if w.state == St.HOME:
+				# Walk from the old home to the new one, even after dusk.
+				w.sprite.visible = true
+				_go(w, St.TO_HOME, w.home)
+			elif w.state == St.TO_HOME:
+				_go(w, St.TO_HOME, w.home)
+			changed = true
 
 
 ## The building of the nearest free bed to the workplace (null if none is
@@ -1958,6 +2391,22 @@ func building_info(b: WorldBuilding) -> Dictionary:
 	return info
 
 
+## Who works where (the HUD's population tooltip): one row per workplace,
+## [place name, job title, [villager names]] - builders under the clan hall,
+## as in building_info - in the order the places were first staffed.
+func roster() -> Array:
+	var rows := {} # workplace (null: builders) -> row
+	for w in _workers:
+		var place: WorldBuilding = null if w.job == Job.BUILDER else w.workplace
+		if not rows.has(place):
+			var where := Buildings.building_name("clan_hall")
+			if place != null:
+				where = place.display_name() if is_instance_valid(place.node) else "Nowhere"
+			rows[place] = [where, JOB_TITLES.get(w.job, "Worker"), []]
+		(rows[place][2] as Array).append(w.name)
+	return rows.values()
+
+
 # ---------------------------------------------------------------------------
 # Selection: pick a villager, a marker over their head, what they are up to
 # ---------------------------------------------------------------------------
@@ -2091,6 +2540,9 @@ func describe(index: int) -> Dictionary:
 
 func _story(w: Worker, v: int) -> String:
 	var load: String = LOADS.get(w.carry if w.carry != "" else w.res, "a load")
+	var logs := w.job == Job.WOODCUTTER and w.felled != null # a tree's three phases
+	if logs and w.carry == "wood":
+		load = "a log"
 	var site := "the new " + w.about if w.about != "" else "the building site"
 	var builder := w.job == Job.BUILDER
 	var line := ""
@@ -2109,10 +2561,19 @@ func _story(w: Worker, v: int) -> String:
 				line = "Off to %s to fetch %s for %s." % [stock, load, "the new " + w.site.building.display_name()]
 			elif builder:
 				line = _variant(["Wandering by the clan hall, looking for something to do.", "Idling near the clan hall."], v)
+			elif logs and w.step == Step.CUT:
+				line = "Off to cut a felled tree into logs."
+			elif logs:
+				line = "Going for the next log."
 			else:
 				line = _variant(OUT_LINES.get(w.job, ["Heading out to work."]), v)
 		St.GATHER, St.CRAFT:
-			line = _variant(WORK_LINES.get(w.job, ["Hard at work."]), v)
+			if logs:
+				line = "Cutting the felled tree into logs."
+			else:
+				line = _variant(WORK_LINES.get(w.job, ["Hard at work."]), v)
+		St.PICK:
+			line = "Lifting a log onto the shoulder."
 		St.FELL:
 			line = "Felling a tree to make room for %s." % site
 		St.TIMBER:
@@ -2134,6 +2595,9 @@ func _story(w: Worker, v: int) -> String:
 				else _variant(["Waiting by the clan hall for work.", "Taking a breather by the clan hall."], v)
 	if night > TORCH_ON and w.state != St.HOME:
 		line += " A torch lights the way."
+	var partner: Worker = _by_uid.get(w.partner)
+	if partner:
+		line += " In love with %s." % partner.name
 	return line
 
 

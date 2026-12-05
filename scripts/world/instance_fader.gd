@@ -4,6 +4,8 @@ extends Node
 ## moment instead of vanishing: grass is trampled flat, tall things (trees)
 ## tip over away from the site and sink, the rest sinks into the ground. They
 ## end hidden (zero scale, as WorldProps.hide_instances leaves them).
+## A felled tree (LIE) tips over and stays lying, taken but shown, until
+## sink() takes it away (cut into logs, WorldTimber).
 ##
 ## Construction clears the ground bit by bit: per site, a plan of instances,
 ## each with a threshold on the build progress (0 = as soon as the site is
@@ -12,21 +14,25 @@ extends Node
 ## An instance's timing comes from its position only, so the two LOD copies
 ## of a tree (model and stand-in) fall together.
 
-## Styles: FLATTEN (grass), AUTO (tall things fall, the rest sinks), SINK.
-enum { FLATTEN, AUTO, SINK }
+## Styles: FLATTEN (grass), AUTO (tall things fall, the rest sinks), SINK,
+## LIE (tall things fall and stay lying, the rest sinks).
+enum { FLATTEN, AUTO, SINK, LIE }
 const FLATTEN_TIME := 0.45
 const FALL_TIME := 0.9
 const FALL_ANGLE := 1.466 # 84 degrees
 const SINK_TIME := 0.45
+## A lying tree shrinks away into its middle in this long (cut up).
+const CUT_AWAY_TIME := 0.4
 ## World height from which a prop tips over instead of sinking in.
 const TALL := 2.5
 ## Spread of the start times of what one step of progress clears (seconds).
 const STAGGER := 0.8
 const FLAT := Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO)
 
-enum { _FLATTEN, _FALL, _SINK }
+enum { _FLATTEN, _FALL, _SINK, _LIE, _SHRINK }
 
-## [MultiMesh, index, Transform3D from, start time, style, fall axis, height]
+## [MultiMesh, index, Transform3D from, start time, style, fall axis (_SHRINK:
+## the point it shrinks into), height]
 var _items: Array = []
 ## MultiMesh -> {index: true}: fading or done.
 var _taken := {}
@@ -122,14 +128,42 @@ func fade(mm: MultiMesh, i: int, delay: float, style := AUTO, from := Vector2.ZE
 		return
 	taken[i] = true
 	var height := (mm.mesh.get_aabb().end.y if mm.mesh else 1.0) * xf.basis.y.length()
-	var s := _FLATTEN if style == FLATTEN else (_FALL if style == AUTO and height > TALL else _SINK)
+	var s := _SINK
+	if style == FLATTEN:
+		s = _FLATTEN
+	elif height > TALL and style == AUTO:
+		s = _FALL
+	elif height > TALL and style == LIE:
+		s = _LIE
 	var axis := Vector3.ZERO
-	if s == _FALL:
-		var away := Vector2(xf.origin.x, xf.origin.z) - from
-		if away.length() < 0.01:
-			away = Vector2.RIGHT.rotated(_hash01(mm, i) * TAU)
-		axis = Vector3.UP.cross(Vector3(away.x, 0.0, away.y).normalized())
+	if s == _FALL or s == _LIE:
+		var away := fall_dir(mm, i, from)
+		axis = Vector3.UP.cross(Vector3(away.x, 0.0, away.y))
 	_items.append([mm, i, xf, _clock + delay, s, axis, height])
+
+
+## The direction instance `i` of `mm` falls in when felled from `from` (map
+## space, unit): away from it - any way if it stands right there.
+static func fall_dir(mm: MultiMesh, i: int, from: Vector2) -> Vector2:
+	var o := mm.get_instance_transform(i).origin
+	var away := Vector2(o.x, o.z) - from
+	if away.length() < 0.01:
+		away = Vector2.RIGHT.rotated(_hash01(mm, i) * TAU)
+	return away.normalized()
+
+
+## Takes away an instance left lying (LIE: a felled tree being cut into
+## logs): it shrinks into `into` (world position, e.g. its trunk's middle).
+func sink(mm: MultiMesh, i: int, into: Vector3, delay := 0.0) -> void:
+	if not is_instance_valid(mm) or i >= mm.instance_count:
+		return
+	# Still coming down (cleared right after felling): from where it is now.
+	_items = _items.filter(func(it: Array) -> bool: return not (it[0] == mm and it[1] == i))
+	var xf := mm.get_instance_transform(i)
+	if xf.basis == FLAT:
+		return
+	(_taken.get_or_add(mm, {}) as Dictionary)[i] = true
+	_items.append([mm, i, xf, _clock + delay, _SHRINK, into, 0.0])
 
 
 ## Brings back an instance that went (a mushroom growing again): standing as
@@ -155,6 +189,10 @@ func _process(delta: float) -> void:
 			keep.append(it)
 			continue
 		var xf: Transform3D = it[2]
+		if it[4] == _LIE and t >= FALL_TIME:
+			# Down: it stays lying as it landed (no longer animated).
+			mm.set_instance_transform(it[1], _pose(xf, FALL_TIME, _FALL, it[5], it[6]))
+			continue
 		var out: Variant = _pose(xf, t, it[4], it[5], it[6])
 		if out == null:
 			mm.set_instance_transform(it[1], Transform3D(FLAT, xf.origin))
@@ -173,7 +211,7 @@ static func _pose(xf: Transform3D, t: float, style: int, axis: Vector3, height: 
 				return null
 			k *= k
 			return Transform3D(xf.basis * Basis.from_scale(Vector3(1.0 - 0.4 * k, 1.0 - k, 1.0 - 0.4 * k)), xf.origin)
-		_FALL:
+		_FALL, _LIE:
 			if t < FALL_TIME:
 				var a := pow(t / FALL_TIME, 2.0) * FALL_ANGLE # speeding up as it goes
 				return Transform3D(Basis(axis, a) * xf.basis, xf.origin)
@@ -182,6 +220,12 @@ static func _pose(xf: Transform3D, t: float, style: int, axis: Vector3, height: 
 				return null
 			return Transform3D(Basis(axis, FALL_ANGLE) * xf.basis * Basis.from_scale(Vector3.ONE * (1.0 - k)),
 				xf.origin - Vector3(0.0, k * 0.3, 0.0))
+		_SHRINK:
+			var k := t / CUT_AWAY_TIME
+			if k >= 1.0:
+				return null
+			var s := 1.0 - k * k
+			return Transform3D(xf.basis * Basis.from_scale(Vector3.ONE * s), axis + (xf.origin - axis) * s)
 		_:
 			var k := t / SINK_TIME
 			if k >= 1.0:

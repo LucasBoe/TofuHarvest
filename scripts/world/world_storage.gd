@@ -179,10 +179,11 @@ static func door(b: WorldBuilding) -> Vector2:
 
 ## `n` units of `res` arrive at `at`: into storage `into` as far as it has
 ## room, the rest set down loose there (joining a pile close by).
-func deposit(res: String, n: int, at: Vector2, into: WorldBuilding = null) -> void:
+## `building`: a load coming back from a building site (WorldEconomy.add).
+func deposit(res: String, n: int, at: Vector2, into: WorldBuilding = null, building := false) -> void:
 	if n <= 0:
 		return
-	economy.add(res, n)
+	economy.add(res, n, building)
 	if into != null and _held.has(into):
 		var k := mini(n, room(into))
 		if k > 0:
@@ -220,7 +221,8 @@ func source(res: String, from: Vector2, to: Vector2) -> Array:
 
 ## Takes `n` units of `res` from `place` (a storage or a Pile, from source());
 ## false (and nothing taken) if it does not hold that many any more.
-func withdraw(place: Variant, res: String, n := 1) -> bool:
+## `building`: material for a building site (WorldEconomy.take).
+func withdraw(place: Variant, res: String, n := 1, building := false) -> bool:
 	var items: Dictionary
 	if place is Pile:
 		if not _piles.has(place) or (place as Pile).available(res) < n:
@@ -230,7 +232,7 @@ func withdraw(place: Variant, res: String, n := 1) -> bool:
 		items = _held[place]
 	else:
 		return false
-	if int(items.get(res, 0)) < n or not economy.take(res, n):
+	if int(items.get(res, 0)) < n or not economy.take(res, n, building):
 		return false
 	items[res] = int(items[res]) - n
 	if int(items[res]) <= 0:
