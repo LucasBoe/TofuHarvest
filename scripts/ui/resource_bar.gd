@@ -10,7 +10,7 @@ extends PanelContainer
 const ICON_DIR := "res://sprites/icons/icon_%s.png"
 ## Resources whose icon file has a different name.
 const ICON_FILE := {"reed": "grain"}
-const ICON_SIZE := 24 # 12 px icons at 2x
+const ICON_SIZE := 12
 const FLASH_TIME := 0.6
 ## Production / consumption are averaged over this many in-game days...
 const FLOW_WINDOW := 1.0
@@ -41,15 +41,20 @@ var _next_refresh := 0
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	theme_type_variation = "HudBar"
+	# The resources centred in the room the right end leaves them.
+	var split := HBoxContainer.new()
+	split.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(split)
 	_row = HBoxContainer.new()
-	_row.add_theme_constant_override("separation", 14)
+	_row.add_theme_constant_override("separation", 7)
 	_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_row)
+	split.add_child(_row)
 	_right = HBoxContainer.new()
 	_right.alignment = BoxContainer.ALIGNMENT_END
 	_right.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_right)
+	split.add_child(_right)
 
 
 ## Puts a control at the right end of the bar (resources stay centred).
@@ -217,12 +222,13 @@ func _update_population_tip() -> void:
 func _add_entry(resource: String, icon_name := "") -> Dictionary:
 	# [icon in a tight slot] amount
 	var box := HBoxContainer.new()
-	box.add_theme_constant_override("separation", 6)
+	box.add_theme_constant_override("separation", 3)
 	box.tooltip_text = resource.capitalize()
 	box.mouse_filter = Control.MOUSE_FILTER_PASS
 	var h := PanelContainer.new()
 	h.theme_type_variation = "IconSlot"
 	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	box.add_child(h)
 	if icon_name == "":
 		icon_name = ICON_FILE.get(resource, resource)
@@ -230,11 +236,8 @@ func _add_entry(resource: String, icon_name := "") -> Dictionary:
 	if ResourceLoader.exists(path):
 		var icon := TextureRect.new()
 		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		icon.texture = load(path)
-		icon.custom_minimum_size = Vector2(ICON_SIZE, ICON_SIZE)
-		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		icon.texture = UIPalette.icon(path, ICON_SIZE)
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
 		h.add_child(icon)
 	else:
 		var tag := Label.new()
@@ -254,14 +257,14 @@ func _add_entry(resource: String, icon_name := "") -> Dictionary:
 func _add_flows(e: Dictionary) -> void:
 	var amount: Label = e.label
 	var vals := HBoxContainer.new()
-	vals.add_theme_constant_override("separation", 4)
+	vals.add_theme_constant_override("separation", 2)
 	vals.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	(e.box as HBoxContainer).add_child(vals)
 	amount.get_parent().remove_child(amount)
 	vals.add_child(amount)
 	var l := Label.new()
 	vals.add_child(l)
-	vals.custom_minimum_size.x = amount.custom_minimum_size.x + 4 + _text_width(l, "(+00)")
+	vals.custom_minimum_size.x = amount.custom_minimum_size.x + 2 + _text_width(l, "(+00)")
 	amount.custom_minimum_size.x = 0
 	e.net = l
 	e.flows = []

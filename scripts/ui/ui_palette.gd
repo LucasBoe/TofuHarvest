@@ -33,3 +33,23 @@ const HP := Color("93cf4c")
 const SP := Color("4aa6cf")
 const XP := Color("d24a40")
 const ENEMY := Color("b04fd0")         # enemies' health bars (never a friend's)
+
+
+## The icon at `path` on a square at least `side` pixels big, centred on whole
+## pixels: a smaller or narrower one (the 10x7 fish) is padded, not
+## stretched. Null if there is none. Show it unscaled (TextureRect
+## STRETCH_KEEP), so it keeps the UI's pixel size.
+static func icon(path: String, side := 12) -> Texture2D:
+	if not ResourceLoader.exists(path):
+		return null
+	var tex: Texture2D = load(path)
+	if tex.get_width() == tex.get_height() and tex.get_width() >= side:
+		return tex
+	var src := tex.get_image()
+	if src.is_compressed():
+		src.decompress()
+	src.convert(Image.FORMAT_RGBA8)
+	var n := maxi(side, maxi(src.get_width(), src.get_height()))
+	var img := Image.create_empty(n, n, false, Image.FORMAT_RGBA8)
+	img.blit_rect(src, Rect2i(Vector2i.ZERO, src.get_size()), (Vector2i(n, n) - src.get_size()) / 2)
+	return ImageTexture.create_from_image(img)

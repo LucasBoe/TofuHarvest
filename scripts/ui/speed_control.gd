@@ -13,7 +13,7 @@ var _buttons: Array[Button] = []
 
 
 func _ready() -> void:
-	add_theme_constant_override("separation", 2)
+	add_theme_constant_override("separation", 1)
 	var group := ButtonGroup.new()
 	for i in SPEEDS.size():
 		var b := Button.new()

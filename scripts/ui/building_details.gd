@@ -33,9 +33,9 @@ var _shown: Array = []
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	custom_minimum_size = Vector2(220, 0)
+	custom_minimum_size = Vector2(110, 0)
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 4)
+	box.add_theme_constant_override("separation", 2)
 	add_child(box)
 	_title = Label.new()
 	_title.theme_type_variation = "TitleLabel"
@@ -45,7 +45,7 @@ func _ready() -> void:
 	box.add_child(_subtitle)
 	box.add_child(HSeparator.new())
 	_rows = VBoxContainer.new()
-	_rows.add_theme_constant_override("separation", 2)
+	_rows.add_theme_constant_override("separation", 1)
 	box.add_child(_rows)
 	_boats = _queue_box(box, ProductionQueue.boat_icon(), "Queue boat", WorldVillagers.BOAT_COST,
 		"While a boat is built, fishers can not fish.\n"
@@ -173,15 +173,14 @@ func _spec() -> Array:
 
 func _add_row(label: String, value: String, icon := "") -> void:
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
+	row.add_theme_constant_override("separation", 3)
 	if icon != "":
 		var path := ICON_DIR % ICON_FILE.get(icon, icon)
 		if ResourceLoader.exists(path):
 			var t := TextureRect.new()
-			t.texture = load(path)
-			t.custom_minimum_size = Vector2(24, 24)
-			t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			t.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			t.texture = UIPalette.icon(path)
+			t.stretch_mode = TextureRect.STRETCH_KEEP
+			t.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			row.add_child(t)
 	var l := Label.new()
 	l.text = label
@@ -198,7 +197,7 @@ func _add_row(label: String, value: String, icon := "") -> void:
 func _add_bar(value: int, max_value: int) -> void:
 	var bar := ProgressBar.new()
 	bar.show_percentage = false
-	bar.custom_minimum_size = Vector2(0, 10)
+	bar.custom_minimum_size = Vector2(0, 5)
 	bar.max_value = max_value
 	bar.value = value
 	_rows.add_child(bar)
@@ -207,7 +206,7 @@ func _add_bar(value: int, max_value: int) -> void:
 ## Villager names that wrap like words; clicking one selects that villager.
 func _add_names(people: Array) -> void:
 	var flow := HFlowContainer.new()
-	flow.add_theme_constant_override("h_separation", 10)
+	flow.add_theme_constant_override("h_separation", 5)
 	flow.add_theme_constant_override("v_separation", 0)
 	for p: Array in people:
 		var b := LinkButton.new()
@@ -223,7 +222,7 @@ func _add_names(people: Array) -> void:
 		b.pressed.connect(func() -> void: _select_villager(index))
 		flow.add_child(b)
 	var pad := MarginContainer.new()
-	pad.add_theme_constant_override("margin_left", 8)
+	pad.add_theme_constant_override("margin_left", 4)
 	pad.add_child(flow)
 	_rows.add_child(pad)
 
@@ -236,7 +235,7 @@ func _add_names(people: Array) -> void:
 func _queue_box(box: VBoxContainer, icon: Texture2D, text: String, cost: Dictionary, tip: String,
 		state: Callable, change: Callable) -> Dictionary:
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
+	row.add_theme_constant_override("separation", 4)
 	var queue := ProductionQueue.new()
 	queue.icon = icon
 	queue.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -253,7 +252,7 @@ func _queue_box(box: VBoxContainer, icon: Texture2D, text: String, cost: Diction
 	add.pressed.connect(func() -> void: change.call(1))
 	side.add_child(add)
 	var costs := HBoxContainer.new()
-	costs.add_theme_constant_override("separation", 4)
+	costs.add_theme_constant_override("separation", 2)
 	costs.alignment = BoxContainer.ALIGNMENT_CENTER
 	side.add_child(costs)
 	var labels := {}
@@ -266,10 +265,9 @@ func _queue_box(box: VBoxContainer, icon: Texture2D, text: String, cost: Diction
 		var path := ICON_DIR % ICON_FILE.get(r, r)
 		if ResourceLoader.exists(path):
 			var t := TextureRect.new()
-			t.texture = load(path)
-			t.custom_minimum_size = Vector2(24, 24)
-			t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			t.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			t.texture = UIPalette.icon(path)
+			t.stretch_mode = TextureRect.STRETCH_KEEP
+			t.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			costs.add_child(t)
 	box.add_child(row)
 	row.visible = false

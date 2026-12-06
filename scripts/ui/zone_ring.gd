@@ -8,6 +8,9 @@ extends Control
 ## Readability on busy terrain: the buttons sit on a dark framed band (theme
 ## palette), and an info panel (theme PanelContainer) below the ring always
 ## names the cell, or the hovered building and why it is locked.
+##
+## Sizes are in UI pixels (the theme's native 1x; the project's stretch
+## scales the whole view to the window).
 
 ## Building id (Buildings.PLACEABLE), "" = cancel the plan / nothing hovered.
 signal picked(building: String)
@@ -15,16 +18,15 @@ signal hovered(building: String)
 signal closed
 
 ## Smallest ring radius; it grows so the buttons never overlap.
-const MIN_RADIUS := 62.0
-const BUTTON := 52.0
-const BUTTON_GAP := 8.0
-const ICON := 36 # 12 px icons at 3x
+const MIN_RADIUS := 31.0
+const BUTTON := 26.0
+const BUTTON_GAP := 4.0
 ## Backdrop band around the buttons.
-const DISC_PAD := 10.0
+const DISC_PAD := 5.0
 const ICON_DIR := "res://sprites/icons/icon_%s.png"
 ## Resource -> icon file, where they differ (cost row).
 const RESOURCE_ICON := {"reed": "grain"}
-const COST_ICON := 24
+const COST_ICON := 12
 ## Building -> icon file of what it yields (hut, storage, training camp and cancel are drawn
 ## below).
 const ICONS := {
@@ -117,6 +119,9 @@ var _cell_title := ""
 var _radius := MIN_RADIUS
 
 var _drawn: Dictionary = {}
+## The band behind the buttons, per [outer, inner] radius (_disc_texture).
+var _discs := {}
+var _disc_tex: Texture2D
 
 
 func _ready() -> void:
@@ -131,7 +136,7 @@ func _ready() -> void:
 	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_panel)
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 2)
+	box.add_theme_constant_override("separation", 1)
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel.add_child(box)
 	_title = Label.new()
@@ -140,7 +145,7 @@ func _ready() -> void:
 	box.add_child(_title)
 	_cost = HBoxContainer.new()
 	_cost.alignment = BoxContainer.ALIGNMENT_CENTER
-	_cost.add_theme_constant_override("separation", 12)
+	_cost.add_theme_constant_override("separation", 6)
 	_cost.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(_cost)
 	_detail = Label.new()
@@ -161,7 +166,7 @@ func open(point: Vector3, options: Array, title := "") -> void:
 		b.queue_free()
 	_buttons.clear()
 	var n := options.size()
-	_radius = maxf(MIN_RADIUS, n * (BUTTON + BUTTON_GAP) / TAU)
+	_radius = ceilf(maxf(MIN_RADIUS, n * (BUTTON + BUTTON_GAP) / TAU))
 	for i in n:
 		var o: Dictionary = options[i]
 		var b := _make_button(o)
@@ -170,6 +175,8 @@ func open(point: Vector3, options: Array, title := "") -> void:
 		var a := -PI * 0.5 + TAU * i / maxf(n, 1)
 		b.set_meta("offset", Vector2(cos(a), sin(a)) * _radius - Vector2(BUTTON, BUTTON) * 0.5)
 		_buttons.append(b)
+	_disc_tex = _disc_texture(int(_disc_radius()), int(_inner_radius()))
+	_disc.queue_redraw()
 	_show_info()
 	visible = true
 	_follow()
@@ -208,7 +215,7 @@ func _show_cost(building: String) -> void:
 	for r: String in cost:
 		# Amount and icon sit tight together; the pairs further apart.
 		var pair := HBoxContainer.new()
-		pair.add_theme_constant_override("separation", 2)
+		pair.add_theme_constant_override("separation", 1)
 		pair.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_cost.add_child(pair)
 		var v := Label.new()
@@ -220,10 +227,9 @@ func _show_cost(building: String) -> void:
 		var path := ICON_DIR % RESOURCE_ICON.get(r, r)
 		if ResourceLoader.exists(path):
 			var t := TextureRect.new()
-			t.texture = load(path)
-			t.custom_minimum_size = Vector2(COST_ICON, COST_ICON)
-			t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			t.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			t.texture = UIPalette.icon(path, COST_ICON)
+			t.stretch_mode = TextureRect.STRETCH_KEEP
+			t.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			t.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			pair.add_child(t)
 		else:
@@ -260,10 +266,7 @@ func _make_button(o: Dictionary) -> Button:
 	b.focus_mode = Control.FOCUS_NONE
 	b.disabled = not o.ok
 	b.icon = _icon(t)
-	b.expand_icon = true
 	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	b.add_theme_constant_override("icon_max_width", ICON)
-	b.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	# Locked: the theme's locked style plus a faded icon (still recognizable).
 	b.add_theme_color_override("icon_disabled_color", Color(1.0, 0.95, 0.9, 0.7))
 	var name_text := "Cancel plan" if t == "" else Buildings.building_name(t)
@@ -297,28 +300,50 @@ func _follow() -> void:
 	var r := _disc_radius()
 	_disc.position = c - Vector2(r, r)
 	_disc.size = Vector2(r, r) * 2.0
-	_disc.queue_redraw()
 	_panel.reset_size()
 	var ps := _panel.get_combined_minimum_size()
-	ps.x = maxf(ps.x, 180.0)
+	ps.x = maxf(ps.x, 90.0)
 	_panel.size = ps
-	_panel.position = (c + Vector2(-ps.x * 0.5, r + 6.0)).round()
+	_panel.position = (c + Vector2(-ps.x * 0.5, r + 3.0)).floor()
 
 
 func _disc_radius() -> float:
 	return _radius + BUTTON * 0.5 + DISC_PAD
 
 
-## Dark band with the theme's frame lines behind the buttons (no AA: pixel
-## look). The middle stays open, so the cell and its preview band show through.
+func _inner_radius() -> float:
+	return maxf(_radius - BUTTON * 0.5 - DISC_PAD, 4.0)
+
+
+## Dark band with the theme's frame lines behind the buttons. The middle
+## stays open, so the cell and its preview band show through.
 func _draw_disc() -> void:
-	var ro := _disc_radius()
-	var ri := maxf(_radius - BUTTON * 0.5 - DISC_PAD, 4.0)
-	var c := Vector2(ro, ro)
-	_disc.draw_arc(c, (ro + ri) * 0.5, 0.0, TAU, 64, Color(UIPalette.BG, 0.92), ro - ri, false)
-	for edge: float in [ro, ri]:
-		_disc.draw_arc(c, edge - 1.0, 0.0, TAU, 64, UIPalette.INK, 2.0, false)
-		_disc.draw_arc(c, edge + (-3.0 if edge == ro else 1.0), 0.0, TAU, 64, UIPalette.FRAME, 2.0, false)
+	if _disc_tex:
+		_disc.draw_texture(_disc_tex, Vector2.ZERO)
+
+
+## The band as pixel art (a drawn arc would be smoother than the UI's
+## pixels): `ro` and `ri` its outer and inner radius; along the outer edge
+## an ink line, then a frame line, along the inner one a frame line, then
+## ink inside the hole.
+func _disc_texture(ro: int, ri: int) -> Texture2D:
+	var key := Vector2i(ro, ri)
+	if not _discs.has(key):
+		var img := Image.create_empty(ro * 2, ro * 2, false, Image.FORMAT_RGBA8)
+		var band := Color(UIPalette.BG, 0.92)
+		for y in ro * 2:
+			for x in ro * 2:
+				var d := Vector2(x + 0.5 - ro, y + 0.5 - ro).length()
+				if d >= ro or d < ri - 1:
+					continue
+				var col := band
+				if d >= ro - 1 or d < ri:
+					col = UIPalette.INK
+				elif d >= ro - 2 or d < ri + 1:
+					col = UIPalette.FRAME
+				img.set_pixel(x, y, col)
+		_discs[key] = ImageTexture.create_from_image(img)
+	return _discs[key]
 
 
 func _unhandled_input(event: InputEvent) -> void:

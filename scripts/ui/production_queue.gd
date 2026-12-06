@@ -13,15 +13,22 @@ extends Control
 ## at the back. `reduced_motion` skips the animations.
 
 ## Card size, the offset of each card behind the one in front, and how many
-## pending cards show behind the active one.
-@export var card := Vector2(48, 48)
-@export var offset := Vector2(4, -4)
+## pending cards show behind the active one (art pixels: the UI's native 1x).
+@export var card := Vector2(24, 24)
+@export var offset := Vector2(2, -2)
 @export var max_behind := 3
 @export var icon: Texture2D
 @export var reduced_motion := false
 ## Seconds of the slide-forward and slide-in animations.
 const ANIM := 0.16
-const RING_WIDTH := 3.0
+## The progress ring: this many pixels thick, its outer edge this far in from
+## the card's edge.
+const RING_WIDTH := 2.0
+const RING_INSET := 1.5
+
+## Card side -> the ring's pixels, [offset from the card's corner, angle
+## clockwise from the top (0..1)], in angle order.
+static var _rings := {}
 
 ## {"count": int, "progress": float} - polled every frame.
 var source: Callable
@@ -86,7 +93,7 @@ func _draw() -> void:
 		if i == visible_n - 1 and _appear < 1.0 and i > 0:
 			pos += offset * (1.0 - _appear)
 			a = _appear
-		_card(Rect2(pos, card), i == 0, a)
+		_card(Rect2(pos.round(), card), i == 0, a) # (whole pixels while sliding)
 	if _count > max_behind + 1:
 		_badge(str(_count))
 
@@ -102,23 +109,41 @@ func _card(r: Rect2, active: bool, alpha: float) -> void:
 	if icon:
 		var isz := Vector2(icon.get_size()) * floorf(minf(r.size.x, r.size.y) * 0.5 / icon.get_size().x)
 		draw_texture_rect(icon, Rect2((c - isz * 0.5).round(), isz), false, Color(1, 1, 1, alpha))
-	var rad := minf(r.size.x, r.size.y) * 0.5 - RING_WIDTH - 2.0
-	draw_arc(c, rad, 0.0, TAU, 48, Color(UIPalette.SLOT_RIM, alpha), RING_WIDTH)
-	if _progress > 0.0:
-		# Clockwise from the top.
-		draw_arc(c, rad, -PI * 0.5, -PI * 0.5 + TAU * clampf(_progress, 0.0, 1.0), 48,
-			Color(UIPalette.GOLD, alpha), RING_WIDTH)
+	# The ring pixel by pixel (a drawn arc would be smoother than the pixels),
+	# gold clockwise from the top as far as the progress.
+	var done := clampf(_progress, 0.0, 1.0)
+	var gold := Color(UIPalette.GOLD, alpha)
+	var rim_c := Color(UIPalette.SLOT_RIM, alpha)
+	for p: Array in _ring(int(minf(r.size.x, r.size.y))):
+		draw_rect(Rect2(r.position + (p[0] as Vector2), Vector2.ONE), gold if float(p[1]) < done else rim_c)
+
+
+## The ring's pixels for a card `side` pixels square (see _rings).
+static func _ring(side: int) -> Array:
+	if not _rings.has(side):
+		var px := []
+		var ro := side * 0.5 - RING_INSET
+		var ri := ro - RING_WIDTH
+		var c := Vector2(side, side) * 0.5
+		for y in side:
+			for x in side:
+				var d := Vector2(x + 0.5, y + 0.5) - c
+				if d.length() >= ri and d.length() < ro:
+					px.append([Vector2(x, y), fposmod(atan2(d.x, -d.y), TAU) / TAU])
+		px.sort_custom(func(p: Array, q: Array) -> bool: return p[1] < q[1])
+		_rings[side] = px
+	return _rings[side]
 
 
 ## The total count in the footprint's top-left corner (free of cards).
 func _badge(text: String) -> void:
 	var font := get_theme_default_font()
 	var fs := get_theme_default_font_size()
-	var ts := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
-	var r := Rect2(Vector2.ZERO, Vector2(maxf(ts.x + 6.0, 14.0), ts.y + 2.0))
+	var ts := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).ceil()
+	var r := Rect2(Vector2.ZERO, Vector2(maxf(ts.x + 4.0, 7.0), ts.y))
 	draw_rect(r, UIPalette.INK)
 	draw_rect(r.grow(-0.5), UIPalette.FRAME, false, 1.0)
-	draw_string(font, Vector2(r.position.x + (r.size.x - ts.x) * 0.5, r.position.y + font.get_ascent(fs) + 1.0),
+	draw_string(font, Vector2(floorf((r.size.x - ts.x) * 0.5), roundf(font.get_ascent(fs))),
 		text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, UIPalette.TEXT)
 
 

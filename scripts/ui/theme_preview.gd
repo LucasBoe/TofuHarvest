@@ -14,8 +14,8 @@ func _ready() -> void:
 	add_child(bg)
 
 	var root := HBoxContainer.new()
-	root.position = Vector2(24, 24)
-	root.add_theme_constant_override("separation", 16)
+	root.position = Vector2(12, 12)
+	root.add_theme_constant_override("separation", 8)
 	add_child(root)
 	root.add_child(_character_panel())
 	root.add_child(_controls_panel())
@@ -46,12 +46,12 @@ func _character_panel() -> Control:
 	for b in [["HP", "HPBar", 72], ["SP", "SPBar", 100], ["XP", "XPBar", 45]]:
 		var row := HBoxContainer.new()
 		var l := _label(b[0], "DimLabel")
-		l.custom_minimum_size.x = 32
+		l.custom_minimum_size.x = 16
 		row.add_child(l)
 		var bar := ProgressBar.new()
 		bar.theme_type_variation = b[1]
 		bar.value = b[2]
-		bar.custom_minimum_size = Vector2(180, 22)
+		bar.custom_minimum_size = Vector2(90, 11)
 		row.add_child(bar)
 		sv.add_child(row)
 	v.add_child(stats)
@@ -62,13 +62,12 @@ func _character_panel() -> Control:
 	for i in 15:
 		var s := Button.new()
 		s.theme_type_variation = "SlotButton"
-		s.custom_minimum_size = Vector2(44, 44)
+		s.custom_minimum_size = Vector2(22, 22)
 		s.toggle_mode = true
 		s.button_pressed = i == 2
 		if i < ICONS.size():
 			s.icon = load("res://sprites/icons/icon_%s.png" % ICONS[i])
 			s.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			s.expand_icon = true
 			s.tooltip_text = ICONS[i].capitalize()
 		grid.add_child(s)
 	v.add_child(grid)
@@ -107,14 +106,14 @@ func _controls_panel() -> Control:
 	v.add_child(cb2)
 	var sl := HSlider.new()
 	sl.value = 60
-	sl.custom_minimum_size.x = 200
+	sl.custom_minimum_size.x = 100
 	v.add_child(sl)
 	var le := LineEdit.new()
 	le.placeholder_text = "Village name"
 	v.add_child(le)
 	var pb := ProgressBar.new()
 	pb.value = 33
-	pb.custom_minimum_size.y = 26
+	pb.custom_minimum_size.y = 13
 	v.add_child(pb)
 	return p
 
@@ -133,11 +132,11 @@ func _menu_panel() -> Control:
 	for n in ["Woodcamp", "Fishers", "Farm", "Reedcamp", "Digpit", "Clan hall", "Gatherers"]:
 		list.add_item(n)
 	list.select(2)
-	list.custom_minimum_size = Vector2(200, 150)
+	list.custom_minimum_size = Vector2(100, 75)
 	v.add_child(list)
 
 	var tabs := TabContainer.new()
-	tabs.custom_minimum_size = Vector2(200, 110)
+	tabs.custom_minimum_size = Vector2(100, 55)
 	for n in ["Stock", "Jobs"]:
 		var c := MarginContainer.new()
 		c.name = n
@@ -147,7 +146,7 @@ func _menu_panel() -> Control:
 
 	var end := Button.new()
 	end.text = "END TURN"
-	end.custom_minimum_size = Vector2(0, 44)
+	end.custom_minimum_size = Vector2(0, 22)
 	v.add_child(end)
 	return v
 

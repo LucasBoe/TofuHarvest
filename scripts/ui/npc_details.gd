@@ -19,9 +19,9 @@ var _timer := 0.0
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	custom_minimum_size = Vector2(240, 0)
+	custom_minimum_size = Vector2(120, 0)
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 4)
+	box.add_theme_constant_override("separation", 2)
 	add_child(box)
 	_title = Label.new()
 	_title.theme_type_variation = "TitleLabel"
@@ -32,7 +32,7 @@ func _ready() -> void:
 	box.add_child(HSeparator.new())
 	_story = Label.new()
 	_story.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_story.custom_minimum_size = Vector2(240, 0)
+	_story.custom_minimum_size = Vector2(120, 0)
 	_story.add_theme_color_override("font_color", STORY_TINT)
 	box.add_child(_story)
 	visible = false

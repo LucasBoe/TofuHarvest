@@ -31,10 +31,10 @@ func _init() -> void:
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(center)
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(240, 0)
+	panel.custom_minimum_size = Vector2(120, 0)
 	center.add_child(panel)
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 8)
+	box.add_theme_constant_override("separation", 4)
 	panel.add_child(box)
 	_title = Label.new()
 	_title.theme_type_variation = "TitleLabel"
@@ -42,13 +42,13 @@ func _init() -> void:
 	box.add_child(_title)
 	box.add_child(HSeparator.new())
 	_main_page = VBoxContainer.new()
-	_main_page.add_theme_constant_override("separation", 6)
+	_main_page.add_theme_constant_override("separation", 3)
 	box.add_child(_main_page)
 	_add_button(_main_page, "Resume", close)
 	_add_button(_main_page, "Settings", _show_settings.bind(true))
 	_add_button(_main_page, "Quit", func() -> void: get_tree().quit())
 	_settings_page = VBoxContainer.new()
-	_settings_page.add_theme_constant_override("separation", 6)
+	_settings_page.add_theme_constant_override("separation", 3)
 	box.add_child(_settings_page)
 	_toggles = VBoxContainer.new()
 	_toggles.add_theme_constant_override("separation", 0)
@@ -80,7 +80,7 @@ func add_slider(section: String, key: String, label: String, default: float, app
 	var v: float = _config.get_value(section, key, default)
 	apply.call(v)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
+	row.add_theme_constant_override("separation", 4)
 	var name_label := Label.new()
 	name_label.text = label
 	row.add_child(name_label)
@@ -94,7 +94,9 @@ func add_slider(section: String, key: String, label: String, default: float, app
 	s.focus_mode = Control.FOCUS_NONE
 	row.add_child(s)
 	var pct := Label.new()
-	pct.custom_minimum_size.x = 36
+	# Room for "100%" (the slider doesn't shift as the number changes).
+	pct.custom_minimum_size.x = ceilf(pct.get_theme_font("font").get_string_size("100%",
+		HORIZONTAL_ALIGNMENT_LEFT, -1, pct.get_theme_font_size("font_size")).x)
 	pct.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	pct.text = "%d%%" % roundi(v * 100.0)
 	row.add_child(pct)

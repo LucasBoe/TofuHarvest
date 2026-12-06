@@ -7,19 +7,20 @@ extends SceneTree
 ##   godot --headless --path . --import                         # imports them
 ##   godot --headless --path . -s tools/build_ui_theme.gd      # writes theme
 ##
-## Every art pixel is drawn as SCALE x SCALE screen pixels. Colours come from
+## Every art pixel is drawn as SCALE x SCALE pixels: 1, the UI's native size
+## (the project's stretch scales the whole view to the window). Colours come from
 ## UIPalette. In the maps the middle row / column of each 9-slice is the one
 ## that stretches, so it must be uniform along its axis.
 
-const SCALE := 2
+const SCALE := 1
 const TEX_DIR := "res://sprites/ui/theme/"
 const THEME_PATH := "res://ui/default_theme.tres"
 const FONT_PATH := "res://fonts/Cuboid.ttf"
-const FONT_SIZE := 16
-## Headlines (HeaderLabel, TitleLabel at 16 and 32 px): Grape Soda, a 16 px
-## pixel font, so they stay pixel perfect - Cuboid is 13 px, uneven at those
-## sizes.
+## Cuboid's native size (its pixel grid).
+const FONT_SIZE := 13
+## Headlines (HeaderLabel, TitleLabel): Grape Soda at its native 16 px.
 const HEADLINE_FONT_PATH := "res://fonts/GrapeSoda.ttf"
+const HEADLINE_SIZE := 16
 
 const P := preload("res://scripts/ui/ui_palette.gd")
 
@@ -291,7 +292,7 @@ func _paint(rows: Array) -> Image:
 # --- Theme -----------------------------------------------------------------
 
 ## 9-slice stylebox. Margins in art pixels: [left, top, right, bottom] for the
-## texture, content padding in screen pixels on top of nothing (absolute).
+## texture, content padding in pixels on top of nothing (absolute).
 func _tex(name: String, margins: Array, content: Array, modulate := Color.WHITE) -> StyleBoxTexture:
 	var sb := StyleBoxTexture.new()
 	sb.texture = load(TEX_DIR + name + ".png")
@@ -321,7 +322,7 @@ func _line(color: Color, vertical := false) -> StyleBoxLine:
 	return sb
 
 
-func _flat(color: Color, pad := 4) -> StyleBoxFlat:
+func _flat(color: Color, pad := 2) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = color
 	sb.anti_aliasing = false
@@ -347,13 +348,13 @@ func _build_theme() -> Theme:
 	t.default_font = font
 	t.default_font_size = FONT_SIZE
 
-	var panel := _tex("panel", [4, 4, 4, 4], [12, 12, 12, 12])
-	var panel_small := _tex("panel_small", [3, 3, 3, 3], [10, 8, 10, 8])
-	var slot := _tex("slot", [3, 3, 3, 3], [8, 6, 8, 6])
-	var slot_hover := _tex("slot_hover", [3, 3, 3, 3], [8, 6, 8, 6])
-	var slot_pressed := _tex("slot_pressed", [3, 3, 3, 3], [8, 6, 8, 6])
-	var btn := [10, 6, 10, 10]
-	var btn_down := [10, 8, 10, 8]
+	var panel := _tex("panel", [4, 4, 4, 4], [6, 6, 6, 6])
+	var panel_small := _tex("panel_small", [3, 3, 3, 3], [5, 4, 5, 4])
+	var slot := _tex("slot", [3, 3, 3, 3], [4, 3, 4, 3])
+	var slot_hover := _tex("slot_hover", [3, 3, 3, 3], [4, 3, 4, 3])
+	var slot_pressed := _tex("slot_pressed", [3, 3, 3, 3], [4, 3, 4, 3])
+	var btn := [5, 3, 5, 5]
+	var btn_down := [5, 4, 5, 4]
 
 	# Containers
 	t.set_stylebox("panel", "Panel", panel)
@@ -439,20 +440,20 @@ func _build_theme() -> Theme:
 
 	# Sliders
 	for type in ["HSlider", "VSlider"]:
-		t.set_stylebox("slider", type, _tex("slot", [3, 3, 3, 3], [0, 4, 0, 4]))
-		t.set_stylebox("grabber_area", type, _tex("bar_fill", [3, 3, 3, 3], [0, 4, 0, 4], P.GOLD))
-		t.set_stylebox("grabber_area_highlight", type, _tex("bar_fill", [3, 3, 3, 3], [0, 4, 0, 4], P.FRAME_LIGHT))
+		t.set_stylebox("slider", type, _tex("slot", [3, 3, 3, 3], [0, 2, 0, 2]))
+		t.set_stylebox("grabber_area", type, _tex("bar_fill", [3, 3, 3, 3], [0, 2, 0, 2], P.GOLD))
+		t.set_stylebox("grabber_area_highlight", type, _tex("bar_fill", [3, 3, 3, 3], [0, 2, 0, 2], P.FRAME_LIGHT))
 		t.set_icon("grabber", type, _icon("slider_knob"))
 		t.set_icon("grabber_highlight", type, _icon("slider_knob_hover"))
 		t.set_icon("grabber_disabled", type, _icon("slider_knob"))
 
 	# Scrollbars
 	for type in ["HScrollBar", "VScrollBar"]:
-		t.set_stylebox("scroll", type, _tex("slot", [3, 3, 3, 3], [2, 2, 2, 2]))
-		t.set_stylebox("scroll_focus", type, _tex("slot", [3, 3, 3, 3], [2, 2, 2, 2]))
-		t.set_stylebox("grabber", type, _tex("grabber", [2, 2, 2, 2], [4, 4, 4, 4]))
-		t.set_stylebox("grabber_highlight", type, _tex("grabber_hover", [2, 2, 2, 2], [4, 4, 4, 4]))
-		t.set_stylebox("grabber_pressed", type, _tex("grabber_pressed", [2, 2, 2, 2], [4, 4, 4, 4]))
+		t.set_stylebox("scroll", type, _tex("slot", [3, 3, 3, 3], [1, 1, 1, 1]))
+		t.set_stylebox("scroll_focus", type, _tex("slot", [3, 3, 3, 3], [1, 1, 1, 1]))
+		t.set_stylebox("grabber", type, _tex("grabber", [2, 2, 2, 2], [2, 2, 2, 2]))
+		t.set_stylebox("grabber_highlight", type, _tex("grabber_hover", [2, 2, 2, 2], [2, 2, 2, 2]))
+		t.set_stylebox("grabber_pressed", type, _tex("grabber_pressed", [2, 2, 2, 2], [2, 2, 2, 2]))
 
 	# Menus / lists
 	t.set_stylebox("panel", "PopupMenu", panel_small)
@@ -477,9 +478,9 @@ func _build_theme() -> Theme:
 
 	# Tabs
 	t.set_stylebox("panel", "TabContainer", panel)
-	t.set_stylebox("tab_selected", "TabContainer", _tex("chip", [3, 3, 3, 3], [10, 4, 10, 6]))
-	t.set_stylebox("tab_unselected", "TabContainer", _tex("panel_small", [3, 3, 3, 3], [10, 4, 10, 6]))
-	t.set_stylebox("tab_hovered", "TabContainer", _tex("panel_small", [3, 3, 3, 3], [10, 4, 10, 6]))
+	t.set_stylebox("tab_selected", "TabContainer", _tex("chip", [3, 3, 3, 3], [5, 2, 5, 3]))
+	t.set_stylebox("tab_unselected", "TabContainer", _tex("panel_small", [3, 3, 3, 3], [5, 2, 5, 3]))
+	t.set_stylebox("tab_hovered", "TabContainer", _tex("panel_small", [3, 3, 3, 3], [5, 2, 5, 3]))
 	t.set_color("font_selected_color", "TabContainer", P.TEXT_DARK)
 	t.set_color("font_unselected_color", "TabContainer", P.TEXT_DIM)
 	t.set_color("font_hovered_color", "TabContainer", P.TEXT)
@@ -490,7 +491,7 @@ func _build_theme() -> Theme:
 	t.set_stylebox("panel", "InsetPanel", slot)
 	# Light name plate / tag ("LV 12", character name).
 	t.set_type_variation("ChipPanel", "PanelContainer")
-	t.set_stylebox("panel", "ChipPanel", _tex("chip", [3, 3, 3, 3], [8, 4, 8, 6]))
+	t.set_stylebox("panel", "ChipPanel", _tex("chip", [3, 3, 3, 3], [4, 2, 4, 3]))
 	t.set_type_variation("ChipLabel", "Label")
 	t.set_color("font_color", "ChipLabel", P.TEXT_DARK)
 	t.set_color("font_shadow_color", "ChipLabel", Color(P.FRAME_LIGHT, 0.6))
@@ -510,11 +511,11 @@ func _build_theme() -> Theme:
 	t.set_type_variation("HeaderLabel", "Label")
 	t.set_font("font", "HeaderLabel", headline)
 	t.set_color("font_color", "HeaderLabel", P.FRAME_LIGHT)
-	t.set_font_size("font_size", "HeaderLabel", FONT_SIZE)
+	t.set_font_size("font_size", "HeaderLabel", HEADLINE_SIZE)
 	t.set_type_variation("TitleLabel", "Label")
 	t.set_font("font", "TitleLabel", headline)
 	t.set_color("font_color", "TitleLabel", P.GOLD)
-	t.set_font_size("font_size", "TitleLabel", FONT_SIZE * 2)
+	t.set_font_size("font_size", "TitleLabel", HEADLINE_SIZE)
 	t.set_constant("shadow_offset_y", "TitleLabel", 2 * SCALE)
 	t.set_type_variation("DimLabel", "Label")
 	t.set_color("font_color", "DimLabel", P.TEXT_DIM)
@@ -522,15 +523,15 @@ func _build_theme() -> Theme:
 	t.set_color("font_color", "GoldLabel", P.GOLD)
 	# Compact HUD strip along a screen edge, and the tight icon slots in it.
 	t.set_type_variation("HudBar", "PanelContainer")
-	t.set_stylebox("panel", "HudBar", _tex("panel_small", [3, 3, 3, 3], [8, 4, 8, 4]))
+	t.set_stylebox("panel", "HudBar", _tex("panel_small", [3, 3, 3, 3], [4, 2, 4, 2]))
 	t.set_type_variation("IconSlot", "PanelContainer")
-	t.set_stylebox("panel", "IconSlot", _tex("slot", [3, 3, 3, 3], [2, 2, 2, 2]))
+	t.set_stylebox("panel", "IconSlot", _tex("slot", [3, 3, 3, 3], [1, 1, 1, 1]))
 	t.set_type_variation("HudButton", "Button")
 	var small := [3, 3, 3, 2]
-	t.set_stylebox("normal", "HudButton", _tex("button_small", small, [8, 4, 8, 6]))
-	t.set_stylebox("hover", "HudButton", _tex("button_small_hover", small, [8, 4, 8, 6]))
-	t.set_stylebox("pressed", "HudButton", _tex("button_small_pressed", small, [8, 6, 8, 4]))
-	t.set_stylebox("hover_pressed", "HudButton", _tex("button_small_pressed", small, [8, 6, 8, 4]))
-	t.set_stylebox("disabled", "HudButton", _tex("button_small", small, [8, 4, 8, 6]))
+	t.set_stylebox("normal", "HudButton", _tex("button_small", small, [4, 2, 4, 3]))
+	t.set_stylebox("hover", "HudButton", _tex("button_small_hover", small, [4, 2, 4, 3]))
+	t.set_stylebox("pressed", "HudButton", _tex("button_small_pressed", small, [4, 3, 4, 2]))
+	t.set_stylebox("hover_pressed", "HudButton", _tex("button_small_pressed", small, [4, 3, 4, 2]))
+	t.set_stylebox("disabled", "HudButton", _tex("button_small", small, [4, 2, 4, 3]))
 	t.set_stylebox("focus", "HudButton", StyleBoxEmpty.new())
 	return t
