@@ -1,15 +1,22 @@
 class_name PlayerRider
 extends Node3D
 ## The player: the lord on horseback (pixel sprite, 1 texel = 1 world texel so
-## it stays pixel-perfect). Selected (Main: left click on him / Space; a gold
-## arrow over his head), a right click on the ground rides him there: an A*
-## path (WorldMap.player_paths) around rivers, ponds, forests and buildings,
-## or as close as he can get. Faces the way it rides and bobs while moving.
+## it stays pixel-perfect). Selected (left click on him / Space; a gold arrow
+## over his head), a right click on the ground rides him there: a path from
+## the level's ground (LevelGround.walk_path - on the world map an A* path
+## around rivers, ponds, forests and buildings), or as close as he can get.
+## Knows nothing about the map itself: everything about the ground (height,
+## paths, slow ground, the fire's warmth) comes from the LevelGround given to
+## setup(), so he rides on the world map and hand-built levels alike. Faces the way it rides and bobs while moving.
 ## Carries a torch: a small flame and a flickering light. Plays the horse loop
 ## while riding. Monster stings hurt him (a health bar over his head while
 ## hurt); it heals slowly, faster in the fire's warmth; at 0 health he comes
 ## to again by the fire, healed. What he takes out of storages (cargo) rides
 ## packed on the horse's back.
+
+signal selection_changed(selected: bool)
+## His cargo changed (packed, or emptied for a new map).
+signal cargo_changed
 
 const SPRITE := "res://sprites/characters/player.png"
 const HORSE := "res://audio/horse_loop.wav"
@@ -54,11 +61,8 @@ const TROT_STEP := 0.3
 
 @export var speed: float = 2.9
 
-var gen: WorldGenerator
-## Path grid (set by Main); without one he rides straight.
-var paths: WorldPaths
-## Ground speed factor at a map point (lush forest, swamp slow him down).
-var slow: Callable
+## The level's ground (setup): height, paths, speed, warmth.
+var ground: LevelGround
 var _path := PackedVector2Array()
 var _path_i := 0
 var _target := Vector2.ZERO
@@ -77,7 +81,12 @@ var health := MAX_HEALTH
 var _bar: Sprite3D
 ## Selected (Main): the gold arrow bobs over his head, as over a selected
 ## villager or spearman.
-var selected := false
+var selected := false:
+	set(value):
+		if selected == value:
+			return
+		selected = value
+		selection_changed.emit(selected)
 var _marker: Sprite3D
 ## Where he comes to after falling (by the fire).
 var _home := Vector2.ZERO
@@ -88,14 +97,15 @@ var _pack: Sprite3D
 var _art_w := 24
 
 
-func setup(p_gen: WorldGenerator, start: Vector2) -> void:
-	gen = p_gen
+func setup(p_ground: LevelGround, start: Vector2) -> void:
+	ground = p_ground
 	if _sprite == null:
 		_build()
 	_home = start
 	health = MAX_HEALTH
 	cargo = {}
 	_pack.visible = false
+	cargo_changed.emit()
 	teleport(start)
 
 
@@ -167,14 +177,14 @@ func teleport(p: Vector2) -> void:
 	_target = p
 	_moving = false
 	_path = PackedVector2Array()
-	position = Vector3(p.x, gen.surface_at(p), p.y)
+	position = Vector3(p.x, ground.height_at(p), p.y)
 
 
 ## Ride to map point p - around obstacles, or as close as he can get.
 func walk_to(p: Vector2) -> void:
-	if gen == null:
+	if ground == null:
 		return
-	_path = paths.path(map_position(), p) if paths else PackedVector2Array([p])
+	_path = ground.walk_path(map_position(), p)
 	_path_i = 0
 	_moving = not _path.is_empty()
 	if _moving:
@@ -220,12 +230,12 @@ func map_position() -> Vector2:
 
 
 func _process(delta: float) -> void:
-	if gen == null:
+	if ground == null:
 		return
 	_t += delta
 	var here := map_position()
 	if _moving:
-		var step := speed * delta * (slow.call(here) as float if slow.is_valid() else 1.0)
+		var step := speed * delta * ground.speed_factor(here)
 		_walk_t += step / TROT_STEP
 		while _path_i < _path.size():
 			var to := _path[_path_i] - here
@@ -239,7 +249,7 @@ func _process(delta: float) -> void:
 			_path_i += 1
 		if _path_i >= _path.size():
 			_moving = false
-	position = Vector3(here.x, gen.surface_at(here) + 0.05, here.y)
+	position = Vector3(here.x, ground.height_at(here) + 0.05, here.y)
 	# Trot frames while riding (the torch rides up and down with him).
 	var f := int(_walk_t) % TROT.size() if _moving else -1
 	_sprite.frame = f + 1
@@ -252,8 +262,7 @@ func _process(delta: float) -> void:
 	elif not _moving and _horse.playing:
 		_horse.stop()
 	if health < MAX_HEALTH:
-		var warm := gen.cells[gen.cell_at(here)].heat != WorldHeat.Level.COLD
-		health = minf(MAX_HEALTH, health + delta * (REGEN_WARM if warm else REGEN))
+		health = minf(MAX_HEALTH, health + delta * (REGEN_WARM if ground.is_warm(here) else REGEN))
 	_update_bar()
 	_update_marker()
 	if _pack.visible:
@@ -275,6 +284,7 @@ func carry(res: String, n: int) -> void:
 	_pack.offset = Vector2(-floorf(_pack.texture.get_width() * 0.5), 0)
 	_pack.position = _pack_offset()
 	_pack.visible = true
+	cargo_changed.emit()
 
 
 ## Where his pack's bottom middle is (world): on the horse's back.

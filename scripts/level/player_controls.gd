@@ -1,0 +1,261 @@
+class_name PlayerControls
+extends Node
+## The player's controls, the same on every map:
+##
+##   Left click the player / Space   select him (Space also follows him)
+##   C                               follow him
+##   Right click (no drag)           he rides there, if selected
+##   Esc                             deselect, else the pause menu
+##   The camera's own keys and drags (CameraController) as everywhere.
+##
+## The player gets a light outline under the cursor and a gold one while
+## selected (PixelView), as do the level's other figures (`units`: NPCs).
+## Clicks on those don't move anyone; they are passed on as signals, so a
+## scenario decides what they do (talk, follow, ...).
+##
+## A map with more to command (the world: WorldControls) overrides the hooks:
+## _key, select_player, _escape, _mouse_moved, _left_pressed, _left_click,
+## _left_drag, _left_drag_end, _right_pressed, _right_click, _update_outlines.
+## Presses, drags past CLICK_SLOP and whether the cursor is over the HUD are
+## worked out here for all of them.
+
+## A level figure (one of `units`) was left-clicked.
+signal unit_clicked(unit: Node)
+## The selected player was sent toward a level figure (right click on it).
+signal unit_commanded(unit: Node)
+## A UI sound should play ("plop_high", ...).
+signal sound(name: String)
+
+## A press released within this many window pixels is a click; dragged
+## farther it is a drag (a box, or turning the view).
+const CLICK_SLOP := 6.0
+## A click that hits nothing else takes the player this far (window pixels)
+## outside his frame - or half his height, when zoomed in closer.
+const PLAYER_NEAR_PX := 36.0
+
+var player: PlayerRider
+var rig: CameraController
+var view: PixelView
+var ground: LevelGround
+var pause_menu: PauseMenu
+## Other figures that can be hovered and clicked: nodes with a
+## sprite() -> Sprite3D method (LevelFigure).
+var units: Array[Node] = []
+## Off during cutscenes and dialogue: no clicks, no keys, no outlines.
+var enabled := true:
+	set(value):
+		enabled = value
+		if not enabled:
+			_hover = null
+			_lmb_down = Vector2(-1, -1)
+			_rmb_down = Vector2(-1, -1)
+			_dragging = false
+
+## Left / right press position: a release close to it is a click.
+var _lmb_down := Vector2(-1, -1)
+var _rmb_down := Vector2(-1, -1)
+## The left button was dragged past CLICK_SLOP (_left_drag): no click.
+var _dragging := false
+## The cursor is over the HUD: nothing in the level is hovered.
+var _mouse_over_ui := false
+## Where the cursor last moved to (window pixels).
+var _mouse_pos := Vector2(-1000, -1000)
+## The player or one of `units` under the cursor (null: none).
+var _hover: Node = null
+
+
+func _ready() -> void:
+	# Before the level's and the world's own _process: they read what is
+	# hovered (as main.gd did, first thing each frame).
+	process_priority = -1
+
+
+func setup(p_player: PlayerRider, p_rig: CameraController, p_view: PixelView, p_ground: LevelGround) -> void:
+	player = p_player
+	rig = p_rig
+	view = p_view
+	ground = p_ground
+
+
+func _input(event: InputEvent) -> void:
+	# Cleared again in _unhandled_input - unless the HUD took the motion.
+	if event is InputEventMouseMotion:
+		_mouse_over_ui = true
+		_mouse_pos = (event as InputEventMouseMotion).position
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		_mouse_over_ui = false
+		var mpos := (event as InputEventMouseMotion).position
+		# Left-dragged past the slop: a drag (a selection box), no click.
+		if _lmb_down.x >= 0.0 and not _dragging and mpos.distance_to(_lmb_down) > CLICK_SLOP:
+			_dragging = true
+		if _dragging:
+			_left_drag(_lmb_down, mpos)
+		# Right-dragged past the slop: turning the view, not an order.
+		if _rmb_down.x >= 0.0 and mpos.distance_to(_rmb_down) > CLICK_SLOP:
+			_rmb_down = Vector2(-1, -1)
+		if enabled:
+			_mouse_moved(mpos)
+		return
+	if not enabled:
+		return
+	if event is InputEventKey:
+		var k := event as InputEventKey
+		if k.pressed and not k.echo:
+			_key(k)
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		match mb.button_index:
+			MOUSE_BUTTON_LEFT:
+				if mb.pressed:
+					if not _left_pressed(mb):
+						_lmb_down = mb.position # (acts on release: a click, or a drag)
+				else:
+					if _dragging:
+						_left_drag_end(_lmb_down, mb.position, mb.shift_pressed)
+					elif _lmb_down.x >= 0.0:
+						_left_click(mb.position, mb.shift_pressed)
+					_lmb_down = Vector2(-1, -1)
+					_dragging = false
+			MOUSE_BUTTON_RIGHT:
+				if mb.pressed:
+					if not _right_pressed(mb):
+						_rmb_down = mb.position
+				else:
+					if _rmb_down.x >= 0.0 and mb.position.distance_to(_rmb_down) <= CLICK_SLOP:
+						_right_click(mb.position, mb.shift_pressed)
+					_rmb_down = Vector2(-1, -1)
+
+
+## A key went down (not an echo).
+func _key(k: InputEventKey) -> void:
+	match k.physical_keycode:
+		KEY_SPACE:
+			select_player()
+			rig.follow(player)
+		KEY_C:
+			rig.follow(player)
+		KEY_ESCAPE:
+			_escape()
+			# Taken: the pause menu (made before these controls, so it sees
+			# keys after them) would close again at once if _escape opened it.
+			get_viewport().set_input_as_handled()
+
+
+## Selects the player (left click on him, Space): right clicks then ride him
+## about.
+func select_player() -> void:
+	player.selected = true
+
+
+## Esc: lets go of the player, else opens the pause menu.
+func _escape() -> void:
+	if player.selected:
+		player.selected = false
+	elif pause_menu:
+		pause_menu.open()
+
+
+## The cursor moved over the level (not the HUD) to `pos`.
+func _mouse_moved(_pos: Vector2) -> void:
+	pass
+
+
+## Left press: true if it was used up right away (no click or drag follows).
+func _left_pressed(_mb: InputEventMouseButton) -> bool:
+	return false
+
+
+## Right press: true if it was used up right away (no click follows).
+func _right_pressed(_mb: InputEventMouseButton) -> bool:
+	return false
+
+
+## The left button is held and dragged (past CLICK_SLOP) from `from` to `to`.
+func _left_drag(_from: Vector2, _to: Vector2) -> void:
+	pass
+
+
+## The left drag ended (released at `to`).
+func _left_drag_end(_from: Vector2, _to: Vector2, _shift: bool) -> void:
+	pass
+
+
+## Left click: the player is selected (a miss beside him too); a level
+## figure is passed on (unit_clicked). On the ground nothing changes - the
+## player stays selected, as on the world map.
+func _left_click(pos: Vector2, _shift: bool) -> void:
+	var u := _unit_at(pos)
+	if u == null and UnitPicking.is_near(pos, player.sprite(), rig.camera, PLAYER_NEAR_PX):
+		u = player
+	if u == player:
+		select_player()
+		sound.emit("plop_high")
+	elif u != null:
+		sound.emit("plop_high")
+		unit_clicked.emit(u)
+
+
+## Right click: the selected player rides there (to a figure: beside it,
+## and unit_commanded tells the level).
+func _right_click(pos: Vector2, _shift: bool) -> void:
+	if not player.selected:
+		return
+	var u := _unit_at(pos)
+	if u != null and u != player:
+		var at := Vector2(u.global_position.x, u.global_position.z)
+		var from := player.map_position()
+		player.walk_to(at + (from - at).normalized() * 1.4)
+		sound.emit("plop_high")
+		unit_commanded.emit(u)
+		return
+	var hit: Variant = ground_at(pos)
+	if hit == null:
+		return
+	var p: Vector3 = hit
+	player.walk_to(Vector2(p.x, p.z))
+	sound.emit("plop_high")
+
+
+## The ground point under screen point `pos` (Vector3), or null.
+func ground_at(pos: Vector2) -> Variant:
+	var cam := rig.camera
+	return ground.raycast(cam.project_ray_origin(pos), cam.project_ray_normal(pos))
+
+
+## The player or a level figure under screen point p, or null.
+func _unit_at(p: Vector2) -> Node:
+	var nodes: Array[Node] = [player]
+	var sprites: Array = [player.sprite()]
+	for u in units:
+		if is_instance_valid(u):
+			nodes.append(u)
+			sprites.append(u.sprite())
+	var i := UnitPicking.nearest(p, sprites, rig.camera)
+	return nodes[i] if i >= 0 else null
+
+
+func _process(_delta: float) -> void:
+	if view == null or player == null:
+		return
+	_update_outlines()
+
+
+## Outlines: gold around the selected player, warm white around whoever is
+## under the cursor (units walk under a still cursor too).
+func _update_outlines() -> void:
+	if player.sprite() == null:
+		return
+	_hover = null
+	if enabled and not _mouse_over_ui:
+		_hover = _unit_at(_mouse_pos)
+		if _hover == null and UnitPicking.is_near(_mouse_pos, player.sprite(), rig.camera, PLAYER_NEAR_PX):
+			_hover = player # (what a click there takes)
+	var targets := []
+	if player.selected:
+		targets.append([player.sprite(), true])
+	if _hover != null and not (_hover == player and player.selected):
+		targets.append([_hover.sprite(), false])
+	view.set_sprite_outlines(targets)
