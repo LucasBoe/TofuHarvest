@@ -39,6 +39,12 @@ extends Node3D
 ##   --walk=x,z                       the player rides there first
 ##   --select                         the player starts selected
 ##   --perf                           print frame time and draw calls, quit
+##   --console=<cmd>[;<cmd> ...]      run dev console commands once up (the
+##                                    console opens to show what they said)
+##
+## The dev console (DevConsole, ^) works on each level through the dev_*
+## hooks at the end: what `item` and `npc` spawn here, the story's beats
+## and how `beat` skips to one. A level brings its own by overriding them.
 
 ## The walkable floor (GridGround bounds).
 @export var bounds := Rect2(-20, -20, 40, 40)
@@ -73,12 +79,20 @@ var hud: CanvasLayer
 ## The interface (panels, bars, menus), above the HUD: its art at the
 ## theme's native 1x (the project's stretch scales the view to the window).
 var ui: CanvasLayer
-## The command line's `--key=value` options (user_args()).
+## The command line's `--key=value` options (user_args()) - or, for a level
+## the dev console loaded, the options it gave (next_args).
 var args := {}
+
+## Set (a Dictionary) to give the next level to load these options instead
+## of the command line's (DevConsole.open_level); used up by its _ready.
+static var next_args: Variant = null
 
 
 func _ready() -> void:
 	args = user_args()
+	if next_args is Dictionary:
+		args = next_args
+		next_args = null
 	ground = _make_ground()
 
 	rig = get_node_or_null("CameraRig") as CameraController
@@ -137,6 +151,12 @@ func _ready() -> void:
 		RenderingServer.frame_pre_draw.connect(_update_xray)
 
 	_level_ready()
+	if args.has("console"):
+		var con := get_node_or_null("/root/Console") as DevConsole
+		if con and OS.is_debug_build():
+			con.set_open.call_deferred(true)
+			for c in String(args.console).split(";", false):
+				con.run.call_deferred(c)
 	await _dev_args()
 
 
@@ -338,3 +358,113 @@ static func user_args() -> Dictionary:
 			var kv := a.substr(2).split("=", true, 1)
 			out[kv[0]] = kv[1] if kv.size() > 1 else ""
 	return out
+
+
+# --- dev console (DevConsole) ------------------------------------------
+
+## What the console's `item` can spawn here: {id: description}.
+func dev_items() -> Dictionary:
+	return {}
+
+
+## Spawns `count` of item `id` (one of dev_items) around `at`; "" when done,
+## else what went wrong.
+func dev_spawn_item(_id: String, _count: int, _at: Vector3) -> String:
+	return "This level has no items."
+
+
+## Who the console's `npc` can spawn here: {id: description}. By default
+## the level's own cast - a kind per figure sheet among its LevelFigures
+## (named after the sheet's file: barrek, guard ...).
+func dev_npcs() -> Dictionary:
+	var out := {}
+	var cast := _dev_cast()
+	for kind: String in cast:
+		var f: LevelFigure = cast[kind]
+		out[kind] = f.display_name if f.display_name != "" else String(f.name)
+	return out
+
+
+## Spawns `count` people of kind `id` (dev_npcs) around `at`; by default
+## copies of the cast's figure, standing about (hover, click, follow).
+func dev_spawn_npc(id: String, count: int, at: Vector3) -> String:
+	var src: LevelFigure = _dev_cast().get(id)
+	if src == null:
+		return "No one called \"%s\" here." % id
+	for i in count:
+		var f := LevelFigure.new()
+		f.name = "Dev_%s" % id
+		f.art = src.art
+		f.art_region = src.art_region
+		f.frames = src.frames
+		f.fps = src.fps
+		f.cell = src.cell
+		f.rows = src.rows
+		f.walk_loop = src.walk_loop
+		f.display_name = src.display_name
+		f.tint = src.tint
+		f.speed = src.speed
+		f.solid = false # (the ground is baked already)
+		add_child(f)
+		var p := dev_spread(Vector2(at.x, at.z), i, count)
+		f.place(p, at.y)
+		f.face_toward(player.map_position())
+		if controls:
+			controls.units.append(f)
+	return ""
+
+
+## The level's figures by sheet (first of each).
+func _dev_cast() -> Dictionary:
+	var out := {}
+	for n in find_children("*", "Node3D", true, false):
+		var lf := n as LevelFigure
+		if lf == null or lf.art == null or lf.name.begins_with("Dev_"):
+			continue
+		var kind := lf.art.resource_path.get_file().get_basename().trim_suffix("_sheet").to_lower()
+		if kind != "" and not out.has(kind):
+			out[kind] = lf
+	return out
+
+
+## Where `item` and `npc` spawn: the ground under the mouse, if it points
+## at the ground below the console; else beside the player.
+func dev_spawn_point() -> Vector3:
+	var vp := get_viewport()
+	var m := vp.get_mouse_position()
+	var over_console := m.y < vp.get_visible_rect().size.y * DevConsole.HEIGHT
+	if controls and vp.get_visible_rect().has_point(m) and not over_console:
+		var hit: Variant = controls.ground_at(m)
+		if hit != null:
+			return hit
+	var p := player.map_position() + Vector2(1.2, 0.6).rotated(rig.rotation.y)
+	return Vector3(p.x, player.global_position.y, p.y)
+
+
+## The i-th of n places around `at`: the first on it, the rest in a ring.
+static func dev_spread(at: Vector2, i: int, n: int) -> Vector2:
+	if n <= 1 or i == 0:
+		return at
+	var ring := 0.7 + 0.12 * n
+	return at + Vector2.from_angle(TAU * (i - 1) / (n - 1)) * ring
+
+
+## The level's story beats in order (a pre-defined sequence the console's
+## `beat` lists and skips through); empty: none.
+func dev_beats() -> PackedStringArray:
+	return PackedStringArray()
+
+
+## The beat now playing ("" before the first; past the last: anything not
+## in dev_beats).
+func dev_beat() -> String:
+	return ""
+
+
+## Skips to beat `beat`: by default loads the level again with
+## --beat=<beat> (keeping the other dev options but the one-shot ones) - so
+## a level's story starts from any beat given that option.
+func dev_skip_to(beat: String) -> void:
+	var opts := DevConsole.carried_args(self)
+	opts["beat"] = beat
+	(get_node("/root/Console") as DevConsole).open_level(scene_file_path, opts)

@@ -6,12 +6,13 @@ extends Control
 ## while typing shows the whole line at once). Over a speaker's head (tail
 ## down), or with `tail_up` under someone's feet; `fill` tints it (the other
 ## person vs the player).
-## Its shape - box, corners, tail, arrow - is pixel art in the world's
-## pixels: `unit` screen pixels each, on the world's own grid (`grid`), so
-## it sits on the same pixels as the world under it. The text is in screen
-## pixels at the font's native 16 px: Boiled Pasta for what is said, Grape
-## Soda for interface bubbles (`font` = UI_FONT, e.g. what a storage holds) -
-## or, with `pixel_text`, in the world's pixels too.
+## Its shape - box, corners, tail, arrow - is pixel art: with `ui` (talks)
+## in the UI's own pixels, on the UI layer like the other panels, the text in
+## Grape Soda at its native 16 px. Otherwise in the world's pixels: `unit`
+## screen pixels each, on the world's own grid (`grid`), so it sits on the
+## same pixels as the world under it; the text in screen pixels at the
+## font's native 16 px (`font`: Boiled Pasta, or Grape Soda = UI_FONT) - or,
+## with `pixel_text`, in the world's pixels too.
 ## A bit bouncy: it pops open out of its tail (and bounces a little for
 ## every new line), each letter hops into place as it is typed, words
 ## between tildes (~like this~) wave and stand out, and the arrow nudges.
@@ -40,6 +41,9 @@ const GAP := 6
 ## far each row from the top (and bottom) is cut in for the rounded corners.
 const TAIL := 2
 const CORNER := [1]
+## The same with `ui`, in UI pixels (the world's sizes would be tiny there).
+const UI_TAIL := 4
+const UI_CORNER := [2, 1]
 ## The arrow left of the marked answer, in world pixels: ARROW_H rows tall
 ## (odd; (ARROW_H + 1) / 2 wide), its tip ARROW_IN columns into the bubble
 ## (one more as it nudges), drawn over it; the answers move right if needed
@@ -49,11 +53,11 @@ const ARROW_IN := 1
 const ARROW_ROOM := 2
 ## Half the font's x-height: the arrow centers on the answer's small letters.
 const X_MID := 4
-## Item rows (show_items): icons at 2x like the resource bar's (with
+## Item rows (show_items): icons at 1x like the resource bar's (with
 ## pixel_text one icon pixel per world pixel), and the room between icon,
 ## count and name (screen pixels).
-const ICON_SCALE := 2
-const ITEM_GAP := 6
+const ICON_SCALE := 1
+const ITEM_GAP := 4
 ## With pixel_text, in world pixels: room around the text, between lines,
 ## between what is said and the rest / the item columns, and the longest line.
 const PIXEL_PAD := Vector2i(3, 2)
@@ -65,8 +69,9 @@ const PIXEL_MAX_W := 60
 const HOP := 3.0
 const WAVE := 2.0
 
+## Least room to the view's edges, and to its top (under the resource bar).
 const MARGIN := 8.0
-const TOP_MARGIN := 44.0
+const TOP_MARGIN := 28.0
 const TYPE_SPEED := 25.0 # letters per second
 ## Dark, like the UI panels (UIPalette): plum (someone else) or night blue
 ## (the player), no rim, cream text.
@@ -112,7 +117,31 @@ var unit := 1:
 		if u != unit:
 			unit = u
 			_layout()
+## In the UI's pixels (unit 1, no world grid, UI_TAIL and UI_CORNER), the
+## text in Grape Soda: for a bubble on the UI layer (talks, what a storage
+## holds).
+var ui := false:
+	set(v):
+		ui = v
+		if v:
+			unit = 1
+			grid = Vector2.ZERO
+			pixel_text = false
+			font = UI_FONT
+		_tail_rows = UI_TAIL if v else TAIL
+		_corners = UI_CORNER if v else CORNER
+		_layout()
+var world_pixel_geometry := true
 var grid := Vector2.ZERO
+## Optional screen-resolution typography for dialogue previews and HUD bubbles.
+var font_size := FONT_SIZE:
+	set(value):
+		font_size = maxi(value, 1)
+		_layout()
+var max_width := MAX_W:
+	set(value):
+		max_width = maxi(value, 1)
+		_layout()
 ## The text's font: FONT (dialogue) or UI_FONT (interface bubbles).
 var font: Font = FONT:
 	set(f):
@@ -182,6 +211,9 @@ var _gap := GAP
 var _igap := ITEM_GAP
 ## The column (world pixels from the box's left) the tail comes out of.
 var _tail_x := 0
+## The tail's rows and the corners' cut-ins in use (TAIL, CORNER or the UI's).
+var _tail_rows := TAIL
+var _corners: Array = CORNER
 ## The shape's offset from the control's whole-pixel position: on the world's
 ## grid, which need not fall on whole screen pixels (the text does).
 var _snap := Vector2.ZERO
@@ -279,6 +311,7 @@ func show_items(rows: Array) -> void:
 
 ## The box around the text, in whole world pixels (the text centered in it).
 func _layout() -> void:
+	_lines = _wrap()
 	if pixel_text:
 		_asc = TinyFont.HEIGHT * unit
 		_lead = PIXEL_LEADING * unit
@@ -287,9 +320,9 @@ func _layout() -> void:
 		_gap = PIXEL_GAP * unit
 		_igap = PIXEL_GAP * unit
 	else:
-		_asc = floori(font.get_ascent(FONT_SIZE))
+		_asc = floori(font.get_ascent(font_size))
 		_lead = LEADING
-		_line_h = ceili(font.get_height(FONT_SIZE)) + LEADING
+		_line_h = ceili(font.get_height(font_size)) + LEADING
 		_pad = PAD
 		_gap = GAP
 		_igap = ITEM_GAP
@@ -328,7 +361,7 @@ func _layout() -> void:
 		_text_at = (_box - Vector2i(w, h)) / 2
 	_items_top = _text_at.y + said_h
 	_answers_top = _items_top + items_h
-	size = Vector2(_box.x, _box.y + TAIL * unit)
+	size = Vector2(_box.x, _box.y + _tail_rows * unit)
 	_place()
 	queue_redraw()
 
@@ -415,9 +448,10 @@ func _gui_input(event: InputEvent) -> void:
 					_pick(i)
 
 
-## Enter finishes the typing or picks the marked answer.
+## Enter finishes the typing or picks the marked answer (not while the dev
+## console is open: its Enter runs the command).
 func _input(event: InputEvent) -> void:
-	if not visible or not (event is InputEventKey) or not event.pressed or event.echo:
+	if not visible or not (event is InputEventKey) or not event.pressed or event.echo or DevConsole.is_open():
 		return
 	var k := (event as InputEventKey).keycode
 	if k != KEY_ENTER and k != KEY_KP_ENTER:
@@ -443,7 +477,7 @@ func _pick(i: int) -> void:
 
 ## The box's top (in the control, screen pixels): under the tail if tail_up.
 func _box_top() -> int:
-	return TAIL * unit if tail_up else 0
+	return _tail_rows * unit if tail_up else 0
 
 
 ## Answer row under a local point (-1: none, or still typing).
@@ -473,7 +507,7 @@ func _item_at(p: Vector2) -> int:
 ## pushed off, it may cover them a little) - and on the world's grid.
 func _place() -> void:
 	var u := float(unit)
-	var tail_h := TAIL * u
+	var tail_h := _tail_rows * u
 	var p := anchor - Vector2(_box.x * 0.5, 0.0 if tail_up else _box.y + tail_h)
 	if is_inside_tree():
 		p = _on_screen(p)
@@ -484,7 +518,7 @@ func _place() -> void:
 	position = p.round()
 	_snap = p - position
 	# The tail's widest row stays clear of the rounded corners.
-	var edge: int = TAIL - 1 + int(CORNER[0])
+	var edge: int = _tail_rows - 1 + int(_corners[0])
 	var tail := clampi(floori((anchor.x - p.x) / u), edge, maxi(edge, _cells.x - 1 - edge))
 	if tail != _tail_x:
 		_tail_x = tail
@@ -509,7 +543,7 @@ func _text_w(s: String) -> int:
 		return TinyFont.width(s) * unit
 	var w := 0.0
 	for c in s:
-		w += font.get_char_size(c.unicode_at(0), FONT_SIZE).x
+		w += font.get_char_size(c.unicode_at(0), font_size).x
 	return ceili(w)
 
 
@@ -528,7 +562,7 @@ func _wrap() -> Array[Vector2i]:
 			j += 1
 		if line.x < 0:
 			line = Vector2i(i, j - i)
-		elif _text_w(_text.substr(line.x, j - line.x)) > (pixel_max_w * unit if pixel_text else MAX_W):
+		elif _text_w(_text.substr(line.x, j - line.x)) > (pixel_max_w * unit if pixel_text else max_width):
 			out.append(line)
 			line = Vector2i(i, j - i)
 		else:
@@ -550,8 +584,8 @@ func _draw_text(s: String, x: float, base: float, col: Color) -> void:
 func _put(c: String, x: float, base: float, col: Color) -> float:
 	if pixel_text:
 		return TinyFont.draw_char(self, _snap + Vector2(x, base - _asc), c, unit, col)
-	draw_char(font, Vector2(x, base), c, FONT_SIZE, col)
-	return font.get_char_size(c.unicode_at(0), FONT_SIZE).x
+	draw_char(font, Vector2(x, base), c, font_size, col)
+	return font.get_char_size(c.unicode_at(0), font_size).x
 
 
 ## A block of world pixels (in world pixels from the shape's origin).
@@ -562,17 +596,18 @@ func _cell(x: int, y: int, w: int, h: int, col: Color) -> void:
 func _draw() -> void:
 	var cw := _cells.x
 	var ch := _cells.y
-	var top := TAIL if tail_up else 0
+	var tr := _tail_rows
+	var top := tr if tail_up else 0
 	# Rounded box, no outline: the corner rows cut in, the middle full width.
-	for r in CORNER.size():
-		var cut: int = CORNER[r]
+	for r in _corners.size():
+		var cut: int = _corners[r]
 		_cell(cut, top + r, cw - cut * 2, 1, fill)
 		_cell(cut, top + ch - 1 - r, cw - cut * 2, 1, fill)
-	_cell(0, top + CORNER.size(), cw, ch - CORNER.size() * 2, fill)
+	_cell(0, top + _corners.size(), cw, ch - _corners.size() * 2, fill)
 	# The tail: a stepped triangle, pointing down from the box (or up).
-	for r in TAIL:
-		var half := TAIL - 1 - r
-		_cell(_tail_x - half, TAIL - 1 - r if tail_up else ch + r, half * 2 + 1, 1, fill)
+	for r in tr:
+		var half := tr - 1 - r
+		_cell(_tail_x - half, tr - 1 - r if tail_up else ch + r, half * 2 + 1, 1, fill)
 	# What is said, typed out so far: fresh letters hop, ~words~ wave.
 	var b := _box_top()
 	var asc := _asc

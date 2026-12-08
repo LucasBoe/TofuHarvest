@@ -28,6 +28,7 @@ const COLORS := {
 	"woodcamp": Color("4f9a3a"),
 	"digpit": Color("a06a44"),
 	"storage": Color("b3a68e"),
+	"food_storage": Color("c4a765"),
 	"training_camp": Color("c8584a"),
 }
 ## Fallback color (building_color of an unknown id).
@@ -118,13 +119,13 @@ func options(id: int) -> Array:
 	var c := gen.cells[id]
 	var zoned := c.cell_type != Buildings.CellType.NONE
 	var tags := _terrain_tags(c)
-	var used := c.buildings.size() - c.buildings.count("storage")
+	var used := c.buildings.size() - Buildings.storage_count(c.buildings)
 	var out: Array = []
 	for b: String in Buildings.PLACEABLE:
 		var def: Dictionary = Buildings.PLACEABLE[b]
 		var needs: Array = def.needs
 		var reason := ""
-		if b == "storage":
+		if Buildings.is_storage(b):
 			if c.has_river:
 				reason = "Cannot build storage on a river cell"
 		elif id == village.hearth_cell or (zoned and Buildings.slots(c.cell_type) == 0):
@@ -139,9 +140,9 @@ func options(id: int) -> Array:
 		# out already (the search is slow, the shore one very).
 		var cap := 0
 		var free := 0
-		if b == "storage":
+		if Buildings.is_storage(b):
 			cap = Buildings.slots(Buildings.CellType.SETTLEMENT)
-			free = maxi(cap - c.buildings.count("storage"), 0)
+			free = maxi(cap - Buildings.storage_count(c.buildings), 0)
 		elif reason == "":
 			cap = village.slot_capacity(c, def.type)
 			free = maxi(cap - used, 0)
@@ -227,7 +228,7 @@ static func building_color(building: String) -> Color:
 ## Zoned or planned cell type (NONE if neither).
 func zone_of(id: int) -> int:
 	if planned.has(id):
-		return gen.cells[id].cell_type if planned[id] == "storage" else Buildings.PLACEABLE[planned[id]].type
+		return gen.cells[id].cell_type if Buildings.is_storage(planned[id]) else Buildings.PLACEABLE[planned[id]].type
 	return gen.cells[id].cell_type
 
 

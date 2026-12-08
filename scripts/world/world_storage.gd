@@ -1,6 +1,6 @@
 class_name WorldStorage
 extends Node3D
-## Where the building materials (Buildings.STORED) are, and what that looks
+## Where stored goods (Buildings.STORED) are, and what that looks
 ## like. Each unit is either in a storage (up to CAPACITY units each, stacked
 ## on its deck) or lying loose on the ground in a pile: the starting stock in
 ## front of the clan hall, whatever is brought in while no storage has room
@@ -9,7 +9,7 @@ extends Node3D
 ## pick_up -> put_away: goods only move, the totals stay). The
 ## totals stay the settlement's stock (WorldEconomy): every change of a
 ## building material goes through deposit / withdraw here, which keep both
-## in step. Food and water are not kept here (the clan hall has them).
+## in step. Food uses its own round storage room; water stays at the hall.
 ##
 ## Goods show as the resource icons (sprites/icons), cropped to the picture
 ## and outlined like the goods the villagers carry, standing as billboards:
@@ -92,7 +92,7 @@ func setup(p_village: WorldVillage, p_economy: WorldEconomy, p_gen: WorldGenerat
 	_piles.clear()
 	_incoming.clear()
 	for b in village.buildings:
-		if b.def_id == "storage":
+		if Buildings.is_storage(b.def_id):
 			_held[b] = {}
 	_start_piles()
 	_dirty = true
@@ -100,7 +100,7 @@ func setup(p_village: WorldVillage, p_economy: WorldEconomy, p_gen: WorldGenerat
 
 ## A building was finished: a new storage is ready to take goods.
 func building_added(b: WorldBuilding) -> void:
-	if b.def_id == "storage":
+	if Buildings.is_storage(b.def_id):
 		_held[b] = {}
 		_dirty = true
 
@@ -162,11 +162,11 @@ func free_room(b: WorldBuilding) -> int:
 
 
 ## The storage with free room nearest to `from`, or null.
-func storage_with_room(from: Vector2) -> WorldBuilding:
+func storage_with_room(from: Vector2, res := "wood") -> WorldBuilding:
 	var best: WorldBuilding = null
 	var best_d := INF
 	for b in storages():
-		if free_room(b) <= 0:
+		if not Buildings.storage_accepts(b.def_id, res) or free_room(b) <= 0:
 			continue
 		var d := from.distance_to(door(b))
 		if d < best_d:
@@ -188,7 +188,7 @@ func deposit(res: String, n: int, at: Vector2, into: WorldBuilding = null, build
 	if n <= 0:
 		return
 	economy.add(res, n, building, activity)
-	if into != null and _held.has(into):
+	if into != null and _held.has(into) and Buildings.storage_accepts(into.def_id, res):
 		var k := mini(n, room(into))
 		if k > 0:
 			var held: Dictionary = _held[into]
@@ -259,7 +259,8 @@ func lift_item(b: WorldBuilding, res: String) -> Sprite3D:
 	var s := _sprite()
 	s.texture = _stack_texture(res, 1)
 	s.offset = Vector2(-s.texture.get_width() * 0.5, 0)
-	s.position = _rest_transform(b) * _slots(held.size(), deck)[k]
+	var position_on_deck: Vector3 = (b.node as MeshInstance3D).mesh.get_meta("food_landing") if b.def_id == "food_storage" else _slots(held.size(), deck)[k]
+	s.position = _rest_transform(b) * position_on_deck
 	# Up the (billboard) stack to its top layer, nudged as it is.
 	var top := clampi(ceili(float(held[res]) / PER_ICON), 1, MAX_STACK) - 1
 	var cam := get_viewport().get_camera_3d()
@@ -282,11 +283,9 @@ static func approach(pile: Pile, from: Vector2) -> Vector2:
 
 ## Is there loose goods a storage has room for?
 func can_haul() -> bool:
-	if not storages().any(func(b: WorldBuilding) -> bool: return free_room(b) > 0):
-		return false
 	for pile in _piles:
 		for r: String in pile.items:
-			if pile.available(r) > 0:
+			if pile.available(r) > 0 and storage_with_room(pile.pos, r) != null:
 				return true
 	return false
 
@@ -303,14 +302,14 @@ func take_haul(from: Vector2) -> Array:
 		if d >= best_d:
 			continue
 		for r: String in Buildings.STORED:
-			if pile.available(r) > 0:
+			if pile.available(r) > 0 and storage_with_room(pile.pos, r) != null:
 				best = pile
 				best_res = r
 				best_d = d
 				break
 	if best == null:
 		return []
-	var into := storage_with_room(best.pos)
+	var into := storage_with_room(best.pos, best_res)
 	if into == null:
 		return []
 	var n := mini(HAUL_LOAD, mini(best.available(best_res), free_room(into)))
@@ -341,7 +340,7 @@ func pick_up(pile: Pile, res: String, n: int) -> bool:
 ## for after all lies loose at `at`).
 func put_away(into: WorldBuilding, res: String, n: int, at: Vector2) -> void:
 	_incoming[into] = maxi(int(_incoming.get(into, 0)) - n, 0)
-	var k := mini(n, room(into)) if _held.has(into) else 0
+	var k := mini(n, room(into)) if _held.has(into) and Buildings.storage_accepts(into.def_id, res) else 0
 	if k > 0:
 		var held: Dictionary = _held[into]
 		held[res] = int(held.get(res, 0)) + k
@@ -370,7 +369,7 @@ func drop_loose(res: String, n: int, at: Vector2) -> void:
 ## How a place reads in a villager's story.
 func place_name(place: Variant) -> String:
 	if place is WorldBuilding:
-		return "the storage"
+		return "the food storage" if place.def_id == "food_storage" else "the storage"
 	if place is Pile:
 		var hall := _hall()
 		if hall and (place as Pile).pos.distance_to(door(hall)) < 6.0:
@@ -456,6 +455,8 @@ func _refresh() -> void:
 		var deck: Vector3 = (b.node as MeshInstance3D).mesh.get_meta("deck", Vector3(1.7, 0.15, 1.15))
 		var xf := _rest_transform(b)
 		var slots := _slots(held.size(), deck)
+		if b.def_id == "food_storage" and not held.is_empty():
+			slots = PackedVector3Array([(b.node as MeshInstance3D).mesh.get_meta("food_landing", Vector3(0, deck.y, deck.z * 0.4))])
 		var k := 0
 		for r: String in held:
 			var n := clampi(ceili(float(held[r]) / PER_ICON), 1, MAX_STACK)
@@ -524,7 +525,7 @@ static func _slots(n: int, deck: Vector3) -> PackedVector3Array:
 ## The storage's transform at rest (its scale may still bounce from the
 ## last delivery right after it was finished).
 func _rest_transform(b: WorldBuilding) -> Transform3D:
-	var sc := gen.settings.cell_size / 6.0 * WorldVillage.SCALE * WorldVillage._style_scale("storage")
+	var sc := gen.settings.cell_size / 6.0 * WorldVillage.SCALE * WorldVillage._style_scale(b.def_id)
 	return Transform3D(Basis(Vector3.UP, b.node.rotation.y).scaled(Vector3.ONE * sc), b.node.position)
 
 

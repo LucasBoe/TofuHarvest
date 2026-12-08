@@ -7,14 +7,22 @@ shader_type canvas_item;
 // Keeps the mask's channels (red = hovered, green = selected, blue = no line
 // along its foot); outside is left transparent. outline.gdshader traces the
 // result.
+// Sprites (units; blue SPRITE_BLUE, PixelView.SPRITE_MASK_BLUE) keep their
+// own shape: no gap is bridged to them, so a small figure's outline follows
+// its arms and legs instead of closing round them.
 
 uniform sampler2D mask : filter_nearest, repeat_disable;
 uniform vec2 texel = vec2(0.001);
 
 const int GAP = 3;
+const float SPRITE_BLUE = 0.25;
 
 float inside(vec4 m) {
 	return max(m.r, m.g);
+}
+
+bool sprite(vec4 m) {
+	return abs(m.b - SPRITE_BLUE) < 0.1;
 }
 
 // Silhouette within GAP steps of `step` from uv; `col` collects its value.
@@ -26,6 +34,9 @@ bool hits(vec2 uv, vec2 step, inout vec4 col) {
 		}
 		vec4 m = texture(mask, p);
 		if (inside(m) > 0.5) {
+			if (sprite(m)) {
+				return false; // (no bridge to a sprite)
+			}
 			col = max(col, m);
 			return true;
 		}

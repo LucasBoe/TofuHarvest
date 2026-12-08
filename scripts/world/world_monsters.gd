@@ -477,6 +477,14 @@ func spawn_now() -> void:
 			m.height = _px(HOVER_PX)
 
 
+## Dev (the console's `npc monster`): a monster out at `at` (map position),
+## hovering; by day it soon flies off to hide.
+func dev_spawn(at: Vector2) -> void:
+	var m := _new_monster(at)
+	_idle(m)
+	m.height = _px(HOVER_PX)
+
+
 ## Dev: map position of the first monster out (null if none).
 func first_position() -> Variant:
 	for m in _monsters:

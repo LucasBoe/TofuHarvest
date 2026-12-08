@@ -53,8 +53,8 @@ const REPLY_GAP := 6.0
 const REPLY_BEAT := 0.7
 ## The lord mumbles a little deeper than the hamlet folk (pitch).
 const LORD_VOICE := 0.8
-## Longest line in either bubble (world pixels, about 50 TinyFont letters).
-const LINE_W := 200
+## Longest line in either bubble (UI pixels, about 40 letters).
+const LINE_W := 320
 ## What the talker says: id -> [line, [[answer, next id], ...]] ("" ends;
 ## ~tildes~ make words wave, SpeechBubble).
 const DIALOG := {
@@ -103,10 +103,11 @@ var _mark_beat := 0.0
 
 
 ## `overlay`: a 2D layer over the low-res image (the "!"), drawn with
-## `render_cam`; `hud`: where the bubbles go, placed with the `rig`'s camera
-## (which frames the talk: the speaker low on screen, room for the bubbles).
+## `render_cam`; `ui`: the UI layer the bubbles go on, placed with the
+## `rig`'s camera (which frames the talk: the speaker low on screen, room
+## for the bubbles).
 func setup(map: WorldMap, lord: PlayerRider, overlay: Node2D, render_cam: Camera3D,
-		rig: CameraController, hud: CanvasLayer) -> void:
+		rig: CameraController, ui: CanvasLayer) -> void:
 	_map = map
 	_lord = lord
 	_overlay = overlay
@@ -129,7 +130,7 @@ func setup(map: WorldMap, lord: PlayerRider, overlay: Node2D, render_cam: Camera
 	_bubble = SpeechBubble.new()
 	_bubble.name = "HamletBubble"
 	_bubble.visible = false
-	hud.add_child(_bubble)
+	ui.add_child(_bubble)
 	_reply = SpeechBubble.new()
 	_reply.name = "HamletReply"
 	_reply.tail_up = true
@@ -137,12 +138,11 @@ func setup(map: WorldMap, lord: PlayerRider, overlay: Node2D, render_cam: Camera
 	_reply.voice = LORD_VOICE
 	_reply.visible = false
 	_reply.picked.connect(_on_picked)
-	hud.add_child(_reply)
-	# Like the storage bubble: the text in the world's pixels too (TinyFont),
-	# zooming with the world.
+	ui.add_child(_reply)
+	# Interface, not world: in the UI's pixels, the text in Grape Soda.
 	for b: SpeechBubble in [_bubble, _reply]:
-		b.pixel_text = true
-		b.pixel_max_w = LINE_W
+		b.ui = true
+		b.max_width = LINE_W
 	map.generated.connect(func(_s: Dictionary) -> void: build())
 	build()
 
@@ -280,15 +280,8 @@ func _talk(delta: float) -> void:
 	elif not _reply.visible and not _bubble.typing() and not _answers.is_empty():
 		_reply.say("", _answers)
 		_reply.visible = true
-	# Placed with the gameplay camera, their shapes on the world's pixel grid:
-	# the low-res image's texels on screen, found from a point both cameras
-	# see (this runs after PixelView snapped its camera, so they agree).
-	var s := _rig.pixel_scale
-	var ref := t.sprite.position
-	var grid := _view_cam.unproject_position(ref) - _render_cam.unproject_position(ref) * float(s)
-	for b: SpeechBubble in [_bubble, _reply]:
-		b.unit = s
-		b.grid = grid
+	# Placed with the gameplay camera (this runs after PixelView snapped its
+	# camera, so they follow the low-res image without lagging a frame).
 	var top := t.sprite.position + _view_cam.global_basis.y * float(FRAME_H) * CameraController.SPRITE_PIXEL
 	_bubble.anchor = _view_cam.unproject_position(top).round()
 	var lp := _lord.map_position()

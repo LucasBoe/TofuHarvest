@@ -4,7 +4,7 @@ extends PanelContainer
 ## in that order), then population. Follows WorldEconomy.changed; amounts
 ## flash on change. Beside each amount its net change per in-game day, in
 ## brackets: production minus running consumption averaged over the last day.
-## The tooltip breaks down deliveries, upkeep, and construction by activity.
+## The tooltip lists daily production and upkeep by activity, then net.
 ## Anything else in the stock (intermediate goods like planks) is not shown.
 
 const ICON_DIR := "res://sprites/icons/icon_%s.png"
@@ -20,6 +20,25 @@ const FLOW_MIN_SPAN := 0.25
 ## Real milliseconds between updates of the rates.
 const FLOW_REFRESH_MS := 250
 
+## Native tooltips are plain text; resource entries supply a compact rich label.
+class TooltipEntry extends HBoxContainer:
+	func _make_custom_tooltip(for_text: String) -> Object:
+		var panel := PanelContainer.new()
+		panel.theme_type_variation = "TooltipPanel"
+		var label := RichTextLabel.new()
+		label.bbcode_enabled = true
+		label.fit_content = true
+		label.scroll_active = false
+		label.autowrap_mode = TextServer.AUTOWRAP_OFF
+		label.custom_minimum_size.x = 90
+		label.add_theme_font_override("normal_font", get_theme_font("font", "TooltipLabel"))
+		label.add_theme_font_size_override("normal_font_size", get_theme_font_size("font_size", "TooltipLabel"))
+		label.add_theme_color_override("default_color", UIPalette.TEXT)
+		label.text = for_text
+		panel.add_child(label)
+		return panel
+
+
 var economy: WorldEconomy
 ## The game clock the rates go by (set by Main; without it they stand still).
 var clock: DayNightCycle
@@ -30,7 +49,7 @@ var _row: HBoxContainer
 var _right: HBoxContainer
 ## resource -> {label, tween, box; resources also: net (label), flows:
 ## [[game day, delta, activity, construction], ...] within FLOW_WINDOW,
-## since: game day of the reset, producers and building costs}
+## since: game day of the reset, producers}
 var _entries := {}
 ## In-game days passed (the clock's time of day, accumulated).
 var _days := 0.0
@@ -70,11 +89,6 @@ func setup(p_economy: WorldEconomy) -> void:
 		_entries[r] = entry
 		_add_flows(entry)
 		entry.producers = WorldVillagers.resource_producers(r)
-		entry.building_costs = {}
-		for id: String in Buildings.PLACEABLE:
-			var cost: Dictionary = Buildings.PLACEABLE[id].cost
-			if cost.has(r):
-				entry.building_costs[Buildings.building_name(id)] = cost[r]
 		_on_changed(r, economy.amount(r), 0)
 	economy.changed.connect(_on_changed)
 	economy.flowed.connect(_on_flowed)
@@ -127,12 +141,11 @@ func _update_flows() -> void:
 		var used := 0
 		var producers := {}
 		var consumers := {}
-		var construction := {}
 		for f: Array in flows:
 			var delta: int = f[1]
 			var activity: String = f[2]
 			if f[3]:
-				construction[activity] = int(construction.get(activity, 0)) - delta
+				continue # Building costs are separate from operating rates.
 			elif delta > 0:
 				made += delta
 				producers[activity] = int(producers.get(activity, 0)) + delta
@@ -147,37 +160,32 @@ func _update_flows() -> void:
 		net_l.text = "(%s%d)" % ["+" if net > 0 else "", net]
 		net_l.visible = net != 0
 		net_l.add_theme_color_override("font_color", UIPalette.HP if net > 0 else UIPalette.XP)
-		var tip := "%s: %d\n\nProduced: %d per day" % [r.capitalize(), economy.amount(r), per_made]
-		if not producers.is_empty():
-			tip += _activity_lines(producers, span)
-		elif not e.producers.is_empty():
-			tip += "\n  Sources: " + ", ".join(e.producers)
-		else:
-			tip += "\n  No producer"
-		tip += "\n\nUsed: %d per day" % per_used
-		if not consumers.is_empty():
-			tip += _activity_lines(consumers, span)
-		elif WorldVillagers.UPKEEP_USES.has(r):
-			tip += "\n  Used for: " + WorldVillagers.UPKEEP_USES[r]
-		else:
-			tip += "\n  No regular use"
-		tip += "\n\nNet: %s%d per day\n(Average over the last game day)" % ["+" if net > 0 else "", net]
-		if not construction.is_empty():
-			tip += "\n\nConstruction used in the last game day" + _activity_lines(construction)
-		elif not e.building_costs.is_empty():
-			tip += "\n\nConstruction cost per building" + _activity_lines(e.building_costs)
+		var tip := "%s: %d" % [r.capitalize(), economy.amount(r)]
+		tip += "\n" + _colored("____________", UIPalette.TEXT_DIM)
+		for producer: String in e.producers:
+			if not producers.has(producer):
+				producers[producer] = 0
+		tip += _activity_lines(producers, span, UIPalette.HP, "+")
+		tip += _activity_lines(consumers, span, UIPalette.XP, "-")
+		var net_color := UIPalette.HP if net > 0 else (UIPalette.XP if net < 0 else UIPalette.TEXT_DIM)
+		tip += "\n" + _colored("____________", UIPalette.TEXT_DIM)
+		tip += "\nNet: " + _colored("%s%d" % ["+" if net > 0 else "", net], net_color)
 		var box: Control = e.box
 		if box.tooltip_text != tip:
 			box.tooltip_text = tip
 
 
-## Indented rows of units per day, or actual units when there is no rate span.
-static func _activity_lines(activities: Dictionary, span := 0.0) -> String:
+static func _colored(text: String, color: Color) -> String:
+	return "[color=#%s]%s[/color]" % [color.to_html(false), text]
+
+
+## Compact activity rows; values are daily rates, matching the HUD net.
+static func _activity_lines(activities: Dictionary, span := 0.0, color := UIPalette.TEXT, sign := "") -> String:
 	var text := ""
 	for activity: String in activities:
 		var units: int = activities[activity]
-		var amount := "%d per day" % roundi(units / span) if span > 0.0 else str(units)
-		text += "\n  %s: %s" % [activity, amount]
+		var amount := "%s%d" % [sign if units > 0 else "", roundi(units / span) if span > 0.0 else units]
+		text += "\n%s: %s" % [activity, _colored(amount, color if units > 0 else UIPalette.TEXT_DIM)]
 	return text
 
 
@@ -221,7 +229,7 @@ func _update_population_tip() -> void:
 
 func _add_entry(resource: String, icon_name := "") -> Dictionary:
 	# [icon in a tight slot] amount
-	var box := HBoxContainer.new()
+	var box := TooltipEntry.new()
 	box.add_theme_constant_override("separation", 3)
 	box.tooltip_text = resource.capitalize()
 	box.mouse_filter = Control.MOUSE_FILTER_PASS

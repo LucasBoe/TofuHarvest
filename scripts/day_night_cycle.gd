@@ -74,7 +74,7 @@ func clock_rate() -> float:
 func _process(delta: float) -> void:
 	if paused or sun == null:
 		return
-	var speed := 30.0 if Input.is_physical_key_pressed(KEY_T) else 1.0
+	var speed := 30.0 if Input.is_physical_key_pressed(KEY_T) and not DevConsole.is_open() else 1.0
 	time_of_day = fmod(time_of_day + delta * speed * clock_rate() / day_length, 1.0)
 	_apply()
 

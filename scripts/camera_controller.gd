@@ -335,15 +335,15 @@ func _process(scaled_delta: float) -> void:
 	delta = clampf(delta, 0.0, 0.1)
 	_last_tick = now
 	var input := Vector2.ZERO
-	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP):
+	if _held(KEY_W) or _held(KEY_UP):
 		input.y -= 1.0
-	if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN):
+	if _held(KEY_S) or _held(KEY_DOWN):
 		input.y += 1.0
-	if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT):
+	if _held(KEY_A) or _held(KEY_LEFT):
 		input.x -= 1.0
-	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT):
+	if _held(KEY_D) or _held(KEY_RIGHT):
 		input.x += 1.0
-	if edge_scroll and not _panning and not _rotating and _window_has_mouse():
+	if edge_scroll and not DevConsole.is_open() and not _panning and not _rotating and _window_has_mouse():
 		var mp := get_viewport().get_mouse_position()
 		var sz := get_viewport().get_visible_rect().size
 		if mp.x <= edge_margin:
@@ -354,14 +354,14 @@ func _process(scaled_delta: float) -> void:
 			input.y -= 1.0
 		elif mp.y >= sz.y - edge_margin:
 			input.y += 1.0
-	var fast := fast_multiplier if Input.is_physical_key_pressed(KEY_SHIFT) else 1.0
-	if Input.is_physical_key_pressed(KEY_Q):
+	var fast := fast_multiplier if _held(KEY_SHIFT) else 1.0
+	if _held(KEY_Q):
 		_target_yaw += rotate_speed * delta
-	if Input.is_physical_key_pressed(KEY_E):
+	if _held(KEY_E):
 		_target_yaw -= rotate_speed * delta
-	if Input.is_physical_key_pressed(KEY_R):
+	if _held(KEY_R):
 		_target_tilt += tilt_speed * delta
-	if Input.is_physical_key_pressed(KEY_F):
+	if _held(KEY_F):
 		_target_tilt -= tilt_speed * delta
 	if input != Vector2.ZERO:
 		following = false
@@ -414,6 +414,11 @@ func _ground_level(at: Vector2) -> float:
 			Vector2(r, r) * 0.7, Vector2(-r, r) * 0.7, Vector2(r, -r) * 0.7, Vector2(-r, -r) * 0.7]:
 		sum += maxf(ground_height.call(at + o), 0.0)
 	return sum / 9.0
+
+
+## Key k is held - and the dev console isn't taking the keys.
+static func _held(k: Key) -> bool:
+	return Input.is_physical_key_pressed(k) and not DevConsole.is_open()
 
 
 func _window_has_mouse() -> bool:

@@ -1559,15 +1559,15 @@ func _placed_shapes() -> Array:
 ## on from there if it is blocked.
 func _site_spot(cell_id: int, b: String, at := Vector3.INF) -> Array:
 	var c := gen.cells[cell_id]
-	var storage := b == "storage"
-	if storage and (c.has_river or c.buildings.count("storage") >= Buildings.slots(Buildings.CellType.SETTLEMENT)):
+	var storage := Buildings.is_storage(b)
+	if storage and (c.has_river or Buildings.storage_count(c.buildings) >= Buildings.slots(Buildings.CellType.SETTLEMENT)):
 		return []
 	var type: int = c.cell_type if storage and c.cell_type != Buildings.CellType.NONE else Buildings.PLACEABLE[b].type
 	var area := build_area(c)
 	if area.size() < 3:
 		return []
 	var slots := _slots(c, type)
-	var i := c.buildings.count("storage") if storage else c.buildings.size() - c.buildings.count("storage")
+	var i := Buildings.storage_count(c.buildings) if storage else c.buildings.size() - Buildings.storage_count(c.buildings)
 	var exact := at != Vector3.INF
 	if not storage and not exact and i >= slots.size():
 		return [] # every slot is taken

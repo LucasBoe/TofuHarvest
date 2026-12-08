@@ -220,7 +220,7 @@ func _work_out(id: int, deadline := 0) -> Variant:
 	if not c.playable or c.rim or c.terrain == WorldCell.Terrain.LAKE \
 			or v.hamlet_ids.has(id) or id == v.hearth_cell:
 		return none
-	var used := c.buildings.size() - c.buildings.count("storage")
+	var used := c.buildings.size() - Buildings.storage_count(c.buildings)
 	if c.cell_type != Buildings.CellType.NONE:
 		if Buildings.slots(c.cell_type) == 0:
 			return none

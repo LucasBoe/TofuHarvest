@@ -33,6 +33,7 @@ const ICONS := {
 	"reedcamp": "grain",
 	"farm": "fields",
 	"gatherers": "food",
+	"food_storage": "food",
 	"fishers": "water",
 	"woodcamp": "wood",
 	"digpit": "mud",

@@ -24,6 +24,10 @@ var pixel_scale: int = 4
 const MARGIN := 1
 ## Quantization of the camera's depth along its view axis (world units).
 const DEPTH_STEP := 64.0
+## Blue of the sprites' silhouettes in the outline mask (under the 0.5 that
+## means "no line under it"): outline_close.gdshader bridges no gaps to
+## them, so a figure's outline follows its arms and legs.
+const SPRITE_MASK_BLUE := 0.25
 
 var source: Camera3D
 var rig: CameraController
@@ -266,7 +270,9 @@ func _sync_sprite_outlines() -> void:
 		copy.pixel_size = src.pixel_size
 		copy.billboard = src.billboard
 		copy.global_transform = src.global_transform
-		copy.modulate = _mask_mats[1 if _sprite_targets[i][1] else 0].albedo_color
+		var col := _mask_mats[1 if _sprite_targets[i][1] else 0].albedo_color
+		col.b = SPRITE_MASK_BLUE
+		copy.modulate = col
 
 
 ## `tex` with every opaque pixel white (kept per texture).

@@ -38,28 +38,27 @@ var _icons := {}
 var _flying := 0
 
 
-## `render_cam`: the low-res image's camera; `hud`: where the bubble goes,
-## placed with the `rig`'s camera on the world's pixel grid (as
-## WorldHamletFolk places its bubbles).
+## `render_cam`: the low-res image's camera; `ui`: the UI layer the bubble
+## goes on, placed with the `rig`'s camera (as WorldHamletFolk places its
+## bubbles).
 func setup(storage: WorldStorage, lord: PlayerRider, render_cam: Camera3D, rig: CameraController,
-		hud: CanvasLayer) -> void:
+		ui: CanvasLayer) -> void:
 	_storage = storage
 	_lord = lord
 	_render_cam = render_cam
 	_rig = rig
 	_view_cam = rig.camera
-	# After PixelView (100) has snapped its camera this frame: the bubble's
-	# grid follows the low-res image without lagging a frame.
+	# After PixelView (100) has snapped its camera this frame: the bubble
+	# follows the low-res image without lagging a frame.
 	process_priority = 101
 	_bubble = SpeechBubble.new()
 	_bubble.name = "StorageBubble"
 	_bubble.voice = 0.0 # a storage does not mumble
-	# An interface, not someone talking: its text in the world's pixels, so
-	# it zooms with the world like the bubble's shape.
-	_bubble.pixel_text = true
+	# Interface, not world: in the UI's pixels, the text in Grape Soda.
+	_bubble.ui = true
 	_bubble.visible = false
 	_bubble.picked.connect(_take)
-	hud.add_child(_bubble)
+	ui.add_child(_bubble)
 
 
 ## Rides the lord to storage b's door to look in.
@@ -154,15 +153,11 @@ func _icon(res: String) -> Texture2D:
 	return _icons[res]
 
 
-## Over the storage's top, on the world's pixel grid: the low-res image's
-## texels on screen, found from a point both cameras see (this runs after
-## PixelView snapped its camera, so they agree).
+## Over the storage's top (this runs after PixelView snapped its camera, so
+## it follows the low-res image).
 func _place() -> void:
-	var s := _rig.pixel_scale
 	var box := _target.local_box
 	var c := box.get_center()
 	var top := _target.node.global_transform * Vector3(c.x, box.end.y, c.z)
-	_bubble.unit = s
-	_bubble.grid = _view_cam.unproject_position(top) - _render_cam.unproject_position(top) * float(s)
 	top += _view_cam.global_basis.y * LIFT_PX * CameraController.SPRITE_PIXEL
 	_bubble.anchor = _view_cam.unproject_position(top).round()

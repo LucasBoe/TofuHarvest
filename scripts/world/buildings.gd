@@ -46,6 +46,7 @@ const DEFS := {
 	"woodcamp": {"name": "Woodcamp", "mesh": "gen://woodcamp", "roof": [], "props": []},
 	"fishers": {"name": "Fishers Hut", "mesh": "gen://fishers", "roof": [], "props": []},
 	"reedcamp": {"name": "Reedcamp", "mesh": "gen://reedcamp", "roof": [], "props": []},
+	"food_storage": {"name": "Food Storage", "mesh": "gen://food_storage", "roof": [], "props": []},
 	"storage": {"name": "Storage", "mesh": "gen://storage", "roof": [], "props": []},
 	"training_camp": {"name": "Training Camp", "mesh": "gen://training_camp", "roof": [], "props": []},
 }
@@ -64,13 +65,27 @@ const PLACEABLE := {
 	"woodcamp": {"type": CellType.WOODLAND, "needs": ["forest"], "cost": {"wood": 6}},
 	"digpit": {"type": CellType.SETTLEMENT, "needs": ["swamp"], "cost": {"wood": 4}},
 	"storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6}},
+	"food_storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 8, "reed": 4}},
 	"training_camp": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 8, "reed": 2}},
 }
-## Building materials, kept at the storages (WorldStorage) once there is one -
+## Goods kept in their matching storages (WorldStorage) once there is one -
 ## producers bring them there and builders fetch them from there; before
-## that (and for everything else: food, water) the clan hall holds the stock.
+## that, loose piles hold stock near the clan hall. Water stays at the hall.
 ## Display order on the storage deck.
-const STORED := ["wood", "planks", "reed", "stone", "turf", "mud"]
+const STORED := ["wood", "planks", "reed", "stone", "turf", "mud", "food"]
+## Storage categories share placement rules but keep their goods separate.
+static func is_storage(id: String) -> bool:
+	return id in ["storage", "food_storage"]
+
+
+static func storage_count(ids: Array[String]) -> int:
+	return ids.count("storage") + ids.count("food_storage")
+
+
+static func storage_accepts(id: String, res: String) -> bool:
+	return res == "food" if id == "food_storage" else id == "storage" and STORED.has(res) and res != "food"
+
+
 ## Display names of the terrain tags (for "Needs meadow or swamp").
 const NEED_NAMES := {
 	"meadow": "meadow", "swamp": "swamp", "forest": "forest", "shore": "a water's edge",

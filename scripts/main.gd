@@ -180,14 +180,14 @@ func _level_ready() -> void:
 	hamlet_folk = WorldHamletFolk.new()
 	hamlet_folk.name = "HamletFolk"
 	map.add_child(hamlet_folk)
-	hamlet_folk.setup(map, player, hearts, pixel_view.render_camera(), rig, hud)
+	hamlet_folk.setup(map, player, hearts, pixel_view.render_camera(), rig, ui)
 	_build_zones()
 	spots.focus_changed.connect(func() -> void: outline.call(null))
 	# Looking into a storage: its bubble on the HUD.
 	storage_visit = WorldStorageVisit.new()
 	storage_visit.name = "StorageVisit"
 	map.add_child(storage_visit)
-	storage_visit.setup(storage, player, pixel_view.render_camera(), rig, hud)
+	storage_visit.setup(storage, player, pixel_view.render_camera(), rig, ui)
 	world_input.setup_world(map, zones, spots, zone_ring, storage, storage_visit)
 	# Details panel for the selected building (bottom left).
 	var details := BuildingDetails.new()
@@ -693,6 +693,47 @@ func _unhandled_input(event: InputEvent) -> void:
 			# Dev: one more spearman, guarding the player.
 			map.spearmen().recruit(player, player.map_position())
 			audio.play("plop_high")
+
+
+# --- dev console (DevConsole) ------------------------------------------
+
+## The goods that lie in piles and storages (Buildings.STORED).
+func dev_items() -> Dictionary:
+	var out := {}
+	for r: String in Buildings.STORED:
+		out[r] = "a loose pile (counts in the stock)"
+	return out
+
+
+## Goods set down loose around `at`, as a villager drops them (a storage's
+## carriers bring them in).
+func dev_spawn_item(id: String, count: int, at: Vector3) -> String:
+	storage.deposit(id, count, map.player_paths.walkable_position(Vector2(at.x, at.z)))
+	return ""
+
+
+func dev_npcs() -> Dictionary:
+	return {
+		"villager": "a newcomer builder (at night: home in bed)",
+		"spearman": "guards the player",
+		"monster": "a swamp monster (by day it flies off to hide)",
+	}
+
+
+func dev_spawn_npc(id: String, count: int, at: Vector3) -> String:
+	for i in count:
+		var p := map.player_paths.walkable_position(dev_spread(Vector2(at.x, at.z), i, count))
+		match id:
+			"villager":
+				map.villagers().dev_spawn(p)
+			"spearman":
+				map.spearmen().recruit(player, p)
+			"monster":
+				map.monsters().dev_spawn(p)
+			_:
+				return "No one called \"%s\" here." % id
+	audio.play("plop_high")
+	return ""
 
 
 ## Dev check for --zonetest: plans the first cell in reach that has a valid

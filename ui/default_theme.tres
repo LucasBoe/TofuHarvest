@@ -179,7 +179,6 @@ texture_margin_bottom = 3.0
 color = Color(0.36078432, 0.24705882, 0.1882353, 1)
 grow_begin = -1.0
 grow_end = -1.0
-thickness = 1
 
 [sub_resource type="StyleBoxTexture" id="StyleBoxTexture_p6m4j"]
 content_margin_left = 0.0
@@ -509,7 +508,6 @@ texture_margin_bottom = 3.0
 color = Color(0.36078432, 0.24705882, 0.1882353, 1)
 grow_begin = -1.0
 grow_end = -1.0
-thickness = 1
 
 [sub_resource type="StyleBoxTexture" id="StyleBoxTexture_713h4"]
 content_margin_left = 0.0
@@ -640,7 +638,6 @@ texture_margin_bottom = 3.0
 color = Color(0.36078432, 0.24705882, 0.1882353, 1)
 grow_begin = -1.0
 grow_end = -1.0
-thickness = 1
 vertical = true
 
 [sub_resource type="StyleBoxTexture" id="StyleBoxTexture_i3vch"]

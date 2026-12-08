@@ -145,6 +145,7 @@ static func _built(key: String) -> Array:
 		"fishers": _fishers(b, variant)
 		"woodcamp": _woodcamp(b)
 		"storage": _storage(b)
+		"food_storage": _food_storage(b)
 		"training_camp": _training_camp(b)
 		"digpit": _digpit(b, PackedFloat32Array())
 		"hay": _hay(b)
@@ -622,6 +623,45 @@ static func _storage(b: _B) -> void:
 	b.box(Vector3(0, 0, d * 0.5 + 0.09), Vector3(0.34, under * 0.5, 0.16), Mat.PLANKS)
 	b.meta["deck"] = Vector3(w, h, d)
 	b.footprint = Vector2(w + 0.2, d + 0.4)
+
+
+## Round food room: a raised plank deck and short log posts matching storage,
+## with a woven enclosure, an open doorway and a low thatched cone.
+static func _food_storage(b: _B) -> void:
+	var st: Resource = style("food_storage")
+	var r: float = st.radius
+	var h: float = st.deck_height
+	var wr: float = st.wall_radius
+	var wh: float = st.wall_height
+	var pr: float = st.post_radius
+	for i in 8:
+		var a := TAU * i / 8.0
+		_post(b, Vector3(cos(a) * r * 0.76, 0, sin(a) * r * 0.76), h - 0.065, pr, 0.012)
+	for z: float in [-r * 0.5, r * 0.5]:
+		b.beam(Vector3(-r * 0.84, h - 0.07, z), Vector3(r * 0.84, h - 0.07, z), pr, 6, Mat.LOGS_H, Mat.LOG_END)
+	# Individual planks clipped to a circular outline.
+	for i in 15:
+		var x := (i - 7) * (r * 2.0 / 15.0)
+		var half_z := sqrt(maxf(r * r - pow(absf(x) + r / 15.0, 2.0), 0.01))
+		b.box(Vector3(x, h - 0.045, 0), Vector3(r * 2.0 / 15.0 - 0.008, 0.045, half_z * 2.0), Mat.PLANKS)
+	# Leave a front doorway; the vertical posts frame each woven panel.
+	for i in 12:
+		if i in [2, 3]:
+			continue
+		var a := TAU * i / 12.0
+		var a1 := TAU * (i + 1) / 12.0
+		var start := Vector3(cos(a) * wr, h, sin(a) * wr)
+		var end := Vector3(cos(a1) * wr, h, sin(a1) * wr)
+		_sheet(b, start, (end - start).normalized(), Vector3(cos((a + a1) * 0.5), 0, sin((a + a1) * 0.5)), start.distance_to(end), wh, Mat.WATTLE)
+		b.beam(start, start + Vector3.UP * wh, pr * 0.65, 5, Mat.TIMBER, Mat.LOG_END)
+	var top := h + wh
+	b.frustum(Vector3(0, top, 0), wr + 0.16, 0.045, st.roof_height, 16, Mat.THATCH)
+	b.prism(Vector3(0, top + float(st.roof_height) - 0.015, 0), 0.07, 0.045, 8, Mat.TIMBER)
+	b.box(Vector3(0, 0, r + 0.06), Vector3(0.4, h * 0.45, 0.2), Mat.PLANKS)
+	# The visible food stack stands on the front landing by the doorway.
+	b.meta["deck"] = Vector3(r * 1.3, h, r * 1.3)
+	b.meta["food_landing"] = Vector3(0, h, r * 0.76)
+	b.footprint = Vector2(r * 2.0 + 0.1, r * 2.0 + 0.35)
 
 
 ## Training Camp: a yard of trodden earth where the clan drills with the

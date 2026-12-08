@@ -23,3 +23,11 @@ the new animation strip.
 
 `mist_animation.png` is preserved as the original detailed nine-frame strip.
 `mist_animation_simplified.png` uses broader fog masses with smoother interiors.
+
+# Sword hits
+
+`hit_burst.png` is the burst where a blow lands in the prologue fight. It is
+a row of square frames (9 × 9 now), played left to right at 18 fps in game
+time, so the hit-stop holds the first frame. It is drawn unlit and without an
+outline, and it may be see-through. When the assassin stabs the player, it is
+tinted red. The swing's trail is `../characters/player_swing.png`.

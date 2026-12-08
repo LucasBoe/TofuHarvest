@@ -13,6 +13,12 @@ extends Node3D
 ## hurt); it heals slowly, faster in the fire's warmth; at 0 health he comes
 ## to again by the fire, healed. What he takes out of storages (cargo) rides
 ## packed on the horse's back.
+## On foot (go_on_foot: a level where he has left the horse, as the
+## prologue): his sheet instead (FigureSheet: walking, and poses such as an
+## attack - play()), no horse, no torch; footsteps (the level picks them for
+## the ground: set_steps).
+## Follows a figure (follow(): a level's right click on it) as a spearman
+## his charge; holds a small thing in his hands (hold(): a scene's prop).
 
 signal selection_changed(selected: bool)
 ## His cargo changed (packed, or emptied for a new map).
@@ -43,6 +49,13 @@ const PACK_PX := Vector2(8, 8)
 const PACK_BEHIND := 0.1
 ## The most items he carries (taken out of storages one at a time).
 const CARRY_MAX := 5
+## Following (follow): he keeps FOLLOW_DIST from the figure, on his side of
+## it; stands while it stays within FOLLOW_LEAVE more of that, sets out once
+## it goes, the walk re-planned as it moves on (FOLLOW_REPLAN) - as a
+## spearman by his charge.
+const FOLLOW_DIST := 1.4
+const FOLLOW_LEAVE := 1.2
+const FOLLOW_REPLAN := 1.0
 ## The trot (sheet frames 1.., frame 0 stands still): per frame the pose of
 ## the hind near, hind far, front near and front far leg, and how many pixels
 ## the body rides up. Strides (each pair spread, the near leg forward, the far
@@ -95,6 +108,30 @@ var _home := Vector2.ZERO
 var cargo := {}
 var _pack: Sprite3D
 var _art_w := 24
+var _shadow: MeshInstance3D
+## On foot (go_on_foot): his sheet, its walking frames (0: on horseback),
+## and the figure's size, bar height and stride for them.
+var _foot: FigureSheet
+var _foot_rows := PackedStringArray()
+var _foot_frames := 0
+## A pose playing once (play): its row (0: none) and time.
+var _pose_row := 0
+var _pose_t := 0.0
+var _pose_fps := 8.0
+var _figure_px := FIGURE_PX
+var _bar_lift := BAR_LIFT_PX
+var _step_len := TROT_STEP
+## On foot: his footsteps, one per footfall (set_steps).
+var _feet: AudioStreamPlayer3D
+## The figure he follows (follow; null: none), and where his walk to it
+## goes.
+var follow_target: Node3D
+var _follow_goal := Vector2.INF
+## What he holds (hold), its offset (pixels: bottom-left from his feet).
+var _held: Sprite3D
+## How many walks he has been sent on (walk_to): a scene that sends him
+## itself can tell its own orders from the player's.
+var walk_orders := 0
 
 
 func setup(p_ground: LevelGround, start: Vector2) -> void:
@@ -130,7 +167,8 @@ func _build() -> void:
 	WorldVillagers.lit(_sprite)
 	_sprite.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(_sprite)
-	add_child(WorldVillagers.blob_shadow(2.4))
+	_shadow = WorldVillagers.blob_shadow(2.4)
+	add_child(_shadow)
 	_bar = WorldVillagers.health_bar()
 	add_child(_bar)
 	_marker = WorldVillagers.selection_marker()
@@ -174,17 +212,137 @@ func _build() -> void:
 
 
 func teleport(p: Vector2) -> void:
+	follow_target = null
 	_target = p
 	_moving = false
 	_path = PackedVector2Array()
 	position = Vector3(p.x, ground.height_at(p), p.y)
 
 
-## Ride to map point p - around obstacles, or as close as he can get.
+## On foot from now on: his figure from `art`, a sheet of `cell`-sized
+## frames (FigureSheet: row 0 walking, frame 0 also standing still; the rows
+## below poses, named by `rows` for play()) - no horse, no torch; picking,
+## the health bar and the arrow fit the smaller figure. `p_speed`: his
+## walking pace; `step`: world units walked per frame.
+func go_on_foot(art: Texture2D, cell: Vector2i, rows := PackedStringArray(), p_speed := 2.5, step := 0.36) -> void:
+	if _sprite == null:
+		_build()
+	_foot = FigureSheet.build(art, cell)
+	_foot_rows = rows
+	_sprite.texture = ImageTexture.create_from_image(_foot.image)
+	_sprite.frame = 0
+	_sprite.hframes = _foot.columns
+	_sprite.vframes = _foot.counts.size()
+	_sprite.offset = Vector2(-floorf(_foot.cell_size.x * 0.5), -1)
+	var w := _foot.figure.x
+	var h := _foot.figure.y
+	_art_w = w
+	_foot_frames = _foot.counts[0]
+	_figure_px = Vector2(h, ceilf(w * 0.5) + 1)
+	_bar_lift = h + 3.0
+	_step_len = step
+	speed = p_speed
+	_hand.visible = false
+	_horse.stop()
+	_shadow.queue_free()
+	_shadow = WorldVillagers.blob_shadow(1.4)
+	add_child(_shadow)
+	if _feet == null:
+		_feet = AudioStreamPlayer3D.new()
+		_feet.name = "Feet"
+		_feet.max_polyphony = 2
+		add_child(_feet)
+
+
+## On foot: plays his sheet's row named `pose` once (`p_fps` frames a
+## second) - an attack - then he walks and stands again.
+func play(pose: String, p_fps := 8.0) -> void:
+	var row := _foot_rows.find(pose)
+	if _foot == null or row <= 0 or row >= _foot.counts.size():
+		push_warning("PlayerRider: no pose \"%s\" in his sheet" % pose)
+		return
+	_pose_row = row
+	_pose_t = 0.0
+	_pose_fps = p_fps
+
+
+## On foot: his footsteps - `stream` played once per footfall (an
+## AudioStreamRandomizer of step sounds), `db` loud. The level picks them by
+## the ground he walks on (and may change them every frame).
+func set_steps(stream: AudioStream, db := 0.0) -> void:
+	if _feet == null:
+		return
+	if _feet.stream != stream:
+		_feet.stream = stream
+	_feet.volume_db = db
+
+
+## His footsteps' player (on foot; null on horseback).
+func feet_player() -> AudioStreamPlayer3D:
+	return _feet
+
+
+## Ride to map point p - around obstacles, or as close as he can get. Ends
+## following.
 func walk_to(p: Vector2) -> void:
+	walk_orders += 1
+	follow_target = null
+	_go(p)
+
+
+## Follows `target` (a Node3D on the ground: a level figure) until he is sent
+## elsewhere (walk_to) or it is gone (freed or hidden).
+func follow(target: Node3D) -> void:
+	follow_target = target if target != self else null
+	_follow_goal = Vector2.INF
+	_follow_step(true)
+
+
+## Turns to face map point `p` (standing).
+func face_toward(p: Vector2) -> void:
+	_face(p - map_position())
+
+
+## Stops where he is (a scene's own doing: not a walk order).
+func halt() -> void:
+	_path = PackedVector2Array()
+	_path_i = 0
+	_moving = false
+
+
+## Holds `tex` in his hands (null: nothing), its bottom-left `at` pixels from
+## his feet's middle; it rides up and down with his steps.
+func hold(tex: Texture2D, at := Vector2i.ZERO) -> void:
+	if tex == null:
+		if _held:
+			_held.visible = false
+		return
+	if _held == null:
+		_held = Sprite3D.new()
+		_held.name = "Held"
+		_held.pixel_size = CameraController.SPRITE_PIXEL
+		_held.centered = false
+		_held.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		_held.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		_held.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+		_held.shaded = true
+		_held.double_sided = true
+		_held.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		WorldVillagers.lit(_held)
+		add_child(_held)
+	_held.texture = tex
+	_held.offset = Vector2(at)
+	_held.visible = true
+
+
+## Walks to `p` (at height `y` on a stacked ground, if given).
+func _go(p: Vector2, y := NAN) -> void:
 	if ground == null:
 		return
-	_path = ground.walk_path(map_position(), p)
+	if not is_nan(y) and ground is GridGround:
+		_path = (ground as GridGround).walk_path_between(global_position, Vector3(p.x, y, p.y))
+	else:
+		_path = ground.walk_path(map_position(), p)
 	_path_i = 0
 	_moving = not _path.is_empty()
 	if _moving:
@@ -204,10 +362,10 @@ func hurt(amount: float) -> void:
 ## sprite stands) to his figure, or -1 if it misses.
 func ray_distance(origin: Vector3, dir: Vector3, up: Vector3) -> float:
 	var px := CameraController.SPRITE_PIXEL
-	var c := position + up * (FIGURE_PX.x * 0.5 * px)
+	var c := position + up * (_figure_px.x * 0.5 * px)
 	var t := (c - origin).dot(dir)
 	var off := (c - origin) - dir * t
-	if absf(off.dot(up)) < FIGURE_PX.x * 0.5 * px and (off - up * off.dot(up)).length() < FIGURE_PX.y * px:
+	if absf(off.dot(up)) < _figure_px.x * 0.5 * px and (off - up * off.dot(up)).length() < _figure_px.y * px:
 		return t
 	return -1.0
 
@@ -215,6 +373,16 @@ func ray_distance(origin: Vector3, dir: Vector3, up: Vector3) -> float:
 ## His figure (picking, the hover outline).
 func sprite() -> Sprite3D:
 	return _sprite
+
+
+## On foot: his sheet (null on horseback), and the row a pose is on (-1:
+## none).
+func foot_sheet() -> FigureSheet:
+	return _foot
+
+
+func foot_row(pose: String) -> int:
+	return _foot_rows.find(pose) if _foot else -1
 
 
 func is_moving() -> bool:
@@ -233,10 +401,11 @@ func _process(delta: float) -> void:
 	if ground == null:
 		return
 	_t += delta
+	_follow_step()
 	var here := map_position()
 	if _moving:
 		var step := speed * delta * ground.speed_factor(here)
-		_walk_t += step / TROT_STEP
+		_walk_t += step / _step_len
 		while _path_i < _path.size():
 			var to := _path[_path_i] - here
 			var d := to.length()
@@ -252,12 +421,27 @@ func _process(delta: float) -> void:
 	position = Vector3(here.x, ground.height_at(here) + 0.05, here.y)
 	# Trot frames while riding (the torch rides up and down with him).
 	var f := int(_walk_t) % TROT.size() if _moving else -1
-	_sprite.frame = f + 1
+	if _foot_frames > 0:
+		# (The even frames put a foot down.)
+		var ff := int(_walk_t) % _foot_frames if _moving else 0
+		if _moving and ff != _sprite.frame and ff % 2 == 0 and _feet.stream:
+			_feet.play()
+		if _pose_row > 0:
+			# A pose plays out first.
+			_pose_t += delta
+			var i := int(_pose_t * _pose_fps)
+			if i < _foot.counts[_pose_row]:
+				ff = _foot.frame(_pose_row, i)
+			else:
+				_pose_row = 0
+		_sprite.frame = ff
+	else:
+		_sprite.frame = f + 1
 	_hand.position.y = (TORCH_PX.y + (TROT[f][4] as int if f >= 0 else 0)) * CameraController.SPRITE_PIXEL
 	_light.light_energy = lerpf(1.4, 3.4, night) + 0.35 * _flicker.get_noise_1d(_t * 12.0)
 	_light.omni_range = lerpf(12.0, 16.0, night)
 	# Horse sound while riding.
-	if _moving and not _horse.playing:
+	if _moving and not _horse.playing and _foot_frames == 0:
 		_horse.play()
 	elif not _moving and _horse.playing:
 		_horse.stop()
@@ -267,6 +451,35 @@ func _process(delta: float) -> void:
 	_update_marker()
 	if _pack.visible:
 		_pack.position = _pack_offset()
+	if _held and _held.visible:
+		# In front of him, up a pixel with him on the odd (raised) frames.
+		var cam := get_viewport().get_camera_3d()
+		var up := 1.0 if _foot_frames > 0 and _sprite.frame < _foot_frames and _sprite.frame % 2 == 1 else 0.0
+		_held.position = _sprite.position + (cam.global_basis.z * 0.05 if cam else Vector3.ZERO) \
+			+ (cam.global_basis.y if cam else Vector3.UP) * up * CameraController.SPRITE_PIXEL
+
+
+## Following: sets out for his spot beside the figure once it has gone
+## (`force`: now), re-planned as it moves on.
+func _follow_step(force := false) -> void:
+	var t := follow_target
+	if t == null:
+		return
+	if not is_instance_valid(t) or not t.is_visible_in_tree():
+		follow_target = null
+		return
+	var at := Vector2(t.global_position.x, t.global_position.z)
+	var here := map_position()
+	var away := here - at
+	var spot := at + (away.normalized() if away.length() > 0.01 else Vector2.RIGHT) * FOLLOW_DIST
+	var go := force
+	if _moving:
+		go = go or spot.distance_to(_follow_goal) > FOLLOW_REPLAN
+	else:
+		go = go or here.distance_to(at) > FOLLOW_DIST + FOLLOW_LEAVE
+	if go:
+		_follow_goal = spot
+		_go(spot, t.global_position.y)
 
 
 ## Items he carries.
@@ -313,7 +526,7 @@ func _update_bar() -> void:
 	if not _bar.visible:
 		return
 	_bar.texture = WorldVillagers.health_bar_texture(health, MAX_HEALTH)
-	_bar.position = _sprite.position + cam.global_basis.y * BAR_LIFT_PX * CameraController.SPRITE_PIXEL
+	_bar.position = _sprite.position + cam.global_basis.y * _bar_lift * CameraController.SPRITE_PIXEL
 
 
 ## The gold arrow over his head while selected (over the health bar while it
@@ -324,7 +537,7 @@ func _update_marker() -> void:
 	if not _marker.visible:
 		return
 	var bob := roundf(sin(Time.get_ticks_msec() * 0.006))
-	var lift := BAR_LIFT_PX + WorldVillagers.BAR_H + 2.0 if _bar.visible else BAR_LIFT_PX + 2.0
+	var lift := _bar_lift + WorldVillagers.BAR_H + 2.0 if _bar.visible else _bar_lift + 2.0
 	_marker.position = _sprite.position + cam.global_basis.y * (lift + bob) * CameraController.SPRITE_PIXEL
 
 

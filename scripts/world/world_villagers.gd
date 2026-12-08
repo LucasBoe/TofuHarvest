@@ -470,9 +470,10 @@ func build(p_gen: WorldGenerator, p_village: WorldVillage, p_economy: WorldEcono
 ## workplace if no bed is left). `at_home`: a newcomer, who steps out of
 ## their new home instead of starting at work - or out of `born_at` (a
 ## couple's house; their bed then the free one nearest to it). `place`: the
-## building they work for (null for builders).
+## building they work for (null for builders). `appear_at`: where they
+## start instead, if it is work time (the dev console's spawn).
 func _spawn(job: int, work: Vector2, spots: PackedVector2Array, at_home := false, place: WorldBuilding = null,
-		born_at: WorldBuilding = null) -> Worker:
+		born_at: WorldBuilding = null, appear_at := Vector2.INF) -> Worker:
 	var w := Worker.new()
 	w.job = job
 	w.work = work
@@ -495,6 +496,8 @@ func _spawn(job: int, work: Vector2, spots: PackedVector2Array, at_home := false
 		var at := w.home if at_home else w.work + Vector2(_rng.randf_range(-0.5, 0.5), _rng.randf_range(-0.5, 0.5))
 		if at_home and born_at:
 			at = _door(born_at)
+		if appear_at.is_finite():
+			at = appear_at
 		_place(w, at)
 		_next_cycle(w)
 	else:
@@ -503,6 +506,12 @@ func _spawn(job: int, work: Vector2, spots: PackedVector2Array, at_home := false
 		w.sprite.visible = false
 	population_changed.emit()
 	return w
+
+
+## Dev (the console's `npc villager`): a newcomer builder at `at` - or, out
+## of work hours, at home in bed at once.
+func dev_spawn(at: Vector2) -> void:
+	_spawn(Job.BUILDER, _hall(), PackedVector2Array(), false, null, null, at)
 
 
 ## Newcomers move in over time, the faster the more beds are free (`days`:
@@ -534,7 +543,7 @@ func _hall() -> Vector2:
 func _drop_point(w: Worker, res: String, fallback: Vector2) -> Vector2:
 	w.into = null
 	if Buildings.STORED.has(res) and storage:
-		var b := storage.storage_with_room(w.pos)
+		var b := storage.storage_with_room(w.pos, res)
 		if b:
 			w.into = b
 			return WorldStorage.door(b)

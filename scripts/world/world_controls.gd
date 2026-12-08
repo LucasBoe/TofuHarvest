@@ -77,7 +77,7 @@ func _process(delta: float) -> void:
 	if map == null:
 		return
 	super._process(delta)
-	spots.show_all = all_spots or Input.is_physical_key_pressed(KEY_ALT)
+	spots.show_all = all_spots or (Input.is_physical_key_pressed(KEY_ALT) and not DevConsole.is_open())
 	# (Over a unit - or beside the player - a click takes it, not a peg.)
 	spots.suppressed = zone_ring.is_open() or map.road_tool or _mouse_over_ui or not hover_unit.is_empty()
 

@@ -120,13 +120,13 @@ func _spec() -> Array:
 	if _building.def_id == "fire":
 		out.append(["row", "Keeps the village warm", "", ""])
 		return out
-	if _building.def_id == "storage":
+	if Buildings.is_storage(_building.def_id):
 		var held: Dictionary = storage.contents(_building) if storage else {}
-		out.append(["row", "Building materials", "%d / %d" % [storage.stored(_building), WorldStorage.CAPACITY] if storage else "", ""])
+		out.append(["row", "Food" if _building.def_id == "food_storage" else "Building materials", "%d / %d" % [storage.stored(_building), WorldStorage.CAPACITY] if storage else "", ""])
 		for r: String in held:
 			out.append(["row", r.capitalize(), str(held[r]), r])
 		if held.is_empty():
-			out.append(["note", "Empty - wood, reed and mud are brought here."])
+			out.append(["note", "Empty - food is brought here." if _building.def_id == "food_storage" else "Empty - wood, reed and mud are brought here."])
 		elif storage and storage.room(_building) <= 0:
 			out.append(["note", "Full - more is left lying loose."])
 		return out

@@ -11,6 +11,7 @@ shader_type spatial;
 // the player is inside dissolve in the camera's view; their shadows stay.
 render_mode cull_back;
 #include "res://shaders/pixel.gdshaderinc"
+#include "res://shaders/level_mood.gdshaderinc"
 
 uniform vec3 stone : source_color = vec3(0.47, 0.50, 0.46);
 uniform vec3 stone_warm : source_color = vec3(0.53, 0.51, 0.45);
@@ -51,6 +52,14 @@ float h21(vec2 p) {
 	return px_hash(vec3(p, 17.0));
 }
 
+// Smooth value noise (stains a few metres across).
+float vn21(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
+}
+
 float bayer4(vec2 p) {
 	ivec2 q = ivec2(mod(p, 4.0));
 	int i = q.x + q.y * 4;
@@ -77,6 +86,11 @@ void fragment() {
 	vec2 T = floor(UV / PIXEL);           // texel ids on the surface
 	vec2 U = (T + 0.5) * PIXEL;           // texel centers (world units)
 	vec3 base = mix(stone, stone_warm, h21(floor(U / 1.7)) * 0.5);
+	// Damp and dusty patches a few metres across, in flat steps (texel
+	// snapped, so a texel is one or the other).
+	vec3 sp = floor(world_pos / PIXEL) * PIXEL;
+	float stain = vn21(vec2(sp.x + sp.z * 0.7, sp.y + sp.z * 0.5) * 0.42);
+	base *= stain < 0.3 ? 0.86 : (stain > 0.74 ? 1.06 : 1.0);
 	vec3 col = base;
 	float grime = 0.0;
 
@@ -176,10 +190,16 @@ void fragment() {
 		float b = thin > 0.5 ? bx : floor(bx / 2.0) * 2.0;
 		float r = h21(vec2(b, row));
 		float tall = 6.0 - floor(h21(vec2(b, row + 11.0)) * 2.6);
-		vec3 bind = r < 0.25 ? vec3(0.42, 0.08, 0.07) : (r < 0.45 ? vec3(0.36, 0.2, 0.1)
-			: (r < 0.6 ? vec3(0.13, 0.22, 0.14) : (r < 0.72 ? vec3(0.13, 0.14, 0.26)
-			: (r < 0.86 ? vec3(0.5, 0.35, 0.14) : vec3(0.1, 0.08, 0.07)))));
+		vec3 bind = r < 0.22 ? vec3(0.42, 0.08, 0.07) : (r < 0.4 ? vec3(0.36, 0.2, 0.1)
+			: (r < 0.53 ? vec3(0.13, 0.22, 0.14) : (r < 0.64 ? vec3(0.13, 0.14, 0.26)
+			: (r < 0.78 ? vec3(0.5, 0.35, 0.14) : (r < 0.86 ? vec3(0.6, 0.53, 0.38)
+			: (r < 0.92 ? vec3(0.27, 0.07, 0.16) : vec3(0.1, 0.08, 0.07)))))));
 		col = bind * (0.85 + h21(vec2(b, row + 5.0)) * 0.3);
+		// Bays of shelving a little lighter or darker (older, sunned).
+		col *= 0.8 + 0.3 * h21(vec2(floor(T.x / 13.0), row * 0.37 + 41.0));
+		// A run of matching volumes now and then (a set).
+		float set_r = h21(vec2(floor(bx / 9.0), row + 51.0));
+		if (set_r > 0.82) col = mix(col, vec3(0.38, 0.1, 0.08) * (0.9 + 0.2 * h21(vec2(b, 2.0))), 0.8);
 		if (thin < 0.5 && mod(bx, 2.0) >= 1.0) col *= 0.8;
 		if (abs(ly - (2.0 + floor(r * 3.0))) < 0.5 && h21(vec2(b, row + 3.0)) > 0.45) col = vec3(0.62, 0.48, 0.2);
 		if (ly < 1.0) col = book_shelf * 1.3;
@@ -211,6 +231,9 @@ void fragment() {
 	ALBEDO = col;
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
+	// Candle and fire light (mood_glow), the murk of the depths.
+	vec3 glow = glow_count > 0 ? mood_glow(world_pos, world_nrm, FRAGCOORD.xy) : vec3(0.0);
+	float murk = mood_murk(world_pos, FRAGCOORD.xy);
 	if (mat == 3) {
 		ALBEDO = vec3(0.0);
 		EMISSION = void_color;
@@ -247,6 +270,9 @@ void fragment() {
 		ALBEDO = vec3(0.0);
 		EMISSION = e;
 	}
+	EMISSION += ALBEDO * glow * (1.0 - murk * 0.5);
+	ALBEDO *= 1.0 - murk;
+	EMISSION = EMISSION * (1.0 - murk * 0.6) + murk_color * murk;
 }
 
 void light() {
@@ -254,5 +280,5 @@ void light() {
 	ndl = clamp(ndl, 0.0, 1.0);
 	// Flat bands: the stone reads in a few tones, like painted pixel art.
 	float b = ndl > 0.72 ? 1.0 : (ndl > 0.45 ? 0.72 : shade_floor);
-	DIFFUSE_LIGHT += b * ATTENUATION * LIGHT_COLOR / PI;
+	DIFFUSE_LIGHT += b * mood_pool(ATTENUATION, LIGHT_IS_DIRECTIONAL, FRAGCOORD.xy) * LIGHT_COLOR / PI;
 }
