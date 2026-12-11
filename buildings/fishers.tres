@@ -1,7 +1,7 @@
 [gd_resource type="Resource" script_class="FishersStyle" load_steps=7 format=3 uid="uid://cnc5qrvxp0t5m"]
 
-[ext_resource type="Script" uid="uid://c6tfqcqs8tgp2" path="res://scripts/world/styles/deco_entry.gd" id="1_4jjmf"]
-[ext_resource type="Script" uid="uid://bi76i6epdsj1v" path="res://scripts/world/styles/fishers_style.gd" id="2_eqjxr"]
+[ext_resource type="Script" uid="uid://c6tfqcqs8tgp2" path="res://scripts/core/village/styles/deco_entry.gd" id="1_4jjmf"]
+[ext_resource type="Script" uid="uid://bi76i6epdsj1v" path="res://scripts/core/village/styles/fishers_style.gd" id="2_eqjxr"]
 
 [sub_resource type="Resource" id="Resource_duife"]
 script = ExtResource("1_4jjmf")

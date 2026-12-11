@@ -1,6 +1,6 @@
 class_name AudioManager
 extends LevelAudio
-## The world map's sound (res://audio), on top of a level's (LevelAudio: the
+## Chapter I's sound (res://audio), on top of a level's (LevelAudio: the
 ## listener, positional range, UI sounds); setup_world() once the day / night
 ## cycle is up:
 ##   - daytime meadow and forest ambience, and a nighttime loop in open land
@@ -13,7 +13,7 @@ extends LevelAudio
 ##     focus point, turned with the camera (screen left = left ear); range and
 ##     falloff cover the visible ground, keeping screen-edge sounds audible.
 
-var map: WorldMap
+var map: Land
 
 var _day_night: DayNightCycle
 var _meadow: AudioStreamPlayer
@@ -38,7 +38,7 @@ var _damage_players: Dictionary = {}
 
 
 ## The world's ambience and sounds (after LevelAudio.setup).
-func setup_world(p_map: WorldMap, p_day_night: DayNightCycle) -> void:
+func setup_world(p_map: Land, p_day_night: DayNightCycle) -> void:
 	map = p_map
 	_day_night = p_day_night
 	_meadow = add_loop("ambient_meadow_loop", -60.0)
@@ -90,10 +90,10 @@ func setup_world(p_map: WorldMap, p_day_night: DayNightCycle) -> void:
 	# Nests: a monster comes out of one shrieking; a poke; one collapsing.
 	map.monsters().shrieked.connect(func(pos: Vector2) -> void: _on_damage("monster_shreak", pos))
 	map.nests().damaged.connect(func(pos: Vector2) -> void: _on_damage("monster_hit", pos))
-	map.nests().destroyed.connect(func(n: WorldNests.Nest) -> void:
+	map.nests().destroyed.connect(func(n: Nests.Nest) -> void:
 		_on_damage("monster_shreak", n.pos)
 		_on_damage("npc_hit", n.pos))
-	map.hovered_cell_changed.connect(func(c: WorldCell) -> void:
+	map.hovered_cell_changed.connect(func(c: Cell) -> void:
 		if c != null:
 			play("hover"))
 

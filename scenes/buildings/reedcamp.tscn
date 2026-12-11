@@ -1,7 +1,7 @@
 [gd_scene load_steps=9 format=4 uid="uid://r4dwgf8fiqiu"]
 
 [ext_resource type="Shader" uid="uid://drqouj036vcq4" path="res://shaders/building_outline.gdshader" id="1_lt0v7"]
-[ext_resource type="Script" uid="uid://cpy5e5sgdvwj1" path="res://scripts/world/building_model.gd" id="1_model"]
+[ext_resource type="Script" uid="uid://cpy5e5sgdvwj1" path="res://scripts/core/village/building_model.gd" id="1_model"]
 [ext_resource type="Shader" uid="uid://c8hdhocpmh2sa" path="res://shaders/building.gdshader" id="2_da7b8"]
 [ext_resource type="Resource" path="res://buildings/reedcamp.tres" id="4_isw27"]
 

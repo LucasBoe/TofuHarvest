@@ -1,0 +1,403 @@
+class_name BuildSpots
+extends Node3D
+## Free building spots as ghost pegs: a pale, see-through wooden peg on each
+## spot, standing EXACTLY where a building ordered on it will stand. The
+## pegs rise out of the ground as the cursor comes near (all the way up close
+## by, half sunk further out) and sink back as it moves on:
+##   hover:    the pegs near the cursor; the one a left click would take
+##             (the nearest in the cell under the cursor, `focus`) stands
+##             fully up with the hover outline (Main draws it) - none while
+##             a unit under the cursor takes the click (`unit_hovered`)
+##   ring:     the ring opens on that peg (`chosen`): it stays up, the others
+##             sink; the building ordered there is built on it, and the
+##             site's flag grows out of it (Construction)
+##   Alt held: every peg on explored ground, all the way up
+##
+## A spot is a slot (Village.free_slots) whose building still fits
+## there exactly: a zoned cell's free slots of its type; an open cell's
+## settlement slots, plus by the water (shore, swamp) its shore slots (the
+## fishers hut needs one on the bank). The slow bank search runs a slice per
+## frame (Village.slots_ready): a cell's pegs show once it is done. The ring locks what does not fit on the chosen peg
+## (Zones.options_at). Storage has no slot of its own: it goes on a peg
+## too, or (cells without pegs, e.g. the hall) wherever it fits.
+
+signal focus_changed
+
+## Pegs within NEAR of the cursor rise; all the way within NEAR_FULL (map units).
+const NEAR := 9.0
+const NEAR_FULL := 3.0
+## Peg: a short post standing on the ground. Chunkier than a real peg, so it
+## still reads at the low-res pixel scale from the steep camera.
+const PEG_SIZE := Vector3(0.26, 0.55, 0.26)
+const PEG_COLOR := Color(0.95, 0.92, 0.84, 0.7)
+## A faint glow, so the ghosts still read at night.
+const PEG_GLOW := 0.35
+## How fast pegs move to their height (1/s, real time: also while paused).
+const RISE_SPEED := 9.0
+## Peg heights are worked out again once the cursor moved this far.
+const MOVE_STEP := 0.4
+## Time per frame for working out spots (ms).
+const BUDGET_MS := 3.0
+## An open cell's shore slot this close to a settlement slot is left out.
+const MERGE := 1.5
+const NONE := Vector3.INF
+
+var zones: Zones
+## Has this map position been seen? (unset: everything counts)
+var explored: Callable
+## Every free spot on explored ground (Alt held).
+var show_all := false:
+	set(v):
+		if v != show_all:
+			show_all = v
+			_dirty = true
+## No hover pegs, e.g. while a tool is on or the cursor is over the HUD
+## (Alt still raises them all).
+var suppressed := false:
+	set(v):
+		if v != suppressed:
+			suppressed = v
+			_dirty = true
+## A unit under the cursor takes a left click (units come first): the pegs
+## stay up, but none is the focus.
+var unit_hovered := false:
+	set(v):
+		if v != unit_hovered:
+			unit_hovered = v
+			_dirty = true
+## The peg the ring is open on (NONE: none): it alone stays up.
+var chosen := NONE:
+	set(v):
+		if v != chosen:
+			chosen = v
+			_dirty = true
+## The peg a left click would take (or the chosen one), drawn on its own
+## so it can carry the outline (focus_node). NONE: none.
+var focus := NONE
+
+## Cursor on the ground (map position), or null.
+var _cursor: Variant = null
+var _drawn_at := Vector2.INF
+## Cell id -> its free spots (PackedVector3Array of x, z, yaw).
+var _spots := {}
+## Every cell, nearest the village first: worked out ahead a little each
+## frame, so Alt finds them ready.
+var _queue := PackedInt32Array()
+var _queue_pos := 0
+## Longest _process so far in µs (dev check: chapter_1.gd --spots).
+var worst_us := 0
+## Pegs up or on their way: spot (map position) -> [ground point (Vector3),
+## height 0..1, target height 0..1]. Gone once sunk.
+var _pegs := {}
+var _multi: MultiMeshInstance3D
+var _focus_node: MeshInstance3D
+var _moving := false
+var _last_tick := 0
+var _dirty := true
+
+
+func setup(p_zones: Zones) -> void:
+	zones = p_zones
+	if _multi == null:
+		var mat := StandardMaterial3D.new()
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.albedo_color = PEG_COLOR
+		mat.emission_enabled = true
+		mat.emission = Color(PEG_COLOR, 1.0)
+		mat.emission_energy_multiplier = PEG_GLOW
+		var box := BoxMesh.new()
+		box.size = PEG_SIZE
+		box.material = mat
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = box
+		_multi = MultiMeshInstance3D.new()
+		_multi.name = "SpotPegs"
+		_multi.multimesh = mm
+		_multi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(_multi)
+		_focus_node = MeshInstance3D.new()
+		_focus_node.name = "FocusPeg"
+		_focus_node.mesh = box
+		_focus_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_focus_node.visible = false
+		add_child(_focus_node)
+	_pegs.clear()
+	chosen = NONE
+	_set_focus(NONE)
+	_write()
+	Village.warm_slot_models()
+	invalidate()
+
+
+## The map changed: work every cell's spots out again (cheap after the first
+## time: Village caches the slots themselves).
+func invalidate() -> void:
+	_spots.clear()
+	_dirty = true
+	_queue = PackedInt32Array()
+	_queue_pos = 0
+	if zones == null or zones.gen == null or zones.village == null:
+		return
+	var gen := zones.gen
+	var home := gen.cells[zones.village.hearth_cell].centroid if zones.village.hearth_cell >= 0 else Vector2.ZERO
+	var ids: Array = []
+	for c in gen.cells:
+		if c.playable and not c.rim:
+			ids.append(c.id)
+	ids.sort_custom(func(a: int, b: int) -> bool:
+		return gen.cells[a].centroid.distance_squared_to(home) < gen.cells[b].centroid.distance_squared_to(home))
+	_queue = PackedInt32Array(ids)
+
+
+## A site was laid out or removed in this cell: its spots change.
+func invalidate_cell(id: int) -> void:
+	_spots.erase(id)
+	_dirty = true
+
+
+## The peg at `at` is used up (a building was ordered on it): gone at once,
+## the site's flag grows there instead.
+func consume(at: Vector3) -> void:
+	if at == NONE:
+		return
+	_pegs.erase(Vector2(at.x, at.y))
+	if focus == at:
+		_set_focus(NONE)
+	_write()
+
+
+## The cursor's ground point (Vector3) or null (off the ground / hidden).
+func set_cursor(hit: Variant) -> void:
+	if hit == null:
+		if _cursor != null:
+			_cursor = null
+			_dirty = true
+		return
+	var h := hit as Vector3
+	_cursor = Vector2(h.x, h.z)
+	if (_cursor as Vector2).distance_to(_drawn_at) > MOVE_STEP:
+		_dirty = true
+
+
+## The cell's free spots (Vector3(x, z, yaw)), empty if nothing fits there.
+## Worked out to the end now if they are not ready (see _ready_in_time).
+func free_spots(id: int) -> PackedVector3Array:
+	if not _spots.has(id):
+		_spots[id] = _work_out(id)
+	return _spots[id]
+
+
+## The peg a left click at map position p takes: the nearest seen spot in
+## the cell there (NONE if it has none). `deadline` (Time.get_ticks_usec,
+## 0: none): NONE as well if the cell's spots are not ready by then.
+func spot_near(p: Vector2, deadline := 0) -> Vector3:
+	if zones == null or zones.gen == null:
+		return NONE
+	var id := zones.gen.cell_at(p)
+	if id < 0:
+		return NONE
+	if deadline > 0 and not _ready_in_time(id, deadline):
+		return NONE
+	var best := NONE
+	var best_d := INF
+	for s: Vector3 in free_spots(id):
+		var sp := Vector2(s.x, s.y)
+		if explored.is_valid() and not explored.call(sp):
+			continue
+		var d := sp.distance_squared_to(p)
+		if d < best_d:
+			best_d = d
+			best = s
+	return best
+
+
+## The peg node to outline (null: no focus peg).
+func focus_node() -> Node3D:
+	return _focus_node if focus != NONE else null
+
+
+## Same rules as Zones.options (only the slot types in question are
+## searched). `deadline` (Time.get_ticks_usec, 0: none): null if the slots
+## are not worked out by then (Village.slots_ready - the bank search
+## for the fishers hut takes a few hundred ms; it goes on next call).
+func _work_out(id: int, deadline := 0) -> Variant:
+	var none := PackedVector3Array()
+	var c := zones.gen.cells[id]
+	var v := zones.village
+	if not c.playable or c.rim or c.terrain == Cell.Terrain.LAKE \
+			or v.hamlet_ids.has(id) or id == v.hearth_cell:
+		return none
+	var used := c.buildings.size() - Buildings.storage_count(c.buildings)
+	if c.cell_type != Buildings.CellType.NONE:
+		if Buildings.slots(c.cell_type) == 0:
+			return none
+		if not v.slots_ready(c, c.cell_type, deadline):
+			return null
+		if used >= v.slot_capacity(c, c.cell_type):
+			return none
+		return v.free_slots(c, c.cell_type)
+	# Open cell: settlement slots (gatherers fit anywhere), and by the water
+	# the shore slots too - the fishers hut needs one on the bank, the reed
+	# camp one by the reeds.
+	var tags := zones._terrain_tags(c)
+	var shore := tags.has("shore") or tags.has("swamp")
+	if not v.slots_ready(c, Buildings.CellType.SETTLEMENT, deadline) \
+			or (shore and not v.slots_ready(c, Buildings.CellType.SHORE, deadline)):
+		return null
+	var out := v.free_slots(c, Buildings.CellType.SETTLEMENT)
+	if shore:
+		for s: Vector3 in v.free_slots(c, Buildings.CellType.SHORE):
+			var apart := true
+			for o: Vector3 in out:
+				if Vector2(s.x, s.y).distance_to(Vector2(o.x, o.y)) < MERGE:
+					apart = false
+					break
+			if apart:
+				out.append(s)
+	return out
+
+
+## Works the cell's spots out within this frame's budget (going on where
+## the last call stopped): true once they are ready.
+func _ready_in_time(id: int, deadline: int) -> bool:
+	if _spots.has(id):
+		return true
+	if Time.get_ticks_usec() > deadline:
+		return false
+	var r: Variant = _work_out(id, deadline)
+	if r == null:
+		return false
+	_spots[id] = r
+	return true
+
+
+func _process(_delta: float) -> void:
+	var deadline := Time.get_ticks_usec() + int(BUDGET_MS * 1000.0)
+	if _dirty:
+		_retarget(deadline)
+	_animate()
+	while _queue_pos < _queue.size() and Time.get_ticks_usec() < deadline:
+		var id := _queue[_queue_pos]
+		if not _ready_in_time(id, deadline):
+			break # (goes on with this cell next frame)
+		_queue_pos += 1
+		if show_all and not (_spots[id] as PackedVector3Array).is_empty():
+			_dirty = true
+	worst_us = maxi(worst_us, Time.get_ticks_usec() - deadline + int(BUDGET_MS * 1000.0))
+
+
+## Still working the map's spots out in the background.
+func prewarming() -> bool:
+	return _queue_pos < _queue.size()
+
+
+## Sets how far up each peg should stand: the chosen one alone while the
+## ring is open, else by the cursor's distance (all of them with Alt); every
+## other peg sinks. Then picks the focus peg.
+func _retarget(deadline: int) -> void:
+	_dirty = false
+	if zones == null or zones.gen == null:
+		return
+	for p: Vector2 in _pegs:
+		_pegs[p][2] = 0.0
+	_moving = true
+	var gen := zones.gen
+	var hover := _cursor != null and not suppressed and chosen == NONE
+	var cur: Vector2 = _cursor if _cursor != null else Vector2.INF
+	_drawn_at = cur if hover else Vector2.INF
+	if chosen != NONE:
+		_raise(Vector2(chosen.x, chosen.y), 1.0)
+	if show_all or hover:
+		var reach := NEAR + gen.settings.cell_size
+		for c in gen.cells:
+			if not c.playable or (not show_all and c.centroid.distance_to(cur) > reach):
+				continue
+			if not _ready_in_time(c.id, deadline):
+				_dirty = true # the rest next frame
+				continue
+			for s: Vector3 in _spots[c.id]:
+				var p := Vector2(s.x, s.y)
+				if explored.is_valid() and not explored.call(p):
+					continue
+				var target := 1.0
+				if not show_all:
+					var d := p.distance_to(cur)
+					if d >= NEAR:
+						continue
+					target = 1.0 - smoothstep(NEAR_FULL, NEAR, d)
+				if chosen == NONE:
+					_raise(p, target)
+	var near := spot_near(cur, maxi(deadline, Time.get_ticks_usec() + 1)) if hover and not unit_hovered else NONE
+	if hover and not unit_hovered and near == NONE and not _spots.has(zones.gen.cell_at(cur)):
+		_dirty = true # the cell under the cursor is not worked out yet
+	_set_focus(chosen if chosen != NONE else near)
+
+
+func _raise(p: Vector2, target: float) -> void:
+	if not _pegs.has(p):
+		_pegs[p] = [Vector3(p.x, zones.gen.surface_at(p), p.y), 0.0, 0.0]
+	_pegs[p][2] = target
+
+
+## The focus peg stands fully up, drawn by its own node (outlined).
+func _set_focus(s: Vector3) -> void:
+	if s == focus:
+		return
+	focus = s
+	if _focus_node:
+		_focus_node.visible = s != NONE
+		if s != NONE:
+			var p := Vector2(s.x, s.y)
+			_raise(p, 1.0 if chosen == NONE or s == chosen else 0.0)
+			_focus_node.position = Vector3(p.x, zones.gen.surface_at(p) + PEG_SIZE.y * 0.5, p.y)
+	_moving = true
+	focus_changed.emit()
+
+
+## Moves every peg toward its height; drops the ones sunk away.
+func _animate() -> void:
+	var now := Time.get_ticks_usec()
+	var dt := minf((now - _last_tick) / 1e6, 0.1)
+	_last_tick = now
+	if not _moving:
+		return
+	var k := 1.0 - exp(-RISE_SPEED * dt)
+	var still := true
+	var gone: Array[Vector2] = []
+	for p: Vector2 in _pegs:
+		var peg: Array = _pegs[p]
+		var h: float = peg[1]
+		var t: float = peg[2]
+		if absf(t - h) < 0.005:
+			h = t
+		else:
+			h = lerpf(h, t, k)
+			still = false
+		peg[1] = h
+		if h <= 0.0 and t <= 0.0:
+			gone.append(p)
+	for p in gone:
+		_pegs.erase(p)
+	_write()
+	_moving = not still
+
+
+## Puts the pegs into the multimesh (the focus peg has its own node): each
+## slides out of the ground (buried at height 0, standing on it at 1).
+func _write() -> void:
+	var mm := _multi.multimesh
+	var skip := Vector2(focus.x, focus.y) if focus != NONE else Vector2.INF
+	var n := _pegs.size()
+	if mm.instance_count < n:
+		mm.instance_count = maxi(maxi(n, mm.instance_count * 2), 64)
+	var i := 0
+	for p: Vector2 in _pegs:
+		if p == skip:
+			continue
+		var peg: Array = _pegs[p]
+		var base: Vector3 = peg[0]
+		var y := base.y + PEG_SIZE.y * (float(peg[1]) - 0.5)
+		mm.set_instance_transform(i, Transform3D(Basis(), Vector3(base.x, y, base.z)))
+		i += 1
+	mm.visible_instance_count = i

@@ -23,7 +23,7 @@ var sun: DirectionalLight3D
 var moon: DirectionalLight3D
 var env: Environment
 var sky: ProceduralSkyMaterial
-var map: WorldMap
+var map: Land
 
 ## 0 = day, 1 = night (for things like the fire).
 var night := 0.0
@@ -48,7 +48,7 @@ const GROUND_FOG_DUSK := Color(0.92, 0.72, 0.6)
 const GROUND_FOG_NIGHT := Color(0.5, 0.58, 0.82)
 
 
-func setup(p_sun: DirectionalLight3D, p_env: Environment, p_map: WorldMap) -> void:
+func setup(p_sun: DirectionalLight3D, p_env: Environment, p_map: Land) -> void:
 	sun = p_sun
 	env = p_env
 	map = p_map

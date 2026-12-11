@@ -1,0 +1,65 @@
+@tool
+class_name Cell
+extends RefCounted
+## One cell of the grid that lies on the terrain: a relaxed, area-equalized,
+## wobbled Voronoi (power-diagram) cell.
+
+enum Terrain { MEADOW, FOREST, FIELD, FLOWERS, ROCKY, LAKE, RIM, LUSH_FOREST, SWAMP }
+
+const TERRAIN_NAMES := {
+	Terrain.MEADOW: "Meadow",
+	Terrain.FOREST: "Dark Forest",
+	Terrain.LUSH_FOREST: "Lush Forest",
+	Terrain.SWAMP: "Swampland",
+	Terrain.FIELD: "Golden Field",
+	Terrain.FLOWERS: "Wildflower Meadow",
+	Terrain.ROCKY: "Rocky Ground",
+	Terrain.LAKE: "Pond",
+	Terrain.RIM: "Wild Hills",
+}
+
+var id: int = -1
+## Voronoi site (seed point) in XZ map space.
+var site: Vector2
+## Raw convex power-diagram polygon (CCW).
+var polygon: PackedVector2Array
+## neighbor id for edge k (polygon[k] -> polygon[k+1]), -1 for the bounding box.
+var edge_neighbors: PackedInt32Array
+## Wobbled border shared exactly with the neighbors (CCW).
+var outline: PackedVector2Array
+## Neighbor id for outline segment k (outline[k] -> outline[k+1]).
+var outline_labels: PackedInt32Array
+var neighbors: PackedInt32Array
+var area: float = 0.0
+var centroid: Vector2
+## Distance from map center, in cells.
+var distance: float = 0.0
+var playable: bool = false
+var rim: bool = false
+## Terrain height at the centroid.
+var height: float = 0.0
+var terrain: int = Terrain.MEADOW
+## Border segments (pairs of points) toward cells of a different type.
+var type_border: PackedVector2Array
+## Gameplay type (Buildings.CellType) and the buildings occupying its slots
+## (Buildings ids, in placement order).
+var cell_type: int = 0
+var buildings: Array[String] = []
+## Heat level from the central fire (FireHeat.Level; 0 = cold).
+var heat: int = 0
+## A river runs through this cell.
+var has_river: bool = false
+## Dry land of the cell: the outline minus river / pond water and its steep
+## bank (LandGenerator._build_land). Largest piece first; usually just
+## [outline]. A river can split a cell into several pieces; a pond inside it
+## leaves a hole (land_holes). Buildings only go on land[0].
+var land: Array[PackedVector2Array] = []
+var land_holes: Array[PackedVector2Array] = []
+## Share of the cell's area that is land (1.0 = no water at all).
+var land_share: float = 1.0
+## Center of the largest land piece (building slots spread around it).
+var land_center: Vector2
+
+
+func terrain_name() -> String:
+	return TERRAIN_NAMES.get(terrain, "?")

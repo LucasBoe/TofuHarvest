@@ -1,7 +1,7 @@
 [gd_resource type="Resource" script_class="WoodcampStyle" load_steps=9 format=3 uid="uid://b68r8unsyegt1"]
 
-[ext_resource type="Script" uid="uid://c6tfqcqs8tgp2" path="res://scripts/world/styles/deco_entry.gd" id="1_21msh"]
-[ext_resource type="Script" uid="uid://gs3e12v1042f" path="res://scripts/world/styles/woodcamp_style.gd" id="2_a67qn"]
+[ext_resource type="Script" uid="uid://c6tfqcqs8tgp2" path="res://scripts/core/village/styles/deco_entry.gd" id="1_21msh"]
+[ext_resource type="Script" uid="uid://gs3e12v1042f" path="res://scripts/core/village/styles/woodcamp_style.gd" id="2_a67qn"]
 
 [sub_resource type="Resource" id="Resource_27oj1"]
 script = ExtResource("1_21msh")

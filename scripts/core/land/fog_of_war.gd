@@ -1,0 +1,350 @@
+class_name FogOfWar
+extends Node
+## Fog of war: the map shows only what our people see.
+##
+## Two layers on a grid of CELL-unit texels over the playable area:
+##   explored - ever seen: the ground stays uncovered (dimmed while out of
+##              sight - the map as remembered)
+##   visible  - in sight right now: only here are monsters shown (seen())
+## Both go to the FogOfWarShade screen pass as one RG8 texture (r explored,
+## g visible), uploaded at most every UPLOAD_EVERY s; the pass blends from the
+## previous upload to the new one meanwhile, so the edge moves smoothly.
+##
+## Vision sources (`sources`: the player, villagers out, spearmen, buildings)
+## each see a circle of their radius. Only forests block it: tree density
+## (trees per square unit, blurred over BLUR texels) above DENSE_LO starts to
+## eat up a sight line, at DENSE_HI it is used up after FOREST_SIGHT units -
+## one sees into a forest's edge, not through it. Lone trees, bushes and
+## swamp snags don't block. A felled tree (tree_removed) thins it again.
+##
+## Line of sight: a source's circle is walked outward in order of distance,
+## each texel from its parent (the texel one step back toward the center), so
+## every texel inherits the sight left along its line; a texel is seen while
+## sight is left on arriving, and takes its own opacity off what goes on.
+## A source is redone only when it moves into another texel (or the forest
+## around it changes), within BUDGET_USEC per frame.
+
+## Sight radii (world units).
+const SIGHT_PLAYER := 22.0
+const SIGHT_SPEARMAN := 18.0
+const SIGHT_VILLAGER := 15.0
+const SIGHT_BUILDING := 12.0
+## World units per texel of the grid.
+const CELL := 1.0
+## Tree density (per square unit): below LO nothing blocks, at HI (and over)
+## the sight is gone after FOREST_SIGHT units of forest.
+const DENSE_LO := 0.06
+const DENSE_HI := 0.13
+const FOREST_SIGHT := 5.0
+## Box blur radius of the tree density (texels).
+const BLUR := 3
+## Line-of-sight work per frame (a few sources each).
+const BUDGET_USEC := 2500
+## Texture uploads at most this often (s, real time); the shade blends over it.
+const UPLOAD_EVERY := 0.12
+
+## Who sees: Dictionary {key (Object): Vector3(x, z, radius)}, called every
+## frame (set by Main).
+var sources: Callable
+## Off: everything is shown (dev, --nofow).
+var enabled := true
+
+var origin := Vector2.ZERO
+var size := Vector2.ONE
+var _w := 0
+var _h := 0
+## Trees standing in each texel, and their blurred density as opacity per
+## texel of sight line.
+var _trees := PackedFloat32Array()
+var _opacity := PackedFloat32Array()
+## How many sources see each texel.
+var _count := PackedInt32Array()
+## The texture's bytes: [explored, visible] per texel.
+var _bytes := PackedByteArray()
+## Per source key: [texel x, texel z, radius (texels), seen texel indices,
+## frame it was done in].
+var _cache := {}
+## Keys to redo (the forest around them changed).
+var _dirty := {}
+var _changed := false
+var _uploaded_at := -1.0
+var _image: Image
+## Two textures: the shade shows `prev` blending into `now`.
+var tex_prev: ImageTexture
+var tex_now: ImageTexture
+
+## Offsets in a circle, sorted by distance, with each one's parent: per
+## radius (texels) [dx, dz, parent] (PackedInt32Arrays).
+static var _tables := {}
+
+
+## New map: everything unexplored again; the forests from the props' trees.
+func build(gen: LandGenerator, trees: PackedVector2Array) -> void:
+	var lo := Vector2(INF, INF)
+	var hi := -lo
+	for c in gen.cells:
+		if c.playable:
+			for p in c.outline:
+				lo = lo.min(p)
+				hi = hi.max(p)
+	if lo.x > hi.x:
+		lo = Vector2(-1, -1)
+		hi = Vector2(1, 1)
+	var margin := SIGHT_PLAYER + 4.0
+	lo -= Vector2.ONE * margin
+	hi += Vector2.ONE * margin
+	_w = ceili((hi.x - lo.x) / CELL)
+	_h = ceili((hi.y - lo.y) / CELL)
+	origin = lo
+	size = Vector2(_w, _h) * CELL
+	_count = PackedInt32Array()
+	_count.resize(_w * _h)
+	_bytes = PackedByteArray()
+	_bytes.resize(_w * _h * 2)
+	_cache.clear()
+	_dirty.clear()
+	set_trees(trees)
+	_image = Image.create_from_data(_w, _h, false, Image.FORMAT_RG8, _bytes)
+	tex_prev = ImageTexture.create_from_image(_image)
+	tex_now = ImageTexture.create_from_image(_image)
+	_uploaded_at = -1.0
+	_changed = true
+
+
+## The standing trees (map positions) - after a new map or the props being
+## rebuilt. Every source looks again.
+func set_trees(trees: PackedVector2Array) -> void:
+	_trees = PackedFloat32Array()
+	_trees.resize(_w * _h)
+	for p in trees:
+		var x := floori((p.x - origin.x) / CELL)
+		var z := floori((p.y - origin.y) / CELL)
+		if x >= 0 and z >= 0 and x < _w and z < _h:
+			_trees[z * _w + x] += 1.0
+	_rebuild_opacity()
+	for k: Variant in _cache:
+		_dirty[k] = true
+
+
+## A tree is gone (felled, cleared): the forest around it thins.
+func tree_removed(pos: Vector2) -> void:
+	if _w == 0:
+		return
+	var x := floori((pos.x - origin.x) / CELL)
+	var z := floori((pos.y - origin.y) / CELL)
+	if x < 0 or z < 0 or x >= _w or z >= _h or _trees[z * _w + x] <= 0.0:
+		return
+	_trees[z * _w + x] -= 1.0
+	_update_opacity(x - BLUR, z - BLUR, x + BLUR, z + BLUR)
+	for k: Variant in _cache:
+		var c: Array = _cache[k]
+		if Vector2(c[0] - x, c[1] - z).length() <= c[2] + BLUR + 1:
+			_dirty[k] = true
+
+
+## Is `p` (map position) in sight right now? (Off: always.)
+func seen(p: Vector2) -> bool:
+	if not enabled or _w == 0:
+		return true
+	var x := floori((p.x - origin.x) / CELL)
+	var z := floori((p.y - origin.y) / CELL)
+	return x >= 0 and z >= 0 and x < _w and z < _h and _count[z * _w + x] > 0
+
+
+## Has `p` ever been seen? (Off: always.)
+func explored(p: Vector2) -> bool:
+	if not enabled or _w == 0:
+		return true
+	var x := floori((p.x - origin.x) / CELL)
+	var z := floori((p.y - origin.y) / CELL)
+	return x >= 0 and z >= 0 and x < _w and z < _h and _bytes[(z * _w + x) * 2] > 0
+
+
+## 0..1: how far the shade is from the previous upload to the latest one.
+func blend() -> float:
+	if _uploaded_at < 0.0:
+		return 1.0
+	return clampf((_now() - _uploaded_at) / UPLOAD_EVERY, 0.0, 1.0)
+
+
+func _process(_delta: float) -> void:
+	if _w == 0 or not enabled or not sources.is_valid():
+		return
+	var src: Dictionary = sources.call()
+	# Gone sources (a villager went in, a spearman died) stop seeing.
+	for k: Variant in _cache.keys():
+		if not src.has(k):
+			_apply(_cache[k][3], false)
+			_cache.erase(k)
+			_dirty.erase(k)
+	# Redo those that moved to another texel (or whose forest changed) -
+	# everyone at once the first time, else the longest waiting first,
+	# within the frame's budget.
+	var stale: Array = []
+	for k: Variant in src:
+		var v: Vector3 = src[k]
+		var x := floori((v.x - origin.x) / CELL)
+		var z := floori((v.y - origin.y) / CELL)
+		var r := maxi(1, roundi(v.z / CELL))
+		var c: Array = _cache.get(k, [])
+		if c.is_empty():
+			stale.append([k, x, z, r, -1])
+		elif c[0] != x or c[1] != z or c[2] != r or _dirty.has(k):
+			stale.append([k, x, z, r, c[4]])
+	var first := _uploaded_at < 0.0
+	if not first and stale.size() > 1:
+		stale.sort_custom(func(a: Array, b: Array) -> bool: return a[4] < b[4])
+	var t0 := Time.get_ticks_usec()
+	for s: Array in stale:
+		if not first and Time.get_ticks_usec() - t0 > BUDGET_USEC:
+			break
+		var k: Variant = s[0]
+		var list := _sight(s[1], s[2], s[3])
+		_apply(list, true)
+		if _cache.has(k):
+			_apply(_cache[k][3], false)
+		_cache[k] = [s[1], s[2], s[3], list, Engine.get_process_frames()]
+		_dirty.erase(k)
+	if _changed and blend() >= 1.0:
+		_upload()
+
+
+func _upload() -> void:
+	_changed = false
+	_image.set_data(_w, _h, false, Image.FORMAT_RG8, _bytes)
+	var t := tex_prev
+	tex_prev = tex_now
+	tex_now = t
+	tex_now.update(_image)
+	_uploaded_at = _now()
+
+
+static func _now() -> float:
+	return Time.get_ticks_msec() / 1000.0
+
+
+## Adds (or takes away) one source's view of the texels in `list`.
+func _apply(list: PackedInt32Array, add: bool) -> void:
+	_changed = true
+	if add:
+		for i in list:
+			if _count[i] == 0:
+				_bytes[i * 2] = 255
+				_bytes[i * 2 + 1] = 255
+			_count[i] += 1
+	else:
+		for i in list:
+			_count[i] -= 1
+			if _count[i] == 0:
+				_bytes[i * 2 + 1] = 0
+
+
+## Texels seen from texel (cx, cz) within `r` texels.
+func _sight(cx: int, cz: int, r: int) -> PackedInt32Array:
+	var t: Array = _table(r)
+	var dx: PackedInt32Array = t[0]
+	var dz: PackedInt32Array = t[1]
+	var par: PackedInt32Array = t[2]
+	var n := dx.size()
+	# Sight left going on from each offset.
+	var sight := PackedFloat32Array()
+	sight.resize(n)
+	var out := PackedInt32Array()
+	out.resize(n)
+	var k := 0
+	if cx >= 0 and cz >= 0 and cx < _w and cz < _h:
+		out[0] = cz * _w + cx
+		k = 1
+		sight[0] = 1.0 # (one's own spot never blocks)
+	for i in range(1, n):
+		var s := sight[par[i]]
+		if s <= 0.0:
+			continue
+		var x := cx + dx[i]
+		var z := cz + dz[i]
+		if x < 0 or z < 0 or x >= _w or z >= _h:
+			continue
+		var idx := z * _w + x
+		out[k] = idx
+		k += 1
+		sight[i] = s - _opacity[idx]
+	out.resize(k)
+	return out
+
+
+## Opacity of one texel of sight line from the trees in a BLUR box around it.
+static func _opacity_of(trees_in_box: float) -> float:
+	var d := trees_in_box / (float((BLUR * 2 + 1) * (BLUR * 2 + 1)) * CELL * CELL)
+	return clampf((d - DENSE_LO) / (DENSE_HI - DENSE_LO), 0.0, 1.0) * CELL / FOREST_SIGHT
+
+
+## Every texel's opacity (box sums as two running-sum passes).
+func _rebuild_opacity() -> void:
+	var rows := PackedFloat32Array()
+	rows.resize(_w * _h)
+	for z in _h:
+		var o := z * _w
+		var sum := 0.0
+		for x in mini(BLUR, _w):
+			sum += _trees[o + x]
+		for x in _w:
+			if x + BLUR < _w:
+				sum += _trees[o + x + BLUR]
+			if x - BLUR - 1 >= 0:
+				sum -= _trees[o + x - BLUR - 1]
+			rows[o + x] = sum
+	_opacity = PackedFloat32Array()
+	_opacity.resize(_w * _h)
+	for x in _w:
+		var sum := 0.0
+		for z in mini(BLUR, _h):
+			sum += rows[z * _w + x]
+		for z in _h:
+			if z + BLUR < _h:
+				sum += rows[(z + BLUR) * _w + x]
+			if z - BLUR - 1 >= 0:
+				sum -= rows[(z - BLUR - 1) * _w + x]
+			_opacity[z * _w + x] = _opacity_of(sum)
+
+
+## Opacity of the texels in the box (x0, z0)-(x1, z1), anew.
+func _update_opacity(x0: int, z0: int, x1: int, z1: int) -> void:
+	for z in range(maxi(z0, 0), mini(z1, _h - 1) + 1):
+		for x in range(maxi(x0, 0), mini(x1, _w - 1) + 1):
+			var sum := 0.0
+			for bz in range(maxi(z - BLUR, 0), mini(z + BLUR, _h - 1) + 1):
+				for bx in range(maxi(x - BLUR, 0), mini(x + BLUR, _w - 1) + 1):
+					sum += _trees[bz * _w + bx]
+			_opacity[z * _w + x] = _opacity_of(sum)
+
+
+## The circle of radius `r` (texels): offsets sorted by distance, each with
+## the index of its parent (one step back toward the center).
+static func _table(r: int) -> Array:
+	if _tables.has(r):
+		return _tables[r]
+	var offs: Array[Vector2i] = []
+	var lim := (r + 0.5) * (r + 0.5)
+	for z in range(-r, r + 1):
+		for x in range(-r, r + 1):
+			if x * x + z * z <= lim:
+				offs.append(Vector2i(x, z))
+	offs.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return a.length_squared() < b.length_squared())
+	var index := {}
+	for i in offs.size():
+		index[offs[i]] = i
+	var dx := PackedInt32Array()
+	var dz := PackedInt32Array()
+	var par := PackedInt32Array()
+	for o in offs:
+		dx.append(o.x)
+		dz.append(o.y)
+		var d := Vector2(o).length()
+		if d <= 1.0:
+			par.append(0)
+		else:
+			var p := Vector2(o) * ((d - 1.0) / d)
+			par.append(index[Vector2i(roundi(p.x), roundi(p.y))])
+	_tables[r] = [dx, dz, par]
+	return _tables[r]

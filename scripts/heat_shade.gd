@@ -14,15 +14,15 @@ const EMPHASIS_FACTOR := 0.85
 const GLOW_NIGHT := Color(0.09, 0.05, 0.02)
 const GLOW_DAY := Color(0.0, 0.0, 0.0)
 
-var heat: WorldHeat
+var heat: FireHeat
 ## The player's torch: lights its own circle at night (optional).
 var torch: Node3D
 const TORCH_RADIUS := 9.0
 const TORCH_STRENGTH := 0.9
-## Workers with torches (optional, WorldVillagers.torch_points).
-var villagers: WorldVillagers
-## Spearmen with torches (optional, WorldSpearmen.torch_points).
-var spearmen: WorldSpearmen
+## Workers with torches (optional, Villagers.torch_points).
+var villagers: Villagers
+## Spearmen with torches (optional, Spearmen.torch_points).
+var spearmen: Spearmen
 var _mat: ShaderMaterial
 var _glow: ShaderMaterial
 var _torches := PackedVector4Array()

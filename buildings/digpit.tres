@@ -1,7 +1,7 @@
 [gd_resource type="Resource" script_class="DigpitStyle" load_steps=9 format=3 uid="uid://bbqass88eprwo"]
 
-[ext_resource type="Script" uid="uid://c6tfqcqs8tgp2" path="res://scripts/world/styles/deco_entry.gd" id="1_qrepo"]
-[ext_resource type="Script" uid="uid://csl14ax1s5edd" path="res://scripts/world/styles/digpit_style.gd" id="2_4wrj4"]
+[ext_resource type="Script" uid="uid://c6tfqcqs8tgp2" path="res://scripts/core/village/styles/deco_entry.gd" id="1_qrepo"]
+[ext_resource type="Script" uid="uid://csl14ax1s5edd" path="res://scripts/core/village/styles/digpit_style.gd" id="2_4wrj4"]
 
 [sub_resource type="Resource" id="Resource_10gn0"]
 script = ExtResource("1_qrepo")
