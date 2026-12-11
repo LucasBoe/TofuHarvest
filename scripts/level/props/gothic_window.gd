@@ -31,6 +31,12 @@ extends LevelProp
 const FRAME := 0.2
 
 
+## The glass, sill to apex, in this window's local x / y (WallIvy keeps its
+## leaves off it).
+func glass_rect() -> Rect2:
+	return Rect2(-width * 0.5, sill_height, width, spring + width * sin(PI / 3.0))
+
+
 func _build(k: MeshKit) -> void:
 	k.tint = tint
 	var apex := spring + width * sin(PI / 3.0)

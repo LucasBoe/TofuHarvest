@@ -1,7 +1,7 @@
 class_name ZoneRing
 extends Control
 ## Ring of building buttons around a cell's center (the lord's building
-## order, see WorldZones). Follows its world point while the camera moves.
+## order, see Zones). Follows its world point while the camera moves.
 ## Buildings the terrain rules out stay visible but locked; hovering one names
 ## it and why it is locked. Closes on a pick, Esc, or a click elsewhere.
 ##
@@ -106,7 +106,7 @@ const PIXEL_COLORS := {
 var world_point := Vector3.ZERO
 var camera: Camera3D
 ## Stock the cost row is checked against (set by Main; null: no check).
-var economy: WorldEconomy
+var economy: Economy
 var _disc: Control
 var _panel: PanelContainer
 var _title: Label
@@ -158,7 +158,7 @@ func is_open() -> bool:
 	return visible
 
 
-## Opens around `point` with WorldZones.options() entries; `title` names the
+## Opens around `point` with Zones.options() entries; `title` names the
 ## cell (its terrain) in the info panel.
 func open(point: Vector3, options: Array, title := "") -> void:
 	world_point = point

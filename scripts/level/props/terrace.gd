@@ -38,6 +38,12 @@ extends LevelProp
 	set(v):
 		post_every = v
 		queue_rebuild()
+## A deep coping and fat balusters (Balustrade.rail heavy): a parapet that
+## must read from far off.
+@export var heavy_rails := false:
+	set(v):
+		heavy_rails = v
+		queue_rebuild()
 ## Edges whose walls carry buttresses.
 @export var buttressed := "":
 	set(v):
@@ -153,9 +159,9 @@ func _build(k: MeshKit) -> void:
 		if not EDGES[i] in rails:
 			continue
 		for seg in _segments(i):
-			Balustrade.rail(k, seg[0], seg[1], RAIL_H)
+			Balustrade.rail(k, seg[0], seg[1], RAIL_H, heavy_rails)
 			for p in _posts(seg[0], seg[1]):
-				Balustrade.post(k, p, RAIL_H + 0.15)
+				Balustrade.post(k, p, RAIL_H + 0.15, heavy_rails)
 
 
 func add_to_ground(g: GridGround) -> void:

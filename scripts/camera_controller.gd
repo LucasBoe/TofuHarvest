@@ -212,6 +212,11 @@ func unframe() -> void:
 	_frame_let_go = false
 
 
+## The view was panned off a framing by hand (until unframe()).
+func panned_off() -> bool:
+	return _frame_let_go
+
+
 func _let_go() -> void:
 	if _framing:
 		_framing = false

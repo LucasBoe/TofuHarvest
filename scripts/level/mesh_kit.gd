@@ -57,6 +57,11 @@ var tint := Color.WHITE
 var _st := SurfaceTool.new()
 var _any := false
 
+## UV2 off a face's own corners (0..1 across it; boxes give them) lets the
+## stone shader find the face's edges - a lit arris, a shaded foot, where a
+## level asks for it. Everything else carries this: none.
+const NO_EDGE := Vector2(-1, -1)
+
 
 func _init() -> void:
 	_st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -69,7 +74,8 @@ func commit() -> ArrayMesh:
 
 
 ## One triangle, flat-shaded with normal `n` (local), wound to face it.
-func tri(a: Vector3, b: Vector3, c: Vector3, ua: Vector2, ub: Vector2, uc: Vector2, n: Vector3, mat: int) -> void:
+func tri(a: Vector3, b: Vector3, c: Vector3, ua: Vector2, ub: Vector2, uc: Vector2, n: Vector3, mat: int,
+		ea := NO_EDGE, eb := NO_EDGE, ec := NO_EDGE) -> void:
 	var col := Color(tint.r, tint.g, tint.b, (mat + 0.5) / MAT_SLOTS)
 	var wa := xf * a
 	var wb := xf * b
@@ -83,10 +89,14 @@ func tri(a: Vector3, b: Vector3, c: Vector3, ua: Vector2, ub: Vector2, uc: Vecto
 		var tu := ub
 		ub = uc
 		uc = tu
+		var te := eb
+		eb = ec
+		ec = te
 	_st.set_color(col)
 	_st.set_normal(wn)
-	for v: Array in [[wa, ua], [wb, ub], [wc, uc]]:
+	for v: Array in [[wa, ua, ea], [wb, ub, eb], [wc, uc, ec]]:
 		_st.set_uv(v[1])
+		_st.set_uv2(v[2])
 		_st.add_vertex(v[0])
 	_any = true
 
@@ -99,6 +109,7 @@ func card(pts: Array[Vector3], uvs: Array[Vector2], nrm: Array[Vector3], mat: in
 		_st.set_color(col)
 		_st.set_normal((xf.basis * nrm[i]).normalized())
 		_st.set_uv(uvs[i])
+		_st.set_uv2(NO_EDGE)
 		_st.add_vertex(xf * pts[i])
 	_any = true
 
@@ -112,9 +123,14 @@ static func along(from: Vector3, to: Vector3) -> Transform3D:
 	return Transform3D(Basis(x, y, z), from)
 
 
-func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, ua: Vector2, ub: Vector2, uc: Vector2, ud: Vector2, n: Vector3, mat: int) -> void:
-	tri(a, b, c, ua, ub, uc, n, mat)
-	tri(a, c, d, ua, uc, ud, n, mat)
+func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, ua: Vector2, ub: Vector2, uc: Vector2, ud: Vector2, n: Vector3, mat: int,
+		edged := false) -> void:
+	if edged:
+		tri(a, b, c, ua, ub, uc, n, mat, Vector2(0, 0), Vector2(1, 0), Vector2(1, 1))
+		tri(a, c, d, ua, uc, ud, n, mat, Vector2(0, 0), Vector2(1, 1), Vector2(0, 1))
+	else:
+		tri(a, b, c, ua, ub, uc, n, mat)
+		tri(a, c, d, ua, uc, ud, n, mat)
 
 
 ## An axis-aligned box around `center` (local), `size` across. `top_mat`
@@ -126,18 +142,18 @@ func box(center: Vector3, size: Vector3, mat: int, top_mat := -1, bottom := fals
 	var tm := mat if top_mat < 0 else top_mat
 	# Sides: u along the face (x or z), v up (y).
 	quad(Vector3(lo.x, lo.y, hi.z), Vector3(hi.x, lo.y, hi.z), Vector3(hi.x, hi.y, hi.z), Vector3(lo.x, hi.y, hi.z),
-		Vector2(lo.x, lo.y), Vector2(hi.x, lo.y), Vector2(hi.x, hi.y), Vector2(lo.x, hi.y), Vector3.BACK, mat)
+		Vector2(lo.x, lo.y), Vector2(hi.x, lo.y), Vector2(hi.x, hi.y), Vector2(lo.x, hi.y), Vector3.BACK, mat, true)
 	quad(Vector3(hi.x, lo.y, lo.z), Vector3(lo.x, lo.y, lo.z), Vector3(lo.x, hi.y, lo.z), Vector3(hi.x, hi.y, lo.z),
-		Vector2(-hi.x, lo.y), Vector2(-lo.x, lo.y), Vector2(-lo.x, hi.y), Vector2(-hi.x, hi.y), Vector3.FORWARD, mat)
+		Vector2(-hi.x, lo.y), Vector2(-lo.x, lo.y), Vector2(-lo.x, hi.y), Vector2(-hi.x, hi.y), Vector3.FORWARD, mat, true)
 	quad(Vector3(hi.x, lo.y, hi.z), Vector3(hi.x, lo.y, lo.z), Vector3(hi.x, hi.y, lo.z), Vector3(hi.x, hi.y, hi.z),
-		Vector2(-hi.z, lo.y), Vector2(-lo.z, lo.y), Vector2(-lo.z, hi.y), Vector2(-hi.z, hi.y), Vector3.RIGHT, mat)
+		Vector2(-hi.z, lo.y), Vector2(-lo.z, lo.y), Vector2(-lo.z, hi.y), Vector2(-hi.z, hi.y), Vector3.RIGHT, mat, true)
 	quad(Vector3(lo.x, lo.y, lo.z), Vector3(lo.x, lo.y, hi.z), Vector3(lo.x, hi.y, hi.z), Vector3(lo.x, hi.y, lo.z),
-		Vector2(lo.z, lo.y), Vector2(hi.z, lo.y), Vector2(hi.z, hi.y), Vector2(lo.z, hi.y), Vector3.LEFT, mat)
+		Vector2(lo.z, lo.y), Vector2(hi.z, lo.y), Vector2(hi.z, hi.y), Vector2(lo.z, hi.y), Vector3.LEFT, mat, true)
 	quad(Vector3(lo.x, hi.y, lo.z), Vector3(hi.x, hi.y, lo.z), Vector3(hi.x, hi.y, hi.z), Vector3(lo.x, hi.y, hi.z),
-		Vector2(lo.x, lo.z), Vector2(hi.x, lo.z), Vector2(hi.x, hi.z), Vector2(lo.x, hi.z), Vector3.UP, tm)
+		Vector2(lo.x, lo.z), Vector2(hi.x, lo.z), Vector2(hi.x, hi.z), Vector2(lo.x, hi.z), Vector3.UP, tm, true)
 	if bottom:
 		quad(Vector3(lo.x, lo.y, lo.z), Vector3(hi.x, lo.y, lo.z), Vector3(hi.x, lo.y, hi.z), Vector3(lo.x, lo.y, hi.z),
-			Vector2(lo.x, lo.z), Vector2(hi.x, lo.z), Vector2(hi.x, hi.z), Vector2(lo.x, hi.z), Vector3.DOWN, mat)
+			Vector2(lo.x, lo.z), Vector2(hi.x, lo.z), Vector2(hi.x, hi.z), Vector2(lo.x, hi.z), Vector3.DOWN, mat, true)
 
 
 ## A frustum (prism when r0 == r1) standing on `base` (local): `sides`

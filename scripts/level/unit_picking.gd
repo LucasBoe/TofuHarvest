@@ -1,7 +1,7 @@
 class_name UnitPicking
 ## Picking the small billboard figures on screen (the player, villagers,
 ## spearmen, a level's NPCs): the same rules on every level, so a click takes
-## the same figure on the world map and in a hand-built scenario.
+## the same figure on generated land (Chapter I) and in a hand-built scenario.
 
 ## A figure counts as under the cursor this far (window pixels) outside its
 ## sprite's frame - the small figures are easy to miss.

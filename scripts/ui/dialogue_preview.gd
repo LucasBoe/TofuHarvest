@@ -8,10 +8,10 @@ var _native_ui := false
 
 func _ready() -> void:
 	_native_ui = OS.get_cmdline_user_args().has("--dialogue-ui-2x")
-	_world = preload("res://scenes/main.tscn").instantiate()
+	_world = preload("res://scenes/levels/chapter_1.tscn").instantiate()
 	add_child(_world)
 	process_priority = 102
-	var folk: WorldHamletFolk = _world.hamlet_folk
+	var folk: HamletFolk = _world.hamlet_folk
 	for bubble: SpeechBubble in [folk._bubble, folk._reply]:
 		bubble.world_pixel_geometry = false
 		bubble.unit = 2 if _native_ui else 3
@@ -22,7 +22,7 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	var folk: WorldHamletFolk = _world.hamlet_folk
+	var folk: HamletFolk = _world.hamlet_folk
 	for bubble: SpeechBubble in [folk._bubble, folk._reply]:
 		bubble.world_pixel_geometry = false
 		bubble.pixel_text = false

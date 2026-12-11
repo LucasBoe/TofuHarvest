@@ -23,9 +23,9 @@ extends CanvasLayer
 ## Open now (read by the code that polls keys: the camera, the clock).
 static var _open := false
 
+## Every map (chapter_1, prologue ...); the main scene, the campaign's book
+## (CampaignBook), is "campaign" in levels().
 const LEVEL_DIR := "res://scenes/levels/"
-## The world map is the main scene, not in LEVEL_DIR.
-const WORLD := "res://scenes/main.tscn"
 ## The command line's one-shot dev options a reload or a skip drops (a
 ## reload keeps --beat: the same start again).
 const ONE_SHOT := ["shot", "frames", "lowres", "burst", "perf", "view", "walk", "console"]
@@ -321,6 +321,10 @@ func _add_builtins() -> void:
 		func(i: int, _a: PackedStringArray) -> PackedStringArray:
 			return PackedStringArray(levels().keys()) if i == 0 else PackedStringArray())
 	add_command("reload", _cmd_reload, "Loads the current level again (with its dev options).")
+	add_command("campaign", _cmd_campaign, "Lists the campaign's chapters and which are finished; reset forgets them all, finish marks them all finished (every chapter open).",
+		"campaign [reset|finish]",
+		func(i: int, _a: PackedStringArray) -> PackedStringArray:
+			return PackedStringArray(["reset", "finish"]) if i == 0 else PackedStringArray())
 	add_command("item", _cmd_item, "Spawns items at the cursor (else beside the player). No id: lists this level's.",
 		"item <id> [count]", _complete_from(func(l: Level) -> Dictionary: return l.dev_items()))
 	add_command("npc", _cmd_npc, "Spawns people at the cursor (else beside the player). No id: lists this level's.",
@@ -393,6 +397,24 @@ func _cmd_reload(_args: PackedStringArray) -> void:
 		return
 	say("Reloading ...")
 	open_level(path, carried_args(l))
+
+
+func _cmd_campaign(args: PackedStringArray) -> void:
+	var what := args[0].to_lower() if args.size() > 0 else ""
+	if what == "reset":
+		Campaign.reset()
+		say("Campaign progress forgotten: only the first chapter is open.")
+	elif what == "finish":
+		for i in Campaign.count():
+			Campaign.finish(Campaign.chapter(i).id)
+		say("Every chapter finished (and open).")
+	elif what != "":
+		error("campaign [reset|finish]")
+		return
+	for i in Campaign.count():
+		var c := Campaign.chapter(i)
+		var state := "finished" if Campaign.finished(i) else ("open" if Campaign.unlocked(i) else "locked")
+		say("  %s - %s   (%s)" % [c.title, c.sub, state])
 
 
 func _cmd_item(args: PackedStringArray) -> void:
@@ -485,10 +507,10 @@ func level() -> Level:
 	return get_tree().current_scene as Level
 
 
-## The levels by name: the world map ("world") and every scene in
-## LEVEL_DIR.
+## The levels by name: every scene in LEVEL_DIR (by its file name:
+## chapter_1, prologue ...) and the campaign's book ("campaign").
 static func levels() -> Dictionary:
-	var out := {"world": WORLD}
+	var out := {"campaign": Campaign.BOOK}
 	var dir := DirAccess.open(LEVEL_DIR)
 	if dir:
 		for f in dir.get_files():

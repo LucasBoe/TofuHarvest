@@ -4,7 +4,7 @@ extends Node
 ## focus, turned with the camera (screen left = left ear); positional players
 ## whose range follows the zoom (register_3d: the horse, a level's fire or
 ## chant); UI sounds (play); ambience loops (add_loop). The same listener
-## rules as the world map's AudioManager, without its biome ambience.
+## rules as Chapter I's AudioManager, without its biome ambience.
 
 const DIR := "res://audio/"
 

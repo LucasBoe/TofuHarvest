@@ -1,6 +1,6 @@
 shader_type spatial;
 // Sun shafts slanting through the trees. Each shaft is a fan of soft rays
-// (built by WorldMap._shaft_mesh): VERTEX.x = position across the fan,
+// (built by Land._shaft_mesh): VERTEX.x = position across the fan,
 // VERTEX.y = distance up along the ray toward the sun. The fan turns around
 // the sun direction to face the camera, so it always shows its full width.
 // Soft, added on top; `amount` comes from the day cycle
@@ -17,7 +17,7 @@ uniform float brightness = 0.45;
 // so the flat rays never cut through geometry with a hard edge.
 uniform float soft_distance = 4.0;
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
-// Zoom (set by WorldMap.set_shaft_zoom): 0 fully zoomed in .. 1 overview.
+// Zoom (set by Land.set_shaft_zoom): 0 fully zoomed in .. 1 overview.
 uniform float zoom = 1.0;
 // Zoom fade: gone at zoom `zoom_fade.x` and below, full from `zoom_fade.y`.
 uniform vec2 zoom_fade = vec2(0.1, 0.8);

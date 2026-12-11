@@ -2,7 +2,7 @@ shader_type spatial;
 render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 #include "res://shaders/terrain_color.gdshaderinc"
 
-// Round holes cut into the ground (dig pits, WorldVillage.holes): x, z and
+// Round holes cut into the ground (dig pits, Village.holes): x, z and
 // radius in world units (radius 0 = unused); the pit's own walls show below.
 uniform vec3 holes[4];
 

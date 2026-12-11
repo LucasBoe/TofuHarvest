@@ -1,7 +1,7 @@
 # Editing ground mist and fog
 
 Edit `mist_animation_simplified.png` directly. This is the texture used by the water,
-swamp, and forest fog materials in `scenes/main.tscn`.
+swamp, and forest fog materials in `scenes/levels/chapter_1.tscn`.
 
 The image is 1152 × 128 pixels: nine square 128 × 128 frames in one horizontal
 row, played left to right once over each particle’s lifetime. Adjacent frames

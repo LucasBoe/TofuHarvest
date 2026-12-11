@@ -5,7 +5,7 @@ shader_type spatial;
 // toward the sun. Lit here as if it faced up (like the grass), with the
 // light wrapped half way round (half-Lambert): sun, moon, torches and the
 // fire still light it and shadows still fall on it, whatever the view.
-// The sprite's texture comes in as `sheet` (WorldVillagers.lit keeps it in
+// The sprite's texture comes in as `sheet` (Villagers.lit keeps it in
 // step); frames and flips are in the sprite's UVs, modulate in COLOR.
 render_mode cull_disabled, skip_vertex_transform;
 

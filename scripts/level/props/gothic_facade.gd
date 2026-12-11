@@ -63,6 +63,16 @@ extends LevelProp
 	set(v):
 		gaps = v
 		queue_rebuild()
+## Columns of windows on each end wall (0: blank gable ends).
+@export_range(0, 6) var end_windows := 0:
+	set(v):
+		end_windows = v
+		queue_rebuild()
+## The gaps also break the string courses (a tall window set in front).
+@export var gaps_break_courses := false:
+	set(v):
+		gaps_break_courses = v
+		queue_rebuild()
 @export var buttresses := true:
 	set(v):
 		buttresses = v
@@ -97,6 +107,28 @@ func _bays() -> Array[float]:
 	return out
 
 
+## Where a string course at height `y` runs (from x, to x): the whole front,
+## less the gaps reaching above it when they break the courses.
+func _course_runs(y: float) -> Array[Vector2]:
+	var runs: Array[Vector2] = [Vector2(-length * 0.5, length * 0.5)]
+	if not gaps_break_courses:
+		return runs
+	for g in gaps:
+		if g.z <= y:
+			continue
+		var next: Array[Vector2] = []
+		for r in runs:
+			if g.y <= r.x or g.x >= r.y:
+				next.append(r)
+				continue
+			if g.x > r.x:
+				next.append(Vector2(r.x, g.x))
+			if g.y < r.y:
+				next.append(Vector2(g.y, r.y))
+		runs = next
+	return runs
+
+
 func _in_gap(x0: float, x1: float, y: float) -> bool:
 	for g in gaps:
 		if x1 > g.x and x0 < g.y and y < g.z:
@@ -113,7 +145,8 @@ func _build(k: MeshKit) -> void:
 	k.box(Vector3(0, e * 0.5, -depth * 0.5), Vector3(length, e, depth), MeshKit.MAT_BLOCKS)
 	k.box(Vector3(0, 0.35, -depth * 0.5 + 0.12), Vector3(length + 0.1, 0.7, depth + 0.24), MeshKit.MAT_TRIM, MeshKit.MAT_SLAB)
 	for s in range(1, storeys):
-		k.box(Vector3(0, s * storey_height, 0.06), Vector3(length, 0.22, 0.24), MeshKit.MAT_TRIM)
+		for run in _course_runs(s * storey_height):
+			k.box(Vector3((run.x + run.y) * 0.5, s * storey_height, 0.06), Vector3(run.y - run.x, 0.22, 0.24), MeshKit.MAT_TRIM)
 	k.box(Vector3(0, e - 0.2, -depth * 0.5 + 0.1), Vector3(length + 0.2, 0.4, depth + 0.4), MeshKit.MAT_TRIM)
 	_roof(k, e)
 	var bays := _bays()
@@ -128,6 +161,19 @@ func _build(k: MeshKit) -> void:
 				continue
 			var on := rng.randf() < lit
 			_window(k, Vector3(x, sill, 0), w, apex, on)
+	# Windows on the end walls, in the same storeys.
+	if end_windows > 0:
+		var old := k.xf
+		for sx: float in [-1.0, 1.0]:
+			k.xf = old * Transform3D(Basis(Vector3.UP, sx * PI * 0.5), Vector3(sx * length * 0.5, 0, -depth * 0.5))
+			for s in storeys:
+				var y0 := s * storey_height
+				var apex := storey_height * (0.6 if s == 0 else (0.52 if s < storeys - 1 else 0.44))
+				var w := window_width * (1.0 if s < storeys - 1 else 0.8)
+				for j in end_windows:
+					var x := -depth * 0.5 + (j + 0.5) * depth / end_windows
+					_window(k, Vector3(x, y0 + (0.95 if s == 0 else 0.75), 0), w, apex, rng.randf() < lit)
+		k.xf = old
 	# Buttresses between the bays, at the ends too.
 	if buttresses:
 		var edges: Array[float] = []

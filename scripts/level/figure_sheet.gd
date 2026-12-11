@@ -29,7 +29,7 @@ var shift := 0
 
 
 static func build(art: Texture2D, cell: Vector2i, strip_rows := 0) -> FigureSheet:
-	var src := _rows_of(WorldVillagers.rgba(art), cell, strip_rows)
+	var src := _rows_of(Villagers.rgba(art), cell, strip_rows)
 	var s := FigureSheet.new()
 	s.columns = maxi(1, src.get_width() / cell.x)
 	var rows := maxi(1, src.get_height() / cell.y)
@@ -68,7 +68,7 @@ static func build(art: Texture2D, cell: Vector2i, strip_rows := 0) -> FigureShee
 		for c in s.counts[r]:
 			img.blit_rect(src, Rect2i(c * cell.x, r * cell.y, cell.x, cell.y),
 				Vector2i(c * s.cell_size.x + 1 + shift, r * s.cell_size.y + 1))
-	s.image = WorldVillagers.outlined(img, s.cell_size.x, s.cell_size.y)
+	s.image = Villagers.outlined(img, s.cell_size.x, s.cell_size.y)
 	return s
 
 
@@ -81,7 +81,7 @@ func frame(row: int, i: int) -> int:
 ## figure's frames - a swing's trail) laid out like the built sheet, with
 ## no outline: shown on a sprite over the figure's, it lines up.
 func overlay(art: Texture2D) -> Image:
-	var src := WorldVillagers.rgba(art)
+	var src := Villagers.rgba(art)
 	var cols := maxi(1, src.get_width() / source_cell.x)
 	var rows := maxi(1, src.get_height() / source_cell.y)
 	var img := Image.create_empty(cell_size.x * cols, cell_size.y * rows, false, Image.FORMAT_RGBA8)
@@ -90,6 +90,34 @@ func overlay(art: Texture2D) -> Image:
 			img.blit_rect(src, Rect2i(c * source_cell.x, r * source_cell.y, source_cell.x, source_cell.y),
 				Vector2i(c * cell_size.x + 1 + shift, r * cell_size.y + 1))
 	return img
+
+
+## More rows from another sheet in this one's cells (a scene's own poses
+## for the figure), laid out below its rows - outlined, each figure where
+## this sheet's stand - each row's frames up to its first empty cell.
+func add_rows(art: Texture2D) -> void:
+	var src := Villagers.rgba(art)
+	var cw := source_cell.x
+	var ch := source_cell.y
+	var src_cols := src.get_width() / cw
+	var more := src.get_height() / ch
+	if more <= 0 or src_cols <= 0:
+		return
+	var cols := maxi(columns, src_cols)
+	var add := Image.create_empty(cell_size.x * cols, cell_size.y * more, false, Image.FORMAT_RGBA8)
+	for r in more:
+		var n := 0
+		while n < src_cols and not _empty(src, Rect2i(n * cw, r * ch, cw, ch)):
+			add.blit_rect(src, Rect2i(n * cw, r * ch, cw, ch),
+				Vector2i(n * cell_size.x + 1 + shift, r * cell_size.y + 1))
+			n += 1
+		counts.append(maxi(n, 1))
+	add = Villagers.outlined(add, cell_size.x, cell_size.y)
+	var img := Image.create_empty(cell_size.x * cols, image.get_height() + add.get_height(), false, Image.FORMAT_RGBA8)
+	img.blit_rect(image, Rect2i(Vector2i.ZERO, image.get_size()), Vector2i.ZERO)
+	img.blit_rect(add, Rect2i(Vector2i.ZERO, add.get_size()), Vector2i(0, image.get_height()))
+	image = img
+	columns = cols
 
 
 ## One cell of the built sheet (outlined), e.g. to turn it on its side.

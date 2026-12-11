@@ -2,8 +2,8 @@ class_name PlayerControls
 extends Node
 ## The player's controls, the same on every map:
 ##
-##   Left click the player / Space   select him (Space also follows him)
-##   C                               follow him
+##   Left click the player / Space   select him (Space also locks the
+##                                   camera on him: it follows him)
 ##   Right click (no drag)           he rides there, if selected
 ##   Esc                             deselect, else the pause menu
 ##   The camera's own keys and drags (CameraController) as everywhere.
@@ -11,17 +11,18 @@ extends Node
 ## The player gets a light outline under the cursor and a gold one while
 ## selected (PixelView), as do the level's other figures (`units`: NPCs).
 ## Clicks on those don't move anyone; they are passed on as signals, so a
-## scenario decides what they do (talk, follow, ...).
+## scenario decides what they do (talk, follow, ...) - as are left clicks on
+## the ground (skipping a stone on a pond, ...).
 ##
-## A map with more to command (the world: WorldControls) overrides the hooks:
+## A map with more to command (the world: MapControls) overrides the hooks:
 ## _key, select_player, _escape, _mouse_moved, _left_pressed, _left_click,
 ## _left_drag, _left_drag_end, _right_pressed, _right_click, _update_outlines.
 ## Presses, drags past CLICK_SLOP and whether the cursor is over the HUD are
 ## worked out here for all of them.
 
-## A level figure (one of `units`) was left-clicked.
-signal unit_clicked(unit: Node)
-## The selected player was sent toward a level figure (right click on it).
+## The selected player was sent toward a level figure (right click on it):
+## the level does with it what it does (talk, follow, attack...). The left
+## button only ever selects; every action is the right button's.
 signal unit_commanded(unit: Node)
 ## A UI sound should play ("plop_high", ...).
 signal sound(name: String)
@@ -41,6 +42,18 @@ var pause_menu: PauseMenu
 ## Other figures that can be hovered and clicked: nodes with a
 ## sprite() -> Sprite3D method (LevelFigure).
 var units: Array[Node] = []
+## A level's own use of a right click on the ground at a point (Vector3) -
+## a pond's water: a stone skipped there. Returns true if it took the click
+## (he doesn't just walk there).
+var ground_command: Callable
+## The level's talk (LevelTalk.add_to sets it): while one runs, the cursor
+## stays up for its bubbles though the controls rest.
+var talk: LevelTalk
+## A level's own reading of what a right click would do at a screen point:
+## a PixelCursor kind (talk, follow, attack...; unknown: the plain arrow).
+## Asked each frame unless the shared rules already show the arrow
+## (_cursor_kind). Subclasses override _cursor_at instead.
+var cursor_hook: Callable
 ## Off during cutscenes and dialogue: no clicks, no keys, no outlines.
 var enabled := true:
 	set(value):
@@ -66,7 +79,7 @@ var _hover: Node = null
 
 func _ready() -> void:
 	# Before the level's and the world's own _process: they read what is
-	# hovered (as main.gd did, first thing each frame).
+	# hovered (as chapter_1.gd did, first thing each frame).
 	process_priority = -1
 
 
@@ -135,8 +148,6 @@ func _key(k: InputEventKey) -> void:
 		KEY_SPACE:
 			select_player()
 			rig.follow(player)
-		KEY_C:
-			rig.follow(player)
 		KEY_ESCAPE:
 			_escape()
 			# Taken: the pause menu (made before these controls, so it sees
@@ -183,9 +194,8 @@ func _left_drag_end(_from: Vector2, _to: Vector2, _shift: bool) -> void:
 	pass
 
 
-## Left click: the player is selected (a miss beside him too); a level
-## figure is passed on (unit_clicked). On the ground nothing changes - the
-## player stays selected, as on the world map.
+## Left click: selection only - the player is selected (a miss beside him
+## too). The player stays selected, as in Chapter I.
 func _left_click(pos: Vector2, _shift: bool) -> void:
 	var u := _unit_at(pos)
 	if u == null and UnitPicking.is_near(pos, player.sprite(), rig.camera, PLAYER_NEAR_PX):
@@ -193,13 +203,11 @@ func _left_click(pos: Vector2, _shift: bool) -> void:
 	if u == player:
 		select_player()
 		sound.emit("plop_high")
-	elif u != null:
-		sound.emit("plop_high")
-		unit_clicked.emit(u)
 
 
 ## Right click: the selected player rides there (to a figure: beside it,
-## and unit_commanded tells the level).
+## and unit_commanded tells the level; on the ground, the level's
+## ground_command may take it instead).
 func _right_click(pos: Vector2, _shift: bool) -> void:
 	if not player.selected:
 		return
@@ -213,6 +221,8 @@ func _right_click(pos: Vector2, _shift: bool) -> void:
 		return
 	var hit: Variant = ground_at(pos)
 	if hit == null:
+		return
+	if ground_command.is_valid() and ground_command.call(hit):
 		return
 	var p: Vector3 = hit
 	player.walk_to(Vector2(p.x, p.z))
@@ -241,6 +251,37 @@ func _process(_delta: float) -> void:
 	if view == null or player == null:
 		return
 	_update_outlines()
+	PixelCursor.show(_cursor_kind())
+
+
+## The cursor shows what a right click would do under it (the left button
+## only selects). For every level: the plain arrow with the console open,
+## over the HUD (buttons show the hand themselves) or while a box is
+## dragged; none in a cutscene - the controls resting with no talk running
+## (only a talk and a scenario's cutscenes rest them); the plain arrow in a
+## talk (its bubbles are clicked); else what the level says (_cursor_at).
+## (The pause menu stops this; it shows the arrow itself.)
+func _cursor_kind() -> StringName:
+	if DevConsole.is_open():
+		return &"pointer"
+	if not enabled:
+		return &"pointer" if talk != null and talk.active else &"none"
+	if _mouse_over_ui or _dragging:
+		return &"pointer"
+	return _cursor_at(_mouse_pos)
+
+
+## What a right click at `pos` would do, as a PixelCursor kind: the level's
+## cursor_hook (MapControls overrides this). After _update_outlines, so
+## hovered() is this frame's.
+func _cursor_at(pos: Vector2) -> StringName:
+	return cursor_hook.call(pos) if cursor_hook.is_valid() else &"pointer"
+
+
+## The player or level figure under the cursor (null: none, over the HUD,
+## or while the controls rest).
+func hovered() -> Node:
+	return _hover
 
 
 ## Outlines: gold around the selected player, warm white around whoever is

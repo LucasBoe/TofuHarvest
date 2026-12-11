@@ -2,7 +2,7 @@ class_name LevelGround
 extends RefCounted
 ## What a level tells the shared player stack (PlayerRider, CameraController,
 ## PlayerControls, LevelAudio) about its ground. Every map or scenario hands
-## one over: the procedural world wraps its WorldMap (WorldGround), hand-built
+## one over: the procedural world wraps its Land (LandGround), hand-built
 ## levels describe theirs with shapes (GridGround).
 ##
 ## Override what differs; the defaults are an open, flat, cold plane.

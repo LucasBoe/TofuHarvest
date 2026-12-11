@@ -22,6 +22,19 @@ float px_noise(vec3 wp, vec3 n) {
 	return px_hash(px_cell(wp, n));
 }
 
+// A screen texel's place on the view plane, fixed to the world: FRAGCOORD
+// moved along with the texel-snapped camera (PixelView). Dither by this,
+// not by FRAGCOORD, and a dither stays put on what it shades while the view
+// pans instead of crawling over it (seen as flicker). Spatial shaders, in
+// fragment() and light(); orthographic cameras.
+#define PX_ANCHOR px_anchor(FRAGCOORD.xy, INV_VIEW_MATRIX, PROJECTION_MATRIX, VIEWPORT_SIZE)
+vec2 px_anchor(vec2 fc, mat4 inv_view, mat4 proj, vec2 vp) {
+	float texel = 2.0 / (abs(proj[1][1]) * vp.y);
+	vec3 o = inv_view[3].xyz;
+	vec2 cam = vec2(dot(o, inv_view[0].xyz), dot(o, inv_view[1].xyz)) / texel;
+	return fc + vec2(round(cam.x), -round(cam.y));
+}
+
 // Ground position snapped to its texel center.
 vec2 px_snap(vec2 xz) {
 	return (floor(xz / PIXEL) + 0.5) * PIXEL;

@@ -30,6 +30,13 @@ extends LevelProp
 	set(v):
 		ruin = v
 		queue_rebuild()
+## A crenellated parapet on top, carried out over a row of corbels (a
+## castle wall's, a tower's): merlons this wide (0: none - the cornice). A
+## broken top (ruin) keeps merlons on its whole stretches.
+@export var battlements := 0.0:
+	set(v):
+		battlements = v
+		queue_rebuild()
 ## Off: no footprint - a stretch over a doorway, or a retaining wall's
 ## face the player never reaches.
 @export var solid := true
@@ -52,7 +59,10 @@ func _build(k: MeshKit) -> void:
 		for i in n:
 			var sh := h * (1.0 - ruin * rng.randf() * rng.randf() * 1.6)
 			sh = maxf(sh, 0.6)
-			k.box(Vector3(-size.x * 0.5 + (i + 0.5) * w, sh * 0.5, 0), Vector3(w, sh, t), MeshKit.MAT_BLOCKS, MeshKit.MAT_ROUGH)
+			var x := -size.x * 0.5 + (i + 0.5) * w
+			k.box(Vector3(x, sh * 0.5, 0), Vector3(w, sh, t), MeshKit.MAT_BLOCKS, MeshKit.MAT_ROUGH)
+			if battlements > 0.0 and i % 2 == 0 and sh > h - 0.4:
+				k.box(Vector3(x, sh + 0.35, 0), Vector3(minf(battlements, w * 0.8), 0.7, t), MeshKit.MAT_BLOCKS, MeshKit.MAT_SLAB)
 	else:
 		k.box(Vector3(0, h * 0.5, 0), Vector3(size.x, h, t), MeshKit.MAT_BLOCKS)
 	k.box(Vector3(0, 0.3, 0), Vector3(size.x + 0.1, 0.6, t + 0.24), MeshKit.MAT_TRIM, MeshKit.MAT_SLAB)
@@ -67,9 +77,32 @@ func _build(k: MeshKit) -> void:
 				buttress(k, x, t * 0.5, 0.0, ph - 0.3, clampf(ph * 0.16, 0.6, 1.3))
 			else:
 				k.box(Vector3(x, ph * 0.5, 0), Vector3(0.48, ph, t + 0.3), MeshKit.MAT_BLOCKS, MeshKit.MAT_SLAB)
-	if cornice and ruin == 0.0:
+	if battlements > 0.0 and ruin == 0.0:
+		_battlements(k, t, h)
+	elif cornice and ruin == 0.0:
 		k.box(Vector3(0, h - 0.2, 0), Vector3(size.x + 0.12, 0.4, t + 0.24), MeshKit.MAT_TRIM)
 		k.box(Vector3(0, h + 0.1, 0), Vector3(size.x + 0.1, 0.2, t + 0.1), MeshKit.MAT_SLAB)
+
+
+## Corbels stepping out under both faces, the parapet they carry (standing
+## out OVERHANG either side) and the merlons on it, from h - 0.8 up to h + 1.
+const OVERHANG := 0.25
+
+func _battlements(k: MeshKit, t: float, h: float) -> void:
+	var nc := maxi(2, roundi(size.x / 0.62))
+	var pitch := size.x / nc
+	for i in nc:
+		var x := -size.x * 0.5 + (i + 0.5) * pitch
+		for side in [-1.0, 1.0]:
+			k.box(Vector3(x, h - 0.5, side * (t * 0.5 + 0.06)), Vector3(0.24, 0.3, 0.12), MeshKit.MAT_TRIM)
+			k.box(Vector3(x, h - 0.27, side * (t * 0.5 + OVERHANG * 0.5)), Vector3(0.24, 0.16, OVERHANG), MeshKit.MAT_TRIM)
+	var pt := t + OVERHANG * 2.0
+	k.box(Vector3(0, h + 0.0, 0), Vector3(size.x + OVERHANG, 0.5, pt), MeshKit.MAT_BLOCKS, MeshKit.MAT_SLAB)
+	var nm := maxi(1, roundi(size.x / (battlements * 1.75)))
+	var gap := size.x / nm
+	for i in nm:
+		var x := -size.x * 0.5 + (i + 0.5) * gap
+		k.box(Vector3(x, h + 0.6, 0), Vector3(battlements, 0.7, pt), MeshKit.MAT_BLOCKS, MeshKit.MAT_SLAB)
 
 
 ## A two-stage buttress against a wall face at local z = `face` (facing +z),

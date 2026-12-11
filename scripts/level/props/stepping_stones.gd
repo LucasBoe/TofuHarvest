@@ -3,6 +3,8 @@ class_name SteppingStones
 extends LevelProp
 ## A path of flat stepping stones along a line of points (local x, z), set
 ## into the ground a little crooked. Not solid: the player rides over them.
+## `worn`: a trodden trail of bare earth this wide under them, painted by the
+## floor they lie on (PavedFloor finds them in group &"stepping_stones").
 
 @export var points: PackedVector2Array = [Vector2(0, 0), Vector2(4, 0)]:
 	set(v):
@@ -24,6 +26,12 @@ extends LevelProp
 	set(v):
 		tint = v
 		queue_rebuild()
+## The trail's width (m); 0: none, just the stones in the grass.
+@export var worn := 0.0
+
+
+func _init() -> void:
+	add_to_group(&"stepping_stones")
 
 
 func _build(k: MeshKit) -> void:

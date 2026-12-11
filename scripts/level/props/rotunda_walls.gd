@@ -93,9 +93,13 @@ func _build(k: MeshKit) -> void:
 				var z0 := sz * t * 0.5
 				var z1 := sz * (t * 0.5 + 0.07)
 				k.extrude(hood, minf(z0, z1), maxf(z0, z1), MeshKit.MAT_TRIM)
+			# The plinth under the jambs only: one walks through a doorway
+			# (across it, it hid the legs of whoever went through).
+			for sx: float in [-1.0, 1.0]:
+				k.box(Vector3(sx * (hw + jl * 0.5), 0.25, 0), Vector3(jl, 0.5, t + 0.16), MeshKit.MAT_TRIM, MeshKit.MAT_SLAB)
 		else:
 			k.box(Vector3(0, h * 0.5, 0), Vector3(l, h, t), MeshKit.MAT_BLOCKS)
-		k.box(Vector3(0, 0.25, 0), Vector3(l, 0.5, t + 0.16), MeshKit.MAT_TRIM, MeshKit.MAT_SLAB)
+			k.box(Vector3(0, 0.25, 0), Vector3(l, 0.5, t + 0.16), MeshKit.MAT_TRIM, MeshKit.MAT_SLAB)
 		k.box(Vector3(0, h - 0.2, 0), Vector3(l, 0.4, t + 0.24), MeshKit.MAT_TRIM)
 		k.box(Vector3(0, h + 0.08, 0), Vector3(l, 0.16, t + 0.08), MeshKit.MAT_SLAB)
 	k.xf = Transform3D.IDENTITY

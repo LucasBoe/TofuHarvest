@@ -1,5 +1,5 @@
 shader_type spatial;
-// Stylized pixel-art trees (WorldProps stylized mode): solid crowns broken up
+// Stylized pixel-art trees (Vegetation stylized mode): solid crowns broken up
 // into leaf clumps of a few texels - each clump with its own brightness and
 // facing, dark gaps between clumps - lit in flat toon bands.
 // Vertex color: rgb = tint (trunk brown / crown white),

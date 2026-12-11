@@ -58,13 +58,13 @@ float bayer4(vec2 p) {
 void fragment() {
 	bool is_bark = int(COLOR.a * 16.0) == 6; // MeshKit.MAT_BARK / MAT_SLOTS
 	if (dot(INV_VIEW_MATRIX[2].xyz, view_back) > 0.999) {
-		if (cutaway > 0.0 && bayer4(FRAGCOORD.xy) < cutaway) {
+		if (cutaway > 0.0 && bayer4(PX_ANCHOR) < cutaway) {
 			discard;
 		}
 		vec3 fv = (VIEW_MATRIX * vec4(focus, 1.0)).xyz;
 		if (VERTEX.z > fv.z + 0.8 && world_pos.y > focus.y - 0.45) {
 			float d = length(VERTEX.xy - fv.xy) / cut_radius;
-			if (d < 1.0 && (d < 0.55 || bayer4(FRAGCOORD.xy) > (d - 0.55) / 0.45)) {
+			if (d < 1.0 && (d < 0.55 || bayer4(PX_ANCHOR) > (d - 0.55) / 0.45)) {
 				discard;
 			}
 		}

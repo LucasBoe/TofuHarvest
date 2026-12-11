@@ -3,8 +3,10 @@ class_name ArmillarySphere
 extends LevelProp
 ## A great armillary sphere on a stepped stone pedestal: a bronze cradle
 ## holds a fixed meridian ring and a broad horizon band; inside them the
-## sphere's own rings (equator, ecliptic, colures) and a parchment globe
-## turn slowly about the tilted pole (a child mesh: one more draw). Solid.
+## sphere's own rings (equator, tropics, colures), the ecliptic with the sun
+## riding on it and a parchment globe inked with lands turn slowly about the
+## tilted pole, each at its own pace - the ecliptic against the rest (child
+## meshes: three more draws). Solid.
 
 @export var radius := 1.4:
 	set(v):
@@ -15,17 +17,32 @@ extends LevelProp
 	set(v):
 		pedestal = v
 		queue_rebuild()
-## Radians per second.
+## Radians per second about the pole: the sphere's rings, the ecliptic and
+## its sun (the other way), the globe.
 @export var turn_speed := 0.12
+@export var ecliptic_speed := -0.07
+@export var globe_speed := 0.25
 @export var tint := Color.WHITE:
 	set(v):
 		tint = v
 		queue_rebuild()
 
 const GLOBE := Color(0.72, 0.6, 0.4)
+const INK := Color(0.36, 0.27, 0.16)
+const SUN := Color(1.0, 0.78, 0.42)
 const TILT := deg_to_rad(28.0)
+## The globe's lands: inked patches at (latitude, longitude) degrees, `z`
+## their size (the globe's radius = 1) - three of them, so its turning
+## shows.
+const LANDS: Array[Vector3] = [
+	Vector3(38, 0, 0.55), Vector3(16, 18, 0.5), Vector3(-8, 8, 0.42), Vector3(-30, 24, 0.36),
+	Vector3(42, 135, 0.6), Vector3(22, 156, 0.5), Vector3(48, 172, 0.42),
+	Vector3(-22, 248, 0.5), Vector3(-2, 262, 0.38), Vector3(-40, 236, 0.34),
+]
 
 var _rings: MeshInstance3D
+var _ecliptic: MeshInstance3D
+var _globe: MeshInstance3D
 
 
 func _center() -> Vector3:
@@ -59,26 +76,31 @@ func _build(k: MeshKit) -> void:
 	_build_rings()
 
 
-## The turning part, round the tilted pole.
+## The turning parts, round the tilted pole: the rings, the ecliptic (inside
+## them, clear of them as they pass) with the sun, the globe.
 func _build_rings() -> void:
-	if _rings == null:
-		_rings = get_node_or_null("Rings") as MeshInstance3D
-	if _rings == null:
-		_rings = MeshInstance3D.new()
-		_rings.name = "Rings"
-		add_child(_rings)
-	_rings.cast_shadow = cast_shadow
+	var M := MeshKit.MAT_METAL
 	var k := MeshKit.new()
 	k.tint = tint
-	var M := MeshKit.MAT_METAL
 	ring(k, Vector3.ZERO, radius * 0.96, Basis(), 24, 0.05)
-	ring(k, Vector3.ZERO, radius * 0.96, Basis(Vector3.RIGHT, deg_to_rad(23.5)), 24, 0.05, 0.1)
 	ring(k, Vector3.ZERO, radius * 0.92, Basis(Vector3.RIGHT, PI * 0.5), 24, 0.04)
 	ring(k, Vector3.ZERO, radius * 0.92, Basis(Vector3.FORWARD, PI * 0.5), 24, 0.04)
 	ring(k, Vector3(0, radius * 0.6, 0), radius * 0.75, Basis(), 18, 0.035)
 	ring(k, Vector3(0, -radius * 0.6, 0), radius * 0.75, Basis(), 18, 0.035)
 	k.prism(Vector3(0, -radius * 1.04, 0), 0.05, 0.05, radius * 2.08, 6, M, -1, false)
-	# The globe: latitude bands of parchment.
+	_rings = _part("Rings", k)
+	# The ecliptic, a broad band tilted off the equator, the sun on it.
+	k = MeshKit.new()
+	k.tint = tint
+	var ecl := Basis(Vector3.RIGHT, deg_to_rad(23.5))
+	var re := radius * 0.84
+	ring(k, Vector3.ZERO, re, ecl, 24, 0.05, 0.1)
+	var sun := ecl * Vector3(cos(0.6) * re, 0, sin(0.6) * re)
+	k.tint = SUN
+	k.prism(sun - Vector3(0, 0.12, 0), 0.12, 0.12, 0.24, 6, MeshKit.MAT_GLOW)
+	_ecliptic = _part("Ecliptic", k)
+	# The globe: latitude bands of parchment, the lands inked on.
+	k = MeshKit.new()
 	var g := radius * 0.42
 	k.tint = GLOBE
 	var n := 6
@@ -87,15 +109,43 @@ func _build_rings() -> void:
 		var y1 := -g + 2.0 * g * (j + 1) / n
 		k.prism(Vector3(0, y0, 0), sqrt(maxf(g * g - y0 * y0, 0.0)) + 0.02, sqrt(maxf(g * g - y1 * y1, 0.0)) + 0.02,
 			y1 - y0, 10, MeshKit.MAT_CLOTH, -1, false)
-	_rings.mesh = k.commit()
-	_rings.material_override = LevelMaterials.stone()
-	_rings.position = _center()
-	_rings.basis = Basis(Vector3.FORWARD, TILT)
+	k.tint = INK
+	for l in LANDS:
+		var lat := deg_to_rad(l.x)
+		var lon := deg_to_rad(l.y)
+		var up := Vector3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon))
+		var east := Vector3(-sin(lon), 0, cos(lon))
+		k.xf = Transform3D(Basis(east, up, east.cross(up)), up * (g + 0.02))
+		k.box(Vector3.ZERO, Vector3(l.z * g, 0.025, l.z * g * 0.8), MeshKit.MAT_CLOTH)
+	k.xf = Transform3D.IDENTITY
+	_globe = _part("Globe", k)
+
+
+## A turning part: child `part_name` (made the first time) with `k`'s mesh,
+## at the sphere's middle on the tilted pole.
+func _part(part_name: String, k: MeshKit) -> MeshInstance3D:
+	var m := get_node_or_null(part_name) as MeshInstance3D
+	if m == null:
+		m = MeshInstance3D.new()
+		m.name = part_name
+		add_child(m)
+	m.cast_shadow = cast_shadow
+	m.mesh = k.commit()
+	m.material_override = LevelMaterials.stone()
+	m.position = _center()
+	m.basis = Basis(Vector3.FORWARD, TILT)
+	return m
 
 
 func _process(delta: float) -> void:
-	if _rings and not Engine.is_editor_hint():
+	if Engine.is_editor_hint():
+		return
+	if _rings:
 		_rings.rotate_object_local(Vector3.UP, turn_speed * delta)
+	if _ecliptic:
+		_ecliptic.rotate_object_local(Vector3.UP, ecliptic_speed * delta)
+	if _globe:
+		_globe.rotate_object_local(Vector3.UP, globe_speed * delta)
 
 
 ## A ring of `segs` straight bars round `center` in the plane of `b`'s x and

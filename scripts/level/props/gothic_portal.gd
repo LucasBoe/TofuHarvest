@@ -62,12 +62,21 @@ extends LevelProp
 	set(v):
 		open = v
 		queue_rebuild()
+## The gable holds a lit wheel window instead of the medallion, crockets
+## climb its edges and a finial stands on its point.
+@export var rose := false:
+	set(v):
+		rose = v
+		queue_rebuild()
 @export var tint := Color.WHITE:
 	set(v):
 		tint = v
 		queue_rebuild()
 
 const ORDER_STEP := 0.42
+## The wheel window's glass: plain (no leading; the stone shader's lantern
+## glass, b < 0.5), lit this much (r).
+const ROSE_GLOW := Color(0.6, 0, 0)
 const ORDER_SET_BACK := 0.24
 const ARCH_SEGMENTS := 8
 
@@ -133,13 +142,16 @@ func _build(k: MeshKit) -> void:
 	k.box(Vector3(0, frame_height - 0.15, 0.05), Vector3(frame_width + 0.3, 0.3, depth + 0.1), MeshKit.MAT_TRIM)
 	var gable := PackedVector2Array([Vector2(-frame_width * 0.5 + 0.2, frame_height),
 		Vector2(frame_width * 0.5 - 0.2, frame_height), Vector2(0, frame_height + gable_height)])
-	k.extrude(gable, back, front - 0.25, MeshKit.MAT_BLOCKS, MeshKit.MAT_TRIM)
-	var med := Vector3(0, frame_height + gable_height * 0.4, front - 0.25)
-	k.xf = Transform3D(Basis(Vector3.RIGHT, PI * 0.5), med)
-	k.prism(Vector3.ZERO, 0.72, 0.72, 0.12, 16, MeshKit.MAT_TRIM)
-	k.prism(Vector3(0, 0.12, 0), 0.52, 0.46, 0.08, 16, MeshKit.MAT_SLAB)
-	k.prism(Vector3(0, 0.2, 0), 0.2, 0.12, 0.08, 8, MeshKit.MAT_TRIM)
-	k.xf = Transform3D.IDENTITY
+	k.extrude(gable, back, front - 0.25, MeshKit.MAT_TRIM if rose else MeshKit.MAT_BLOCKS, MeshKit.MAT_TRIM)
+	if rose:
+		_rose(k, front - 0.25)
+	else:
+		var med := Vector3(0, frame_height + gable_height * 0.4, front - 0.25)
+		k.xf = Transform3D(Basis(Vector3.RIGHT, PI * 0.5), med)
+		k.prism(Vector3.ZERO, 0.72, 0.72, 0.12, 16, MeshKit.MAT_TRIM)
+		k.prism(Vector3(0, 0.12, 0), 0.52, 0.46, 0.08, 16, MeshKit.MAT_SLAB)
+		k.prism(Vector3(0, 0.2, 0), 0.2, 0.12, 0.08, 8, MeshKit.MAT_TRIM)
+		k.xf = Transform3D.IDENTITY
 	for sx: float in [-1.0, 1.0]:
 		var at := Vector3(sx * (frame_width * 0.5 - 0.1), frame_height, 0.2)
 		k.prism(at, 0.36, 0.3, 1.3, 4, MeshKit.MAT_BLOCKS, -1, false, PI * 0.25)
@@ -152,6 +164,42 @@ func _build(k: MeshKit) -> void:
 		var h := (steps - i) * step_rise
 		var w := w0 + 0.9 + i * 0.6
 		k.box(Vector3(0, h * 0.5, front + (i + 0.5) * step_depth), Vector3(w, h, step_depth), MeshKit.MAT_BLOCKS, MeshKit.MAT_SLAB)
+
+
+## The wheel window filling the gable (its face at local z `zf`): a moulded
+## rim round lit glass, spokes from a hub to an inner ring and the rim, and
+## crockets up the gable's edges to a finial.
+func _rose(k: MeshKit, zf: float) -> void:
+	var bw := frame_width * 0.5 - 0.2
+	var gh := gable_height
+	var r_in := bw * gh / (bw + sqrt(bw * bw + gh * gh))
+	var r := r_in * 0.86
+	var face := Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(0, frame_height + r_in, zf))
+	k.xf = face
+	k.prism(Vector3.ZERO, r + 0.14, r + 0.02, 0.16, 20, MeshKit.MAT_TRIM)
+	k.tint = ROSE_GLOW
+	k.disc(Vector3(0, 0.18, 0), r * 0.8, 20, MeshKit.MAT_GLASS)
+	k.tint = tint
+	var spokes := 6
+	for i in spokes:
+		k.xf = face * Transform3D(Basis(Vector3.UP, TAU * i / spokes + PI * 0.5), Vector3.ZERO)
+		k.box(Vector3(r * 0.5, 0.24, 0), Vector3(r * 0.8, 0.1, 0.17), MeshKit.MAT_TRIM)
+	var ring := r * 0.5
+	var segs := 12
+	for i in segs:
+		k.xf = face * Transform3D(Basis(Vector3.UP, TAU * (i + 0.5) / segs), Vector3.ZERO)
+		k.box(Vector3(ring, 0.25, 0), Vector3(0.14, 0.1, TAU * ring / segs + 0.04), MeshKit.MAT_TRIM)
+	k.xf = face
+	k.prism(Vector3(0, 0.19, 0), 0.24, 0.2, 0.14, 8, MeshKit.MAT_TRIM)
+	k.xf = Transform3D.IDENTITY
+	# Crockets up both edges, a finial on the point.
+	for sx: float in [-1.0, 1.0]:
+		for t: float in [0.2, 0.4, 0.6, 0.8]:
+			var at := Vector3(sx * bw * (1.0 - t), frame_height + gh * t - 0.06, zf - 0.18)
+			k.prism(at, 0.13, 0.0, 0.36, 4, MeshKit.MAT_TRIM, -1, false, PI * 0.25)
+	var tip := Vector3(0, frame_height + gh - 0.15, zf - 0.3)
+	k.prism(tip, 0.22, 0.16, 0.5, 4, MeshKit.MAT_TRIM, -1, true, PI * 0.25)
+	k.prism(tip + Vector3.UP * 0.5, 0.2, 0.0, 0.9, 4, MeshKit.MAT_TRIM, -1, false, PI * 0.25)
 
 
 func add_to_ground(g: GridGround) -> void:

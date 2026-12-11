@@ -11,8 +11,12 @@ extends MeshInstance3D
 ##
 ## With an `area` the floor covers just that rectangle, at the node's height:
 ## a raised terrace (it adds itself to the level's ground as a platform -
-## wall its edges in). Ponds (Pond nodes, group &"pond") are painted as
+## wall its edges in), its corners cut off on the diagonal (`area_cut`) if
+## it should be less of a box. Ponds (Pond nodes, group &"pond") are painted as
 ## water; `meadow` turns the ground outside the courts to grass.
+
+## Where the corners are cut, the ground goes in strips this deep (m).
+const CUT_STRIP := 0.5
 
 @export var size := 90.0:
 	set(v):
@@ -29,6 +33,13 @@ extends MeshInstance3D
 @export var holes: Array[Rect2] = []:
 	set(v):
 		holes = v
+		_refresh()
+## The area's corners cut off at 45 degrees, this far along each side:
+## x = north-west, y = north-east, z = south-east, w = south-west (north =
+## low z). Only with an `area`.
+@export var area_cut := Vector4.ZERO:
+	set(v):
+		area_cut = v
 		_refresh()
 ## Outside the courts: 0 = bare earth .. 1 = grass.
 @export_range(0.0, 1.0) var meadow := 0.0:
@@ -112,7 +123,7 @@ func _ready() -> void:
 func _refresh() -> void:
 	if not is_inside_tree():
 		return
-	if area.has_area() and not holes.is_empty():
+	if area.has_area() and (not holes.is_empty() or area_cut != Vector4.ZERO):
 		mesh = _holed_mesh()
 	else:
 		var pm := PlaneMesh.new()
@@ -164,6 +175,24 @@ func _refresh() -> void:
 			trees.append(Vector3(c.x, c.z, t.crown_radius * 1.5))
 	_mat.set_shader_parameter("trees", trees)
 	_mat.set_shader_parameter("tree_count", trees.size())
+	# Trodden trails under worn stepping stones on this floor (their legs, as
+	# many as the shader takes).
+	var trails := PackedVector4Array()
+	var widths := PackedFloat32Array()
+	for n in get_tree().get_nodes_in_group(&"stepping_stones"):
+		if not (n is SteppingStones and n.worn > 0.0 and _in_my_level(n)) \
+				or absf(n.global_position.y - global_position.y) > 0.5:
+			continue
+		var pts: PackedVector2Array = n.points
+		for i in pts.size() - 1:
+			if trails.size() < 16:
+				var a: Vector3 = n.global_transform * Vector3(pts[i].x, 0, pts[i].y)
+				var b: Vector3 = n.global_transform * Vector3(pts[i + 1].x, 0, pts[i + 1].y)
+				trails.append(Vector4(a.x, a.z, b.x, b.z))
+				widths.append(n.worn)
+	_mat.set_shader_parameter("trails", trails)
+	_mat.set_shader_parameter("trail_width", widths)
+	_mat.set_shader_parameter("trail_count", trails.size())
 
 
 ## The area minus its holes, as rectangles (world x, z): the grid their
@@ -201,17 +230,84 @@ func _holed_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var o := global_position
+	var outline := _outline()
 	for r in _pieces():
-		var a := Vector3(r.position.x - o.x, 0, r.position.y - o.z)
-		var b := Vector3(r.end.x - o.x, 0, r.position.y - o.z)
-		var c := Vector3(r.end.x - o.x, 0, r.end.y - o.z)
-		var d := Vector3(r.position.x - o.x, 0, r.end.y - o.z)
-		# Facing up: clockwise seen from above.
-		for p in [a, b, c, a, c, d]:
-			st.set_normal(Vector3.UP)
-			st.set_uv(Vector2(p.x, p.z))
-			st.add_vertex(p)
+		var piece := PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end,
+			Vector2(r.position.x, r.end.y)])
+		for poly in Geometry2D.intersect_polygons(piece, outline):
+			var tris := Geometry2D.triangulate_polygon(poly)
+			for i in range(0, tris.size(), 3):
+				var a := poly[tris[i]]
+				var b := poly[tris[i + 1]]
+				var c := poly[tris[i + 2]]
+				# Facing up: clockwise seen from above (+x right, +z down).
+				if (b - a).cross(c - a) < 0.0:
+					var t := b
+					b = c
+					c = t
+				for q in [a, b, c]:
+					var v := Vector3(q.x - o.x, 0, q.y - o.z)
+					st.set_normal(Vector3.UP)
+					st.set_uv(Vector2(v.x, v.z))
+					st.add_vertex(v)
 	return st.commit()
+
+
+## The area's outline (world x, z), its corners cut (area_cut).
+func _outline() -> PackedVector2Array:
+	var a := area.position
+	var e := area.end
+	var c := area_cut
+	var pts := PackedVector2Array()
+	for corner in [[a, c.x, Vector2(0, 1), Vector2(1, 0)], [Vector2(e.x, a.y), c.y, Vector2(-1, 0), Vector2(0, 1)],
+			[e, c.z, Vector2(0, -1), Vector2(-1, 0)], [Vector2(a.x, e.y), c.w, Vector2(1, 0), Vector2(0, -1)]]:
+		var p: Vector2 = corner[0]
+		var cut: float = corner[1]
+		if cut > 0.0:
+			pts.append(p + corner[2] * cut)
+			pts.append(p + corner[3] * cut)
+		else:
+			pts.append(p)
+	return pts
+
+
+## Where the cut outline spans at height z (world): its x from .. to.
+func _span_at(z: float) -> Vector2:
+	var c := area_cut
+	var dn := z - area.position.y
+	var ds := area.end.y - z
+	return Vector2(area.position.x + maxf(0.0, maxf(c.x - dn, c.w - ds)),
+		area.end.x - maxf(0.0, maxf(c.y - dn, c.z - ds)))
+
+
+## The area as rectangles to stand on: its pieces, and where the corners are
+## cut, strips along z (CUT_STRIP deep) inside the diagonal - a sliver short
+## of it at most, which the wall along it keeps the rider from anyway.
+func _ground_rects() -> Array[Rect2]:
+	if area_cut == Vector4.ZERO:
+		return _pieces()
+	var out: Array[Rect2] = []
+	for r in _pieces():
+		var z := r.position.y
+		var last := Rect2()
+		while z < r.end.y - 0.001:
+			var z2 := minf(z + CUT_STRIP, r.end.y)
+			var s0 := _span_at(z)
+			var s1 := _span_at(z2)
+			var x0 := maxf(r.position.x, maxf(s0.x, s1.x))
+			var x1 := minf(r.end.x, minf(s0.y, s1.y))
+			if x1 > x0:
+				var strip := Rect2(x0, z, x1 - x0, z2 - z)
+				# The same span as the strip before: one rectangle.
+				if last.has_area() and is_equal_approx(last.position.x, x0) and is_equal_approx(last.end.x, x1) \
+						and is_equal_approx(last.end.y, z):
+					last.size.y += z2 - z
+					out[-1] = last
+				else:
+					out.append(strip)
+					last = strip
+			z = z2
+	return out
 
 
 ## Only the trees of this floor's own level (an editor may hold several).
@@ -224,5 +320,5 @@ func _in_my_level(n: Node) -> bool:
 ## it at its height.
 func add_to_ground(g: GridGround) -> void:
 	if area.has_area() and global_position.y > 0.01:
-		for r in _pieces():
+		for r in _ground_rects():
 			g.add_raised_box(r.get_center(), r.size * 0.5, global_position.y)

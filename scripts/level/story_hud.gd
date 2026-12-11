@@ -1,25 +1,44 @@
 class_name StoryHud
 extends CanvasLayer
 ## A scenario's words on screen, over the level and its UI:
-##   objective(text)     the current goal, top left ("" hides it)
-##   hint(text)          a how-to line at the bottom ("" hides it)
+##   objective(text)     the current goal, top left ("" hides it): a gold
+##                       diamond, the words, a rule drawn out under them
+##   hint(text)          a how-to line at the bottom ("" hides it), on a
+##                       soft dark band; [LMB] [RMB] [MMB] [WHEEL] [KEY:W]
+##                       [SEP] in it show the mouse / a key cap / a dot
 ##   note(text, secs)    a short line in the middle (a find, a score)
 ##   await fade(black, secs)        to black and back
 ##   await card(title, sub, secs)   a title over black (fades in and out)
 ##   await bars(on, secs)           cutscene bars in (or out) at top and
 ##                                  bottom; objective and hint step aside
-## In the theme's native 1x, like the level's UI.
+## In the theme's native 1x, like the level's UI; no panels (HudGlyphs).
 
 const FADE_TIME := 1.0
 const NOTE_TIME := 2.2
 ## The cutscene bars' height: this much of the view, top and bottom.
 const BAR_FRAC := 0.1
 const BAR_TIME := 0.6
+## The hint's band: its height, how far it fades out at the ends, and the
+## room from its ends to the words.
+const HINT_H := 21
+const HINT_FADE := 26
+const HINT_PAD := 22
+## The objective: where it sits, how far its rule runs past the words.
+const OBJECTIVE_AT := Vector2(10, 9)
+const RULE_FADE := 28
 
 var _objective: Label
-var _objective_box: PanelContainer
-var _hint: Label
-var _hint_box: PanelContainer
+var _objective_box: Control
+var _objective_mark: TextureRect
+var _objective_rule: NinePatchRect
+## How far the objective has come in (0..1: it slides in, its rule draws out).
+var _objective_in := 1.0
+var _hint_text := ""
+var _hint_box: Control
+var _hint_back: NinePatchRect
+var _hint_row: HBoxContainer
+## The hint rises this many px as it comes.
+var _hint_rise := 0.0
 var _note: Label
 var _black: ColorRect
 var _title: Label
@@ -36,12 +55,30 @@ var _bars_on := false
 func _init() -> void:
 	name = "StoryHud"
 	layer = 8 # over the level's UI (6), under the pause menu (20)
-	_objective_box = _box(Control.PRESET_TOP_LEFT)
-	_objective_box.position = Vector2(8, 8)
-	_objective = _label(_objective_box)
-	_hint_box = _box(Control.PRESET_CENTER_BOTTOM)
-	_hint = _label(_hint_box)
-	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_objective_box = _holder()
+	_objective_rule = NinePatchRect.new()
+	_objective_rule.texture = HudGlyphs.rule(RULE_FADE)
+	_objective_rule.patch_margin_left = 1
+	_objective_rule.patch_margin_right = RULE_FADE
+	_objective_rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_objective_box.add_child(_objective_rule)
+	_objective_mark = TextureRect.new()
+	_objective_mark.texture = HudGlyphs.diamond()
+	_objective_mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_objective_box.add_child(_objective_mark)
+	_objective = _text_label(&"HeaderLabel") # (its own face: not a hint)
+	_objective_box.add_child(_objective)
+	_hint_box = _holder()
+	_hint_back = NinePatchRect.new()
+	_hint_back.texture = HudGlyphs.backdrop(HINT_H, HINT_FADE)
+	_hint_back.patch_margin_left = HINT_FADE
+	_hint_back.patch_margin_right = HINT_FADE
+	_hint_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hint_box.add_child(_hint_back)
+	_hint_row = HBoxContainer.new()
+	_hint_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hint_row.add_theme_constant_override("separation", 3)
+	_hint_box.add_child(_hint_row)
 	_note = Label.new()
 	_note.theme_type_variation = "TitleLabel"
 	_note.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -90,32 +127,76 @@ func _bar(preset: Control.LayoutPreset) -> ColorRect:
 	return b
 
 
-func _box(preset: Control.LayoutPreset) -> PanelContainer:
-	var box := PanelContainer.new()
-	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	box.set_anchors_and_offsets_preset(preset)
-	add_child(box)
-	return box
+func _holder() -> Control:
+	var c := Control.new()
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(c)
+	return c
 
 
-func _label(box: PanelContainer) -> Label:
-	var l := Label.new()
-	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	box.add_child(l)
-	return l
+func _text_label(style := &"") -> Label:
+	return HudGlyphs.text_label("", style)
 
 
 func objective(text: String) -> void:
+	if text != _objective.text and text != "":
+		# A new goal slides in from the left, its rule drawing out.
+		_objective_in = 0.0
+		create_tween().tween_property(self, "_objective_in", 1.0, 0.45) \
+			.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	_objective.text = text
 	_objective_box.visible = text != "" and not _cinema
+	_layout()
 
 
 func hint(text: String) -> void:
-	_hint.text = text
+	if text != _hint_text:
+		_hint_text = text
+		_build_hint(text)
+		if text != "":
+			_hint_rise = 4.0
+			_hint_box.modulate.a = 0.0
+			var t := create_tween().set_parallel()
+			t.tween_property(self, "_hint_rise", 0.0, 0.25).set_ease(Tween.EASE_OUT)
+			t.tween_property(_hint_box, "modulate:a", 1.0, 0.2)
 	_hint_box.visible = text != "" and not _cinema
-	# Bottom middle, a little up (the box sizes to its text).
-	_hint_box.reset_size()
-	_hint_box.position = Vector2((_viewport_size().x - _hint_box.size.x) * 0.5, _viewport_size().y - _hint_box.size.y - 12)
+	_layout()
+
+
+## The hint as last set ("" none).
+func hint_text() -> String:
+	return _hint_text
+
+
+## The hint's row: words, and the mouse / key caps / dots its tokens name.
+func _build_hint(text: String) -> void:
+	HudGlyphs.fill_line(_hint_row, text)
+
+
+func _process(_delta: float) -> void:
+	_layout()
+
+
+## The objective top left, the hint bottom middle (on whole pixels).
+func _layout() -> void:
+	var vs := _viewport_size()
+	if _objective_box.visible:
+		var ls := _objective.get_combined_minimum_size()
+		_objective.size = ls
+		var k := _objective_in
+		_objective_box.position = (OBJECTIVE_AT - Vector2(10.0 * (1.0 - k), 0.0)).round()
+		_objective_box.modulate.a = k
+		_objective_mark.position = Vector2(0, roundf((ls.y - 9.0) * 0.5) - 1.0)
+		_objective.position = Vector2(13, 0)
+		_objective_rule.position = Vector2(4, ls.y - 1.0)
+		_objective_rule.size = Vector2(roundf((ls.x + 10.0 + RULE_FADE) * k), 2)
+	if _hint_box.visible:
+		var row := _hint_row.get_combined_minimum_size()
+		_hint_row.size = row
+		var w := row.x + HINT_PAD * 2.0
+		_hint_back.size = Vector2(w, HINT_H)
+		_hint_row.position = Vector2(HINT_PAD, floorf((HINT_H - row.y) * 0.5))
+		_hint_box.position = Vector2(roundf((vs.x - w) * 0.5), vs.y - HINT_H - 10.0 + roundf(_hint_rise))
 
 
 func note(text: String, secs := NOTE_TIME) -> void:
@@ -145,6 +226,21 @@ func fade(black: bool, secs := FADE_TIME) -> void:
 ## show once the bars are out). Asked for where they already are (or are
 ## going), nothing changes; asked to turn back halfway, they turn from where
 ## they are.
+## On a Level: the bars follow its cutscenes (Level.cutscene).
+func _ready() -> void:
+	var lvl := get_parent() as Level
+	if lvl == null:
+		return
+	lvl.cutscene_changed.connect(func(on: bool) -> void: bars(on))
+	if lvl.in_cutscene:
+		bars(true, 0.0)
+
+
+## Whether the bars are on (or on their way): a cutscene.
+func cinema() -> bool:
+	return _bars_on
+
+
 func bars(on: bool, secs := BAR_TIME) -> void:
 	if on == _bars_on:
 		return
@@ -171,7 +267,7 @@ func bars(on: bool, secs := BAR_TIME) -> void:
 		for b: ColorRect in [_bar_top, _bar_bottom]:
 			b.visible = false
 		objective(_objective.text)
-		hint(_hint.text)
+		hint(_hint_text)
 
 
 ## A title over black: in, held `secs`, and (`clear`) back out to the level.
@@ -210,6 +306,22 @@ func view_band() -> Rect2:
 		top = clampf(_bar_top.position.y + _bar_top.size.y, 0.0, s.y)
 		bottom = clampf(_bar_bottom.position.y, top, s.y)
 	return Rect2(0.0, top, s.x, bottom - top)
+
+
+## Room for things pinned to the edge of the view (FocusMarker): the band,
+## less the objective's strip at the top and the hint's at the bottom while
+## they show.
+func edge_room() -> Rect2:
+	var b := view_band()
+	if b.size.y <= 0.0:
+		return b
+	var top := b.position.y
+	var bottom := b.end.y
+	if _objective_box.visible:
+		top = maxf(top, OBJECTIVE_AT.y + 24.0)
+	if _hint_box.visible:
+		bottom = minf(bottom, _viewport_size().y - HINT_H - 12.0)
+	return Rect2(b.position.x, top, b.size.x, maxf(bottom - top, 0.0))
 
 
 func _viewport_size() -> Vector2:

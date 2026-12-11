@@ -1,7 +1,8 @@
 class_name PauseMenu
 extends CanvasLayer
 ## Esc pause menu: pauses the game (the whole tree; this menu keeps running)
-## behind a dimmed screen, with Resume, Settings and Quit. Settings lists
+## behind a dimmed screen, with Resume, Settings, Chronicle (the campaign's
+## book: Campaign) and Quit. Settings lists
 ## level sliders (add_slider) and on/off options (add_toggle), which are saved
 ## in user://settings.cfg and applied again on the next start. Esc goes back from Settings, then
 ## resumes.
@@ -46,6 +47,7 @@ func _init() -> void:
 	box.add_child(_main_page)
 	_add_button(_main_page, "Resume", close)
 	_add_button(_main_page, "Settings", _show_settings.bind(true))
+	_add_button(_main_page, "Chronicle", Campaign.open_book)
 	_add_button(_main_page, "Quit", func() -> void: get_tree().quit())
 	_settings_page = VBoxContainer.new()
 	_settings_page.add_theme_constant_override("separation", 3)
@@ -66,6 +68,9 @@ func open() -> void:
 	_show_settings(false)
 	visible = true
 	get_tree().paused = true
+	# (Paused, the controls don't set the cursor: hidden in a cutscene, it
+	# comes back here; they hide it again once play goes on.)
+	PixelCursor.show(&"pointer")
 
 
 func close() -> void:

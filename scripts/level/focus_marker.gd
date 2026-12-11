@@ -3,12 +3,13 @@ extends CanvasLayer
 ## Where the player went once the camera has lost him: soon after he leaves
 ## the view (panned away by hand), a round pin with his portrait sits on the
 ## edge of the screen, its tip pointing at him, with the key that brings the
-## camera back - [SPACE] "back to you" the first times, the key alone once it
-## has been used LEARNED_AFTER times (counted over the session). Clicking the
-## pin does the same as Space. Drawn in the UI's native 1x, no panels: the
+## camera back - [SPACE] "lock onto you" the first times, the key alone once
+## it has been used FollowLesson.LEARNED_AFTER times (counted over the
+## session, as for PlayerPortrait's hint). Clicking the pin does what Space
+## does. Drawn in the UI's native 1x, no panels: the
 ## pin and key are built pixel by pixel, the words outlined over the scene.
 ##   var m := FocusMarker.new()
-##   m.setup(level, portrait, hud.view_band)   # band: optional, -> Rect2
+##   m.setup(level, portrait, hud.view_band, hud.edge_room)   # optional, -> Rect2
 ##   level.add_child(m)
 
 ## The pin: a ring of this radius round the portrait, and its tip reaching
@@ -22,26 +23,23 @@ const SHOW_AFTER := 0.5
 const FADE_RATE := 6.0
 ## The tip turns in this many steps (a pin image each, made when needed).
 const TURNS := 48
-## Once Space (or C, or a click on the pin) has brought him back this often,
-## the words go and the key stays.
-const LEARNED_AFTER := 2
 const KEY := "SPACE"
-const WORDS := "back to you"
+## Gone once Space is learned (FollowLesson); the key stays.
+const WORDS := "lock onto you"
 ## Point aimed at: this high on him (m).
 const AIM_UP := 0.6
-
-static var _uses := 0
 
 var level: Level
 var portrait: Texture2D
 ## Where the scene shows (screen space, e.g. between cutscene bars); empty
 ## while it is hidden (a fade to black). Unset: the whole view.
 var band: Callable
+## Where along the edge the pin may sit (clear of other HUD); unset: band.
+var room: Callable
 
 var _canvas: Control
 var _hit: Control
 var _pins := {}
-var _key_tex: ImageTexture
 var _portrait_img: Image
 var _off := 0.0
 var _alpha := 0.0
@@ -50,10 +48,11 @@ var _turn := 0
 var _words_right := true
 
 
-func setup(p_level: Level, p_portrait: Texture2D, p_band := Callable()) -> void:
+func setup(p_level: Level, p_portrait: Texture2D, p_band := Callable(), p_room := Callable()) -> void:
 	level = p_level
 	portrait = p_portrait
 	band = p_band
+	room = p_room
 
 
 func _init() -> void:
@@ -66,6 +65,7 @@ func _init() -> void:
 	add_child(_canvas)
 	_hit = Control.new()
 	_hit.mouse_filter = Control.MOUSE_FILTER_STOP
+	_hit.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND # (PixelCursor's hand)
 	_hit.visible = false
 	_hit.gui_input.connect(_on_hit_input)
 	add_child(_hit)
@@ -93,14 +93,14 @@ func _input(event: InputEvent) -> void:
 	if _alpha < 0.5 or not (event is InputEventKey):
 		return
 	var k := event as InputEventKey
-	if k.pressed and not k.echo and (k.physical_keycode == KEY_SPACE or k.physical_keycode == KEY_C):
-		_uses += 1
+	if k.pressed and not k.echo and k.physical_keycode == KEY_SPACE:
+		FollowLesson.used()
 
 
 func _on_hit_input(event: InputEvent) -> void:
 	var mb := event as InputEventMouseButton
 	if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and _alpha > 0.5:
-		_uses += 1
+		FollowLesson.used()
 		refocus()
 		_hit.accept_event()
 
@@ -117,16 +117,18 @@ func _process(delta: float) -> void:
 	else:
 		_alpha = move_toward(_alpha, 1.0 if showing else 0.0, delta * FADE_RATE)
 	if off:
-		_place(p, b)
+		var r: Rect2 = room.call() if room.is_valid() else b
+		_place(p, r if r.size.y > INSET * 2.0 else b)
 	_hit.visible = _alpha > 0.5
 	_canvas.queue_redraw()
 
 
 ## His aim point in screen space (null: no level or camera yet).
 func _player_on_screen(view: Vector2) -> Variant:
-	if not is_instance_valid(level) or not is_instance_valid(level.player) or level.pixel_view == null:
+	if not is_instance_valid(level) or not is_instance_valid(level.player) or level.rig == null:
 		return null
-	var cam := level.pixel_view.render_camera()
+	# The unsnapped camera: it projects where the (shifted) image shows things.
+	var cam := level.rig.camera
 	if cam == null:
 		return null
 	var vs := cam.get_viewport().get_visible_rect().size
@@ -151,7 +153,7 @@ func _place(p: Vector2, b: Rect2) -> void:
 	_turn = posmod(roundi(ang / TAU * TURNS), TURNS)
 	_words_right = _at.x <= c.x
 	var w := float(_key_width() + 2)
-	if _uses < LEARNED_AFTER:
+	if not FollowLesson.learned():
 		w += 5.0 + _font().get_string_size(WORDS, HORIZONTAL_ALIGNMENT_LEFT, -1, _font_size()).x
 	var r := RADIUS + 2.0
 	var x0 := _at.x - r if _words_right else _at.x - r - 6.0 - w
@@ -170,7 +172,7 @@ func _paint() -> void:
 	var font := _font()
 	var fs := _font_size()
 	var key := _key()
-	var words := _uses < LEARNED_AFTER
+	var words := not FollowLesson.learned()
 	var words_w := font.get_string_size(WORDS, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x if words else 0.0
 	var block := key.get_width() + (5.0 + words_w if words else 0.0)
 	var x := _at.x + RADIUS + 5.0 if _words_right else _at.x - RADIUS - 5.0 - block
@@ -196,31 +198,9 @@ func _key_width() -> int:
 	return int(_font().get_string_size(KEY, HORIZONTAL_ALIGNMENT_LEFT, -1, _font_size()).x) + 8
 
 
-## The key: a light cap with rounded corners and a darker lip below, in a
-## dark halo (its letters are drawn over it).
+## The key cap's art (HudGlyphs: the same key as in the hints).
 func _key() -> ImageTexture:
-	if _key_tex:
-		return _key_tex
-	var w := _key_width()
-	var h := 13
-	var img := Image.create_empty(w + 2, h + 3, false, Image.FORMAT_RGBA8)
-	for y in img.get_height():
-		for x in img.get_width():
-			if _in_rounded(x, y, img.get_width(), img.get_height(), 3):
-				img.set_pixel(x, y, UIPalette.INK)
-	for y in h + 1:
-		for x in w:
-			if _in_rounded(x, y, w, h + 1, 2):
-				img.set_pixel(x + 1, y + 1, UIPalette.FRAME if y == h else UIPalette.FRAME_LIGHT)
-	_key_tex = ImageTexture.create_from_image(img)
-	return _key_tex
-
-
-## Inside a w x h box whose corners are cut by `r` pixels (x + y < r).
-static func _in_rounded(x: int, y: int, w: int, h: int, r: int) -> bool:
-	var cx := mini(x, w - 1 - x)
-	var cy := mini(y, h - 1 - y)
-	return cx + cy >= r
+	return HudGlyphs.key_cap(_key_width())
 
 
 ## The pin turned to step `turn`: a ring (light) round a round portrait, a

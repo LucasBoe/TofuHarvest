@@ -29,8 +29,28 @@ extends LevelProp
 	set(v):
 		tint = v
 		queue_rebuild()
+## A torch on a wall instead: a small iron cup on a bracket out of the wall
+## face BRACKET_REACH behind the node (local -z); no stand, no footprint.
+@export var bracket := false:
+	set(v):
+		bracket = v
+		queue_rebuild()
+
+## The flames' size (x): taller and broader.
+@export var flame := 1.0:
+	set(v):
+		flame = v
+		queue_rebuild()
+## Out of doors, before a wall: how far up the wall its light also climbs
+## (metres over the flame; a level's mood light reads it).
+@export var lift := 0.0
+## How strongly its light falls round it out of doors (a level's mood light
+## reads it): 1 as any brazier, more for a fire that must hold its own
+## against a low sun.
+@export var glow := 1.0
 
 const STAND_H := 1.6
+const BRACKET_REACH := 0.32
 
 var _light: OmniLight3D
 var _flicker := FastNoiseLite.new()
@@ -45,11 +65,21 @@ func _ready() -> void:
 
 
 func _fire_y() -> float:
-	return (STAND_H if stand else 0.0) + 0.06 + bowl_radius * 0.62
+	return (STAND_H if stand and not bracket else 0.0) + 0.06 + bowl_radius * 0.62
 
 
 func _build(k: MeshKit) -> void:
 	k.tint = tint
+	if bracket:
+		var b := -BRACKET_REACH
+		var r0 := bowl_radius
+		k.box(Vector3(0, -0.1, b + 0.02), Vector3(0.12, 0.44, 0.04), MeshKit.MAT_IRON)
+		k.box(Vector3(0, -0.02, b * 0.5), Vector3(0.05, 0.05, -b), MeshKit.MAT_IRON)
+		k.box(Vector3(0, -0.17, b * 0.72), Vector3(0.04, 0.3, 0.04), MeshKit.MAT_IRON)
+		k.prism(Vector3(0, -0.04, 0), r0 * 0.3, r0, r0 * 0.9, 8, MeshKit.MAT_IRON, -1, false)
+		k.prism(Vector3(0, -0.04 + r0 * 0.9, 0), r0 + 0.02, r0 + 0.02, 0.04, 8, MeshKit.MAT_IRON, MeshKit.MAT_VOID)
+		_build_fire()
+		return
 	var y := STAND_H if stand else 0.0
 	if stand:
 		k.box(Vector3(0, 0.08, 0), Vector3(0.5, 0.16, 0.5), MeshKit.MAT_TRIM, MeshKit.MAT_SLAB)
@@ -76,24 +106,24 @@ func _build_fire() -> void:
 	var r := bowl_radius
 	var fire := _child("Fire", func() -> Node: return CPUParticles3D.new()) as CPUParticles3D
 	fire.position = at
-	fire.amount = 64
+	fire.amount = 64 if r >= 0.22 else 30
 	fire.lifetime = 0.7
 	fire.local_coords = false
 	fire.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var q := QuadMesh.new()
 	q.size = Vector2.ONE * CameraController.SPRITE_PIXEL * 2.0
-	q.material = WorldFire._particle_mat(false)
+	q.material = CentralFire._particle_mat(false)
 	fire.mesh = q
 	fire.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
 	fire.emission_sphere_radius = r * 0.6
 	fire.direction = Vector3.UP
 	fire.spread = 12.0
 	fire.gravity = Vector3(0, 2.2, 0)
-	fire.initial_velocity_min = 0.4
-	fire.initial_velocity_max = 1.0
-	fire.scale_amount_min = 1.0
-	fire.scale_amount_max = 2.0
-	fire.color_ramp = WorldFire._ramp([[0.0, Color(1.0, 0.92, 0.55, 1.0)], [0.3, Color(1.0, 0.6, 0.16, 1.0)],
+	fire.initial_velocity_min = 0.4 * sqrt(flame)
+	fire.initial_velocity_max = 1.0 * sqrt(flame)
+	fire.scale_amount_min = 1.0 * flame
+	fire.scale_amount_max = 2.0 * flame
+	fire.color_ramp = CentralFire._ramp([[0.0, Color(1.0, 0.92, 0.55, 1.0)], [0.3, Color(1.0, 0.6, 0.16, 1.0)],
 		[0.7, Color(0.85, 0.24, 0.05, 1.0)], [1.0, Color(0.45, 0.08, 0.02, 0.0)]])
 	var embers := _child("Embers", func() -> Node: return CPUParticles3D.new()) as CPUParticles3D
 	embers.position = at
@@ -103,7 +133,7 @@ func _build_fire() -> void:
 	embers.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var e := QuadMesh.new()
 	e.size = Vector2.ONE * CameraController.SPRITE_PIXEL
-	e.material = WorldFire._particle_mat(false)
+	e.material = CentralFire._particle_mat(false)
 	embers.mesh = e
 	embers.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
 	embers.emission_sphere_radius = r * 0.4
@@ -112,7 +142,7 @@ func _build_fire() -> void:
 	embers.gravity = Vector3(0.15, 0.5, 0)
 	embers.initial_velocity_min = 0.6
 	embers.initial_velocity_max = 1.3
-	embers.color_ramp = WorldFire._ramp([[0.0, Color(1.0, 0.8, 0.4, 1.0)], [0.6, Color(1.0, 0.45, 0.1, 1.0)],
+	embers.color_ramp = CentralFire._ramp([[0.0, Color(1.0, 0.8, 0.4, 1.0)], [0.6, Color(1.0, 0.45, 0.1, 1.0)],
 		[1.0, Color(0.6, 0.1, 0.02, 0.0)]])
 	_light = get_node_or_null("Light") as OmniLight3D
 	if light_energy <= 0.0:
@@ -136,6 +166,6 @@ func _process(delta: float) -> void:
 
 
 func add_to_ground(g: GridGround) -> void:
-	if stand:
+	if stand and not bracket:
 		var st := standing(1.6)
 		g.add_solid_circle(map_point(Vector3.ZERO), 0.45, st.x, st.y)

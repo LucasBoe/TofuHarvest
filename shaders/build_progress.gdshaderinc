@@ -1,4 +1,4 @@
-// Construction (BuildingGen pieces, WorldConstruction): CUSTOM0 = (slot
+// Construction (BuildingGen pieces, Construction): CUSTOM0 = (slot
 // start, slot end, min, max) of the vertex's piece - its slot on the 0..1
 // build timeline and its extent along its build axis (model units);
 // CUSTOM1.x = that axis (0 up, 1 x, 2 z: flat pieces are laid along their

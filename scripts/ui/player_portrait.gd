@@ -8,6 +8,12 @@ extends VBoxContainer
 ## Under the lord's, while he is selected: his horse's pack, a slot per item
 ## he can carry (PlayerRider.CARRY_MAX), filled with what he carries.
 ##
+## The camera lock on the lord's card: a padlock in its corner, shut while
+## the camera follows him (Space selects him and locks it on him), open once
+## it was panned off him. Clicking his card does what Space does. Each time
+## the lock is broken by hand, a line under the cards says how to get it
+## back - until Space has been used FollowLesson.LEARNED_AFTER times.
+##
 ## Pixel-perfect at the UI's native 1x (the project's stretch scales the
 ## whole view to the window): the portraits and icons are drawn unscaled,
 ## every size and offset a whole number of pixels.
@@ -15,12 +21,23 @@ extends VBoxContainer
 const PORTRAIT := preload("res://sprites/characters/player_portrait.png")
 const SPEARMAN := preload("res://sprites/characters/spearman_portrait.png")
 const MARGIN := 6
+## From the top of the view when there is no resource bar.
+const TOP_ALONE := 9
+const HINT := "Camera unlocked [SEP] [KEY:SPACE] lock onto you"
+## How long the line stays (seconds) unless the camera is locked again.
+const HINT_TIME := 6.0
 ## A pack slot's art: a resource icon, centered on this square.
 const ICON_PX := 12
 
 var player: PlayerRider
-var spearmen: WorldSpearmen
+var spearmen: Spearmen
 var resource_bar: Control
+## The lord's portrait art (on foot: the one without his horse).
+var lord_art: Texture2D = PORTRAIT
+## His horse's pack under his card (not while he goes on foot).
+var show_pack := true
+## While this returns true nothing shows (cutscenes, talks).
+var hide_when: Callable
 
 ## The portraits (right-aligned), and the pack under them.
 var _row: HBoxContainer
@@ -32,6 +49,14 @@ var _men_count: Label
 var _pack: PanelContainer
 ## The pack's slots (IconSlot panel > TextureRect "Icon"), left to right.
 var _slots: Array[PanelContainer] = []
+## How to lock the camera back on him, under the cards.
+var _hint: HBoxContainer
+var _hint_left := 0.0
+## The level (for its camera rig and controls), found up the tree.
+var _level: Level
+var _locked := false
+## Space went down since the last frame.
+var _pressed := false
 
 
 ## A portrait as a clean card: its art on a dark rect the art's size,
@@ -53,6 +78,14 @@ class Card extends Control:
 		set(value):
 			behind = clampi(value, 0, MAX_BEHIND)
 			_resize()
+	## Drawn over the front card's bottom left corner, a little past it.
+	var badge: Texture2D:
+		set(value):
+			badge = value
+			queue_redraw()
+
+	## Left-clicked.
+	signal clicked
 
 	func _init(p_art: Texture2D) -> void:
 		mouse_filter = Control.MOUSE_FILTER_STOP
@@ -73,6 +106,14 @@ class Card extends Control:
 		var front := Vector2(behind * STEP, 0)
 		draw_rect(Rect2(front, s), FRONT)
 		draw_texture_rect(art, Rect2(front, s), false)
+		if badge:
+			draw_texture(badge, front + Vector2(-3, s.y - badge.get_height() + 2))
+
+	func _gui_input(event: InputEvent) -> void:
+		var mb := event as InputEventMouseButton
+		if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			clicked.emit()
+			accept_event()
 
 
 func _ready() -> void:
@@ -100,11 +141,27 @@ func _ready() -> void:
 	_men_card = Card.new(SPEARMAN)
 	_men_card.name = "Card"
 	_men.add_child(_men_card)
-	_lord = Card.new(PORTRAIT)
+	_lord = Card.new(lord_art)
 	_lord.name = "Lord"
+	_lord.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND # (PixelCursor's hand)
+	_lord.clicked.connect(_on_lord_clicked)
 	_row.add_child(_lord)
 	_pack = _build_pack()
 	add_child(_pack)
+	_hint = HBoxContainer.new()
+	_hint.name = "Hint"
+	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hint.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_hint.add_theme_constant_override("separation", 3)
+	HudGlyphs.fill_line(_hint, HINT)
+	_hint.visible = false
+	add_child(_hint)
+	var n := get_parent()
+	while n != null and not (n is Level):
+		n = n.get_parent()
+	_level = n as Level
+	_locked = _is_locked()
+	_show_lock()
 	if player:
 		player.selection_changed.connect(_refresh.unbind(1))
 		player.cargo_changed.connect(_refresh_pack)
@@ -121,14 +178,84 @@ func _ready() -> void:
 func _refresh() -> void:
 	var lord := player != null and player.selected
 	_lord.visible = lord
-	_pack.visible = lord
+	_pack.visible = lord and show_pack
 	var n := spearmen.selection().size() if spearmen else 0
 	_men.visible = n > 0
 	_men_card.behind = n - 1
 	_men_count.visible = n > 1
 	_men_count.text = "x%d" % n
-	visible = lord or n > 0
+	_update_shown()
 	_refresh_pack()
+
+
+## Shown with a card in it or the hint, unless hide_when says not now.
+func _update_shown() -> void:
+	var any := _lord.visible or _men.visible or _hint.visible
+	var shown: bool = any and not (hide_when.is_valid() and hide_when.call())
+	if shown != visible:
+		visible = shown
+		_place.call_deferred()
+
+
+func _input(event: InputEvent) -> void:
+	var k := event as InputEventKey
+	if k and k.pressed and not k.echo and k.physical_keycode == KEY_SPACE:
+		_pressed = true
+
+
+func _process(delta: float) -> void:
+	var locked := _is_locked()
+	if locked != _locked:
+		if locked and _pressed:
+			FollowLesson.used()
+		elif not locked and _level and _level.rig.follow_target == player and _level.controls.enabled \
+				and not FollowLesson.learned():
+			# Panned off him by hand (a script letting go clears the target).
+			_hint_for(HINT_TIME)
+		_locked = locked
+		_show_lock()
+	_pressed = false
+	if _hint_left > 0.0:
+		_hint_left -= delta
+		if _hint_left <= 0.0 or locked or FollowLesson.learned():
+			_hint_for(0.0)
+	_update_shown()
+
+
+## The camera follows him.
+func _is_locked() -> bool:
+	return _level != null and _level.rig.following and _level.rig.follow_target == player
+
+
+## The padlock on his card, and its tooltip, as the lock is now.
+func _show_lock() -> void:
+	_lord.badge = HudGlyphs.padlock(not _locked)
+	_lord.tooltip_text = "The camera follows you" if _locked else "Space or click: the camera follows you"
+
+
+## Shows the hint line for `secs` (rising in), or hides it (0).
+func _hint_for(secs: float) -> void:
+	_hint_left = secs
+	var on := secs > 0.0
+	if on == _hint.visible:
+		return
+	_hint.visible = on
+	if on:
+		_hint.modulate.a = 0.0
+		create_tween().tween_property(_hint, "modulate:a", 1.0, 0.2)
+	_place.call_deferred()
+
+
+## His card clicked: what Space does - the camera back on him, following.
+func _on_lord_clicked() -> void:
+	if _level == null:
+		return
+	if not _locked:
+		FollowLesson.used()
+	_level.rig.unframe()
+	_level.rig.follow(player)
+	if _level.controls.enabled and not player.selected:
+		_level.controls.select_player()
 
 
 ## The pack strip: CARRY_MAX empty icon slots in the theme's small panel,
@@ -159,7 +286,7 @@ func _build_pack() -> PanelContainer:
 
 
 ## Fills the pack's slots with what the lord carries, one item each, in the
-## order they pile on the horse (WorldStorage.pack_texture).
+## order they pile on the horse (Storage.pack_texture).
 func _refresh_pack() -> void:
 	var items: Array[String] = []
 	var cargo: Dictionary = player.cargo if player else {}
@@ -173,7 +300,7 @@ func _refresh_pack() -> void:
 	for i in _slots.size():
 		var res := items[i] if i < items.size() else ""
 		(_slots[i].get_node("Icon") as TextureRect).texture = \
-			UIPalette.icon(WorldStorage.ICON % WorldStorage.ICON_FILE.get(res, res), ICON_PX) if res != "" else null
+			UIPalette.icon(Storage.ICON % Storage.ICON_FILE.get(res, res), ICON_PX) if res != "" else null
 		_slots[i].tooltip_text = res.capitalize()
 	_place.call_deferred() # (once the minimum sizes have caught up)
 
@@ -181,5 +308,5 @@ func _refresh_pack() -> void:
 ## Top right under the resource bar, on whole pixels.
 func _place() -> void:
 	reset_size()
-	var top := resource_bar.size.y + MARGIN if resource_bar else 24.0
+	var top := resource_bar.size.y + MARGIN if resource_bar else float(TOP_ALONE)
 	position = Vector2(get_parent_area_size().x - size.x - MARGIN, top).floor()

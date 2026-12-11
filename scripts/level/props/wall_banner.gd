@@ -19,6 +19,12 @@ extends LevelProp
 	set(v):
 		pole = v
 		queue_rebuild()
+## How much light comes through the cloth from behind (0 none .. 1): out
+## against a low sun a banner glows red instead of going black.
+@export_range(0.0, 1.0) var backlit := 0.0:
+	set(v):
+		backlit = v
+		queue_rebuild()
 
 
 func _cloth_size() -> Vector2:
@@ -60,6 +66,9 @@ func _build(k: MeshKit) -> void:
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	m.roughness = 1.0
 	m.albedo_color = tint
+	if backlit > 0.0:
+		m.backlight_enabled = true
+		m.backlight = Color(backlit, backlit * 0.9, backlit * 0.85)
 	cloth.material_override = m
 
 

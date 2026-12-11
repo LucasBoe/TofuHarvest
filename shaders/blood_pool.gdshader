@@ -48,8 +48,9 @@ void fragment() {
 	ALBEDO = col;
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
-	vec3 glow = glow_count > 0 ? mood_glow(world_pos, vec3(0.0, 1.0, 0.0), FRAGCOORD.xy) : vec3(0.0);
-	float murk = mood_murk(world_pos, FRAGCOORD.xy);
+	vec3 glow = glow_count > 0 ? mood_glow(world_pos, vec3(0.0, 1.0, 0.0), PX_ANCHOR) : vec3(0.0);
+	glow += mood_lift(world_pos);
+	float murk = mood_murk(world_pos, PX_ANCHOR);
 	EMISSION = ALBEDO * glow * (1.0 - murk * 0.5);
 	ALBEDO *= 1.0 - murk;
 	EMISSION = EMISSION * (1.0 - murk * 0.6) + murk_color * murk;
@@ -58,5 +59,5 @@ void fragment() {
 void light() {
 	float ndl = clamp(dot(NORMAL, LIGHT) * (1.0 - wrap) + wrap, 0.0, 1.0);
 	float b = ndl > 0.72 ? 1.0 : (ndl > 0.45 ? 0.72 : shade_floor);
-	DIFFUSE_LIGHT += b * mood_pool(ATTENUATION, LIGHT_IS_DIRECTIONAL, FRAGCOORD.xy) * LIGHT_COLOR / PI;
+	DIFFUSE_LIGHT += b * mood_pool(ATTENUATION, LIGHT_IS_DIRECTIONAL, PX_ANCHOR) * LIGHT_COLOR / PI;
 }

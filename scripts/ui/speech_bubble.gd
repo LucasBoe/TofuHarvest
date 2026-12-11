@@ -13,15 +13,21 @@ extends Control
 ## same pixels as the world under it; the text in screen pixels at the
 ## font's native 16 px (`font`: Boiled Pasta, or Grape Soda = UI_FONT) - or,
 ## with `pixel_text`, in the world's pixels too.
-## A bit bouncy: it pops open out of its tail (and bounces a little for
-## every new line), each letter hops into place as it is typed, words
+## A bit bouncy: it pops open out of its tail, fading in (and bounces a
+## little for every new line); close() shrinks it back into its tail as it
+## fades; each letter hops into place as it is typed, words
 ## between tildes (~like this~) wave and stand out, and the arrow nudges.
+## A line that only goes on (`say` with `cont`) shows a little arrow pointing
+## down at its end once typed (it drops in), bobbing: a click on the bubble, Enter - or
+## whatever its owner hands to press() - goes on (`went_on`).
 ## And chatty: it plops open, the speaker mumbles while a line is typed (in
 ## their `voice`), marking an answer or skipping the typing clicks, and a
 ## pick plops.
 
 ## An answer was picked, or an item row (show_items) clicked.
 signal picked(index: int)
+## The player went on from a line said with `cont`.
+signal went_on
 
 ## Dialogue (what someone says), and interface bubbles (what a storage
 ## holds, and the like): both 16 px pixel fonts.
@@ -51,6 +57,18 @@ const UI_CORNER := [2, 1]
 const ARROW_H := 5
 const ARROW_IN := 1
 const ARROW_ROOM := 2
+## With `ui`, the arrow (and how far it reaches in and nudges) is this many
+## times as big, in UI pixels: still one pixel per step.
+const UI_ARROW := 3
+## The go-on arrow (`cont`), in world pixels (UI pixels with `ui`): a stem
+## CONT_STEM (wide, tall) over a head CONT_HEAD rows tall (2 * CONT_HEAD - 1
+## wide), right-aligned with the text on the last line, standing on its
+## baseline; it bobs CONT_BOB down at the nudge's pace, CONT_GAP (screen
+## pixels) clear of the words before it.
+const CONT_HEAD := 5
+const CONT_STEM := Vector2i(3, 3)
+const CONT_BOB := 2
+const CONT_GAP := 6
 ## Half the font's x-height: the arrow centers on the answer's small letters.
 const X_MID := 4
 ## Item rows (show_items): icons at 1x like the resource bar's (with
@@ -88,6 +106,15 @@ const POP_TIME := 0.3
 const OPEN_SCALE := 0.3
 const NEXT_SCALE := 0.9
 const OVERSHOOT := 2.0
+## Opening fades in over FADE_IN; closing (close()) shrinks it to
+## CLOSE_SCALE into its tail - a little swell first - as it fades out, over
+## CLOSE_TIME.
+const FADE_IN := 0.12
+const CLOSE_TIME := 0.16
+const CLOSE_SCALE := 0.3
+## The go-on arrow drops in from CONT_DROP pixels up over CONT_IN.
+const CONT_DROP := 4
+const CONT_IN := 0.15
 const HOP_TIME := 0.12
 const WAVE_SPEED := 7.0
 const WAVE_STEP := 0.8
@@ -102,6 +129,8 @@ const TALK: Array[AudioStream] = [
 ]
 const TALK_DB := -4.0
 const TALK_FADE := 0.1
+## A speaker's own clip (voice_clip) starts mid-sound: faded in this fast.
+const TALK_IN := 0.04
 ## The UI's own hover tick and click plop (as AudioManager plays them).
 const CLICK := preload("res://audio/hover.wav")
 const CLICK_DB := -20.0
@@ -172,8 +201,14 @@ var fill := FILL
 ## of its tail); empty: none.
 var avoid := Rect2()
 var marked := 0
+## The line only goes on (say's `cont`): the go-on arrow once it is typed.
+var go_on := false
 ## Pitch of the speaker's mumble (lower: a deeper voice); 0: silent.
 var voice := 1.0
+## The speaker's own mumble (the Emperor's), played instead of the TALK
+## clips: from a random point in it while a line is typed, at its own pitch
+## (`voice` then only silences, at 0). Null: the TALK clips.
+var voice_clip: AudioStream = null
 
 ## What is said without the tildes, and per letter whether it waves.
 var _text := ""
@@ -219,6 +254,12 @@ var _corners: Array = CORNER
 var _snap := Vector2.ZERO
 var _pop := 1.0
 var _pop_from := 1.0
+## The pop opens it (fading in), not only bounces it.
+var _fading_in := false
+## The closing (close()) while it runs.
+var _close: Tween
+## When the line was all typed out (_time; -1: not yet).
+var _done_at := -1.0
 var _time := 0.0
 var _talk: AudioStreamPlayer
 var _talk_last := -1
@@ -259,11 +300,16 @@ func _sound(p: AudioStreamPlayer) -> void:
 
 ## Starts a new line (typed out from the first letter - or with `typed`
 ## false all there at once, no bounce) with its answers (either may be
-## empty); ~tildes~ mark waving words.
-func say(text: String, answers: PackedStringArray, typed := true) -> void:
+## empty); ~tildes~ mark waving words. `cont`: a line that only goes on (no
+## answers), with the go-on arrow.
+func say(text: String, answers: PackedStringArray, typed := true, cont := false) -> void:
+	go_on = cont and answers.is_empty()
+	var shut := _shut()
 	if typed:
-		_pop_from = NEXT_SCALE if visible else OPEN_SCALE
+		_pop_from = OPEN_SCALE if shut else NEXT_SCALE
+		_fading_in = shut
 		_pop = 0.0
+	_done_at = -1.0
 	_answers = answers
 	_items = []
 	marked = 0
@@ -293,9 +339,12 @@ func say(text: String, answers: PackedStringArray, typed := true) -> void:
 ## to it. Shown at once (nothing typed); showing new rows bounces it a little.
 ## A row lights up under the mouse; clicking it emits `picked` with its index.
 func show_items(rows: Array) -> void:
-	_pop_from = NEXT_SCALE if visible else OPEN_SCALE
+	var shut := _shut()
+	_pop_from = OPEN_SCALE if shut else NEXT_SCALE
+	_fading_in = shut
 	_pop = 0.0
 	_items = rows
+	go_on = false
 	if _item_hover >= rows.size():
 		_item_hover = -1
 	_answers = PackedStringArray()
@@ -329,7 +378,10 @@ func _layout() -> void:
 	var w := 0
 	for l in _lines:
 		w = maxi(w, _text_w(_text.substr(l.x, l.y)))
-	_indent = maxi((ARROW_IN + 1) * unit + ARROW_ROOM - _pad.x, 0)
+	if go_on and not _lines.is_empty():
+		var last := _lines[-1]
+		w = maxi(w, _text_w(_text.substr(last.x, last.y)) + CONT_GAP + (CONT_HEAD * 2 - 1) * unit)
+	_indent = maxi((ARROW_IN + 1) * _arrow_k() * unit + ARROW_ROOM - _pad.x, 0)
 	if pixel_text:
 		_indent = ceili(float(_indent) / unit) * unit
 	for a in _answers:
@@ -375,6 +427,49 @@ func typing() -> bool:
 	return _shown < _total
 
 
+## Closes: shrinks back into its tail as it fades out, then hides - await it
+## to go on once it is gone. A new line (say, show_items) meanwhile opens it
+## again from where it got to. Nothing if it is hidden.
+func close() -> void:
+	if not visible:
+		return
+	if _close == null:
+		_pop = 1.0 # (no pop runs on into it)
+		_fading_in = false
+		_close = create_tween().set_parallel()
+		_close.tween_property(self, "scale", Vector2.ONE * CLOSE_SCALE, CLOSE_TIME) \
+			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+		_close.tween_property(self, "modulate:a", 0.0, CLOSE_TIME) \
+			.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		_close.finished.connect(_closed)
+	var t := _close
+	while _close == t and is_inside_tree():
+		await get_tree().process_frame
+
+
+## Whether it is closing (close()).
+func closing() -> bool:
+	return _close != null
+
+
+func _closed() -> void:
+	_close = null
+	visible = false
+	scale = Vector2.ONE
+	modulate.a = 1.0
+
+
+## Hidden or closing: true (a closing stops - it opens again from there).
+func _shut() -> bool:
+	var shut := not visible or _close != null
+	if _close:
+		_close.kill()
+		_close = null
+		scale = Vector2.ONE
+		modulate.a = 1.0
+	return shut
+
+
 ## The whole line at once (no hops).
 func _finish() -> void:
 	_shown = _total + HOP_TIME * TYPE_SPEED
@@ -386,9 +481,14 @@ func _process(delta: float) -> void:
 		return
 	_time += delta
 	_shown = minf(_shown + delta * TYPE_SPEED, _total + HOP_TIME * TYPE_SPEED)
+	if _done_at < 0.0 and not typing():
+		_done_at = _time
 	if typing() and voice > 0.0:
 		if not _talk.playing:
 			_mumble()
+		elif _talk.volume_linear < db_to_linear(TALK_DB):
+			# Fading in (or back in: a new line while the last faded out).
+			_talk.volume_linear = minf(_talk.volume_linear + db_to_linear(TALK_DB) * delta / TALK_IN, db_to_linear(TALK_DB))
 	elif _talk.playing:
 		var v := _talk.volume_linear - db_to_linear(TALK_DB) * delta / TALK_FADE
 		if v > 0.0:
@@ -403,6 +503,12 @@ func _process(delta: float) -> void:
 
 ## The next mumble clip, in the speaker's voice.
 func _mumble() -> void:
+	if voice_clip:
+		_talk.stream = voice_clip
+		_talk.pitch_scale = randf_range(0.98, 1.02)
+		_talk.volume_linear = 0.0 # (faded in: _process)
+		_talk.play(randf() * maxf(voice_clip.get_length() - 2.0, 0.0))
+		return
 	var i := randi() % TALK.size()
 	if _talk_last >= 0: # any but the last one
 		i = (_talk_last + 1 + randi() % (TALK.size() - 1)) % TALK.size()
@@ -417,12 +523,15 @@ func _scale_pop() -> void:
 	var t := _pop - 1.0
 	var k := 1.0 + (OVERSHOOT + 1.0) * t * t * t + OVERSHOOT * t * t
 	scale = Vector2.ONE * lerpf(_pop_from, 1.0, k)
+	modulate.a = minf(_pop * POP_TIME / FADE_IN, 1.0) if _fading_in else 1.0
 
 
 ## Hovering marks an answer or lights up an item row, a click finishes the
 ## typing or picks the answer / item row under it.
 func _gui_input(event: InputEvent) -> void:
 	accept_event()
+	if _close:
+		return
 	if event is InputEventMouseMotion:
 		var i := _answer_at(event.position)
 		if i >= 0 and i != marked:
@@ -446,23 +555,37 @@ func _gui_input(event: InputEvent) -> void:
 					i = _item_at(mb.position)
 				if i >= 0:
 					_pick(i)
+				elif go_on:
+					_go()
 
 
-## Enter finishes the typing or picks the marked answer (not while the dev
-## console is open: its Enter runs the command).
+## Enter finishes the typing, goes on or picks the marked answer (not while
+## the dev console is open: its Enter runs the command).
 func _input(event: InputEvent) -> void:
-	if not visible or not (event is InputEventKey) or not event.pressed or event.echo or DevConsole.is_open():
+	if not visible or _close or not (event is InputEventKey) or not event.pressed or event.echo or DevConsole.is_open():
 		return
 	var k := (event as InputEventKey).keycode
 	if k != KEY_ENTER and k != KEY_KP_ENTER:
 		return
+	if not press():
+		if _answers.is_empty():
+			return
+		_pick(marked)
+	get_viewport().set_input_as_handled()
+
+
+## What a click on it does, short of picking: finishes the typing, or goes
+## on from a `cont` line. False if neither applies.
+func press() -> bool:
+	if not visible or _close:
+		return false
 	if typing():
 		_skip()
-	elif not _answers.is_empty():
-		_pick(marked)
+	elif go_on:
+		_go()
 	else:
-		return
-	get_viewport().set_input_as_handled()
+		return false
+	return true
 
 
 func _skip() -> void:
@@ -473,6 +596,34 @@ func _skip() -> void:
 func _pick(i: int) -> void:
 	_sound(_plop)
 	picked.emit(i)
+
+
+func _go() -> void:
+	_sound(_click)
+	went_on.emit()
+
+
+## How many times as big the answer arrow is: UI_ARROW with `ui`.
+func _arrow_k() -> int:
+	return UI_ARROW if ui else 1
+
+
+## The go-on arrow: pointing down, right-aligned with the text on the last
+## line and standing on its baseline, bobbing (`box_top`: the box's top).
+func _draw_go_on(box_top: int) -> void:
+	var wide := CONT_HEAD * 2 - 1
+	var right := floori(float(_box.x - _text_at.x) / unit)
+	var base := box_top + _text_at.y + (_lines.size() - 1) * _line_h + _asc
+	var bob := (int(_time * NUDGE) % 2) * CONT_BOB
+	# Dropping in, once the line is typed out.
+	var k := clampf((_time - _done_at) / CONT_IN, 0.0, 1.0) if _done_at >= 0.0 else 0.0
+	bob -= roundi((1.0 - k) * (1.0 - k) * CONT_DROP)
+	var col := Color(ARROW, k)
+	var x := right - wide
+	var y := floori((base - _snap.y) / unit) - CONT_STEM.y - CONT_HEAD + bob
+	_cell(x + (wide - CONT_STEM.x) / 2, y, CONT_STEM.x, CONT_STEM.y, col)
+	for r in CONT_HEAD:
+		_cell(x + r, y + CONT_STEM.y + r, wide - r * 2, 1, col)
 
 
 ## The box's top (in the control, screen pixels): under the tail if tail_up.
@@ -529,7 +680,7 @@ func _place() -> void:
 func _on_screen(p: Vector2) -> Vector2:
 	var view := get_viewport_rect().size
 	# Room on the left for the part of the arrow outside the bubble.
-	var arrow_w := ((ARROW_H + 1) / 2 - ARROW_IN) * unit
+	var arrow_w := ((ARROW_H * _arrow_k() + 1) / 2 - ARROW_IN * _arrow_k()) * unit
 	var left := MARGIN + (float(arrow_w) if not _answers.is_empty() else 0.0)
 	p.x = clampf(p.x, left, maxf(left, view.x - MARGIN - size.x))
 	p.y = clampf(p.y, TOP_MARGIN, maxf(TOP_MARGIN, view.y - MARGIN - size.y))
@@ -634,6 +785,8 @@ func _draw() -> void:
 			k += 1
 	if typing():
 		return
+	if go_on and not _lines.is_empty():
+		_draw_go_on(b)
 	# The item rows: icon, count (right-aligned, bright), name (dim), each
 	# centered on its row.
 	var font_h := _line_h - _lead
@@ -664,11 +817,13 @@ func _draw() -> void:
 		var base := b + _answers_top + i * _line_h + asc
 		var on := i == marked
 		if on:
-			var cols := (ARROW_H + 1) / 2
-			var ax := ARROW_IN - cols + int(_time * NUDGE) % 2
+			var big := _arrow_k()
+			var h := ARROW_H * big
+			var cols := (h + 1) / 2
+			var ax := (ARROW_IN + int(_time * NUDGE) % 2) * big - cols
 			# Centered on the small letters (TinyFont's capitals with pixel_text).
 			var mid := TinyFont.HEIGHT * 0.5 * unit if pixel_text else float(X_MID)
-			var ay := roundi((base - mid - _snap.y) / unit - ARROW_H * 0.5)
+			var ay := roundi((base - mid - _snap.y) / unit - h * 0.5)
 			for c in cols:
-				_cell(ax + c, ay + c, 1, ARROW_H - c * 2, ARROW)
+				_cell(ax + c, ay + c, 1, h - c * 2, ARROW)
 		_draw_text(_answers[i], _text_at.x + _indent, base, TEXT if on else TEXT_DIM)

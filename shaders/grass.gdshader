@@ -1,5 +1,5 @@
 shader_type spatial;
-// Wild grass clusters (WorldGrass). Each blade starts in exactly the terrain's
+// Wild grass clusters (Grass). Each blade starts in exactly the terrain's
 // own color at its base (terrain_albedo, same code as the ground) and turns
 // into the grass color toward the tip in flat, dithered bands - so the clumps
 // grow out of the ground instead of sitting on it.

@@ -51,6 +51,8 @@ func _build(k: MeshKit) -> void:
 	rng.seed = ivy_seed
 	var card := AutumnTree.CARD
 	var half := card * 0.5
+	var glass := _windows()
+	var total := float(vines * cards_per_vine)
 	var n := 0
 	for v in vines:
 		# Each vine wanders up from the foot, leaning a little.
@@ -62,6 +64,13 @@ func _build(k: MeshKit) -> void:
 			var y := half * 0.7 + t * maxf(reach - card * 0.85, 0.0)
 			x = clampf(x + drift * card * 0.4 + rng.randf_range(-0.4, 0.4), -size.x * 0.5 + half * 0.6, size.x * 0.5 - half * 0.6)
 			var p := Vector3(x, y, 0.05 + n * 0.006)
+			# Over a window's glass: tucked behind it, so the glass and the frame
+			# hide those leaves and they show on the wall round the window. In
+			# front, between the glass and the frame standing proud of it, they'd
+			# read as a tree beyond the window.
+			var leaf := Rect2(x - half, y - half, card, card)
+			if glass.any(func(r: Rect2) -> bool: return r.intersects(leaf)):
+				p.z = 0.01 + 0.045 * n / total
 			n += 1
 			# Quarter turns and flips only: the pixels stay on the grid.
 			var r := TreeCards._tile_uv(rng.randi() % TreeCards.PER_ROW)
@@ -81,3 +90,23 @@ func _build(k: MeshKit) -> void:
 			var g := 1.0 if rng.randf() < greenness else 0.0
 			k.tint = Color(clampf(hue + rng.randf_range(-0.3, 0.3), 0.0, 1.0), g, 1 if crimson and rng.randf() < 0.75 else 0)
 			k.card(corners, uvs, nrm, 0)
+
+
+## The glass of GothicWindows beside this patch (same parent) set in the same
+## wall face, in the patch's local x / y (the glass sits 0.06 out from it).
+func _windows() -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	if get_parent() == null:
+		return out
+	var inv := global_transform.affine_inverse()
+	for w in get_parent().get_children():
+		if not w is GothicWindow:
+			continue
+		var rel: Transform3D = inv * (w as GothicWindow).global_transform
+		if rel.basis.z.normalized().dot(Vector3.BACK) < 0.99 or absf(rel.origin.z) > 0.5:
+			continue
+		var g: Rect2 = (w as GothicWindow).glass_rect()
+		var a := rel * Vector3(g.position.x, g.position.y, 0.0)
+		var b := rel * Vector3(g.end.x, g.end.y, 0.0)
+		out.append(Rect2(Vector2(a.x, a.y), Vector2.ZERO).expand(Vector2(b.x, b.y)))
+	return out

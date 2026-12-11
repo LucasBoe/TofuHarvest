@@ -2,7 +2,7 @@ class_name NpcDetails
 extends PanelContainer
 ## The selected villager or spearman (bottom left): name, job, and a line of
 ## what they are up to right now in a warm narrative tint (`source.describe`:
-## WorldVillagers, WorldSpearmen). Refreshes a few times a second while shown.
+## Villagers, Spearmen). Refreshes a few times a second while shown.
 
 const REFRESH := 0.25
 ## The narrative line's tint: warm parchment, apart from the UI's plain text.

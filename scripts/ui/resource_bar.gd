@@ -1,7 +1,7 @@
 class_name ResourceBar
 extends PanelContainer
-## Top HUD bar: one icon + amount per settlement resource (WorldEconomy.START,
-## in that order), then population. Follows WorldEconomy.changed; amounts
+## Top HUD bar: one icon + amount per settlement resource (Economy.START,
+## in that order), then population. Follows Economy.changed; amounts
 ## flash on change. Beside each amount its net change per in-game day, in
 ## brackets: production minus running consumption averaged over the last day.
 ## The tooltip lists daily production and upkeep by activity, then net.
@@ -39,11 +39,11 @@ class TooltipEntry extends HBoxContainer:
 		return panel
 
 
-var economy: WorldEconomy
+var economy: Economy
 ## The game clock the rates go by (set by Main; without it they stand still).
 var clock: DayNightCycle
 ## Who works where, for the population tooltip: returns rows [place, job
-## title, [names]] (WorldVillagers.roster; set by Main).
+## title, [names]] (Villagers.roster; set by Main).
 var roster: Callable
 var _row: HBoxContainer
 var _right: HBoxContainer
@@ -82,13 +82,13 @@ func add_right(c: Control) -> void:
 	_right.add_child(c)
 
 
-func setup(p_economy: WorldEconomy) -> void:
+func setup(p_economy: Economy) -> void:
 	economy = p_economy
-	for r: String in WorldEconomy.START:
+	for r: String in Economy.START:
 		var entry := _add_entry(r)
 		_entries[r] = entry
 		_add_flows(entry)
-		entry.producers = WorldVillagers.resource_producers(r)
+		entry.producers = Villagers.resource_producers(r)
 		_on_changed(r, economy.amount(r), 0)
 	economy.changed.connect(_on_changed)
 	economy.flowed.connect(_on_flowed)
@@ -116,7 +116,7 @@ func _on_changed(resource: String, amount: int, delta: int) -> void:
 	if delta != 0:
 		_flash(e, delta)
 	else:
-		# Set anew (the start, WorldEconomy.reset): no history.
+		# Set anew (the start, Economy.reset): no history.
 		e.flows.clear()
 		e.since = _days
 
@@ -130,7 +130,7 @@ func _on_flowed(resource: String, delta: int, activity: String, construction: bo
 ## Per in-game day of each resource: production (deliveries) and running
 ## consumption (what workshops take in), and the net of the two.
 func _update_flows() -> void:
-	for r: String in WorldEconomy.START:
+	for r: String in Economy.START:
 		var e: Dictionary = _entries.get(r, {})
 		if e.is_empty():
 			continue
@@ -189,8 +189,9 @@ static func _activity_lines(activities: Dictionary, span := 0.0, color := UIPale
 	return text
 
 
-## Population as "villagers/beds" after the resources (red when no bed is free).
-func set_population(count: int, beds: int) -> void:
+## Population as "people/beds" after the resources (red when no bed is
+## free): `count` everyone, `spearmen` of them spearmen (each takes a bed).
+func set_population(count: int, beds: int, spearmen := 0) -> void:
 	if not _entries.has("population"):
 		var sep := VSeparator.new()
 		_row.add_child(sep)
@@ -200,6 +201,7 @@ func set_population(count: int, beds: int) -> void:
 	var label: Label = e.label
 	label.text = "%d/%d" % [count, beds]
 	e.beds = beds
+	e.spearmen = spearmen
 	e.base = UIPalette.XP if count >= beds else UIPalette.TEXT
 	label.add_theme_color_override("font_color", e.base)
 	if count != e.count:
@@ -208,13 +210,17 @@ func set_population(count: int, beds: int) -> void:
 	_update_population_tip()
 
 
-## Population tooltip: villagers and beds, then who works where - one line
-## per workplace: "Woodcamp (Woodcutters): Per, Corin".
+## Population tooltip: villagers (and spearmen) and beds, then who works
+## where - one line per workplace: "Woodcamp (Woodcutters): Per, Corin".
 func _update_population_tip() -> void:
 	var e: Dictionary = _entries.get("population", {})
 	if e.is_empty():
 		return
-	var text := "Population: %d villagers, %d beds" % [e.count, e.get("beds", 0)]
+	var guards: int = e.get("spearmen", 0)
+	var text := "Population: %d villagers" % (int(e.count) - guards)
+	if guards > 0:
+		text += " + %d %s" % [guards, "spearman" if guards == 1 else "spearmen"]
+	text += ", %d beds" % e.get("beds", 0)
 	if roster.is_valid():
 		var rows: Array = roster.call()
 		if not rows.is_empty():

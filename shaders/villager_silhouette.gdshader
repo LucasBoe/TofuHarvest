@@ -1,6 +1,6 @@
 shader_type spatial;
 // A villager hidden behind something (tree crowns, roofs) shows through as a
-// flat gray silhouette: a copy of their sprite (WorldVillagers keeps it in
+// flat gray silhouette: a copy of their sprite (Villagers keeps it in
 // step), drawn after everything opaque and only where something nearer the
 // camera covers it (inverted depth test) - and only once the villager is
 // really hidden: of the figure's texels over the body (above the legs,
@@ -18,7 +18,7 @@ stencil_mode read, compare_not_equal, 1;
 uniform sampler2D sheet : filter_nearest;
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest, repeat_disable;
 uniform vec3 color : source_color = vec3(0.33, 0.36, 0.42);
-// The sheet's 1 px outline (WorldVillagers.outlined, Color(0.07, 0.05, 0.04))
+// The sheet's 1 px outline (Villagers.outlined, Color(0.07, 0.05, 0.04))
 // stays a darker gray, so the figure keeps its edge.
 uniform vec3 outline_color : source_color = vec3(0.13, 0.15, 0.2);
 const vec3 SHEET_OUTLINE = vec3(0.07, 0.05, 0.04);

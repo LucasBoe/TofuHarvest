@@ -34,6 +34,13 @@ uniform vec3 meadow_a : source_color = vec3(0.2, 0.25, 0.11);
 uniform vec3 meadow_b : source_color = vec3(0.28, 0.32, 0.14);
 // The bare patches in a meadow: trodden soil.
 uniform vec3 meadow_bare : source_color = vec3(0.19, 0.15, 0.1);
+// Trodden trails through a meadow (worn SteppingStones): legs a.xy -> b.zw
+// (world x, z), each this wide; bare earth, the grass frayed at the edges,
+// few leaves on it.
+uniform vec4 trails[16];
+uniform float trail_width[16];
+uniform int trail_count = 0;
+uniform vec3 trail_soil : source_color = vec3(0.27, 0.21, 0.14);
 // Ponds: xy = middle, zw = radii (world x, z).
 uniform vec4 ponds[4];
 uniform int pond_count = 0;
@@ -45,6 +52,15 @@ uniform vec3 pad : source_color = vec3(0.27, 0.42, 0.16);
 // The water gives back some sky light (night: it would go black otherwise).
 uniform float water_glow = 0.2;
 uniform vec3 lily : source_color = vec3(0.93, 0.87, 0.84);
+// Skipped stones (StoneSkipping): every touch on the water - xy where, z
+// its age (s), w its size (1: a skip, less for the later light ones, more
+// where it sinks). And the stone in flight: xy over the water (w 0: none),
+// for its shadow.
+#define SKIP_RINGS 12
+uniform vec4 skip_rings[SKIP_RINGS];
+uniform int skip_ring_count = 0;
+uniform vec4 skip_stone = vec4(0.0);
+uniform vec3 skip_foam : source_color = vec3(0.86, 0.93, 0.95);
 // The ring paving's middle, the circle (dais) it starts at, and how far out.
 uniform vec2 ring_center = vec2(0.0, 0.0);
 uniform float ring_inner = 3.1;
@@ -132,6 +148,18 @@ void fragment() {
 		bed_d = max(bed_d, -sd);
 	}
 	bed_d += (vnoise(P * 2.1 + 7.0) - 0.5) * 0.3;
+	// On a trail: how far in from its ragged edge, 0 (off it) .. 1 (its middle).
+	float trail_in = 0.0;
+	for (int i = 0; i < trail_count; i++) {
+		vec2 a = trails[i].xy;
+		vec2 ab = trails[i].zw - a;
+		float t = clamp(dot(P - a, ab) / max(dot(ab, ab), 0.0001), 0.0, 1.0);
+		float half_w = trail_width[i] * 0.5;
+		trail_in = max(trail_in, 1.0 - distance(P, a + ab * t) / half_w);
+	}
+	if (trail_count > 0) {
+		trail_in = clamp(trail_in + (vnoise(P * 1.6 + 5.0) - 0.5) * 0.6, 0.0, 1.0);
+	}
 	// In a pond: how far from the shore (inside: negative), ragged.
 	float pond_d = 1000.0;
 	vec4 pond = vec4(0.0);
@@ -174,6 +202,36 @@ void fragment() {
 			vec2 o = vec2(h(vec2(cyc, float(k)), 61.0), h(vec2(cyc, float(k)), 62.0)) - 0.5;
 			float dd = length(P - (pond.xy + o * pond.zw * 1.1));
 			if (ph < 0.75 && abs(dd - ph * 1.5) < PIXEL * 0.6) col = mix(col, water_sky, 0.7 * (1.0 - ph));
+		}
+		// Skipped stones: a foam ring running out from each touch, bright at
+		// first, fading a texel at a time (dithered), a fainter one inside it;
+		// a burst of foam where it struck; the flying stone's shadow.
+		for (int i = 0; i < skip_ring_count; i++) {
+			vec4 s = skip_rings[i];
+			float u = s.z / (0.9 + 0.5 * s.w);
+			if (u >= 1.0) {
+				continue;
+			}
+			float dd = length(P - s.xy);
+			float rad = (0.45 + 0.75 * s.w) * (1.0 - (1.0 - u) * (1.0 - u));
+			float fade = 1.0 - u;
+			float dith = h(T, 81.0);
+			if (abs(dd - rad) < PIXEL * 0.6 && dith < fade * 1.3) {
+				col = skip_foam;
+				emit += skip_foam * 0.35 * fade;
+			} else if (u < 0.6 && abs(dd - rad * 0.55) < PIXEL * 0.6 && dith < fade) {
+				col = mix(col, water_sky, 0.8);
+			}
+			if (s.z < 0.22 && dd < PIXEL * (1.5 + 1.5 * s.w) && h(T + floor(s.z * 20.0), 82.0) > 0.45) {
+				col = skip_foam;
+				emit += skip_foam * 0.4;
+			}
+		}
+		if (skip_stone.w > 0.0) {
+			vec2 sd = abs(P - skip_stone.xy);
+			if (sd.x < PIXEL * 1.1 && sd.y < PIXEL * 0.7) {
+				col *= 0.45;
+			}
 		}
 		// Lily pads, more of them near the shore: a disc with a notch, a
 		// dark rim, now and then a flower.
@@ -288,6 +346,12 @@ void fragment() {
 			if (h(T, 19.0) > 0.92) gr *= 1.2;
 			if (g * meadow + h(T, 20.0) * 0.08 > 0.24) col = gr;
 			else col = meadow_bare * (0.85 + h(floor(P / 0.36), 16.0) * 0.3);
+			// A trail: bare earth with pebbles, grass tufts thinning in from
+			// its ragged edges.
+			if (trail_in > 0.0 && h(T, 26.0) < trail_in * 2.2) {
+				col = trail_soil * (0.82 + h(floor(P / 0.27), 27.0) * 0.3);
+				if (h(T, 28.0) > 0.94) col = trail_soil * 1.35;
+			}
 		}
 	}
 
@@ -305,6 +369,7 @@ void fragment() {
 	float clump = smoothstep(0.42, 0.78, vnoise(P * 0.7 + 3.1) * 0.7 + vnoise(P * 2.3) * 0.3);
 	dens *= 0.02 + clump * clump * 2.2;
 	if (!inside) dens = meadow > 0.0 ? (leaf_base + tdens) * (0.25 + clump * 1.8) : 0.12 + clump * 0.55;
+	dens *= 1.0 - 0.75 * clamp(trail_in * 2.0, 0.0, 1.0); // kicked off the trail
 	if (in_water) dens = 0.02 + clump * 0.08 + tdens * 0.06; // floating
 	if (on_ray) dens *= 0.3; // the light stones kept clear
 	vec2 L = floor(T / 3.0);
@@ -326,8 +391,9 @@ void fragment() {
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
 	// Candle and fire light, the murk of the depths (level_mood).
-	vec3 glow = glow_count > 0 ? mood_glow(world_pos, vec3(0.0, 1.0, 0.0), FRAGCOORD.xy) : vec3(0.0);
-	float murk = mood_murk(world_pos, FRAGCOORD.xy);
+	vec3 glow = glow_count > 0 ? mood_glow(world_pos, vec3(0.0, 1.0, 0.0), PX_ANCHOR) : vec3(0.0);
+	glow += mood_lift(world_pos);
+	float murk = mood_murk(world_pos, PX_ANCHOR);
 	EMISSION = emit + ALBEDO * glow * (1.0 - murk * 0.5);
 	ALBEDO *= 1.0 - murk;
 	EMISSION = EMISSION * (1.0 - murk * 0.6) + murk_color * murk;
@@ -335,5 +401,5 @@ void fragment() {
 
 void light() {
 	float ndl = clamp(dot(NORMAL, LIGHT) * (1.0 - wrap) + wrap, 0.0, 1.0);
-	DIFFUSE_LIGHT += ndl * mood_pool(ATTENUATION, LIGHT_IS_DIRECTIONAL, FRAGCOORD.xy) * LIGHT_COLOR / PI;
+	DIFFUSE_LIGHT += ndl * mood_pool(ATTENUATION, LIGHT_IS_DIRECTIONAL, PX_ANCHOR) * LIGHT_COLOR / PI;
 }

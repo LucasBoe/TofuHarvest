@@ -17,14 +17,14 @@ uniform float water_level = -1.7;
 uniform float height_lo = -2.0;
 uniform float height_hi = 6.0;
 
-// --- Vegetation masks (baked by WorldOverlay) ---
+// --- Vegetation masks (baked by VegetationMasks) ---
 uniform sampler2D biome : filter_linear, repeat_disable;
 uniform vec2 biome_origin = vec2(0.0);
 uniform float biome_size = 1.0;
 // Second mask: r = lush forest, g = swamp.
 uniform sampler2D biome2 : filter_linear, repeat_disable;
 
-// --- Built roads (WorldTerrainBuilder.build_road_mask) ---
+// --- Built roads (TerrainBuilder.build_road_mask) ---
 // Distance to the nearest road center line / road_range, over the biome area.
 uniform sampler2D road_mask : filter_linear, repeat_disable, hint_default_white;
 uniform float road_range = 1.25;

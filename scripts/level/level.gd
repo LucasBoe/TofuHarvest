@@ -1,6 +1,6 @@
 class_name Level
 extends Node3D
-## Base for every playable map: the world map (main.gd, WorldLevel), the
+## Base for every playable map: Chapter I (chapter_1.gd, Chapter1), the
 ## prologue, later maps and scenarios. Brings the same player (PlayerRider),
 ## controls (PlayerControls) and camera (CameraController + PixelView,
 ## pixel-perfect low-res rendering) to each, on the level's own ground. The
@@ -45,13 +45,19 @@ extends Node3D
 ## The dev console (DevConsole, ^) works on each level through the dev_*
 ## hooks at the end: what `item` and `npc` spawn here, the story's beats
 ## and how `beat` skips to one. A level brings its own by overriding them.
+##
+## Cutscenes: a scenario starts and ends them with cutscene(true / false) -
+## bars, controls, selection, cursor and health bar all follow it.
+
+## A cutscene started (true) or ended (false): cutscene().
+signal cutscene_changed(on: bool)
 
 ## The walkable floor (GridGround bounds).
 @export var bounds := Rect2(-20, -20, 40, 40)
 ## The camera may pan this far from the origin.
 @export var pan_extent := 20.0
 ## Widest regular zoom (view height, world units); one extra-wide step
-## beyond it, as on the world map.
+## beyond it, as in Chapter I.
 @export var max_view_height := 36.0
 @export var start_yaw_deg := 0.0
 ## Opening view height (world units; 21.6 = 3 window pixels per texel at 720p).
@@ -71,6 +77,8 @@ var rig: CameraController
 var pixel_view: PixelView
 var player: PlayerRider
 var controls: PlayerControls
+## A cutscene runs (cutscene()): the story drives, not the player.
+var in_cutscene := false
 var audio: LevelAudio
 var pause_menu: PauseMenu
 ## Layer for overlays drawn in screen pixels, over the world: speech bubbles
@@ -254,12 +262,30 @@ func _add_vignette() -> void:
 	layer.add_child(rect)
 
 
-## Pixel mouse cursor at 2x (nearest). The OS cursor is in logical points, so
-## HiDPI screens double it already.
+## A cutscene starts (true) or ends (false). The one switch for it - the
+## story drives in one, the player is free outside:
+##   on   the bars slide in (StoryHud listens), the controls rest (the
+##        cursor hides while no talk runs), the player is let go of and his
+##        health bar steps aside
+##   off  free play: no bars, the controls on, the player selected (a right
+##        click works at once)
+## A talk inside a cutscene leaves it as it was (LevelTalk.end); one still
+## running when the cutscene ends gives the controls back as it ends.
+func cutscene(on: bool) -> void:
+	var talking := controls.talk != null and controls.talk.active
+	controls.enabled = not on and not talking
+	player.selected = not on
+	player.health_hidden = on
+	if on and not talking:
+		PixelCursor.show(&"none") # (at once; the controls keep it so)
+	if on != in_cutscene:
+		in_cutscene = on
+		cutscene_changed.emit(on)
+
+
+## The pixel mouse cursors (PixelCursor): the plain arrow, the hand on buttons.
 static func set_pixel_cursor() -> void:
-	var img: Image = (load("res://sprites/ui/cursor-pixel.png") as Texture2D).get_image()
-	img.resize(img.get_width() * 2, img.get_height() * 2, Image.INTERPOLATE_NEAREST)
-	Input.set_custom_mouse_cursor(ImageTexture.create_from_image(img), Input.CURSOR_ARROW, Vector2.ZERO)
+	PixelCursor.setup()
 
 
 ## Command-line checks (`args`); override for the level's own (the shared

@@ -37,6 +37,14 @@ signal arrived
 		_rebuild()
 ## The sheet's rows by name, from the top ("walk" first): play() takes them.
 @export var rows := PackedStringArray()
+## More poses in a sheet of their own, in the same `cell`s (one scene's:
+## the Emperor struck down), laid out under `art`'s rows; `more_rows` names
+## its rows from the top, for play() as `rows` does.
+@export var more_art: Texture2D:
+	set(v):
+		more_art = v
+		_rebuild()
+@export var more_rows := PackedStringArray()
 ## The frames are a walk loop (frame 0 also standing, the bob drawn in the
 ## art, as the player's on foot): they play only while it walks, a frame per
 ## WALK_STEP metres instead of at `fps`, and the sprite doesn't bob.
@@ -82,6 +90,8 @@ var _path_i := 0
 var _step := 0.0
 var _ground: LevelGround
 var _sheet: FigureSheet
+## The built sheet's row where more_art's rows start.
+var _more_from := -1
 var _bob := 0.0
 var _pose_row := 0
 var _pose_t := 0.0
@@ -114,7 +124,7 @@ func map_position() -> Vector2:
 func play(p_pose: String, p_fps := 0.0, loop := true) -> void:
 	var row := 0
 	if p_pose != "":
-		row = rows.find(p_pose)
+		row = _row_of(p_pose)
 		if not has_pose(p_pose):
 			push_warning("%s: no pose \"%s\" in its sheet" % [name, p_pose])
 			row = 0
@@ -143,8 +153,16 @@ func height_px() -> int:
 
 ## Whether its sheet has a row named `p_pose`.
 func has_pose(p_pose: String) -> bool:
-	var row := rows.find(p_pose)
+	var row := _row_of(p_pose)
 	return _sheet != null and row >= 0 and row < _sheet.counts.size()
+
+
+## The built sheet's row named `p_pose` (`rows`, then `more_rows`), or -1.
+func _row_of(p_pose: String) -> int:
+	var row := rows.find(p_pose)
+	if row < 0 and _more_from >= 0 and more_rows.has(p_pose):
+		row = _more_from + more_rows.find(p_pose)
+	return row
 
 
 ## Walks to map point p (on the floor at height `y`; NAN: the one it would
@@ -226,13 +244,17 @@ func _rebuild() -> void:
 	var n := frames
 	var v := 1
 	_sheet = null
+	_more_from = -1
 	if cell.x > 0 and cell.y > 0:
 		_sheet = FigureSheet.build(art, cell, rows.size())
+		if more_art:
+			_more_from = _sheet.counts.size()
+			_sheet.add_rows(more_art)
 		img = _sheet.image
 		n = _sheet.columns
 		v = _sheet.counts.size()
 	else:
-		var src := WorldVillagers.rgba(art)
+		var src := Villagers.rgba(art)
 		if art_region.has_area():
 			src = src.get_region(art_region)
 		var fw := src.get_width() / frames
@@ -241,7 +263,7 @@ func _rebuild() -> void:
 		img = Image.create_empty((fw + 2) * frames, h + 2, false, Image.FORMAT_RGBA8)
 		for f in frames:
 			img.blit_rect(src, Rect2i(f * fw, 0, fw, h), Vector2i(f * (fw + 2) + 1, 1))
-		img = WorldVillagers.outlined(img, fw + 2, h + 2)
+		img = Villagers.outlined(img, fw + 2, h + 2)
 	if lying:
 		# On its side, head to the left (one frame: the first).
 		img = img.get_region(Rect2i(0, 0, img.get_width() / n, img.get_height() / v))
@@ -270,9 +292,9 @@ func _rebuild() -> void:
 	_sprite.modulate = tint
 	_sprite.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	if fresh:
-		WorldVillagers.lit(_sprite)
+		Villagers.lit(_sprite)
 		add_child(_sprite)
-		add_child(WorldVillagers.blob_shadow(1.4))
+		add_child(Villagers.blob_shadow(1.4))
 
 
 func _process(delta: float) -> void:

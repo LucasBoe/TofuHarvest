@@ -14,10 +14,10 @@ const REFRESH := 0.25
 const NAME_COLOR := Color("e8cf9a")
 const NAME_HOVER := Color("ffe9a8")
 
-var map: WorldMap
-var construction: WorldConstruction
-var storage: WorldStorage
-var _building: WorldBuilding
+var map: Land
+var construction: Construction
+var storage: Storage
+var _building: PlacedBuilding
 var _title: Label
 var _subtitle: Label
 var _rows: VBoxContainer
@@ -47,17 +47,17 @@ func _ready() -> void:
 	_rows = VBoxContainer.new()
 	_rows.add_theme_constant_override("separation", 1)
 	box.add_child(_rows)
-	_boats = _queue_box(box, ProductionQueue.boat_icon(), "Queue boat", WorldVillagers.BOAT_COST,
+	_boats = _queue_box(box, ProductionQueue.boat_icon(), "Queue boat", Villagers.BOAT_COST,
 		"While a boat is built, fishers can not fish.\n"
 		+ "Boats can be used by fishers for more efficient fishing, but also to traverse rivers.",
 		_boat_state, _queue_boat)
-	_spearmen = _queue_box(box, ZoneRing.spears_icon(), "Train spearman", WorldVillagers.SPEAR_COST,
+	_spearmen = _queue_box(box, ZoneRing.spears_icon(), "Train spearman", Villagers.SPEAR_COST,
 		"A free villager fetches wood for a spear, drills here and joins the spearmen.",
 		_training_state, _queue_training)
 	visible = false
 
 
-func show_building(b: WorldBuilding) -> void:
+func show_building(b: PlacedBuilding) -> void:
 	_building = b
 	_shown = []
 	visible = b != null
@@ -80,7 +80,7 @@ func _refresh() -> void:
 		show_building(null)
 		return
 	_title.text = _building.display_name()
-	var cell: WorldCell = map.cells[_building.cell_id]
+	var cell: Cell = map.cells[_building.cell_id]
 	_subtitle.text = Buildings.TYPE_NAMES.get(cell.cell_type, "")
 	var built := construction == null or construction.site_info(_building).is_empty()
 	_update_queue_box(_boats, built and _building.def_id == "fishers",
@@ -103,7 +103,7 @@ func _refresh() -> void:
 
 
 ## The rows to show, as plain data: ["row", label, value, icon],
-## ["bar", value, max], ["names", [[villager index, name], ...]], ["note", text].
+## ["bar", value, max], ["names", [[villager index or spearman, name], ...]], ["note", text].
 func _spec() -> Array:
 	var out: Array = []
 	var site: Dictionary = construction.site_info(_building) if construction else {}
@@ -122,7 +122,7 @@ func _spec() -> Array:
 		return out
 	if Buildings.is_storage(_building.def_id):
 		var held: Dictionary = storage.contents(_building) if storage else {}
-		out.append(["row", "Food" if _building.def_id == "food_storage" else "Building materials", "%d / %d" % [storage.stored(_building), WorldStorage.CAPACITY] if storage else "", ""])
+		out.append(["row", "Food" if _building.def_id == "food_storage" else "Building materials", "%d / %d" % [storage.stored(_building), Storage.CAPACITY] if storage else "", ""])
 		for r: String in held:
 			out.append(["row", r.capitalize(), str(held[r]), r])
 		if held.is_empty():
@@ -164,8 +164,8 @@ func _spec() -> Array:
 				out.append(["note", "Waiting for %s - the fishers fish meanwhile." % bi.waiting])
 	if info.beds > 0:
 		out.append(["row", "Residents", "%d / %d" % [info.residents, info.beds], ""])
-		if not info.people.is_empty():
-			out.append(["names", info.people])
+		if not info.people.is_empty() or not info.guards.is_empty():
+			out.append(["names", info.people + info.guards])
 	if info.job == "" and info.beds == 0:
 		out.append(["row", "No workers or beds", "", ""])
 	return out
@@ -203,7 +203,8 @@ func _add_bar(value: int, max_value: int) -> void:
 	_rows.add_child(bar)
 
 
-## Villager names that wrap like words; clicking one selects that villager.
+## Villager (or spearman) names that wrap like words; clicking one selects
+## them. Each entry [villager index or Spearmen.Spearman, name].
 func _add_names(people: Array) -> void:
 	var flow := HFlowContainer.new()
 	flow.add_theme_constant_override("h_separation", 5)
@@ -218,8 +219,8 @@ func _add_names(people: Array) -> void:
 		b.add_theme_color_override("font_hover_color", NAME_HOVER)
 		b.add_theme_color_override("font_pressed_color", NAME_HOVER)
 		b.tooltip_text = "Select " + String(p[1])
-		var index: int = p[0]
-		b.pressed.connect(func() -> void: _select_villager(index))
+		var who: Variant = p[0]
+		b.pressed.connect(func() -> void: _select_person(who))
 		flow.add_child(b)
 	var pad := MarginContainer.new()
 	pad.add_theme_constant_override("margin_left", 4)
@@ -332,8 +333,13 @@ func _add_note(text: String) -> void:
 	_rows.add_child(l)
 
 
-## Same as clicking the villager in the world: the building selection
-## clears and the villager panel takes this corner.
-func _select_villager(index: int) -> void:
+## Same as clicking them in the world: the building selection clears and
+## the villager's / spearman's panel takes this corner. `who`: a villager
+## index or a Spearmen.Spearman.
+func _select_person(who: Variant) -> void:
 	map.set_selected_building(null)
-	map.villagers().select_worker(index)
+	if who is int:
+		map.villagers().select_worker(who)
+	else:
+		var sp := map.spearmen()
+		sp.select(sp.index_of(who))

@@ -7,6 +7,10 @@
 // the more (murk_depth to the full murk_max) - floors far below the one
 // the player is on fall away into the dark. In flat steps (a floor is one).
 // Pools: real omni lights fall off in a few flat rings too (mood_pool).
+// Lift: above lift_from (world y) things are lit up by lift_color, the
+// higher the more (all of it lift_span higher) - upper floors in the light -
+// and less again from lift_top up (the walls' tops, roofs stay dark);
+// only inside lift_area (world x, z min; x, z max).
 
 #define MOOD_GLOWS 48
 // xyz: the flame, w: its reach (world units).
@@ -23,6 +27,11 @@ uniform float murk_top = 0.0;
 uniform float murk_depth = 12.0;
 uniform float murk_max = 0.0;
 uniform vec3 murk_color : source_color = vec3(0.05, 0.03, 0.025);
+uniform float lift_from = 0.0;
+uniform float lift_span = 3.0;
+uniform float lift_top = 1000.0;
+uniform vec4 lift_area = vec4(-10000.0, -10000.0, 10000.0, 10000.0);
+uniform vec3 lift_color = vec3(0.0);
 // Omni lights' falloff in this many rings (0: smooth).
 uniform float pool_steps = 4.0;
 
@@ -65,6 +74,14 @@ vec3 mood_glow(vec3 wp, vec3 n, vec2 fc) {
 		return vec3(0.0);
 	}
 	return g * (max(mood_step(l, glow_steps, fc), 0.0) / l);
+}
+
+// The light lifting a point up high (added to the glow), in flat steps.
+vec3 mood_lift(vec3 wp) {
+	float k = clamp((wp.y - lift_from) / lift_span, 0.0, 1.0)
+		* clamp(1.0 - (wp.y - lift_top) / lift_span, 0.0, 1.0);
+	k *= step(lift_area.x, wp.x) * step(wp.x, lift_area.z) * step(lift_area.y, wp.z) * step(wp.z, lift_area.w);
+	return lift_color * (floor(k * 6.0 + 0.5) / 6.0);
 }
 
 // How far a point has sunk into the murk (0..murk_max), in flat steps.

@@ -18,8 +18,18 @@ extends LevelProp
 	set(v):
 		tint = v
 		queue_rebuild()
+## A gilt emblem on the throne's cloth back (a tree, as the carpets'
+## motif; the curtain behind hides under the canopy from the level camera)
+## and a hem down the curtain, the thread catching the firelight (lit as
+## lantern glass, by the level's glass glow - it all hangs in the shade);
+## its red: how bright. Transparent: none.
+@export var emblem := Color(0, 0, 0, 0):
+	set(v):
+		emblem = v
+		queue_rebuild()
 
 const CANOPY_H := 5.2
+const PX := 0.09
 
 
 func _build(k: MeshKit) -> void:
@@ -69,6 +79,30 @@ func _build(k: MeshKit) -> void:
 	k.prism(Vector3(0, top + 1.55, 0.1), 0.08, 0.0, 0.6, 6, M, -1, false)
 	k.tint = Color(cloth.r * 0.75, cloth.g * 0.75, cloth.b * 0.75)
 	k.box(Vector3(0, y + CANOPY_H * 0.5, 0.1 - pz - 0.02), Vector3(px * 2.0, CANOPY_H, 0.06), C)
+	if emblem.a > 0.0:
+		k.tint = Color(emblem.r, 0.0, 0.0)
+		_tree(k, Vector3(0, y + 2.05, -0.255), 0.36)
+		# A gilt hem down the curtain's sides.
+		for sx: float in [-1.0, 1.0]:
+			k.box(Vector3(sx * (px - 0.1), y + CANOPY_H * 0.5, 0.1 - pz + 0.035), Vector3(PX, CANOPY_H - 0.6, 0.012), MeshKit.MAT_GLASS)
+
+
+## A gilt tree a texel wide, upright on the curtain: trunk, stepped
+## branches, roots, as the carpets' motif.
+func _tree(k: MeshKit, at: Vector3, s: float) -> void:
+	var C := MeshKit.MAT_GLASS
+	k.box(at, Vector3(PX, s * 2.0, 0.012), C)
+	for j in 3:
+		var by := at.y - s * 0.35 + j * s * 0.5
+		var bl := s * (0.95 - j * 0.25)
+		for sx: float in [-1.0, 1.0]:
+			var steps := maxi(1, floori(bl / PX))
+			for q in steps:
+				k.box(Vector3(at.x + sx * (q + 1) * PX, by + q * PX * 0.75, at.z), Vector3(PX, PX, 0.012), C)
+	for sx: float in [-1.0, 1.0]:
+		for q in 3:
+			k.box(Vector3(at.x + sx * (q + 1) * PX, at.y - s + 0.12 - q * PX * 0.6, at.z), Vector3(PX, PX, 0.012), C)
+	k.box(at + Vector3(0, s * 1.05, 0), Vector3(PX * 3.0, PX, 0.012), C)
 
 
 func add_to_ground(g: GridGround) -> void:
