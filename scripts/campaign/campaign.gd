@@ -1,0 +1,121 @@
+class_name Campaign
+extends RefCounted
+## The campaign: its chapters in order (each a map: a scene of its own) and
+## the player's progress through them. They are played one after another: a
+## chapter opens once the one before it is finished. Between them the
+## player is at the chronicle (CampaignBook, scenes/campaign.tscn): a page
+## listing them all, from where each starts and finished ones are played
+## again.
+##   Campaign.finish(&"prologue")   # its ending reached
+##   Campaign.open_book()            # back to the chronicle
+##   Campaign.open(path)             # any scene, the running one dropped
+
+const BOOK := "res://scenes/campaign.tscn"
+const SAVE_PATH := "user://campaign.cfg"
+const SECTION := "finished"
+
+## In order. title / sub: the chapter's name ("Prologue - The End of an
+## Age"; no sub: just the title).
+const CHAPTERS: Array[Dictionary] = [
+	{
+		"id": &"prologue",
+		"title": "Prologue",
+		"sub": "The End of an Age",
+		"scene": "res://scenes/levels/prologue.tscn",
+	},
+	{
+		"id": &"chapter_1",
+		"title": "Chapter I",
+		"sub": "",
+		"scene": "res://scenes/levels/chapter_1.tscn",
+	},
+]
+
+
+static func count() -> int:
+	return CHAPTERS.size()
+
+
+static func chapter(i: int) -> Dictionary:
+	return CHAPTERS[i]
+
+
+static func finished(i: int) -> bool:
+	return _load().get_value(SECTION, String(CHAPTERS[i].id), false)
+
+
+## Open to play: the first chapter, and each one after a finished one.
+static func unlocked(i: int) -> bool:
+	return i == 0 or finished(i - 1)
+
+
+## The chapter the book opens at: the first open one not yet finished (all
+## finished: the last).
+static func current() -> int:
+	for i in count():
+		if unlocked(i) and not finished(i):
+			return i
+	return count() - 1
+
+
+## The chapter of the scene at `path` (-1: none).
+static func index_of(path: String) -> int:
+	for i in count():
+		if CHAPTERS[i].scene == path:
+			return i
+	return -1
+
+
+## Marks chapter `id` finished (saved at once): the next one opens.
+static func finish(id: StringName) -> void:
+	var cfg := _load()
+	cfg.set_value(SECTION, String(id), true)
+	cfg.save(SAVE_PATH)
+
+
+## Forgets all progress (dev console: campaign reset).
+static func reset() -> void:
+	var cfg := ConfigFile.new()
+	cfg.save(SAVE_PATH)
+
+
+static func open_book() -> void:
+	open(BOOK)
+
+
+## Loads the scene at `path` in place of the running one, unpaused at normal
+## speed, once the call that asked has returned: behind the loading screen
+## (LoadingScreen, naming the chapter, or the chronicle), or with `screen`
+## false straight away. The old one goes at once: freed, so its story's
+## awaits are dropped with it (as DevConsole.open_level).
+static func open(path: String, screen := true) -> void:
+	if screen:
+		var i := index_of(path)
+		var title := full_name(i) if i >= 0 else ("Chronicle" if path == BOOK else "")
+		(func() -> void: LoadingScreen.swap(path, title)).call_deferred()
+	else:
+		(func() -> void: _swap(path)).call_deferred()
+
+
+## Chapter `i`'s full name: "Prologue - The End of an Age" (no sub: the title).
+static func full_name(i: int) -> String:
+	var c := CHAPTERS[i]
+	return c.title if String(c.sub) == "" else "%s - %s" % [c.title, c.sub]
+
+
+static func _swap(path: String) -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	tree.paused = false
+	Engine.time_scale = 1.0
+	var old := tree.current_scene
+	if old:
+		old.free()
+	var err := tree.change_scene_to_file(path)
+	if err != OK:
+		push_error("Campaign: could not load %s (error %d)." % [path, err])
+
+
+static func _load() -> ConfigFile:
+	var cfg := ConfigFile.new()
+	cfg.load(SAVE_PATH) # a missing file: nothing finished yet
+	return cfg
