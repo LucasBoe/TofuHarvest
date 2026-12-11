@@ -51,6 +51,7 @@ from the story with `figure.play("name")`.
 | barrek, servant, lady, scholar, guard | walk | 4: stride, passing, stride, passing | walking, standing |
 | ../player_on_foot.png (15 × 13 cells) | walk | 4: stride, passing, stride, passing | his on-foot walk; frame 0 when standing; footsteps on the strides |
 | | attack | 4: raise, swing, thrust, follow-through | each sword stroke in the fight (10 fps, then back to walking) |
+| | throw | 3: wind-up (arm back, pebble in hand), release, follow-through | skipping a stone at the pond (10 fps; the stone leaves on the release) |
 | ../player_swing.png (15 × 13 cells) | – | 4, one over each attack frame (the first empty) | the swing's trail, drawn over him while that attack frame shows; unlit, no outline, may be see-through |
 
 The placeholder walks follow the player's walk: the near arm swings forward

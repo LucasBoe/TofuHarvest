@@ -1,4 +1,4 @@
-[gd_scene load_steps=48 format=4 uid="uid://cacxgn255j1yv"]
+[gd_scene load_steps=50 format=4 uid="uid://cacxgn255j1yv"]
 
 [ext_resource type="Script" uid="uid://blbyfndg8nmpg" path="res://scripts/levels/prologue/prologue.gd" id="1_level"]
 [ext_resource type="Script" uid="uid://d3gjhho7b7yiv" path="res://scripts/level/props/paved_floor.gd" id="2_floor"]
@@ -31,8 +31,8 @@
 [ext_resource type="Script" path="res://scripts/level/props/vista.gd" id="36_vista"]
 [ext_resource type="Script" uid="uid://05h1wy0iod2q" path="res://scripts/level/cutaway_zones.gd" id="37_cutaway"]
 [ext_resource type="Script" path="res://scripts/level/props/terrace.gd" id="38_terrace"]
-[ext_resource type="Texture2D" uid="uid://dymt2ddxuf1nh" path="res://sprites/level/vista_city.png" id="40_city"]
-[ext_resource type="Texture2D" uid="uid://cw2c3pi40q005" path="res://sprites/level/vista_city_mask.png" id="41_city_mask"]
+[ext_resource type="Texture2D" uid="uid://bjelddjbmpdls" path="res://sprites/level/vista_city_layers.png" id="40_city"]
+[ext_resource type="Texture2D" uid="uid://ty4tvfe7yt00" path="res://sprites/level/vista_city_layers_mask.png" id="41_city_mask"]
 [ext_resource type="Script" path="res://scripts/level/props/stone_bridge.gd" id="42_bridge"]
 [ext_resource type="Script" path="res://scripts/level/props/book_tower.gd" id="43_tower"]
 [ext_resource type="Script" path="res://scripts/level/props/rotunda_walls.gd" id="44_rotunda"]
@@ -46,6 +46,8 @@
 [ext_resource type="Texture2D" uid="uid://dfl526vxcag8s" path="res://sprites/characters/placeholders/lady.png" id="67_lady"]
 [ext_resource type="Texture2D" uid="uid://h03cx0ofnror" path="res://sprites/characters/placeholders/scholar.png" id="68_scholar"]
 [ext_resource type="Texture2D" uid="uid://06cqosj1uofk" path="res://sprites/characters/placeholders/guard.png" id="69_guard"]
+[ext_resource type="Script" path="res://scripts/levels/prologue/mood/light_shaft.gd" id="70_light_shaft"]
+[ext_resource type="Script" path="res://scripts/level/props/castle_tower.gd" id="71_tower"]
 
 [sub_resource type="Environment" id="Env"]
 background_mode = 1
@@ -69,7 +71,7 @@ adjustment_saturation = 0.94
 
 [node name="Prologue" type="Node3D"]
 script = ExtResource("1_level")
-bounds = Rect2(-26, -73, 78, 110)
+bounds = Rect2(-26, -73, 88, 110)
 pan_extent = 79.0
 max_view_height = 40.0
 start_yaw_deg = 30.0
@@ -92,10 +94,10 @@ script = ExtResource("50_mood")
 shaft_windows = Array[NodePath]([NodePath("../Library/WinTall1"), NodePath("../Library/WinTall2"), NodePath("../Library/WinTall3"), NodePath("../Library/WinCornerTall"), NodePath("../Library/WinHigh1"), NodePath("../Library/WinHigh2"), NodePath("../Library/WinHigh3"), NodePath("../Library/WinHigh4")])
 
 [node name="Spawn" type="Marker3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 22.6, 13, -0.6)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 42.6, 13, 2.6)
 
 [node name="CameraStart" type="Marker3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 22.6, 13, -0.6)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 42.6, 13, 2.6)
 
 [node name="Court" type="Node3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 11, 0)
@@ -112,7 +114,7 @@ court_cut = Vector2(3.4, 5.65)
 more_courts = Array[Rect2]([Rect2(-3.6, 8.8, 7.2, 1.8)])
 dais = NodePath("../Dais")
 ray_reach = 9.5
-leaves = 0.2
+leaves = 0.16
 tint = Color(0.64, 0.66, 0.72, 1)
 
 [node name="Dais" type="MeshInstance3D" parent="Court"]
@@ -129,9 +131,10 @@ cell = Vector2i(15, 15)
 rows = PackedStringArray("walk")
 walk_loop = true
 display_name = "Barrek"
+metadata/bubble = Color(0.109804, 0.152941, 0.054902, 1)
 
 [node name="NorthHall" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5.4, 0, -10)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5.4, 0, -9.98)
 script = ExtResource("21_facade")
 length = 40.0
 depth = 48.0
@@ -142,17 +145,17 @@ lit = 0.45
 window_seed = 3
 roof_height = 10.0
 gables = PackedInt32Array(-2, 0, 2)
-gaps = PackedVector3Array(2.6, 8.2, 13.8, 4.4, 6.4, 16.2)
+gaps = PackedVector3Array(2.6, 8.2, 13.8, 4.4, 6.4, 16.2, 1, 2.9, 13, 7.9, 9.8, 13, -0.4, 0.7, 1, 10.1, 11.2, 1)
 chimneys = 3
 tint = Color(0.74, 0.76, 0.83, 1)
 solid = false
 
 [node name="WestRange" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
-transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -9.6, 0, -2)
+transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -9.6, 0, -5.85)
 script = ExtResource("21_facade")
-length = 16.0
+length = 8.3
 storey_height = 5.4
-bay_origin = -0.25
+bay_origin = -0.6
 window_width = 0.8
 lit = 0.4
 window_seed = 8
@@ -172,20 +175,25 @@ depth = 1.6
 gable_height = 3.4
 beyond = Color(0.34, 0.22, 0.13, 1)
 open = true
+rose = true
 tint = Color(0.74, 0.76, 0.83, 1)
 
-[node name="WallNW" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
-transform = Transform3D(0.707107, 0, 0.707107, 0, 1, 0, -0.707107, 0, 0.707107, -8.14749, 0, -8.54749)
-script = ExtResource("4_wall")
-size = Vector3(5.20833, 17, 0.7)
-pilaster_every = 0.0
+[node name="TowerNW" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
+transform = Transform3D(0.707107, 0, 0.707107, 0, 1, 0, -0.707107, 0, 0.707107, -9.667, 0, -10.067)
+script = ExtResource("71_tower")
+size = Vector3(5.6, 20, 5)
+windows_from = 13.0
+lit = 0.6
+window_seed = 4
 tint = Color(0.74, 0.76, 0.83, 1)
 
-[node name="WallNE" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
-transform = Transform3D(0.707107, 0, -0.707107, 0, 1, 0, 0.707107, 0, 0.707107, 8.14749, 0, -8.54749)
-script = ExtResource("4_wall")
-size = Vector3(5.20833, 17, 0.7)
-pilaster_every = 0.0
+[node name="TowerNE" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
+transform = Transform3D(0.707107, 0, -0.707107, 0, 1, 0, 0.707107, 0, 0.707107, 9.667, 0, -10.067)
+script = ExtResource("71_tower")
+size = Vector3(5.6, 20, 5)
+windows_from = 13.0
+lit = 0.6
+window_seed = 9
 tint = Color(0.74, 0.76, 0.83, 1)
 
 [node name="RuinSW" type="MeshInstance3D" parent="Court"]
@@ -194,6 +202,7 @@ script = ExtResource("4_wall")
 size = Vector3(8.39031, 3.6, 0.7)
 pilaster_every = 0.0
 ruin = 0.6
+battlements = 0.55
 tint = Color(0.74, 0.76, 0.83, 1)
 
 [node name="RuinSE" type="MeshInstance3D" parent="Court"]
@@ -202,6 +211,7 @@ script = ExtResource("4_wall")
 size = Vector3(8.39031, 3.2, 0.7)
 pilaster_every = 0.0
 ruin = 0.7
+battlements = 0.55
 tint = Color(0.74, 0.76, 0.83, 1)
 
 [node name="WindowNW" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
@@ -210,7 +220,7 @@ script = ExtResource("15_window")
 width = 1.1
 spring = 6.4
 sill_height = 4.0
-lit = false
+lit = true
 tint = Color(0.74, 0.76, 0.83, 1)
 
 [node name="WindowNE" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
@@ -219,7 +229,7 @@ script = ExtResource("15_window")
 width = 1.1
 spring = 6.4
 sill_height = 4.0
-lit = false
+lit = true
 tint = Color(0.74, 0.76, 0.83, 1)
 
 [node name="IvyNW" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
@@ -230,97 +240,96 @@ size = Vector2(3.6, 12)
 
 [node name="PierSW" type="MeshInstance3D" parent="Court"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.5, 0, 8.9)
-script = ExtResource("4_wall")
-size = Vector3(1.3, 8.6, 1.3)
-pilaster_every = 0.0
+script = ExtResource("71_tower")
+size = Vector3(1.5, 8.55, 1.5)
+buttresses = false
+faces = 0
+battlements = 0.5
 tint = Color(0.74, 0.76, 0.83, 1)
 
 [node name="PierSE" type="MeshInstance3D" parent="Court"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4.5, 0, 8.9)
-script = ExtResource("4_wall")
-size = Vector3(1.3, 8.6, 1.3)
-pilaster_every = 0.0
+script = ExtResource("71_tower")
+size = Vector3(1.5, 8.55, 1.5)
+buttresses = false
+faces = 0
+battlements = 0.5
 tint = Color(0.74, 0.76, 0.83, 1)
 
-[node name="PillarDoorW" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.4, 0, -9)
-script = ExtResource("6_pillar")
-radius = 0.62
-height = 21.0
-sides = 16
-rings = 4
-pinnacle = true
-colonettes = 8
+[node name="TowerW" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -13.45, 0, 4.825)
+script = ExtResource("71_tower")
+size = Vector3(8.3, 25, 13.25)
+foot = 11.0
+buttress_depth = 1.3
+buttress_height = 0.5
+windows_from = 7.0
+courses_from = 11.0
+faces = 2
+window_seed = 5
 tint = Color(0.74, 0.76, 0.83, 1)
 
-[node name="PillarDoorE" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4.4, 0, -9)
-script = ExtResource("6_pillar")
-radius = 0.62
-height = 21.0
-sides = 16
-rings = 4
-pinnacle = true
-colonettes = 8
+[node name="TurretSE" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.9, 0, 3.75)
+script = ExtResource("71_tower")
+size = Vector3(2.6, 6.5, 2.6)
+buttresses = false
+storey = 3.4
+windows_from = 2.4
+window_width = 0.5
+faces = 9
+window_seed = 2
+battlements = 0.6
 tint = Color(0.74, 0.76, 0.83, 1)
 
-[node name="PillarNW" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.6, 0, -6.6)
-script = ExtResource("6_pillar")
-radius = 0.62
-height = 21.0
-sides = 16
-rings = 4
-pinnacle = true
-colonettes = 8
+[node name="NicheW" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.45, 0, -9.53)
+script = ExtResource("14_niche")
+width = 1.2
+spring = 2.6
+base = 0.9
 tint = Color(0.74, 0.76, 0.83, 1)
 
-[node name="PillarNE" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.6, 0, -6.6)
-script = ExtResource("6_pillar")
-radius = 0.62
-height = 21.0
-sides = 16
-rings = 4
-pinnacle = true
-colonettes = 8
+[node name="NicheE" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.45, 0, -9.53)
+script = ExtResource("14_niche")
+width = 1.2
+spring = 2.6
+base = 0.9
 tint = Color(0.74, 0.76, 0.83, 1)
 
-[node name="PillarW" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.6, 0, -1.75)
+[node name="PortalShaftW" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.45, 5.13, -9.75)
 script = ExtResource("6_pillar")
-radius = 0.55
-height = 21.0
+radius = 0.5
+height = 6.4
 sides = 16
-rings = 4
+rings = 2
 pinnacle = true
-colonettes = 8
+colonettes = 6
 tint = Color(0.74, 0.76, 0.83, 1)
 
-[node name="PillarSW" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.6, 0, 3.15)
+[node name="PortalShaftE" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.45, 5.13, -9.75)
 script = ExtResource("6_pillar")
-radius = 0.62
-height = 21.0
+radius = 0.5
+height = 6.4
 sides = 16
-rings = 4
+rings = 2
 pinnacle = true
-colonettes = 8
+colonettes = 6
 tint = Color(0.74, 0.76, 0.83, 1)
 
-[node name="PillarSE" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.6, 0, 3.15)
-script = ExtResource("6_pillar")
-radius = 0.62
-height = 21.0
-sides = 16
-rings = 4
-pinnacle = true
-colonettes = 8
-tint = Color(0.74, 0.76, 0.83, 1)
+[node name="BannerPortalW" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.85, 8.4, -9.94)
+script = ExtResource("16_banner")
+
+[node name="BannerPortalE" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4.85, 8.4, -9.94)
+script = ExtResource("16_banner")
 
 [node name="PedestalW" type="MeshInstance3D" parent="Court"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.4, 0, -6.4)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.45, 0, -7.7)
 script = ExtResource("7_pedestal")
 size = 0.7
 height = 1.7
@@ -328,12 +337,96 @@ urn = false
 tint = Color(0.74, 0.76, 0.83, 1)
 
 [node name="PedestalE" type="MeshInstance3D" parent="Court"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.4, 0, -6.4)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.45, 0, -7.7)
 script = ExtResource("7_pedestal")
 size = 0.7
 height = 1.7
 urn = false
 tint = Color(0.74, 0.76, 0.83, 1)
+
+[node name="FirePortalW" type="MeshInstance3D" parent="Court"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.45, 1.7, -7.7)
+script = ExtResource("13_brazier")
+stand = false
+bowl_radius = 0.32
+light_energy = 0.0
+flame = 1.4
+lift = 4.5
+
+[node name="FirePortalE" type="MeshInstance3D" parent="Court"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.45, 1.7, -7.7)
+script = ExtResource("13_brazier")
+stand = false
+bowl_radius = 0.32
+light_energy = 0.0
+flame = 1.4
+lift = 4.5
+
+[node name="TorchNW" type="MeshInstance3D" parent="Court"]
+transform = Transform3D(0.707107, 0, 0.707107, 0, 1, 0, -0.707107, 0, 0.707107, -6.789, 2.2, -8.957)
+script = ExtResource("13_brazier")
+stand = false
+bowl_radius = 0.15
+light_energy = 0.0
+flame = 1.2
+bracket = true
+
+[node name="TorchNE" type="MeshInstance3D" parent="Court"]
+transform = Transform3D(0.707107, 0, -0.707107, 0, 1, 0, 0.707107, 0, 0.707107, 6.789, 2.2, -8.957)
+script = ExtResource("13_brazier")
+stand = false
+bowl_radius = 0.15
+light_energy = 0.0
+flame = 1.2
+bracket = true
+
+[node name="TorchWN" type="MeshInstance3D" parent="Court"]
+transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -9.28, 2.2, -4.4)
+script = ExtResource("13_brazier")
+stand = false
+bowl_radius = 0.15
+light_energy = 0.0
+bracket = true
+flame = 1.2
+
+[node name="TorchWS" type="MeshInstance3D" parent="Court"]
+transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -8.98, 2.2, 0.9)
+script = ExtResource("13_brazier")
+stand = false
+bowl_radius = 0.15
+light_energy = 0.0
+bracket = true
+flame = 1.2
+
+[node name="StairPostW" type="MeshInstance3D" parent="Court"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.4, 0, 9.9)
+script = ExtResource("7_pedestal")
+size = 0.9
+urn = false
+tint = Color(0.6, 0.63, 0.63, 1)
+
+[node name="FireStairW" type="MeshInstance3D" parent="Court"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.4, 1.3, 9.9)
+script = ExtResource("13_brazier")
+stand = false
+bowl_radius = 0.3
+light_energy = 0.0
+flame = 1.4
+
+[node name="StairPostE" type="MeshInstance3D" parent="Court"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.4, 0, 9.9)
+script = ExtResource("7_pedestal")
+size = 0.9
+urn = false
+tint = Color(0.6, 0.63, 0.63, 1)
+
+[node name="FireStairE" type="MeshInstance3D" parent="Court"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.4, 1.3, 9.9)
+script = ExtResource("13_brazier")
+stand = false
+bowl_radius = 0.3
+light_energy = 0.0
+flame = 1.4
 
 [node name="EastWallN" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
 transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 14, 0, -10.1)
@@ -446,8 +539,56 @@ light_energy = 0.0
 transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 13.38, 6.4, 1.85)
 script = ExtResource("16_banner")
 
+[node name="WestWing" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -30.9, -11, 12.8)
+script = ExtResource("21_facade")
+length = 26.8
+depth = 18.0
+storeys = 4
+storey_height = 5.4
+bay = 3.8
+window_width = 0.9
+lit = 0.35
+window_seed = 12
+roof_height = 8.0
+gables = PackedInt32Array(-3, 0, 3)
+chimneys = 3
+tint = Color(0.74, 0.76, 0.83, 1)
+
+[node name="KeepNW" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -24, 0, -8)
+script = ExtResource("71_tower")
+size = Vector3(10, 30, 10)
+buttress_depth = 1.4
+windows_from = 18.0
+window_width = 0.8
+lit = 0.5
+window_seed = 21
+faces = 3
+tint = Color(0.74, 0.76, 0.83, 1)
+
+[node name="BlockSW" type="MeshInstance3D" parent="Court"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7.2, 0, 9)
+script = ExtResource("71_tower")
+size = Vector3(3.8, 4.2, 3.6)
+buttresses = false
+faces = 0
+battlements = 0.55
+tint = Color(0.74, 0.76, 0.83, 1)
+
+[node name="BastionSE" type="MeshInstance3D" parent="Court"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 12.4, 0, 13.2)
+script = ExtResource("71_tower")
+size = Vector3(4.4, 3.2, 4.4)
+foot = 11.0
+buttress_depth = 0.9
+buttress_height = 0.6
+faces = 0
+battlements = 0.6
+tint = Color(0.6, 0.63, 0.63, 1)
+
 [node name="RangeEndWindow1" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -15.2, 0, 6.02)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -15.2, 0, 11.47)
 script = ExtResource("15_window")
 width = 0.85
 spring = 2.4
@@ -455,7 +596,7 @@ sill_height = 5.8
 tint = Color(0.74, 0.76, 0.83, 1)
 
 [node name="RangeEndWindow2" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12, 0, 6.02)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12, 0, 11.47)
 script = ExtResource("15_window")
 width = 0.85
 spring = 2.4
@@ -464,66 +605,67 @@ lit = false
 tint = Color(0.74, 0.76, 0.83, 1)
 
 [node name="RangeEndWindow3" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -13.6, 0, 6.02)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -13.6, 0, 11.47)
 script = ExtResource("15_window")
 width = 0.85
 spring = 2.4
-sill_height = 11.2
+sill_height = 11.6
 tint = Color(0.74, 0.76, 0.83, 1)
 
 [node name="IvyRangeEnd" type="MeshInstance3D" parent="Court" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -13.6, 0, 6.02)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -13.6, -4, 11.47)
 cast_shadow = 0
 script = ExtResource("22_ivy")
-size = Vector2(6.4, 11.5)
+size = Vector2(6.4, 15)
 vines = 4
 ivy_seed = 3
 
 [node name="Crows" type="MultiMeshInstance3D" parent="Court"]
 cast_shadow = 0
 script = ExtResource("28_crows")
-perches = PackedVector3Array(-1.8, 0, -5.4, 3.4, 1.71, -6.4, -4, 0, 2.4, 4.4, 0, 0.4, -4.5, 8.8, 8.9, 5.2, 0, 5.6, 7.68, -1.94, 19.4, -16, -6, 18.2, -5.4, -11, 34.2)
+perches = PackedVector3Array(-1.8, 0, -5.4, 4.5, 8.8, 8.9, -4, 0, 2.4, 4.4, 0, 0.4, -4.5, 8.8, 8.9, 5.2, 0, 5.6, 7.68, -1.94, 19.4, -16, -6, 18.2, -5.4, -11, 34.2)
 
 [node name="Godswood" type="Node3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 11, 0)
 
 [node name="GroveFloor" type="MeshInstance3D" parent="Godswood"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 31.3, 2, 0)
+area_cut = Vector4(0, 6.7, 11, 5.2)
 cast_shadow = 0
 script = ExtResource("2_floor")
-area = Rect2(14.6, -15, 33.4, 30)
+area = Rect2(14.6, -15, 40.7, 35.2)
 meadow = 1.0
 court = Rect2(0, 0, 0, 0)
 rays = 0
 leaves = 0.08
 
 [node name="TerraceWallS" type="MeshInstance3D" parent="Godswood"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 31.3, -11, 15.3)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 32.05, -11, 20.5)
 script = ExtResource("4_wall")
-size = Vector3(34.6, 13, 0.6)
+size = Vector3(25.10, 13, 0.6)
 pilaster_every = 3.6
 buttresses = true
 tint = Color(0.74, 0.76, 0.83, 1)
 
 [node name="TerraceRailS" type="MeshInstance3D" parent="Godswood"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 31.75, 2, 15.3)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 32.05, 2, 20.5)
 script = ExtResource("11_balustrade")
-length = 33.1
-post_every = 3.4
+length = 24.10
+post_every = 3.5
 
 [node name="TerraceWallE" type="MeshInstance3D" parent="Godswood"]
-transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, 48.3, -11, 0)
+transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, 55.6, -11, 0.45)
 script = ExtResource("4_wall")
-size = Vector3(31.2, 13, 0.6)
+size = Vector3(18.10, 13, 0.6)
 pilaster_every = 3.6
 buttresses = true
 tint = Color(0.74, 0.76, 0.83, 1)
 
 [node name="TerraceRailE" type="MeshInstance3D" parent="Godswood"]
-transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, 48.3, 2, 0)
+transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, 55.6, 2, 0.45)
 script = ExtResource("11_balustrade")
-length = 29.6
-post_every = 3.6
+length = 17.10
+post_every = 3.5
 
 [node name="TerraceWallW" type="MeshInstance3D" parent="Godswood"]
 transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 14.9, -11, 11.3)
@@ -539,47 +681,103 @@ script = ExtResource("11_balustrade")
 length = 7.6
 post_every = 3.6
 
+
+[node name="TerraceWallNE" type="MeshInstance3D" parent="Godswood"]
+transform = Transform3D(-0.707107, 0, 0.707107, 0, 1, 0, -0.707107, 0, -0.707107, 52.162132, -11, -11.862132)
+script = ExtResource("4_wall")
+size = Vector3(10.08, 13, 0.6)
+pilaster_every = 3.6
+buttresses = true
+tint = Color(0.74, 0.76, 0.83, 1)
+
+[node name="TerraceRailNE" type="MeshInstance3D" parent="Godswood"]
+transform = Transform3D(-0.707107, 0, 0.707107, 0, 1, 0, -0.707107, 0, -0.707107, 52.162132, 2, -11.862132)
+script = ExtResource("11_balustrade")
+length = 9.08
+post_every = 3.5
+
+[node name="TerraceWallSE" type="MeshInstance3D" parent="Godswood"]
+transform = Transform3D(0.707107, 0, 0.707107, 0, 1, 0, -0.707107, 0, 0.707107, 50.012132, -11, 14.912132)
+script = ExtResource("4_wall")
+size = Vector3(16.16, 13, 0.6)
+pilaster_every = 3.6
+buttresses = true
+tint = Color(0.74, 0.76, 0.83, 1)
+
+[node name="TerraceRailSE" type="MeshInstance3D" parent="Godswood"]
+transform = Transform3D(0.707107, 0, 0.707107, 0, 1, 0, -0.707107, 0, 0.707107, 50.012132, 2, 14.912132)
+script = ExtResource("11_balustrade")
+length = 15.16
+post_every = 3.5
+
+[node name="TerraceWallSW" type="MeshInstance3D" parent="Godswood"]
+transform = Transform3D(0.707107, 0, -0.707107, 0, 1, 0, 0.707107, 0, 0.707107, 16.987868, -11, 17.812132)
+script = ExtResource("4_wall")
+size = Vector3(7.95, 13, 0.6)
+pilaster_every = 3.6
+buttresses = true
+tint = Color(0.74, 0.76, 0.83, 1)
+
+[node name="TerraceRailSW" type="MeshInstance3D" parent="Godswood"]
+transform = Transform3D(0.707107, 0, -0.707107, 0, 1, 0, 0.707107, 0, 0.707107, 16.987868, 2, 17.812132)
+script = ExtResource("11_balustrade")
+length = 6.95
+post_every = 3.5
+
 [node name="HallWall" type="MeshInstance3D" parent="Godswood" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 31.3, -11, -15.6)
 script = ExtResource("4_wall")
 size = Vector3(34.6, 22, 1.2)
 pilaster_every = 0.0
 
+[node name="GardenWing" type="MeshInstance3D" parent="Godswood" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 27.5, 2, -14.94)
+cast_shadow = 0
+script = ExtResource("21_facade")
+length = 27.0
+depth = 9.0
+storey_height = 5.4
+bay_origin = 3.8
+window_width = 0.9
+lit = 0.45
+window_seed = 14
+roof_height = 7.0
+gables = PackedInt32Array(-3, 0)
+gaps = PackedVector3Array(2.5, 5.1, 9.2, -0.45, 1.05, 5.3, 6.55, 8.05, 5.3)
+end_windows = 2
+gaps_break_courses = true
+tint = Color(0.74, 0.76, 0.83, 1)
+
+[node name="GardenRangeE" type="MeshInstance3D" parent="Godswood" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 44.6, 2, -16.3)
+cast_shadow = 0
+script = ExtResource("21_facade")
+length = 8.0
+storeys = 1
+storey_height = 9.0
+window_width = 0.8
+lit = 0.5
+window_seed = 15
+roof_height = 3.0
+buttresses = false
+chimneys = 1
+end_windows = 2
+tint = Color(0.74, 0.76, 0.83, 1)
+
 [node name="HallWindow" type="MeshInstance3D" parent="Godswood" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 31.3, 2, -14.98)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 31.3, 2, -14.92)
 script = ExtResource("15_window")
 width = 1.6
 spring = 5.2
 sill_height = 2.2
 
 [node name="HallBannerW" type="MeshInstance3D" parent="Godswood" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 27.1, 7.8, -14.98)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 27.8, 7.2, -14.92)
 script = ExtResource("16_banner")
-
-[node name="HallWindowW" type="MeshInstance3D" parent="Godswood" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 22.7, 2, -14.98)
-script = ExtResource("15_window")
-width = 1.0
-spring = 3.8
-sill_height = 2.4
-
-[node name="HallWindowFarW" type="MeshInstance3D" parent="Godswood" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 17.7, 2, -14.98)
-script = ExtResource("15_window")
-width = 1.0
-spring = 3.8
-sill_height = 2.4
 
 [node name="HallBannerE" type="MeshInstance3D" parent="Godswood" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 35.5, 7.8, -14.98)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 34.8, 7.2, -14.92)
 script = ExtResource("16_banner")
-
-[node name="HallWindowE" type="MeshInstance3D" parent="Godswood" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 39.9, 2, -14.98)
-script = ExtResource("15_window")
-width = 1.0
-spring = 3.8
-sill_height = 2.4
 
 [node name="HallWindowFarE" type="MeshInstance3D" parent="Godswood" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 44.9, 2, -14.98)
@@ -587,14 +785,6 @@ script = ExtResource("15_window")
 width = 1.0
 spring = 3.8
 sill_height = 2.4
-
-[node name="IvyGardenHallW" type="MeshInstance3D" parent="Godswood" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 21.7, 2, -14.98)
-cast_shadow = 0
-script = ExtResource("22_ivy")
-size = Vector2(5, 8)
-cards_per_vine = 5
-ivy_seed = 5
 
 [node name="IvyGardenHallE" type="MeshInstance3D" parent="Godswood" groups=["cutaway_balcony", "cutaway_library", "cutaway_pit", "cutaway_rotunda"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 42.5, 2, -14.98)
@@ -622,34 +812,68 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 16.2, 2, 1.15)
 script = ExtResource("13_brazier")
 light_energy = 0.0
 
+[node name="SunShaft1" type="Marker3D" parent="Godswood"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 40, 2, -2)
+script = ExtResource("70_light_shaft")
+width = 4.0
+length = 30.0
+rays = 6
+outdoors = true
+
+[node name="SunShaft2" type="Marker3D" parent="Godswood"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 44, 2, 0)
+script = ExtResource("70_light_shaft")
+width = 4.0
+length = 30.0
+rays = 6
+outdoors = true
+
+[node name="SunShaft3" type="Marker3D" parent="Godswood"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 48, 2, 2)
+script = ExtResource("70_light_shaft")
+width = 4.0
+length = 30.0
+rays = 6
+outdoors = true
+
 [node name="Pond" type="MeshInstance3D" parent="Godswood"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 31.5, 2, -1)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 32, 2, 2.5)
 script = ExtResource("19_pond")
-radius = Vector2(8, 5.2)
+radius = Vector2(9, 5.6)
 pond_seed = 4
-rim_stones = 44
-gaps = PackedFloat32Array(180, 90)
+rim_stones = 50
+gaps = PackedFloat32Array(0, 90)
 
 [node name="PathGate" type="MeshInstance3D" parent="Godswood"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
 script = ExtResource("20_stones")
-points = PackedVector2Array(15.4, -1.75, 18.4, -1.4, 21.2, -1.8, 23.2, -1.1)
+points = PackedVector2Array(15.4, -1.75, 18.2, -1.5, 21, -1.9)
+worn = 1.3
+
+[node name="PathNorth" type="MeshInstance3D" parent="Godswood"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+script = ExtResource("20_stones")
+points = PackedVector2Array(21, -1.9, 24.6, -3.7, 28.4, -5, 32.2, -5.5, 36, -4.9, 39.4, -3.4, 42, -1.2, 43.4, 0.6)
+spacing = 0.75
+stone_size = 0.65
+stone_seed = 4
+worn = 1.3
 
 [node name="PathElder" type="MeshInstance3D" parent="Godswood"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
 script = ExtResource("20_stones")
-points = PackedVector2Array(19, -1.5, 21, -4.4, 23, -6.2)
+points = PackedVector2Array(19, -1.5, 21, -4.4, 23.4, -7.4)
 stone_size = 0.5
 stone_seed = 2
 
 [node name="PathSouth" type="MeshInstance3D" parent="Godswood"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
 script = ExtResource("20_stones")
-points = PackedVector2Array(31.5, 4.6, 31.1, 8.4, 31.5, 11.8)
+points = PackedVector2Array(32, 8.3, 31.6, 12.3, 32, 16.4)
 stone_seed = 3
 
 [node name="ElderTree" type="MeshInstance3D" parent="Godswood"]
-transform = Transform3D(0.819152, 0, 0.573576, 0, 1, 0, -0.573576, 0, 0.819152, 24.6, 2, -8.4)
+transform = Transform3D(0.819152, 0, 0.573576, 0, 1, 0, -0.573576, 0, 0.819152, 24.2, 2, -9.6)
 script = ExtResource("8_tree")
 tree_seed = 77
 height = 6.6
@@ -691,7 +915,7 @@ lean = 0.7
 falling_leaves = 6
 
 [node name="Grove4" type="MeshInstance3D" parent="Godswood"]
-transform = Transform3D(-0.984808, 0, 0.173648, 0, 1, 0, -0.173648, 0, -0.984808, 46, 2, -6.6)
+transform = Transform3D(-0.984808, 0, 0.173648, 0, 1, 0, -0.173648, 0, -0.984808, 51, 2, -9)
 script = ExtResource("8_tree")
 tree_seed = 44
 height = 6.4
@@ -700,7 +924,7 @@ lean = 0.7
 falling_leaves = 6
 
 [node name="Grove5" type="MeshInstance3D" parent="Godswood"]
-transform = Transform3D(-0.984808, 0, -0.173648, 0, 1, 0, 0.173648, 0, -0.984808, 46.2, 2, 0.6)
+transform = Transform3D(-0.984808, 0, -0.173648, 0, 1, 0, 0.173648, 0, -0.984808, 52.6, 2, 0.5)
 script = ExtResource("8_tree")
 tree_seed = 45
 height = 7.0
@@ -709,7 +933,7 @@ lean = 0.9
 falling_leaves = 6
 
 [node name="Grove6" type="MeshInstance3D" parent="Godswood"]
-transform = Transform3D(-0.866025, 0, -0.5, 0, 1, 0, 0.5, 0, -0.866025, 45.8, 2, 7)
+transform = Transform3D(-0.866025, 0, -0.5, 0, 1, 0, 0.5, 0, -0.866025, 52.2, 2, 7)
 script = ExtResource("8_tree")
 tree_seed = 46
 height = 6.6
@@ -718,7 +942,7 @@ lean = 0.7
 falling_leaves = 6
 
 [node name="Grove7" type="MeshInstance3D" parent="Godswood"]
-transform = Transform3D(-0.642788, 0, -0.766044, 0, 1, 0, 0.766044, 0, -0.642788, 46, 2, 12.8)
+transform = Transform3D(-0.642788, 0, -0.766044, 0, 1, 0, 0.766044, 0, -0.642788, 47.4, 2, 14.6)
 script = ExtResource("8_tree")
 tree_seed = 47
 height = 6.2
@@ -751,7 +975,7 @@ lean = 0.7
 falling_leaves = 6
 
 [node name="RuinPillarNE" type="MeshInstance3D" parent="Godswood"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 41.6, 2, -7.8)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 46.1, 2, -5.3)
 script = ExtResource("6_pillar")
 radius = 0.45
 height = 8.0
@@ -759,7 +983,7 @@ broken = 0.45
 colonettes = 6
 
 [node name="RuinPillarE" type="MeshInstance3D" parent="Godswood"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 42.4, 2, 4.6)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 50, 2, 10)
 script = ExtResource("6_pillar")
 radius = 0.45
 height = 8.0
@@ -775,26 +999,26 @@ broken = 0.6
 colonettes = 6
 
 [node name="RuinWallE" type="MeshInstance3D" parent="Godswood"]
-transform = Transform3D(0.258819, 0, 0.965926, 0, 1, 0, -0.965926, 0, 0.258819, 43.8, 2, -2.4)
+transform = Transform3D(0.258819, 0, 0.965926, 0, 1, 0, -0.965926, 0, 0.258819, 48.3, 2, 0.1)
 script = ExtResource("4_wall")
 size = Vector3(4, 2.6, 0.8)
 pilaster_every = 0.0
 ruin = 0.8
 
 [node name="UrnW" type="MeshInstance3D" parent="Godswood"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 28.1, 2, 12.6)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 28.6, 2, 17.6)
 script = ExtResource("7_pedestal")
 size = 0.75
 height = 1.7
 
 [node name="UrnE" type="MeshInstance3D" parent="Godswood"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 34.9, 2, 12.6)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 35.4, 2, 17.6)
 script = ExtResource("7_pedestal")
 size = 0.75
 height = 1.7
 
 [node name="StonesSE" type="MeshInstance3D" parent="Godswood"]
-transform = Transform3D(0.984808, 0, 0.173648, 0, 1, 0, -0.173648, 0, 0.984808, 40.2, 2, 7.2)
+transform = Transform3D(0.984808, 0, 0.173648, 0, 1, 0, -0.173648, 0, 0.984808, 44.7, 2, 9.7)
 script = ExtResource("17_blocks")
 stone_seed = 5
 spread = 0.7
@@ -809,7 +1033,7 @@ spread = 0.8
 block_size = 0.7
 
 [node name="StonesNE" type="MeshInstance3D" parent="Godswood"]
-transform = Transform3D(0.34202, 0, 0.939693, 0, 1, 0, -0.939693, 0, 0.34202, 44.2, 2, -11.4)
+transform = Transform3D(0.34202, 0, 0.939693, 0, 1, 0, -0.939693, 0, 0.34202, 48.7, 2, -8.9)
 script = ExtResource("17_blocks")
 stone_seed = 12
 count = 2
@@ -818,7 +1042,7 @@ block_size = 0.8
 boulders = 0.8
 
 [node name="UrnPlantsW" type="MultiMeshInstance3D" parent="Godswood"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 28.1, 4.3, 12.6)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 28.6, 4.3, 17.6)
 cast_shadow = 0
 script = ExtResource("18_plants")
 size = Vector2(0.28, 0.22)
@@ -827,7 +1051,7 @@ kinds = PackedInt32Array(8, 8, 4)
 plant_seed = 31
 
 [node name="UrnPlantsE" type="MultiMeshInstance3D" parent="Godswood"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 34.9, 4.3, 12.6)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 35.4, 4.3, 17.6)
 cast_shadow = 0
 script = ExtResource("18_plants")
 size = Vector2(0.28, 0.22)
@@ -836,15 +1060,15 @@ kinds = PackedInt32Array(8, 8, 4)
 plant_seed = 32
 
 [node name="ReedsN" type="MultiMeshInstance3D" parent="Godswood"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 28.9, 2, -6.4)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 29.07, 2, -3.32)
 cast_shadow = 0
 script = ExtResource("18_plants")
-size = Vector2(5.4, 1)
+size = Vector2(6, 1)
 kinds = PackedInt32Array(6, 6, 7)
 plant_seed = 11
 
 [node name="ReedsNE" type="MultiMeshInstance3D" parent="Godswood"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 36.7, 2, -5.4)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 37.85, 2, -2.24)
 cast_shadow = 0
 script = ExtResource("18_plants")
 size = Vector2(2.8, 1)
@@ -853,16 +1077,16 @@ kinds = PackedInt32Array(7, 6)
 plant_seed = 13
 
 [node name="ReedsE" type="MultiMeshInstance3D" parent="Godswood"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 39.7, 2, -0.6)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 38.6, 2, 6.3)
 cast_shadow = 0
 script = ExtResource("18_plants")
-size = Vector2(1, 4.6)
-count = 16
+size = Vector2(2.2, 1.4)
+count = 12
 kinds = PackedInt32Array(6, 7, 6)
 plant_seed = 12
 
 [node name="ReedsS" type="MultiMeshInstance3D" parent="Godswood"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 34.1, 2, 4.3)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 34.93, 2, 8.21)
 cast_shadow = 0
 script = ExtResource("18_plants")
 size = Vector2(4, 0.6)
@@ -871,7 +1095,7 @@ kinds = PackedInt32Array(6, 2)
 plant_seed = 14
 
 [node name="ReedsSW" type="MultiMeshInstance3D" parent="Godswood"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 25.5, 2, 2.6)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 25.25, 2, 6.38)
 cast_shadow = 0
 script = ExtResource("18_plants")
 size = Vector2(2.2, 0.9)
@@ -880,7 +1104,7 @@ kinds = PackedInt32Array(6, 7)
 plant_seed = 15
 
 [node name="ReedsW" type="MultiMeshInstance3D" parent="Godswood"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 23.9, 2, -4)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 23.45, 2, -0.73)
 cast_shadow = 0
 script = ExtResource("18_plants")
 size = Vector2(1, 1.8)
@@ -907,7 +1131,7 @@ kinds = PackedInt32Array(8, 2)
 plant_seed = 20
 
 [node name="FernsE" type="MultiMeshInstance3D" parent="Godswood"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 44.6, 2, -3.6)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 49.1, 2, -1.1)
 cast_shadow = 0
 script = ExtResource("18_plants")
 size = Vector2(2, 5)
@@ -916,7 +1140,7 @@ kinds = PackedInt32Array(8, 8, 3)
 plant_seed = 17
 
 [node name="FernsSE" type="MultiMeshInstance3D" parent="Godswood"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 43.6, 2, 10.6)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 48.1, 2, 13.1)
 cast_shadow = 0
 script = ExtResource("18_plants")
 size = Vector2(3, 2.2)
@@ -925,7 +1149,7 @@ kinds = PackedInt32Array(8, 2, 8)
 plant_seed = 18
 
 [node name="FernsSW" type="MultiMeshInstance3D" parent="Godswood"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 19.6, 2, 10.4)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 20.6, 2, 14.4)
 cast_shadow = 0
 script = ExtResource("18_plants")
 size = Vector2(3, 2.2)
@@ -943,7 +1167,7 @@ kinds = PackedInt32Array(0, 0, 1)
 plant_seed = 21
 
 [node name="LavenderSW" type="MultiMeshInstance3D" parent="Godswood"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 23.5, 2, 12)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 24.5, 2, 16.8)
 cast_shadow = 0
 script = ExtResource("18_plants")
 size = Vector2(5, 1.4)
@@ -953,7 +1177,7 @@ kinds = PackedInt32Array(0, 0, 0, 1)
 plant_seed = 22
 
 [node name="LavenderSE" type="MultiMeshInstance3D" parent="Godswood"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 39.5, 2, 12)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 39.5, 2, 16.8)
 cast_shadow = 0
 script = ExtResource("18_plants")
 size = Vector2(5, 1.4)
@@ -963,7 +1187,7 @@ kinds = PackedInt32Array(0, 0, 0, 2)
 plant_seed = 25
 
 [node name="LavenderS" type="MultiMeshInstance3D" parent="Godswood"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 31.5, 2, 13.6)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 32, 2, 18.9)
 cast_shadow = 0
 script = ExtResource("18_plants")
 size = Vector2(4, 0.9)
@@ -973,11 +1197,11 @@ kinds = PackedInt32Array(0, 0, 1)
 plant_seed = 26
 
 [node name="Tufts" type="MultiMeshInstance3D" parent="Godswood"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 31.3, 2, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 35, 2, 2.6)
 cast_shadow = 0
 script = ExtResource("18_plants")
-size = Vector2(30, 28)
-count = 44
+size = Vector2(38, 33)
+count = 64
 kinds = PackedInt32Array(1, 2, 3, 2)
 plant_seed = 23
 
@@ -1012,9 +1236,9 @@ buttresses = true
 tint = Color(0.6, 0.63, 0.63, 1)
 
 [node name="PlateauWallFar" type="MeshInstance3D" parent="Descent"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 59.3, 0, 11)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 62.05, 0, 11)
 script = ExtResource("4_wall")
-size = Vector3(21.4, 11.9, 0.8)
+size = Vector3(15.9, 11.9, 0.8)
 pilaster_every = 3.6
 buttresses = true
 tint = Color(0.6, 0.63, 0.63, 1)
@@ -1026,7 +1250,7 @@ steps = 10
 rise = 0.3
 run = 0.6
 plinth = 8.0
-wall = 0.45
+wall = 0.8
 top_landing = 1.8
 foot_landing = Vector2(14.9, 6)
 side_opening = Vector3(-1, 3, 6)
@@ -1039,7 +1263,7 @@ steps = 10
 rise = 0.3
 run = 0.6
 plinth = 5.0
-wall = 0.45
+wall = 0.8
 foot_landing = Vector2(8.9, 6)
 side_opening = Vector3(1, 3, 6)
 tint = Color(0.6, 0.63, 0.63, 1)
@@ -1051,7 +1275,7 @@ steps = 10
 rise = 0.3
 run = 0.6
 plinth = 2.0
-wall = 0.45
+wall = 0.8
 foot_landing = Vector2(8.9, 5.5)
 side_opening = Vector3(1, 2.5, 6)
 tint = Color(0.6, 0.63, 0.63, 1)
@@ -1062,7 +1286,7 @@ script = ExtResource("23_flight")
 steps = 7
 rise = 0.28571
 run = 0.6
-wall = 0.45
+wall = 0.8
 tint = Color(0.6, 0.63, 0.63, 1)
 
 [node name="Landing1Floor" type="MeshInstance3D" parent="Descent"]
@@ -1627,9 +1851,13 @@ tint = Color(0.84, 0.78, 0.74, 1)
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10.4935, 0.15, -27.9935)
 cast_shadow = 0
 script = ExtResource("32_armillary")
-radius = 1.2
+radius = 1.75
 pedestal = 2.1
 tint = Color(0.84, 0.78, 0.74, 1)
+
+[node name="PlatformLight" type="Marker3D" parent="Library"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10.4935, 0.02, -27.9935)
+script = ExtResource("70_light_shaft")
 
 [node name="TowerLectern" type="MeshInstance3D" parent="Library"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10.4935, 0, -27.9935)
@@ -2130,6 +2358,7 @@ height = 22.88
 rails = "new"
 gaps = PackedVector3Array(0, -3, 3)
 post_every = 3.0
+heavy_rails = true
 buttressed = "new"
 overlook = 16.0
 tint = Color(0.88, 0.8, 0.76, 1)
@@ -2142,6 +2371,7 @@ height = 22.88
 rails = "new"
 gaps = PackedVector3Array()
 post_every = 3.0
+heavy_rails = true
 buttressed = "new"
 overlook = 16.0
 tint = Color(0.88, 0.8, 0.76, 1)
@@ -2150,69 +2380,79 @@ tint = Color(0.88, 0.8, 0.76, 1)
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.8, 6.6, -67.8)
 script = ExtResource("13_brazier")
 stand = false
-bowl_radius = 0.32
+bowl_radius = 0.36
 light_energy = 0.0
 tint = Color(0.88, 0.8, 0.76, 1)
+flame = 1.45
 
 [node name="BalconyFireNE" type="MeshInstance3D" parent="Library"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.8, 6.6, -67.8)
 script = ExtResource("13_brazier")
 stand = false
-bowl_radius = 0.32
+bowl_radius = 0.36
 light_energy = 0.0
 tint = Color(0.88, 0.8, 0.76, 1)
+flame = 1.45
 
 [node name="BalconyFireSW" type="MeshInstance3D" parent="Library"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.8, 6.6, -58.2)
 script = ExtResource("13_brazier")
 stand = false
-bowl_radius = 0.32
+bowl_radius = 0.36
 light_energy = 0.0
 tint = Color(0.88, 0.8, 0.76, 1)
+flame = 1.45
 
 [node name="BalconyFireSE" type="MeshInstance3D" parent="Library"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.8, 6.6, -58.2)
 script = ExtResource("13_brazier")
 stand = false
-bowl_radius = 0.32
+bowl_radius = 0.36
 light_energy = 0.0
 tint = Color(0.88, 0.8, 0.76, 1)
+flame = 1.45
 
 [node name="BalconyFireBayW" type="MeshInstance3D" parent="Library"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.8, 6.6, -71.4)
 script = ExtResource("13_brazier")
 stand = false
-bowl_radius = 0.32
+bowl_radius = 0.36
 light_energy = 0.0
 tint = Color(0.88, 0.8, 0.76, 1)
+flame = 1.45
 
 [node name="BalconyFireBayE" type="MeshInstance3D" parent="Library"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.8, 6.6, -71.4)
 script = ExtResource("13_brazier")
 stand = false
-bowl_radius = 0.32
+bowl_radius = 0.36
 light_energy = 0.0
 tint = Color(0.88, 0.8, 0.76, 1)
+flame = 1.45
 
 [node name="Throne" type="MeshInstance3D" parent="Library"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.4, -70.1)
 script = ExtResource("34_throne")
+emblem = Color(0.4, 0, 0, 1)
 
 [node name="BalconyFireStand" type="MeshInstance3D" parent="Library"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6.6, 5.4, -63.8)
 script = ExtResource("13_brazier")
 light_energy = 0.0
 tint = Color(0.88, 0.8, 0.76, 1)
+flame = 1.3
 
 [node name="PoleBannerW" type="MeshInstance3D" parent="Library"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8.6, 11.6, -59.4)
 script = ExtResource("16_banner")
 pole = 6.2
+backlit = 0.8
 
 [node name="PoleBannerE" type="MeshInstance3D" parent="Library"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8.6, 11.6, -59.4)
 script = ExtResource("16_banner")
 pole = 6.2
+backlit = 0.8
 
 [node name="UrnW" type="MeshInstance3D" parent="Library"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.2, 5.4, -66.6)
@@ -2252,11 +2492,16 @@ script = ExtResource("35_carpet")
 runners = PackedVector4Array(-1.2, -52.6, 1.2, -58)
 
 [node name="Vista" type="MeshInstance3D" parent="."]
-transform = Transform3D(0.866025, 0, 0.5, 0, 1, 0, -0.5, 0, 0.866025, -6.242, -7.455, -73.812)
+transform = Transform3D(0.866025, 0, 0.5, 0, 1, 0, -0.5, 0, 0.866025, -2.771, -15.728, -67.8)
 cast_shadow = 0
 script = ExtResource("36_vista")
 art = ExtResource("40_city")
 mask = ExtResource("41_city_mask")
+depth_layers = 10
+margin = Vector2i(40, 20)
+parallax = 0.3
+parallax_origin = Vector3(0, 16.9, -65)
+embers = 0.08
 
 [node name="Cutaways" type="Node" parent="."]
 script = ExtResource("37_cutaway")
@@ -2276,7 +2521,7 @@ zones = {
 [node name="Trees" type="Node3D" parent="."]
 
 [node name="TreeOutNE" type="MeshInstance3D" parent="Trees"]
-transform = Transform3D(-0.866025, 0, 0.5, 0, 1, 0, -0.5, 0, -0.866025, 52, 11, -12)
+transform = Transform3D(-0.866025, 0, 0.5, 0, 1, 0, -0.5, 0, -0.866025, 55, 11, -13)
 script = ExtResource("8_tree")
 tree_seed = 6
 height = 6.8
@@ -2284,7 +2529,7 @@ hue = 0.8
 lean = 0.4
 
 [node name="TreeOutE" type="MeshInstance3D" parent="Trees"]
-transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 52.5, 11, 4)
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 59.5, 11, 1.5)
 script = ExtResource("8_tree")
 tree_seed = 8
 height = 6.4
@@ -2294,15 +2539,39 @@ lean = 0.5
 [node name="Flow" type="Node3D" parent="."]
 
 [node name="PondSpot" type="Marker3D" parent="Flow"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 22.6, 13, -0.6)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 42.6, 13, 2.6)
 
 [node name="Stones" type="Node3D" parent="Flow"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 22.9, 13, -1.8)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 41.3, 13, 2)
 script = ExtResource("60_stones")
-direction = 4.0
+direction = 177.0
 
 [node name="FriendEntry" type="Marker3D" parent="Flow"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 15.6, 13, -1.8)
+
+
+[node name="FriendPath" type="Node3D" parent="Flow"]
+
+[node name="F1" type="Marker3D" parent="Flow/FriendPath"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 21, 13, -1.9)
+
+[node name="F2" type="Marker3D" parent="Flow/FriendPath"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 24.6, 13, -3.7)
+
+[node name="F3" type="Marker3D" parent="Flow/FriendPath"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 28.4, 13, -5)
+
+[node name="F4" type="Marker3D" parent="Flow/FriendPath"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 32.2, 13, -5.5)
+
+[node name="F5" type="Marker3D" parent="Flow/FriendPath"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 36, 13, -4.9)
+
+[node name="F6" type="Marker3D" parent="Flow/FriendPath"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 39.4, 13, -3.4)
+
+[node name="F7" type="Marker3D" parent="Flow/FriendPath"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 42, 13, -1.2)
 
 [node name="Courtiers" type="Node3D" parent="Flow"]
 
@@ -2314,7 +2583,8 @@ cell = Vector2i(15, 15)
 rows = PackedStringArray("walk")
 walk_loop = true
 display_name = "Servant"
-metadata/lines = PackedStringArray("Mind the floors, my lord. Half the servants left this week.", "The other half are packing. Quietly, so the steward won\'t notice. I am the steward.")
+metadata/bubble = Color(0.184314, 0.121569, 0.066667, 1)
+metadata/lines = PackedStringArray("Mind the floors, my lord. Half the servants ~left~ this week.", "The other half are packing. Quietly, so the steward won\'t notice.", "~I am the steward~.")
 
 [node name="Lady" type="Node3D" parent="Flow/Courtiers"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.6, 11, -4.4)
@@ -2325,7 +2595,8 @@ rows = PackedStringArray("walk")
 walk_loop = true
 display_name = "Lady of the court"
 flip = true
-metadata/lines = PackedStringArray("They say the ~harbour~ is burning. My cousin\'s ships were in the harbour.", "He\'ll be fine. He always is. Isn\'t he?")
+metadata/bubble = Color(0.231373, 0.082353, 0.094118, 1)
+metadata/lines = PackedStringArray("They say the ~harbour~ is burning. My cousin\'s ships were in the harbour.", "He\'ll be fine. He always is. ~Isn\'t he?~")
 
 [node name="Scholar" type="Node3D" parent="Flow/Courtiers"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4.8, 11, 3.2)
@@ -2335,6 +2606,7 @@ cell = Vector2i(15, 15)
 rows = PackedStringArray("walk")
 walk_loop = true
 display_name = "Scholar"
+metadata/bubble = Color(0.082353, 0.12549, 0.258824, 1)
 metadata/lines = PackedStringArray("Three hundred years of records up there, and not one tells us how to win a war already ~lost~.")
 
 [node name="Guard" type="Node3D" parent="Flow/Courtiers"]
@@ -2346,7 +2618,8 @@ rows = PackedStringArray("walk")
 walk_loop = true
 display_name = "Palace guard"
 flip = true
-metadata/lines = PackedStringArray("The Emperor is expecting you, my lord.", "Through the library and up the bridge. He\'s on the terrace.")
+metadata/bubble = Color(0.145098, 0.133333, 0.121569, 1)
+metadata/lines = PackedStringArray("The ~Emperor~ is expecting you, my lord.", "Through the library and up the bridge. He\'s on the ~terrace~.")
 
 [node name="Emperor" type="Node3D" parent="Flow"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 16.88, -68.3)
@@ -2357,6 +2630,7 @@ rows = PackedStringArray("walk", "shake", "sit", "hit", "dying", "give", "dead")
 walk_loop = true
 display_name = "The Emperor"
 solid = false
+metadata/bubble = Color(0.172549, 0.094118, 0.227451, 1)
 
 [node name="AssassinA" type="Node3D" parent="Flow"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6.4, 16.88, -66.2)

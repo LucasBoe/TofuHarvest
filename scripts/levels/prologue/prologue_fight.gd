@@ -2,7 +2,7 @@ class_name PrologueFight
 extends Node
 ## The prologue's one fight (the combat tutorial): the player against two
 ## assassins.
-## - The player, sent at one (a right or left click), closes in and strikes
+## - The player, sent at one (a right click), closes in and strikes
 ##   while in reach. A right click on the ground breaks off.
 ## - One assassin attacks at a time; the other keeps his distance, prowling
 ##   round. The one whose turn it is closes in, circles once, steps in and
@@ -64,6 +64,11 @@ const HOLD_TURN := 0.15
 const HOLD_REPATH := 0.8
 const HOLD_CLEAR := 1.4
 const STEP_IN := 1.3
+## Spots tried round someone to stand at with nothing between (a table, a
+## brazier, the throne): straight in first, then further round each way.
+const SPOT_TRIES := 16
+## The player stands still out of reach this long: he tries another side.
+const STUCK_TIME := 0.5
 const WIND_UP := 0.75
 ## The lunge: this far at most (never closer than 0.7 m), this quick; then
 ## the stab reaches this far.
@@ -128,9 +133,23 @@ const MIX_RATE := 22050
 
 var level: Level
 var foes: Array[Foe] = []
+## Set up but not begun yet (begin()): nothing moves, no health bars show,
+## it takes no orders. Set it before setup to set the fight up early, in a
+## still moment: its effects' first draw (setup prewarms them where the
+## fight will be) costs some 130 ms of shader compiling.
+var held := false
 ## Whom the player goes at (null: no one), and whose turn it is to attack.
 var target: Foe
 var _attacker: Foe
+## Whose turn it is to attack (null: no one's).
+var attacker: Foe:
+	get:
+		return _attacker
+## The player is at a foe: going for him, or stepped aside and about to go
+## back at him.
+var pressing: bool:
+	get:
+		return target != null and target.state != DOWN and (engaged or _resume)
 ## The player was sent at a foe: he strikes once in reach.
 var engaged := false
 ## Every foe down.
@@ -145,6 +164,9 @@ var _first_wind_up := true
 var _strike_cd := 0.0
 var _repath := 0.0
 var _orders := 0
+## Turned off the straight way in (he got stuck): round to another side.
+var _detour := 0.0
+var _stuck := 0.0
 ## Stepped aside while attacking: back at him once he can (see _player_step).
 var _resume := false
 ## Sliding figures: [who, by, progress 0..1, eased so far].
@@ -198,14 +220,13 @@ func setup(p_level: Level, p_foes: Array) -> void:
 	process_priority = 50
 	_real = Time.get_ticks_usec()
 	level.controls.unit_commanded.connect(_on_sent)
-	level.controls.unit_clicked.connect(_on_sent)
 	for i in 4:
 		var a := AudioStreamPlayer.new()
 		add_child(a)
 		_sfx.append(a)
 	_whoosh = _make_whoosh()
 	_make_trail()
-	_burst = _effect(WorldVillagers.rgba(HIT_BURST))
+	_burst = _effect(Villagers.rgba(HIT_BURST))
 	_burst.hframes = maxi(1, HIT_BURST.get_width() / HIT_BURST.get_height())
 	_spark = _effect(_spark_image())
 	for fig: LevelFigure in p_foes:
@@ -224,7 +245,8 @@ func add_foe(fig: LevelFigure, busy := false) -> void:
 	f.side = 1.0 if foes.size() % 2 == 0 else -1.0
 	if not busy:
 		fig.speed = FOE_SPEED
-	f.bar = WorldVillagers.health_bar()
+	f.bar = Villagers.health_bar()
+	f.bar.visible = false # (until the marks are first laid out)
 	fig.add_child(f.bar)
 	f.stars = _effect(_stars_image())
 	f.stars.hframes = 2
@@ -265,8 +287,17 @@ func _prewarm() -> void:
 		_trail.modulate = Color(1, 1, 1, 0.01)
 		_trail.frame = mini(2, _trail.hframes - 1)
 		_trail.visible = true
+	# A health bar too (unshaded, its own material): the foes' first show as
+	# the fight begins.
+	var bar := Villagers.health_bar()
+	bar.texture = Villagers.health_bar_texture(FOE_HEALTH, FOE_HEALTH, true)
+	bar.modulate = Color(1, 1, 1, 0.01)
+	bar.visible = true
+	level.add_child(bar)
+	bar.global_position = at
 	for i in 3:
 		await get_tree().process_frame
+	bar.queue_free()
 	for s in fx:
 		s.visible = false
 		s.modulate = Color.WHITE
@@ -307,17 +338,24 @@ func _exit_tree() -> void:
 
 func _on_sent(u: Node) -> void:
 	var f := _foe_of(u)
-	if f and f.state != DOWN and not over:
+	if f and f.state != DOWN and not over and not held:
 		target = f
 		engaged = true
 		_resume = false
+		_detour = 0.0
+		_stuck = 0.0
 		level.player.selected = true
 		_orders = level.player.walk_orders
 
 
+## The fight starts (after a held setup).
+func begin() -> void:
+	held = false
+
+
 func _process(delta: float) -> void:
 	_time_step()
-	if foes.is_empty():
+	if foes.is_empty() or held:
 		return
 	_slide_step(delta)
 	_update_marks()
@@ -350,14 +388,26 @@ func _player_step(delta: float) -> void:
 		engaged = false
 		_resume = true
 		return
-	if _dist(target) > REACH:
+	if _dist(target) > REACH or not _clear(target):
 		_repath -= delta
+		# Not getting there (his spot out of his way): round another side.
+		if p.is_moving():
+			_stuck = 0.0
+		else:
+			_stuck += delta
+			if _stuck > STUCK_TIME:
+				_stuck = 0.0
+				_detour += PI * 0.5
+				_repath = 0.0
 		if _repath <= 0.0:
 			_repath = 0.3
 			var at := target.fig.map_position()
-			p.walk_to(at + (p.map_position() - at).normalized() * (REACH - 0.5))
+			var spot := _spot(at, (p.map_position() - at).rotated(_detour), REACH - 0.5)
+			p.walk_to(spot if spot != Vector2.INF else at)
 			_orders = p.walk_orders
 		return
+	_detour = 0.0
+	_stuck = 0.0
 	# In reach: he stands to swing.
 	if p.is_moving():
 		p.halt()
@@ -374,7 +424,7 @@ func _strike(f: Foe) -> void:
 	p.play("attack", STRIKE_FPS)
 	_play(_whoosh, -12.0, randf_range(1.0, 1.2))
 	await get_tree().create_timer(STRIKE_LAND).timeout
-	if over or f.state == DOWN or _dist(f) > REACH + 0.35:
+	if over or f.state == DOWN or _dist(f) > REACH + 0.35 or not _clear(f):
 		return
 	if f.busy:
 		_parry(f)
@@ -478,7 +528,9 @@ func _foe_step(f: Foe, delta: float) -> void:
 					f.repath = 0.3
 					var at := p.map_position()
 					var from := (f.fig.map_position() - at).normalized().rotated(f.side * 0.6)
-					_foe_walk(f, at + from * GUARD_DIST)
+					var spot := _spot(at, from, GUARD_DIST)
+					if spot != Vector2.INF:
+						_foe_walk(f, spot)
 		WINDING:
 			f.fig.face_toward(p.map_position())
 			if f.t <= 0.0:
@@ -525,7 +577,7 @@ func _approach(f: Foe, delta: float, d: float) -> void:
 		_hold(f, delta)
 		return
 	var p := level.player
-	if d <= STEP_IN:
+	if d <= STEP_IN and _clear(f):
 		_wind_up(f)
 		return
 	if not f.circled and d <= GUARD_DIST:
@@ -539,7 +591,10 @@ func _approach(f: Foe, delta: float, d: float) -> void:
 		f.repath = 0.4
 		var at := p.map_position()
 		var keep := STEP_IN - 0.2 if f.circled else GUARD_DIST - 0.1
-		_foe_walk(f, at + (f.fig.map_position() - at).normalized() * keep)
+		# Where he can get at him (round whatever stands between), else
+		# straight at him: the way there goes round it.
+		var spot := _spot(at, f.fig.map_position() - at, keep)
+		_foe_walk(f, spot if spot != Vector2.INF else at)
 
 
 ## Not his turn: he keeps his distance (HOLD_DIST), prowling round the
@@ -555,10 +610,10 @@ func _hold(f: Foe, delta: float) -> void:
 	var away := f.fig.map_position() - at
 	if away.length() < 0.01:
 		away = Vector2.RIGHT
-	var to := at + away.normalized().rotated(f.side * HOLD_TURN) * HOLD_DIST
-	if _attacker and _attacker != f and to.distance_to(_attacker.fig.map_position()) < HOLD_CLEAR:
-		to = at + away.normalized().rotated(f.side * HOLD_TURN * 6.0) * HOLD_DIST
-	if to.distance_to(f.fig.map_position()) < 0.3:
+	var to := _spot(at, away.rotated(f.side * HOLD_TURN), HOLD_DIST)
+	if to != Vector2.INF and _attacker and _attacker != f and to.distance_to(_attacker.fig.map_position()) < HOLD_CLEAR:
+		to = _spot(at, away.rotated(f.side * HOLD_TURN * 6.0), HOLD_DIST)
+	if to == Vector2.INF or to.distance_to(f.fig.map_position()) < 0.3:
 		return
 	_foe_walk(f, to)
 	if not f.fig.is_walking():
@@ -595,7 +650,7 @@ func _lunge(f: Foe) -> void:
 func _stab(f: Foe) -> void:
 	var p := level.player
 	f.fig.pose_frame("attack", 2)
-	if _dist(f) <= STAB_REACH:
+	if _dist(f) <= STAB_REACH and _clear(f):
 		# Still in reach: it lands.
 		p.hurt(clampf(p.health - FLOOR, 0.0, STAB))
 		var s := p.sprite()
@@ -719,6 +774,20 @@ func _kick(dir: Vector2, px: float) -> void:
 	_kick_t = 0.0
 
 
+## A blow outside the fight (the story's: the Emperor stabbed) that should
+## land as hard as one in it: the burst at `at` (tinted), the hit-stop
+## (`stop` s), the view's jolt along `dir` (`kick` px) and slow motion
+## (`slow`, for `slow_secs` real seconds; 0: none).
+func impact(at: Vector3, dir: Vector2, tint: Color, stop: float, kick: float, slow := 1.0, slow_secs := 0.0) -> void:
+	if tint.a > 0.0:
+		_burst_at(at, tint)
+	if stop > 0.0:
+		_hitstop(stop)
+	_kick(dir, kick)
+	if slow_secs > 0.0:
+		_slow(slow, slow_secs)
+
+
 func _hitstop(secs: float) -> void:
 	_stop_until = maxi(_stop_until, Time.get_ticks_usec() + int(secs * 1e6))
 
@@ -778,18 +847,41 @@ func _update_marks() -> void:
 		var top := f.fig.height_px() + 3.0
 		f.bar.visible = f.state != DOWN
 		if f.bar.visible:
-			f.bar.texture = WorldVillagers.health_bar_texture(maxf(f.health, 0.0), FOE_HEALTH, true)
+			f.bar.texture = Villagers.health_bar_texture(maxf(f.health, 0.0), FOE_HEALTH, true)
 			f.bar.position = up * top
 		if _warming:
 			continue
 		f.stars.visible = f.state == STAGGERED
 		if f.stars.visible:
-			f.stars.global_position = f.fig.global_position + up * (top + WorldVillagers.BAR_H + 2.0)
+			f.stars.global_position = f.fig.global_position + up * (top + Villagers.BAR_H + 2.0)
 			f.stars.frame = int(Time.get_ticks_msec() / 150.0) % 2
 
 
 func _dist(f: Foe) -> float:
 	return level.player.map_position().distance_to(f.fig.map_position())
+
+
+## Nothing stands between the player and `f` (a blade gets through).
+func _clear(f: Foe) -> bool:
+	var g := level.ground as GridGround
+	return g == null or g.line_clear(level.player.map_position(), f.fig.map_position())
+
+
+## A spot `dist` from map point `at`, as near the way `dir` as can be, that
+## one can stand on with nothing between it and `at`. INF: none.
+func _spot(at: Vector2, dir: Vector2, dist: float) -> Vector2:
+	if dir.length() < 0.01:
+		dir = Vector2.RIGHT
+	dir = dir.normalized()
+	var g := level.ground as GridGround
+	if g == null:
+		return at + dir * dist
+	for i in SPOT_TRIES:
+		var a := ceili(i / 2.0) * TAU / SPOT_TRIES * (1.0 if i % 2 == 1 else -1.0)
+		var s := at + dir.rotated(a) * dist
+		if g.is_walkable(s) and g.line_clear(s, at):
+			return s
+	return Vector2.INF
 
 
 func _play(stream: AudioStream, db: float, pitch: float) -> void:

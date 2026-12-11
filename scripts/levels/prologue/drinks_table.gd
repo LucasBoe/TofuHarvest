@@ -13,6 +13,14 @@ const CUPS := [
 	"###...###",
 ]
 
+## The same cups dropped: one on its side, its wine running out; the
+## other landed upright, empty.
+const CUPS_FALLEN := [
+	"#.##......#.#",
+	"####rr.....#.",
+	"#.##......###",
+]
+
 signal poured
 
 var filled := false
@@ -48,7 +56,7 @@ func _ready() -> void:
 	_sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
 	_sprite.shaded = true
 	_sprite.texture = ImageTexture.create_from_image(_image(false, false))
-	WorldVillagers.lit(_sprite)
+	Villagers.lit(_sprite)
 	add_child(_sprite)
 
 
@@ -75,17 +83,18 @@ func take() -> void:
 	_sprite.texture = ImageTexture.create_from_image(_image(filled, true))
 
 
-## The cups as he carries them (CUPS).
-static func cups_texture() -> Texture2D:
-	var img := Image.create_empty(CUPS[0].length(), CUPS.size(), false, Image.FORMAT_RGBA8)
-	for y in CUPS.size():
-		var row: String = CUPS[y]
+## The cups as he carries them (CUPS) - or dropped (CUPS_FALLEN).
+static func cups_texture(fallen := false) -> Texture2D:
+	var rows: Array = CUPS_FALLEN if fallen else CUPS
+	var img := Image.create_empty((rows[0] as String).length(), rows.size(), false, Image.FORMAT_RGBA8)
+	for y in rows.size():
+		var row: String = rows[y]
 		for x in row.length():
 			if row[x] == "#":
 				img.set_pixel(x, y, Color(0.86, 0.66, 0.28))
 			elif row[x] == "r":
 				img.set_pixel(x, y, Color(0.55, 0.08, 0.12))
-	return ImageTexture.create_from_image(WorldVillagers.outlined(_padded(img), img.get_width() + 2, img.get_height() + 2))
+	return ImageTexture.create_from_image(Villagers.outlined(_padded(img), img.get_width() + 2, img.get_height() + 2))
 
 
 static func _padded(img: Image) -> Image:
