@@ -22,7 +22,7 @@ extends Node3D
 ##   (camera rig)            a child named "CameraRig" is used if there is one
 ##   _fit_camera()           how far the camera pans and zooms out
 ##   (PixelView, player)     the player at spawn_point()
-##   _make_audio()           a LevelAudio (or a subclass)
+##   _make_audio()           a LevelAudio (or a subclass); starts `music`
 ##   (hud, ui)               the "HUD" CanvasLayer for overlays on the world,
 ##                           the "UI" CanvasLayer for the interface above it
 ##   _build_pause_menu()     the Esc menu (master volume; add settings)
@@ -71,6 +71,13 @@ signal cutscene_changed(on: bool)
 @export var xray := true
 ## Clouds drift over the view when zoomed far out (PixelView).
 @export var clouds := false
+## Background music from the start, looping: "Blue" on every level but the
+## prologue, which sets res://audio/music/st_anthonys_fire.mp3. None: no music.
+@export var music: AudioStream = preload("res://audio/music/blue.mp3")
+## Takes over from `music` at night, on a level with a day / night cycle
+## (Chapter I's AudioManager crossfades them by the time of day).
+@export var night_music: AudioStream = preload("res://audio/music/dust.mp3")
+@export_range(-40.0, 6.0) var music_db := -6.0
 
 var ground: LevelGround
 var rig: CameraController
@@ -133,6 +140,8 @@ func _ready() -> void:
 	add_child(audio)
 	audio.setup(rig, ground)
 	audio.register_3d(player.horse_player())
+	if music:
+		audio.play_music(music, music_db, night_music)
 
 	hud = CanvasLayer.new()
 	hud.name = "HUD"

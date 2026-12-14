@@ -177,7 +177,7 @@ var prey: Callable
 ## fire's light is read from the heated cells.
 var lights: Callable
 ## Optional: (AudioStreamPlayer3D) -> void, called with each monster's flap
-## player (the AudioManager's register_3d: range follows the zoom).
+## player (the AudioManager's register_3d: fades as the view widens).
 var register_sound: Callable
 ## Fog of war: func(Vector2) -> bool, is that spot in sight? (Unset: all are.)
 var seen: Callable

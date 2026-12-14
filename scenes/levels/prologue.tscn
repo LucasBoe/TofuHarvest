@@ -1,4 +1,4 @@
-[gd_scene load_steps=50 format=4 uid="uid://cacxgn255j1yv"]
+[gd_scene load_steps=51 format=4 uid="uid://cacxgn255j1yv"]
 
 [ext_resource type="Script" uid="uid://blbyfndg8nmpg" path="res://scripts/levels/prologue/prologue.gd" id="1_level"]
 [ext_resource type="Script" uid="uid://d3gjhho7b7yiv" path="res://scripts/level/props/paved_floor.gd" id="2_floor"]
@@ -48,6 +48,7 @@
 [ext_resource type="Texture2D" uid="uid://06cqosj1uofk" path="res://sprites/characters/placeholders/guard.png" id="69_guard"]
 [ext_resource type="Script" path="res://scripts/levels/prologue/mood/light_shaft.gd" id="70_light_shaft"]
 [ext_resource type="Script" path="res://scripts/level/props/castle_tower.gd" id="71_tower"]
+[ext_resource type="AudioStream" uid="uid://dfsv1smmd1s02" path="res://audio/music/st_anthonys_fire.mp3" id="72_music"]
 
 [sub_resource type="Environment" id="Env"]
 background_mode = 1
@@ -78,6 +79,7 @@ start_yaw_deg = 30.0
 start_zoom = 16.2
 start_pitch_deg = 40.0
 torch = 0.0
+music = ExtResource("72_music")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
 environment = SubResource("Env")

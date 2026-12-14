@@ -35,6 +35,7 @@ extends Level
 ##   --seed=<n>             world seed
 ##   --roadtest             build a few roads with simulated clicks
 ##   --time=0..1            time of day (0 midnight, 0.5 noon); pauses the cycle
+##     --run                the clock runs on from there (not paused)
 ##   --perf                 print frame time / draw calls / triangles and quit
 ##   --village[=yaw] --zoom=n  frame the village
 ##   --monsters             swamp monsters out now (use with --time=0), view the first
@@ -240,7 +241,7 @@ func _level_ready() -> void:
 	(ui.get_node("ResourceBar") as ResourceBar).clock = day_night # rates per in-game day
 	if args.has("time"):
 		day_night.time_of_day = float(args.time)
-		day_night.paused = true
+		day_night.paused = not args.has("run")
 		day_night._apply()
 	(audio as AudioManager).setup_world(map, day_night)
 	map.monsters().register_sound = audio.register_3d

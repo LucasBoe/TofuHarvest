@@ -7,11 +7,12 @@ extends LevelAudio
 ##     (quieter far out)
 ##   - wind ambience that fades in with the clouds at the farthest zoom
 ##   - hover tick, click plop, building-placed sound
+##   - the music crossfading from the day's track to the night's
+##     (Level.music, Level.night_music) by the time of day (music_night)
 ##   - positional (3D) world sounds: the central fire, woodcutters' axe strokes,
 ##     builders' hammer knocks, the rider's horse, and the swamp monsters' wing
-##     flaps (players they own). The listener stands on the ground at the camera's
-##     focus point, turned with the camera (screen left = left ear); range and
-##     falloff cover the visible ground, keeping screen-edge sounds audible.
+##     flaps (players they own). They fade as you zoom out: the listener
+##     rises from the camera's focus toward the camera (LevelAudio).
 
 var map: Land
 
@@ -138,6 +139,15 @@ func _process(delta: float) -> void:
 	_wind.volume_linear = db_to_linear(-15.0) * far_zoom
 	var fire_db := lerpf(-16.0, -10.0, map.heat().night)
 	_fire_sound.volume_linear = db_to_linear(fire_db) * (1.0 - far_zoom)
+	set_music_night(music_night(_day_night.time_of_day))
+
+
+## How far the music is over to the night track (0..1) at time of day `t`:
+## slowly, by the sun's height - from late afternoon (0.3) until it is
+## dark (-0.35), back the same way at dawn. About 20 s each way at the
+## clock's normal pace (the night itself is about a minute).
+static func music_night(t: float) -> float:
+	return 1.0 - smoothstep(-0.35, 0.3, -cos(t * TAU))
 
 
 ## A woodcutter's axe stroke at `pos`: played there (positional).
