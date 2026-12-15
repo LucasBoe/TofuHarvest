@@ -43,6 +43,8 @@ const PILE_GAP := 0.62
 ## The starting piles keep this far from the fire (folk gather around it).
 const FIRE_CLEAR := 3.2
 const OUTLINE := Color(0.07, 0.05, 0.04)
+## Seconds between the checks that the stock's count matches the goods.
+const COUNT_CHECK := 1.0
 ## The icons are unshaded (lit like a billboard facing the camera they would
 ## go dark against the sun): tinted by day, dimmed blue at night instead.
 const DAY_TINT := Color(0.9, 0.87, 0.82)
@@ -69,6 +71,9 @@ class Pile:
 var village: Village
 var economy: Economy
 var gen: LandGenerator
+## Units of a good haulers have in hand right now: Callable(res: String) ->
+## int (Villagers.hauled); they stay in the stock's count while carried.
+var in_hands: Callable
 ## Storage building -> {resource: units}
 var _held := {}
 var _piles: Array[Pile] = []
@@ -81,6 +86,10 @@ var _sprites: Array[Sprite3D] = []
 var _site_sprites: Array[Sprite3D] = []
 var _dirty := false
 var _tint := DAY_TINT
+## The stock check (_check_count): seconds to the next, and the gap each
+## good had at the last (count minus the goods there are).
+var _check_in := COUNT_CHECK
+var _gap := {}
 
 static var _textures: Dictionary = {}
 static var _icons: Dictionary = {}
@@ -94,6 +103,7 @@ func setup(p_village: Village, p_economy: Economy, p_gen: LandGenerator) -> void
 	_held.clear()
 	_piles.clear()
 	_incoming.clear()
+	_gap.clear()
 	for b in village.buildings:
 		if Buildings.is_storage(b.def_id):
 			_held[b] = {}
@@ -123,10 +133,39 @@ func set_night(night: float) -> void:
 			_site_sprites.remove_at(i) # (worked in)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if _dirty:
 		_dirty = false
 		_refresh()
+	_check_in -= delta
+	if _check_in <= 0.0:
+		_check_in = COUNT_CHECK
+		_check_count()
+
+
+## The stock's count of each stored good should be what lies in the
+## storages and piles plus what haulers carry. A gap that holds over two
+## checks (not a step half done) is a bug somewhere: it is warned about (the
+## log) and the count set to the goods there are, so no one waits for goods
+## that are not there (and none lie about uncounted).
+func _check_count() -> void:
+	if economy == null or not in_hands.is_valid():
+		return
+	for r: String in Buildings.STORED:
+		var n := int(in_hands.call(r))
+		for b in storages():
+			n += int((_held[b] as Dictionary).get(r, 0))
+		for pile in _piles:
+			n += int(pile.items.get(r, 0))
+		var gap := economy.amount(r) - n
+		if gap != 0 and int(_gap.get(r, 0)) == gap:
+			push_warning("Stock count off: %d %s counted, %d there - count corrected" % [economy.amount(r), r, n])
+			if gap > 0:
+				economy.take(r, gap, true)
+			else:
+				economy.add(r, -gap, true)
+			gap = 0
+		_gap[r] = gap
 
 
 # ---------------------------------------------------------------------------
@@ -221,6 +260,19 @@ func deposit(res: String, n: int, at: Vector2, into: PlacedBuilding = null, buil
 		var pile := _pile_at(at)
 		pile.items[res] = int(pile.items.get(res, 0)) + n
 	_dirty = true
+
+
+## Units of `res` a villager could fetch right now: in the storages and
+## loose piles (not promised to haulers), never more than the stock counts
+## (withdraw takes from both). Goods in a hauler's hands count in the stock
+## but are not to be had until they are set down.
+func available(res: String) -> int:
+	var n := 0
+	for b in storages():
+		n += int((_held[b] as Dictionary).get(res, 0))
+	for pile in _piles:
+		n += maxi(pile.available(res), 0)
+	return mini(n, economy.amount(res)) if economy else n
 
 
 ## The place holding `res` (at least `n` units of it) on the shortest way

@@ -994,6 +994,29 @@ func _biome_cell(p: Vector2) -> Color:
 	return Color(0, 0, 0, 0)
 
 
+## How much of a cleared forest's old dark floor still shows at p (0..1):
+## its cell's forest_scar, inside the cell's margin like a forest's, in
+## patches that shrink into noisy islands as it fades out.
+func scar_at(p: Vector2) -> float:
+	var id := cell_at(p)
+	if id < 0 or pinned[id]:
+		return 0.0
+	var c := cells[id]
+	if c.forest_scar <= 0.0:
+		return 0.0
+	var d := INF
+	var segs := c.type_border
+	for k in range(0, segs.size(), 2):
+		d = minf(d, p.distance_squared_to(Geometry2D.get_closest_point_to_segment(p, segs[k], segs[k + 1])))
+	d = sqrt(d)
+	var q := p / settings.cell_size
+	var wob := _hill_noise.get_noise_2d(q.x * 1.4, q.y * 1.4)
+	var sc := settings.cell_size / 6.0
+	var shape := smoothstep(0.1 * sc, 0.9 * sc, d + wob * 0.7 * sc)
+	var n := clampf(_hill_noise.get_noise_2d(q.x * 4.0 + 57.0, q.y * 4.0 - 23.0) * 0.8 + 0.5, 0.0, 1.0)
+	return shape * clampf(c.forest_scar * 2.0 - n, 0.0, 1.0)
+
+
 ## Second mask: Color(lush forest, swamp, 0, 0) - the slow ground.
 func biome2_at(p: Vector2) -> Color:
 	if height_at(p) < settings.water_level + 0.15 or water_at(p) > -INF:

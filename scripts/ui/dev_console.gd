@@ -1,6 +1,6 @@
 class_name DevConsole
 extends CanvasLayer
-## The in-game dev console (autoload "Console", debug builds only): ^ - the
+## The in-game dev console (autoload "Console", in every build): ^ - the
 ## key left of 1, ` on US keyboards - opens and closes it, on macOS and
 ## Windows alike. Type a command and Enter; Tab completes commands and their
 ## arguments, Up / Down step through earlier commands, Esc closes it.
@@ -55,9 +55,6 @@ static func is_open() -> bool:
 func _ready() -> void:
 	layer = 100 # (over the pause menu)
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	if not OS.is_debug_build():
-		set_process_input(false)
-		return
 	_build()
 	visible = false
 	_add_builtins()
@@ -159,7 +156,7 @@ func toggle() -> void:
 
 
 func set_open(on: bool) -> void:
-	if not OS.is_debug_build() or on == _open:
+	if on == _open:
 		return
 	visible = on
 	_open = on

@@ -772,9 +772,12 @@ func _build_zones() -> void:
 	map.add_child(storage)
 	storage.setup(map.village(), map.economy, map.generator)
 	map.villagers().storage = storage
+	storage.in_hands = map.villagers().hauled # (its count check)
 	# Units set down at a site lie there (an icon each) for the carpenters;
 	# a cancelled site's go back into the stock where they lie.
 	construction.pile_icon = storage.site_unit
+	# Helpers go for what lies in a storage or a pile (not in a hauler's hands).
+	construction.to_hand = storage.available
 	construction.refund = func(res: String, at: Vector2) -> void:
 		storage.deposit(res, 1, at, null, true)
 	# Woodcutters fell the trees around their camp, gatherers pick mushrooms.
@@ -849,6 +852,7 @@ func _process(delta: float) -> void:
 			hearth = Hearth.new()
 			hearth.name = "Hearth"
 			hearth.economy = map.economy
+			hearth.storage = storage
 			hearth.fire = map.central_fire()
 			add_child(hearth)
 		hearth.active = _settlement_shown

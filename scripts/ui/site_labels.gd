@@ -147,6 +147,12 @@ func _status(info: Dictionary) -> String:
 	if not short.is_empty():
 		var r: String = short.keys()[0]
 		return "Needs %d %s - none in store" % [short[r], r]
+	# Counted in the store but none to pick up yet (in a hauler's hands).
+	var construction := level.get("construction") as Construction
+	if construction:
+		for r: String in todo:
+			if not construction.in_stock(economy, r):
+				return "Waiting for %s" % r
 	if delivered + todo.size() < int(info.get("total", 0)):
 		return "Materials on the way"
 	return "Waiting for helpers" if not todo.is_empty() else "Waiting"

@@ -1732,6 +1732,8 @@ func _think(w: Worker, delta: float) -> void:
 
 ## Start of a work cycle: head for the source of the job.
 func _next_cycle(w: Worker) -> void:
+	if w.haul:
+		_drop_task(w) # (a haul still open: its load set down loose, its share freed)
 	w.carry = ""
 	w.idle = false
 	w.helping = false
@@ -1912,6 +1914,16 @@ func _carry_work() -> bool:
 ## Carries as a helper does (a helper, or a carpenter helping out).
 func _carries(w: Worker) -> bool:
 	return w.job == Job.HELPER or w.helping
+
+
+## Units of `res` haulers have in hand now, on the way to a storage (still
+## in the stock's count: Storage's count check).
+func hauled(res: String) -> int:
+	var n := 0
+	for w in _workers:
+		if w.haul and w.carry == res:
+			n += w.haul_n
+	return n
 
 
 func _arrive(w: Worker) -> void:
@@ -6874,11 +6886,9 @@ func _wanderer_in(w: Worker) -> void:
 
 # --- dev console ---------------------------------------------------------------
 
-## The dev console's commands (DevConsole, debug builds; they go with us):
+## The dev console's commands (DevConsole; they go with us):
 ## craftsman, wanderer, apprentice, learn, lose, crafts, down.
 func _add_dev_commands() -> void:
-	if not OS.is_debug_build():
-		return
 	var con := get_node_or_null("/root/Console")
 	if con == null or not con.has_method("add_command"):
 		return

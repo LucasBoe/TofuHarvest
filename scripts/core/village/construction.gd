@@ -124,6 +124,11 @@ var pile_icon: Callable
 ## A cancelled site's unit back into the stock where it lies:
 ## Callable(res: String, at: Vector2).
 var refund: Callable
+## Units of a material a helper could fetch now: Callable(res: String) -> int
+## (Storage.available); unset: the stock's count. A unit counted but not to
+## be had (in a hauler's hands) is passed over for the next site's, rather
+## than every helper trying for it again and again.
+var to_hand: Callable
 
 
 func setup(p_village: Village) -> void:
@@ -318,8 +323,8 @@ func has_sites(cell_id: int) -> bool:
 ## Next task for the asking helper (at `from`), reserved for them: a tree
 ## a site has to fell first, [Site, "fell", Vector2 position] (the nearest),
 ## else a unit some site still needs, [Site, resource] - only once its trees
-## are down. [] if there is nothing to do (or none of it in stock). The
-## oldest site first.
+## are down. [] if there is nothing to do (or none of it to hand:
+## in_stock). The oldest site first.
 func take_task(economy: Economy, from := Vector2.ZERO, fell := true) -> Array:
 	for s in _sites:
 		if s.kept:
@@ -338,7 +343,7 @@ func take_task(economy: Economy, from := Vector2.ZERO, fell := true) -> Array:
 		if s.felling > 0:
 			continue # the materials come once the ground is clear
 		for i in s.todo.size():
-			if economy.amount(s.todo[i]) > 0:
+			if in_stock(economy, s.todo[i]):
 				var res := s.todo[i]
 				s.todo.remove_at(i)
 				return [s, res]
@@ -382,9 +387,16 @@ func has_task(economy: Economy, fell := true) -> bool:
 		if s.felling > 0:
 			continue
 		for res in s.todo:
-			if economy.amount(res) > 0:
+			if in_stock(economy, res):
 				return true
 	return false
+
+
+## Can a helper fetch a unit of `res` now? (to_hand, else the stock's count.)
+func in_stock(economy: Economy, res: String) -> bool:
+	if to_hand.is_valid():
+		return int(to_hand.call(res)) > 0
+	return economy != null and economy.amount(res) > 0
 
 
 ## A helper standing at `stand` set a unit of `res` down at `at`: it lies

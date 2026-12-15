@@ -10,6 +10,10 @@ var gen: LandGenerator
 var biome_texture: ImageTexture
 ## Second mask (r = lush forest, g = swamp): the slow ground.
 var biome2_texture: ImageTexture
+## Cleared forests' old dark floor fading out (r, LandGenerator.scar_at):
+## only the ground's color reads it - for everything else it is meadow.
+var scar_texture: ImageTexture
+var _scar_data := PackedByteArray()
 var biome_origin := Vector2.ZERO
 var biome_size := 1.0
 var _biome_res := 384
@@ -183,6 +187,25 @@ func _build_biome() -> void:
 	var img := Image.create_from_data(_biome_res, _biome_res, false, Image.FORMAT_RGBA8, data)
 	img.generate_mipmaps()
 	biome_texture = ImageTexture.create_from_image(img)
+	_scar_data = PackedByteArray()
+	_scar_data.resize(_biome_res * _biome_res)
+	scar_texture = ImageTexture.create_from_image(
+		Image.create_from_data(_biome_res, _biome_res, false, Image.FORMAT_R8, _scar_data))
+
+
+## The cleared forests' scars in `rect` (map space) changed: bakes them
+## again there (scar_texture).
+func repaint_scar(rect: Rect2) -> void:
+	if gen == null or scar_texture == null:
+		return
+	var texel := biome_size / _biome_res
+	var lo := ((rect.position - biome_origin) / texel).floor()
+	var hi := ((rect.end - biome_origin) / texel).ceil()
+	for zi in range(clampi(int(lo.y), 0, _biome_res - 1), clampi(int(hi.y), 0, _biome_res - 1) + 1):
+		for xi in range(clampi(int(lo.x), 0, _biome_res - 1), clampi(int(hi.x), 0, _biome_res - 1) + 1):
+			var p := biome_origin + Vector2(xi + 0.5, zi + 0.5) * texel
+			_scar_data[zi * _biome_res + xi] = roundi(gen.scar_at(p) * 255.0)
+	scar_texture.update(Image.create_from_data(_biome_res, _biome_res, false, Image.FORMAT_R8, _scar_data))
 
 
 func _biome_row(zi: int) -> void:

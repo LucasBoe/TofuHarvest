@@ -170,7 +170,7 @@ func _ready() -> void:
 	_level_ready()
 	if args.has("console"):
 		var con := get_node_or_null("/root/Console") as DevConsole
-		if con and OS.is_debug_build():
+		if con:
 			con.set_open.call_deferred(true)
 			for c in String(args.console).split(";", false):
 				con.run.call_deferred(c)

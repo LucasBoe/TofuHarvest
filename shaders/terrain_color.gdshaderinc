@@ -23,6 +23,10 @@ uniform vec2 biome_origin = vec2(0.0);
 uniform float biome_size = 1.0;
 // Second mask: r = lush forest, g = swamp.
 uniform sampler2D biome2 : filter_linear, repeat_disable;
+// Cleared forests' old dark floor, fading out (r; LandGenerator.scar_at).
+uniform sampler2D scar : filter_linear, repeat_disable, hint_default_black;
+// How far toward the forest floor a scar darkens the meadow.
+const float SCAR_SHADE = 0.5;
 
 // --- Built roads (TerrainBuilder.build_road_mask) ---
 // Distance to the nearest road center line / road_range, over the biome area.
@@ -87,6 +91,10 @@ vec3 terrain_albedo(vec3 world_pos, vec3 world_nrm) {
 	vec3 floor_col = mix(forest_floor, vec3(0.34, 0.25, 0.15), px_mask(lit, 0.6, r) * 0.6);
 	floor_col = mix(floor_col, vec3(0.2, 0.26, 0.13), px_mask(fbm(xz * 0.3 + 3.0), 0.66, r2) * 0.5);
 	col = mix(col, floor_col, px_mask(b.r, 0.45, r));
+	// A forest felled to its last tree, meadow now: still a shade of its
+	// dark floor, in dithered patches that shrink as it fades.
+	float scar_v = texture(scar, (xz - biome_origin) / biome_size).r;
+	col = mix(col, floor_col, px_mask(scar_v, 0.4, r) * SCAR_SHADE);
 	vec4 b2 = texture(biome2, (xz - biome_origin) / biome_size);
 	// Lush forest floor: mossy, brighter green with leaf litter.
 	col = mix(col, lush_floor * (0.92 + floor(r2 * 3.0) * 0.05), px_mask(b2.r, 0.4, r));

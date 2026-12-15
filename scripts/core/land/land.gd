@@ -347,6 +347,7 @@ var _field_tick := 0.0
 
 
 func _process(delta: float) -> void:
+	_fade_scars(delta)
 	if _field_ease.is_empty():
 		return
 	_field_tick -= delta
@@ -363,6 +364,73 @@ func _process(delta: float) -> void:
 			c.field_grow = goal
 			_field_ease.erase(id)
 			_clear_field(id)
+
+
+## A forest cell felled to its last tree becomes meadow, its old dark floor
+## fading out over SCAR_FADE seconds (two days), repainted every
+## SCAR_REPAINT; the stumps stay.
+const SCAR_FADE := 480.0
+const SCAR_REPAINT := 1.0
+
+## Cells to look at for trees left (a tree in them went this frame), the
+## cleared cells still fading (cell id -> true), and the next repaint.
+var _scar_check: Dictionary = {}
+var _scar_ease: Dictionary = {}
+var _scar_tick := 0.0
+
+
+func _on_tree_removed(pos: Vector2) -> void:
+	var id := generator.cell_at(pos)
+	if id < 0 or generator.pinned[id] or _scar_check.has(id):
+		return
+	var t := generator.cells[id].terrain
+	if t != Cell.Terrain.FOREST and t != Cell.Terrain.LUSH_FOREST:
+		return
+	if _scar_check.is_empty():
+		_check_cleared.call_deferred()
+	_scar_check[id] = true
+
+
+## Forest cells (_scar_check) with no tree standing in them any more turn
+## meadow - open ground to everything reading the masks (walking, fog, the
+## forest's sounds) - but their ground still looks dark for a while
+## (scar_at, only the terrain color reads it).
+func _check_cleared() -> void:
+	for id: int in _scar_check.keys():
+		var c := generator.cells[id]
+		var rect := cell_rect(generator, id)
+		var left := _props.find("tree", rect.get_center(), rect.size.length() * 0.5) \
+			.any(func(p: Vector2) -> bool: return generator.cell_at(p) == id)
+		if left:
+			continue
+		c.terrain = Cell.Terrain.MEADOW
+		c.forest_scar = 1.0
+		generator.update_type_borders(id)
+		# Its neighbours' forest now ends at its border too.
+		var area := rect
+		for nb in c.neighbors:
+			area = area.merge(cell_rect(generator, nb))
+		overlay.repaint(area, true)
+		overlay.repaint_scar(rect)
+		_refresh_paths(area)
+		_scar_ease[id] = true
+	_scar_check.clear()
+
+
+func _fade_scars(delta: float) -> void:
+	if _scar_ease.is_empty():
+		return
+	_scar_tick -= delta
+	if _scar_tick > 0.0:
+		return
+	var step := (SCAR_REPAINT - _scar_tick) / SCAR_FADE
+	_scar_tick = SCAR_REPAINT
+	for id: int in _scar_ease.keys():
+		var c := generator.cells[id]
+		c.forest_scar = move_toward(c.forest_scar, 0.0, step)
+		overlay.repaint_scar(cell_rect(generator, id))
+		if c.forest_scar <= 0.0:
+			_scar_ease.erase(id)
 
 
 ## The grass and bushes the field's crop covers now go (tall grass would
@@ -542,6 +610,7 @@ func _apply_terrain_uniforms() -> void:
 		m.set_shader_parameter("biome_origin", overlay.biome_origin)
 		m.set_shader_parameter("biome_size", overlay.biome_size)
 		m.set_shader_parameter("biome2", overlay.biome2_texture)
+		m.set_shader_parameter("scar", overlay.scar_texture)
 		m.set_shader_parameter("fbm_tex", FbmTexture.texture())
 		m.set_shader_parameter("water_level", settings.water_level)
 		m.set_shader_parameter("height_lo", settings.water_level)
@@ -622,6 +691,7 @@ func _ensure_nodes() -> void:
 	_vision.name = "FogOfWar"
 	add_child(_vision)
 	_props.tree_removed.connect(_vision.tree_removed)
+	_props.tree_removed.connect(_on_tree_removed)
 	_vision.explored_grew.connect(func(area: Rect2) -> void: lord_paths.reveal(area))
 	_vision.explored_reset.connect(func() -> void:
 		lord_paths.mirror(player_paths, _vision.explored, _vision.explored_box()))

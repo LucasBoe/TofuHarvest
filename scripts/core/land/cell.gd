@@ -42,6 +42,9 @@ var terrain: int = Terrain.MEADOW
 ## A field: how far its crop has spread over the cell (0..1; under 1 only
 ## while a farm raises it, see Village.raise_field and Land).
 var field_grow := 1.0
+## A forest felled to its last tree turned meadow: how much of its old dark
+## floor still shows (1 at once, fading to 0, see Land and scar_at).
+var forest_scar := 0.0
 ## Border segments (pairs of points) toward cells of a different type.
 var type_border: PackedVector2Array
 ## Gameplay type (Buildings.CellType) and the buildings occupying its slots

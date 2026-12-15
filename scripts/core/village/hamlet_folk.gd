@@ -252,7 +252,7 @@ func setup(map: Land, lord: PlayerRider, overlay: Node2D, render_cam: Camera3D,
 	map.generated.connect(func(_s: Dictionary) -> void: build())
 	build()
 	var con := (Engine.get_main_loop() as SceneTree).root.get_node_or_null("Console") as DevConsole
-	if con and OS.is_debug_build():
+	if con:
 		con.add_command("recruit", _cmd_recruit,
 			"The hamlet's mason: how far it got. talk: the lord by them (a talk opens); pick <n>: answer n of the open talk; pack: their price onto the lord's horse; home: the lord rides to the home fire; auto: every talk takes its first answer, the lord rides home once they come along, and how it goes is printed.",
 			"recruit [talk|pick <n>|pack|home|auto]",
