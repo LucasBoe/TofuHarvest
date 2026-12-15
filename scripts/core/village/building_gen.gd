@@ -31,13 +31,13 @@ extends RefCounted
 ## small for that drop in. Meta "build_pieces" = the piece count.
 
 enum Mat { DAUB, PLANKS, LOGS_V, THATCH, SHINGLES, TURF, STONE, TIMBER, DARK, WINDOW, DOOR,
-	WATTLE, HIDE, LOGS_H, LOG_END, FLAME, CLOTH, SOIL, WATER, NET, METAL }
+	WATTLE, HIDE, LOGS_H, LOG_END, FLAME, CLOTH, SOIL, WATER, NET, METAL, BOARD }
 ## Material id in COLOR.a as (id + 0.5) / MAT_SLOTS (keep equal in the shaders).
 const MAT_SLOTS := 32.0
 ## Default build stage per material (see the header).
 const STAGE_OF_MAT := {
 	Mat.STONE: 0, Mat.SOIL: 0, Mat.WATER: 0,
-	Mat.PLANKS: 1, Mat.TIMBER: 1, Mat.LOGS_V: 1,
+	Mat.PLANKS: 1, Mat.TIMBER: 1, Mat.LOGS_V: 1, Mat.BOARD: 1,
 	Mat.DAUB: 2, Mat.WATTLE: 2, Mat.LOGS_H: 2, Mat.LOG_END: 2,
 	Mat.THATCH: 3, Mat.SHINGLES: 3, Mat.TURF: 3, Mat.HIDE: 3, Mat.CLOTH: 3,
 	Mat.DOOR: 4, Mat.WINDOW: 4, Mat.METAL: 4, Mat.NET: 4, Mat.FLAME: 4, Mat.DARK: 4,
@@ -147,7 +147,15 @@ static func _built(key: String) -> Array:
 		"storage": _storage(b)
 		"food_storage": _food_storage(b)
 		"training_camp": _training_camp(b)
+		"carpenter": _carpenter(b)
+		"quarry": _quarry(b)
+		"boatyard": _boatyard(b)
 		"digpit": _digpit(b, PackedFloat32Array())
+		"campfire": _campfire(b)
+		"bridge": _bridge_yard(b)
+		"forge": _forge(b)
+		"charcoal": _charcoal(b)
+		"fort_ruin": _fort_ruin(b)
 		"hay": _hay(b)
 		"bench": _bench(b)
 		_: _hut(b, variant)
@@ -739,6 +747,287 @@ static func _training_camp(b: _B) -> void:
 	b.footprint = Vector2(w + 0.1, d + 0.1)
 
 
+## Carpenter: a small plank workshop at the back of a trodden yard, under a
+## steep shingled gable, its long front open on three posts (tools hang on
+## the back wall inside); a workbench out front with a board and a mallet
+## on it. Attached: sawn boards stacked on bearers beside the bench and a few
+## leaning on the shop's side.
+static func _carpenter(b: _B) -> void:
+	var st: Resource = style("carpenter")
+	var w: float = st.width
+	var d: float = st.depth
+	var zb := -d * 0.5
+	var zf := d * 0.5
+	var g := 0.03
+	b.tint = Color(0.85, 0.75, 0.62)
+	b.box(Vector3.ZERO, Vector3(w + 0.1, g, d + 0.1), Mat.SOIL)
+	b.tint = Color.WHITE
+	# The shop: plank walls at the back and sides, open to the front.
+	var sw: float = w * st.shop_width
+	var sd: float = d * st.shop_depth
+	var wh: float = st.wall_height
+	var z0 := zb + 0.05
+	var z1 := z0 + sd
+	var zc := (z0 + z1) * 0.5
+	var xs := sw * 0.5
+	_sheet(b, Vector3(0, g, z0), Vector3.RIGHT, Vector3.BACK, sw, wh, Mat.PLANKS)
+	for s: float in [-1.0, 1.0]:
+		_sheet(b, Vector3(xs * s, g, zc), Vector3.BACK, Vector3.RIGHT * s, sd, wh, Mat.PLANKS)
+	for x: float in [-xs, 0.0, xs]:
+		_post(b, Vector3(x, 0, z1), g + wh, 0.026, 0.004)
+		b.beam(Vector3(x, 0, z0), Vector3(x, g + wh, z0), 0.022, 4, Mat.TIMBER)
+	b.beam(Vector3(-xs - 0.03, g + wh, z1), Vector3(xs + 0.03, g + wh, z1), 0.022, 4, Mat.TIMBER)
+	# Inside: the shadowed back wall with a saw and an adze hanging on it.
+	_rect_on(b, Vector3(0, g, z0 + 0.01), Vector3.RIGHT, Vector3.BACK, sw - 0.04, wh - 0.02, Mat.DARK)
+	b.box(Vector3(-xs * 0.4, g + wh * 0.55, z0 + 0.02), Vector3(0.2, 0.05, 0.01), Mat.METAL)
+	b.beam(Vector3(xs * 0.35, g + wh * 0.3, z0 + 0.025), Vector3(xs * 0.4, g + wh * 0.72, z0 + 0.025), 0.01, 4, Mat.TIMBER)
+	b.box(Vector3(xs * 0.4, g + wh * 0.7, z0 + 0.03), Vector3(0.06, 0.025, 0.02), Mat.METAL)
+	# The roof: gable ends of planks, shingles over them.
+	var pitch: float = st.roof_pitch
+	_gable_fill(b, Vector3(0, 0, zc), sw, sd, g, g + wh, pitch, Mat.PLANKS)
+	b.tint = st.roof_tint
+	_gable(b, Vector3(0, g + wh, zc), -xs - 0.1, xs + 0.1, sd, pitch, 0.13, Mat.SHINGLES, Mat.TIMBER, 0.05)
+	b.tint = Color.WHITE
+	# The workbench out front: a thick top on four legs, a board on it, a
+	# mallet beside the board.
+	var bz := z1 + (zf - z1) * 0.45
+	var bx := -w * 0.12
+	var bh := 0.2
+	var bw := 0.46
+	var bd := 0.15
+	b.begin_piece()
+	for x: float in [bx - bw * 0.42, bx + bw * 0.42]:
+		for z: float in [bz - bd * 0.36, bz + bd * 0.36]:
+			b.beam(Vector3(x, 0, z), Vector3(x, bh, z), 0.014, 4, Mat.TIMBER)
+	b.box(Vector3(bx, bh, bz), Vector3(bw, 0.035, bd), Mat.PLANKS)
+	b.end_piece()
+	b.box(Vector3(bx - 0.04, bh + 0.035, bz + 0.01), Vector3(0.3, 0.014, 0.08), Mat.PLANKS)
+	b.beam(Vector3(bx + 0.14, bh + 0.045, bz - 0.03), Vector3(bx + 0.2, bh + 0.045, bz + 0.04), 0.008, 4, Mat.TIMBER)
+	b.box(Vector3(bx + 0.13, bh + 0.035, bz - 0.035), Vector3(0.05, 0.03, 0.03), Mat.TIMBER)
+	b.attached = true
+	# Sawn boards stacked crosswise on two bearers, beside the bench.
+	var px := w * 0.5 - 0.2
+	var pz := bz + 0.02
+	for z: float in [pz - 0.12, pz + 0.12]:
+		b.beam(Vector3(px - 0.16, g + 0.015, z), Vector3(px + 0.16, g + 0.015, z), 0.015, 4, Mat.TIMBER)
+	var n: int = st.stacked_boards
+	for i in n:
+		var y := g + 0.03 + i * 0.019
+		var jx := b.rng.randf_range(-0.015, 0.015)
+		var jz := b.rng.randf_range(-0.02, 0.02)
+		b.box(Vector3(px - 0.06 + jx, y, pz + jz), Vector3(0.085, 0.017, 0.42), Mat.PLANKS)
+		b.box(Vector3(px + 0.05 - jx, y, pz - jz), Vector3(0.085, 0.017, 0.42), Mat.PLANKS)
+	# A few boards leaning on the shop's side.
+	for i in int(st.leaning_boards):
+		var z := z0 + 0.08 + i * 0.11 + b.rng.randf_range(-0.02, 0.02)
+		b.xf = Transform3D(Basis.from_euler(Vector3(0, 0, -0.28 + b.rng.randf_range(-0.05, 0.05))),
+			Vector3(-xs - 0.09, 0.0, z))
+		b.box(Vector3(0, 0.25, 0), Vector3(0.017, 0.5, 0.085), Mat.PLANKS)
+	b.xf = Transform3D.IDENTITY
+	b.attached = false
+	b.footprint = Vector2(w + 0.2, d + 0.15)
+
+
+## Quarry: a knoll of grey rock at the back left of a dusty yard, its front
+## cut back in steps (the fresh cuts lighter than the weathered rock), rough
+## boulders on its shoulders and turf on top; beside it a little shelter of
+## reed thatch on four posts with a stone bench and a mallet under it.
+## Attached: shear legs leaning out over the yard from the rock's foot, a
+## cut block hanging on their rope (the stay pegged on the rock), a pry bar
+## under a block on the lowest step, cut blocks stacked in the yard.
+static func _quarry(b: _B) -> void:
+	var st: Resource = style("quarry")
+	var w: float = st.width
+	var d: float = st.depth
+	var zb := -d * 0.5
+	var zf := d * 0.5
+	var g := 0.03
+	b.tint = Color(0.74, 0.8, 0.94) # grey with stone dust
+	b.stage = 0
+	b.box(Vector3.ZERO, Vector3(w + 0.1, g, d + 0.1), Mat.DAUB)
+	b.stage = -1
+	b.tint = Color.WHITE
+	# The rock: a weathered knoll at the back, turf on top; in front of it
+	# one block per step, each higher one shallower and a little narrower, so
+	# the cut front goes down in steps toward the yard.
+	var rock: Color = st.rock_tint
+	var n: int = st.steps
+	var rh: float = st.rock_height
+	var x0 := -w * 0.5 + 0.04
+	var x1 := x0 + w * float(st.rock_width)
+	var xc := (x0 + x1) * 0.5
+	var z0 := zb + 0.04
+	var z1 := z0 + d * float(st.rock_depth)
+	var sd := (z1 - z0) / (n + 1.0)
+	b.tint = rock
+	_rough_rock(b, Vector3(xc - 0.03, 0.0, z0 + 0.11), (x1 - x0) * 0.58, 0.15, rh * 1.3, 8, true)
+	b.tint = Color.WHITE
+	var step_y := PackedFloat32Array()
+	for j in n:
+		var y := rh * (j + 1.0) / n
+		_block(b, x0 + 0.06 + 0.04 * j, x1 - 0.04 * j, z0 + 0.12, z1 - sd * j, 0.0, y, rock, Color.WHITE, Mat.STONE)
+		step_y.append(y)
+	# The shelter beside the rock: four posts, a small reed gable with horns.
+	var sw: float = st.shelter_width
+	var sh: float = st.shelter_height
+	var sdp := 0.32
+	var sx := minf(x1 + 0.06 + sw * 0.5, w * 0.5 - sw * 0.5)
+	var sz := zb + 0.04 + sdp * 0.5
+	for x: float in [sx - sw * 0.5, sx + sw * 0.5]:
+		for z: float in [sz - sdp * 0.5, sz + sdp * 0.5]:
+			_post(b, Vector3(x, 0, z), g + sh, 0.022, 0.008)
+	var pitch := deg_to_rad(38.0)
+	_gable(b, Vector3(sx, g + sh, sz), -sw * 0.5 - 0.07, sw * 0.5 + 0.07, sdp, pitch, 0.07, Mat.THATCH, Mat.THATCH, 0.07)
+	for e: float in [-1.0, 1.0]:
+		_horns(b, Vector3(sx, g + sh, sz), (sw * 0.5 + 0.09) * e, sdp, pitch, 0.3, 0.32, 0.018)
+	# Under it: a block to work on, a mallet and a chisel on it.
+	b.box(Vector3(sx, g, sz), Vector3(0.15, 0.1, 0.1), Mat.STONE)
+	b.beam(Vector3(sx - 0.02, g + 0.105, sz + 0.02), Vector3(sx + 0.06, g + 0.105, sz - 0.03), 0.008, 4, Mat.TIMBER)
+	b.box(Vector3(sx - 0.03, g + 0.1, sz + 0.025), Vector3(0.04, 0.035, 0.035), Mat.TIMBER)
+	b.beam(Vector3(sx + 0.04, g + 0.105, sz + 0.03), Vector3(sx + 0.04, g + 0.105, sz - 0.02), 0.006, 4, Mat.METAL)
+	b.attached = true
+	# The shear legs at the steps' left end: crossed at the top, out over the
+	# yard; a block on the rope, the stay back to a stake on the rock.
+	if st.shear_legs:
+		var lx := x0 + 0.2
+		var apex := Vector3(lx - 0.03, rh + 0.14, z1 + 0.24)
+		for s: float in [-1.0, 1.0]:
+			var foot := Vector3(lx + 0.16 * s, g, z1 + 0.03)
+			var dir := (apex - foot).normalized()
+			b.beam(foot, apex + dir * 0.07, 0.02, 4, Mat.TIMBER, Mat.LOG_END)
+		var stake := Vector3(lx + 0.04, rh, z1 - sd * (n - 1) - 0.06)
+		b.beam(stake, stake + Vector3(0.0, 0.08, 0.0), 0.014, 4, Mat.TIMBER)
+		b.beam(apex, stake + Vector3(0.0, 0.06, 0.0), 0.005, 3, Mat.DARK)
+		var hang := Vector3(apex.x, 0.24, apex.z)
+		b.beam(apex, hang + Vector3(0, 0.05, 0), 0.006, 3, Mat.DARK)
+		for s: float in [-1.0, 1.0]:
+			b.beam(hang + Vector3(0, 0.05, 0), hang + Vector3(0.06 * s, 0.0, 0.0), 0.005, 3, Mat.DARK)
+		b.xf = Transform3D(Basis(Vector3.UP, 0.3), hang + Vector3(0, -0.09, 0))
+		b.box(Vector3.ZERO, Vector3(0.15, 0.09, 0.11), Mat.STONE)
+		b.xf = Transform3D.IDENTITY
+	# A block half pried off the lowest step's right end, the bar under it.
+	var py: float = step_y[0]
+	var pb := Vector3(x1 - 0.14, py, z1 - 0.07)
+	b.xf = Transform3D(Basis.from_euler(Vector3(-0.18, 0.2, 0.0)), pb)
+	b.box(Vector3.ZERO, Vector3(0.14, 0.08, 0.11), Mat.STONE)
+	b.xf = Transform3D.IDENTITY
+	b.beam(Vector3(pb.x + 0.05, g, z1 + 0.26), pb + Vector3(0.02, 0.015, 0.03), 0.009, 4, Mat.TIMBER)
+	# Cut blocks stacked in the yard: a pyramid, light (freshly cut).
+	var bx := w * 0.5 - 0.27
+	var bz := zf - 0.2
+	var k := 0
+	for row in 3:
+		for i in 3 - row:
+			if k >= int(st.stacked_blocks):
+				break
+			k += 1
+			var p := Vector3(bx + (i - (2 - row) * 0.5) * 0.155 + b.rng.randf_range(-0.01, 0.01), g + row * 0.09,
+				bz + b.rng.randf_range(-0.012, 0.012))
+			b.xf = Transform3D(Basis(Vector3.UP, b.rng.randf_range(-0.08, 0.08)), p)
+			b.box(Vector3.ZERO, Vector3(0.15, 0.09, 0.11), Mat.STONE)
+	b.xf = Transform3D.IDENTITY
+	b.attached = false
+	b.footprint = Vector2(w + 0.2, d + 0.15)
+
+
+## Boatyard: a sandy yard by the water. Across its front a slipway of two
+## log rails on sleepers runs down into the water (right), a hull half built
+## on it - keel on blocks, stem and stern posts, ribs, the lower strakes
+## planked, a shore against each side. At the back left a small open shed
+## (four posts, a wattle back wall, a reed gable with horns) with a bench, at
+## the back right a rack: two trestles of posts with arms. Attached: the
+## water at the slipway's foot, timber on the rack's lower arms, a finished
+## boat (tarred) upturned on top of it.
+static func _boatyard(b: _B) -> void:
+	var st: Resource = style("boatyard")
+	var w: float = st.width
+	var d: float = st.depth
+	var zb := -d * 0.5
+	var zf := d * 0.5
+	var g := 0.03
+	b.tint = Color.WHITE # (the palest earth: sand)
+	b.stage = 0
+	b.box(Vector3.ZERO, Vector3(w + 0.1, g, d + 0.1), Mat.DAUB)
+	b.stage = -1
+	b.tint = Color.WHITE
+	# The slipway across the front, down into the water on the right.
+	var hl: float = st.hull_length
+	var hb: float = st.hull_beam
+	var zs := zf - hb * 0.5 - 0.13
+	var xa := -w * 0.5 + 0.05
+	var xe := w * 0.5 + 0.3
+	var slope := 0.05 / (xe - xa)
+	for x in range(0, 7):
+		var sx := xa + 0.06 + x * 0.19
+		if sx > w * 0.5:
+			break
+		b.beam(Vector3(sx, g + 0.012, zs - 0.17), Vector3(sx, g + 0.012, zs + 0.17), 0.014, 5, Mat.LOGS_H, Mat.LOG_END)
+	for s: float in [-1.0, 1.0]:
+		b.beam(Vector3(xa, g + 0.045, zs + 0.11 * s), Vector3(xe, g + 0.045 - slope * (xe - xa) - 0.03, zs + 0.11 * s),
+			0.02, 6, Mat.LOGS_H, Mat.LOG_END)
+	# The hull on keel blocks on the rails, shores against its sides.
+	var hx := xa + 0.08 + hl * 0.5
+	var ky := g + 0.15
+	for f: float in [-0.6, 0.0, 0.6]:
+		b.box(Vector3(hx + hl * 0.5 * f, g + 0.03, zs), Vector3(0.05, ky - g - 0.04, 0.26), Mat.TIMBER)
+	var hh := 0.2
+	_hull(b, Vector3(hx, ky, zs), hl, hb, hh, st.ribs, st.strakes)
+	for s: float in [-1.0, 1.0]:
+		var on := _hull_point(Vector3(hx, ky, zs), hl, hb, hh, hl * 0.12 * s, 0.45, s)
+		b.beam(Vector3(on.x, g, on.z + 0.13 * s), on, 0.01, 4, Mat.TIMBER)
+	# The shed at the back left.
+	var sw: float = st.shed_width
+	var sdp: float = st.shed_depth
+	var ph: float = st.post_height
+	var cx := -w * 0.5 + sw * 0.5 + 0.06
+	var cz := zb + sdp * 0.5 + 0.04
+	for x: float in [cx - sw * 0.5, cx + sw * 0.5]:
+		for z: float in [cz - sdp * 0.5, cz + sdp * 0.5]:
+			_post(b, Vector3(x, 0, z), g + ph, 0.024, 0.008)
+	_sheet(b, Vector3(cx, g, cz - sdp * 0.5), Vector3.RIGHT, Vector3.BACK, sw, ph * 0.75, Mat.WATTLE)
+	var pitch := deg_to_rad(36.0)
+	_gable(b, Vector3(cx, g + ph, cz), -sw * 0.5 - 0.08, sw * 0.5 + 0.08, sdp, pitch, 0.08, Mat.THATCH, Mat.THATCH, 0.08)
+	for e: float in [-1.0, 1.0]:
+		_horns(b, Vector3(cx, g + ph, cz), (sw * 0.5 + 0.1) * e, sdp, pitch, 0.3, 0.36, 0.02)
+	# Under it: a bench, a board and an adze on it.
+	b.begin_piece()
+	for x: float in [cx - 0.12, cx + 0.12]:
+		b.beam(Vector3(x, 0, cz + 0.02), Vector3(x, 0.17, cz + 0.02), 0.012, 4, Mat.TIMBER)
+	b.box(Vector3(cx, 0.17, cz + 0.02), Vector3(0.32, 0.03, 0.11), Mat.PLANKS)
+	b.end_piece()
+	b.box(Vector3(cx - 0.04, 0.2, cz + 0.02), Vector3(0.2, 0.012, 0.06), Mat.PLANKS)
+	b.beam(Vector3(cx + 0.08, 0.205, cz + 0.05), Vector3(cx + 0.12, 0.205, cz - 0.02), 0.007, 4, Mat.TIMBER)
+	b.box(Vector3(cx + 0.12, 0.2, cz - 0.025), Vector3(0.03, 0.02, 0.04), Mat.METAL)
+	# The rack at the back right: two trestles of posts, timber on their
+	# lower arms, the finished boat upturned on top.
+	var rz := zb + 0.19
+	var rx0 := cx + sw * 0.5 + 0.17
+	var rx1 := w * 0.5 - 0.09
+	var low := 0.13
+	var top := 0.3
+	for x: float in [rx0, rx1]:
+		for z: float in [rz - 0.12, rz + 0.12]:
+			_post(b, Vector3(x, 0, z), top, 0.018, 0.004)
+		b.beam(Vector3(x, low, rz - 0.15), Vector3(x, low, rz + 0.15), 0.011, 4, Mat.TIMBER)
+		b.beam(Vector3(x, top, rz - 0.17), Vector3(x, top, rz + 0.17), 0.013, 4, Mat.TIMBER, Mat.LOG_END)
+	b.attached = true
+	var pool: float = st.pool_size
+	if pool > 0.01:
+		_water(b, Vector3(w * 0.5 + 0.22, 0, zs), 0.34 * pool, 0.27 * pool, 0)
+	for i in 4:
+		b.box(Vector3((rx0 + rx1) * 0.5 + b.rng.randf_range(-0.04, 0.04), low + 0.011, rz - 0.105 + i * 0.07),
+			Vector3(rx1 - rx0 + 0.2, 0.016, 0.06), Mat.PLANKS)
+	if st.upturned_boat:
+		var ul := rx1 - rx0 + 0.3
+		b.xf = Transform3D(Basis(Vector3.RIGHT, PI), Vector3((rx0 + rx1) * 0.5, top + 0.014 + 0.13, rz))
+		b.tint = Color(0.5, 0.48, 0.48) # tarred
+		_hull(b, Vector3.ZERO, ul, hb * 0.9, 0.13, 0, HULL_STRAKES)
+		b.tint = Color.WHITE
+		b.xf = Transform3D.IDENTITY
+	b.attached = false
+	b.footprint = Vector2(w + 0.2, d + 0.15)
+
+
 ## Digpit: a round hole dug into the ground (the terrain is cut away above
 ## it, see Village): soil walls braced with planks at the top, a ring of
 ## logs around the rim, a ledge half way down, a puddle on the floor. `rim`:
@@ -814,6 +1103,384 @@ static func _digpit(b: _B, rim: PackedFloat32Array) -> void:
 	b.footprint = Vector2((r + 0.25) * 2.0, (r + 0.32) * 2.0)
 
 
+## Campfire: a ring of rough stones on a patch of ash, a little tipi of
+## branches leaning together in the middle (the flames are CentralFire's).
+## Goes up stone by stone, then branch by branch.
+static func _campfire(b: _B) -> void:
+	var st: Resource = style("campfire")
+	var r: float = st.radius
+	var n: int = st.stones
+	b.tint = Color(0.5, 0.46, 0.42)
+	b.stage = 0
+	b.prism(Vector3(0, 0, 0), r * 0.82, 0.012, 10, Mat.SOIL) # ash
+	for i in n:
+		var a := TAU * i / n + b.rng.randf_range(-0.12, 0.12)
+		var sz := Vector3(b.rng.randf_range(0.11, 0.16), b.rng.randf_range(0.07, 0.11), b.rng.randf_range(0.1, 0.14))
+		b.tint = Color.WHITE * b.rng.randf_range(0.82, 1.0)
+		b.tint.a = 1.0
+		var save := b.xf
+		b.xf = b.xf * Transform3D(Basis(Vector3.UP, -a + b.rng.randf_range(-0.3, 0.3)), Vector3(cos(a), 0, sin(a)) * r)
+		b.box(Vector3.ZERO, sz, Mat.STONE)
+		b.xf = save
+	b.tint = Color.WHITE
+	b.stage = 2
+	var m: int = st.branches
+	var l: float = st.branch_length
+	for i in m:
+		var a := TAU * (i + 0.5) / m + b.rng.randf_range(-0.2, 0.2)
+		var foot := Vector3(cos(a), 0, sin(a)) * r * 0.62
+		var top := Vector3(cos(a + PI) * 0.03, sqrt(maxf(l * l - (r * 0.62) * (r * 0.62), 0.01)), sin(a + PI) * 0.03)
+		b.beam(foot, top, b.rng.randf_range(0.018, 0.026), 5, Mat.LOGS_H, Mat.LOG_END)
+	b.stage = -1
+	b.footprint = Vector2((r + 0.12) * 2.0, (r + 0.12) * 2.0)
+
+
+## A bridge's timber yard on the bank (Buildings "bridge": the bridge
+## itself is laid over the river once it stands - RoadBoards): two sleepers
+## on the ground, fresh planks stacked crosswise on them, a few askew, and
+## a post driven in at each end. Goes up sleepers first, then the planks,
+## then the posts.
+static func _bridge_yard(b: _B) -> void:
+	b.stage = 0
+	for z: float in [-0.22, 0.22]:
+		b.beam(Vector3(-0.42, 0.04, z), Vector3(0.42, 0.04, z), 0.04, 6, Mat.LOGS_H, Mat.LOG_END)
+	b.stage = 1
+	for k in 5:
+		var y := 0.09 + k * 0.035
+		var n := 4 - k / 2
+		for i in n:
+			var x := (i - (n - 1) * 0.5) * 0.17 + b.rng.randf_range(-0.02, 0.02)
+			var save := b.xf
+			b.xf = b.xf * Transform3D(Basis(Vector3.UP, b.rng.randf_range(-0.08, 0.08)), Vector3(x, y, 0))
+			b.tint = Color.WHITE * b.rng.randf_range(0.85, 1.05)
+			b.tint.a = 1.0
+			b.box(Vector3.ZERO, Vector3(0.15, 0.03, 0.62 + b.rng.randf_range(-0.04, 0.06)), Mat.PLANKS)
+			b.xf = save
+	b.tint = Color.WHITE
+	b.stage = 2
+	for x: float in [-0.55, 0.55]:
+		b.beam(Vector3(x, 0.0, 0.0), Vector3(x + b.rng.randf_range(-0.02, 0.02), 0.42, 0.0), 0.035, 6, Mat.LOGS_V, Mat.LOG_END)
+	b.stage = -1
+	b.footprint = Vector2(1.3, 0.8)
+
+
+## Smithy (forge): a poor bog-iron smithy (other folks', Village.add_outpost),
+## open toward the camera. Back left the forge itself: a waist-high hearth of
+## rough stones stacked dry, the coals glowing in a clay rim on it, and off
+## its back a chimney of the same stones, course on course, a little askew
+## and leaning, a clay pot on top, standing well over everything else; the
+## bellows on the hearth's left (two boards and a leather on a trestle, a
+## lever on a post to work them). Back right a low wattle shed under sooty
+## thatch, open to the front, its stock in the dark inside. Out in front, in
+## the open, the anvil on its stump with the quench tub and tongs: nothing
+## tall behind the smith as the camera sees him. The yard is a rough patch
+## of trodden earth (no square), cinders trodden in darker round the hearth
+## and the anvil. Attached: a heap of charcoal at the yard's front left, one
+## of bog ore (rusty lumps, a bloom or two) at its front right, finished work
+## by the tub.
+## Mesh meta (Vector3, model units; on the ground unless said): "anvil" (its
+## face), "smith" (where the smith stands at it), "hearth" (the coals),
+## "chimney" (its mouth: smoke), "bellows" (the lever's end), "blower"
+## (where the bellows are worked from), "coal" (the charcoal heap),
+## "coaler" (where it is shovelled from), "stoker" (where the coals are
+## fed from, in front of the hearth).
+static func _forge(b: _B) -> void:
+	var st: Resource = style("forge")
+	var w: float = st.width
+	var d: float = st.depth
+	var soot: Color = st.soot
+	var xs := w * 0.5
+	var zb := -d * 0.5
+	var zf := d * 0.5
+	var g := 0.012
+	# Where things stand: the hearth back left, the anvil out in front.
+	var hh: float = st.hearth_height
+	var hw := 0.36
+	var hd := 0.34
+	var hx := -xs + 0.55
+	var hz := zb + 0.28
+	var ax := 0.1
+	var az := zf - 0.36
+	# The yard: trodden earth, cinders darker before the hearth (not behind
+	# the smith: he stands out against the plain earth).
+	b.tint = st.yard_tint
+	_patch(b, Vector3(0, g, 0), xs + 0.04, zf + 0.04, 22, 3.0, Mat.SOIL)
+	b.tint = Color(soot.r * 0.9, soot.g * 1.0, soot.b * 1.25)
+	_patch(b, Vector3(hx - 0.12, g + 0.006, hz + hd * 0.5 + 0.08), 0.34, 0.2, 12, 2.2, Mat.SOIL)
+	# The hearth: a waist-high block of clay daubed over stones - light, so
+	# the dark smith stands out against it - a few sooty stones bare at its
+	# foot.
+	b.tint = st.clay_tint
+	_stone_stack(b, Vector3(hx, 0, hz), Vector2(hw, hd), Vector2(hw * 0.94, hd * 0.94), hh, 0.08, Vector2.ZERO, Mat.DAUB)
+	b.tint = soot
+	for i in 4:
+		b.box(Vector3(hx + b.rng.randf_range(-hw * 0.4, hw * 0.4), 0.0, hz + hd * 0.5 - 0.012),
+			Vector3(0.07, b.rng.randf_range(0.04, 0.07), 0.04) * b.rng.randf_range(0.85, 1.2), Mat.STONE)
+	# The chimney off its back, from the ground up: clay daubed thick,
+	# lumpy, narrowing and leaning, black with soot at the top; the dark
+	# flue mouth over the coals.
+	var top: float = st.chimney_height
+	var cd := 0.17
+	var cw: float = st.chimney_width
+	var cz := hz - hd * 0.5 + cd * 0.5 - 0.03
+	var bed_z0 := cz + cd * 0.5
+	var lean := Vector2(b.rng.randf_range(0.6, 1.0), -b.rng.randf_range(0.0, 0.5)) * float(st.chimney_lean)
+	var crown := 0.1
+	b.tint = st.clay_tint
+	var neck := _stone_stack(b, Vector3(hx, 0, cz), Vector2(cw, cd), Vector2(cw * 0.66, cd * 0.76), top - crown, 0.09,
+		lean, Mat.DAUB)
+	b.tint = Color(soot.r * 0.62, soot.g * 0.6, soot.b * 0.6)
+	var head := _stone_stack(b, neck, Vector2(cw * 0.68, cd * 0.78), Vector2(cw * 0.62, cd * 0.72), crown, 0.05,
+		Vector2(lean.x, lean.y) * crown / top, Mat.DAUB)
+	b.tint = Color.WHITE
+	b.prism(head + Vector3(0, -0.004, 0), cw * 0.22, 0.008, 6, Mat.DARK)
+	b.box(Vector3(hx, hh, bed_z0 - 0.02), Vector3(cw * 0.56, 0.1, 0.034), Mat.DARK)
+	# The coals in a sooty clay rim on the hearth, before the flue mouth.
+	var rim := 0.032
+	var bed_z1 := hz + hd * 0.5
+	var bz := (bed_z0 + bed_z1) * 0.5
+	var bd := bed_z1 - bed_z0
+	b.tint = Color(soot.r * 0.7, soot.g * 0.68, soot.b * 0.66)
+	b.box(Vector3(hx, hh, bed_z1 - rim * 0.5), Vector3(hw, 0.024, rim), Mat.DAUB)
+	for s: float in [-1.0, 1.0]:
+		b.box(Vector3(hx + (hw * 0.5 - rim * 0.5) * s, hh, bz - rim * 0.5), Vector3(rim, 0.024, bd - rim), Mat.DAUB)
+	b.tint = Color.WHITE
+	b.box(Vector3(hx, hh, bz - rim * 0.5 - 0.01), Vector3(hw - rim * 2.0, 0.012, bd - rim + 0.02), Mat.FLAME)
+	for i in 4:
+		b.box(Vector3(hx + b.rng.randf_range(-hw * 0.32, hw * 0.32), hh + 0.008, bz + b.rng.randf_range(-bd * 0.3, bd * 0.2)),
+			Vector3(0.03, 0.018, 0.028) * b.rng.randf_range(0.8, 1.3), Mat.DARK)
+	# The bellows on a trestle at the hearth's left, the nose in the coals;
+	# the lever on a post to work them.
+	var bl := 0.3
+	var bx := hx - hw * 0.5 - bl * 0.5 - 0.04
+	var by := 0.1
+	var bz2 := hz + 0.02
+	for x: float in [bx - bl * 0.3, bx + bl * 0.25]:
+		for s: float in [-1.0, 1.0]:
+			b.beam(Vector3(x, 0, bz2 + 0.06 * s), Vector3(x, by, bz2), 0.011, 4, Mat.TIMBER)
+	var tail := Vector3(bx - bl * 0.5, by, bz2)
+	var nose := Vector3(bx + bl * 0.5, by + 0.025, bz2)
+	var wide := 0.1
+	var thin := 0.03
+	var lid := 0.09
+	b.begin_piece()
+	for y: float in [0.0, lid]:
+		b.poly([tail + Vector3(0, y, -wide), nose + Vector3(0, y * 0.35, -thin), nose + Vector3(0, y * 0.35, thin),
+			tail + Vector3(0, y, wide)],
+			[Vector2(0, 0), Vector2(bl, 0.07), Vector2(bl, 0.13), Vector2(0, 0.2)], Vector3.UP, Vector2(bl, 0.2), Mat.PLANKS)
+	b.tint = st.leather_tint
+	for s: float in [-1.0, 1.0]:
+		b.quad([tail + Vector3(0, 0, wide * s), nose + Vector3(0, 0, thin * s), nose + Vector3(0, lid * 0.35, thin * s),
+			tail + Vector3(0, lid, wide * s)],
+			[Vector2(0, 0), Vector2(bl, 0), Vector2(bl, 0.03), Vector2(0, lid)], Vector3(0, 0, s), Vector2(bl, lid), Mat.CLOTH)
+	b.quad([tail + Vector3(0, 0, -wide), tail + Vector3(0, 0, wide), tail + Vector3(0, lid, wide), tail + Vector3(0, lid, -wide)],
+		[Vector2(0, 0), Vector2(0.2, 0), Vector2(0.2, lid), Vector2(0, lid)], Vector3.LEFT, Vector2(0.2, lid), Mat.CLOTH)
+	b.tint = Color.WHITE
+	b.end_piece()
+	b.beam(nose + Vector3(-0.01, 0.012, 0), Vector3(hx - hw * 0.5 + 0.02, hh - 0.05, bz2), 0.014, 5, Mat.METAL)
+	var post := _post(b, Vector3(bx - 0.04, 0, bz2 - 0.16), 0.42, 0.018, 0.01)
+	var grip := Vector3(bx - 0.16, 0.34, bz2 + 0.17)
+	var lift := Vector3(bx + 0.02, by + lid + 0.01, bz2)
+	b.beam(lift, post + (post - lift) * 0.05, 0.009, 4, Mat.TIMBER)
+	b.beam(post + Vector3(0.06, -0.03, 0.02), grip, 0.013, 4, Mat.TIMBER)
+	# The shed, back right: wattle at the back and sides, open to the front.
+	var sx0 := hx + hw * 0.5 + 0.12
+	var sx1 := xs - 0.06
+	var scx := (sx0 + sx1) * 0.5
+	var sw := sx1 - sx0
+	var sd: float = d * st.shed_depth
+	var wh: float = st.wall_height
+	var z0 := zb + 0.05
+	var z1 := z0 + sd
+	var zc := (z0 + z1) * 0.5
+	_sheet(b, Vector3(scx, g, z0), Vector3.RIGHT, Vector3.BACK, sw, wh, Mat.WATTLE)
+	for s: float in [-1.0, 1.0]:
+		_sheet(b, Vector3(scx + sw * 0.5 * s, g, zc), Vector3.BACK, Vector3.RIGHT * s, sd, wh, Mat.WATTLE)
+	_rect_on(b, Vector3(scx, g, z0 + 0.012), Vector3.RIGHT, Vector3.BACK, sw - 0.04, wh - 0.02, Mat.DARK)
+	# Daub smeared on the sides, half of it fallen off.
+	b.tint = Color(0.86, 0.8, 0.72)
+	for s: float in [-1.0, 1.0]:
+		for i in 2:
+			var z := zc + b.rng.randf_range(-sd * 0.25, sd * 0.25)
+			_rect_on(b, Vector3(scx + (sw * 0.5 + 0.008) * s, g + b.rng.randf_range(0.02, wh * 0.4), z), Vector3.BACK * s,
+				Vector3.RIGHT * s, b.rng.randf_range(0.08, 0.16), b.rng.randf_range(0.07, 0.14), Mat.DAUB)
+	b.tint = Color.WHITE
+	for x: float in [sx0, scx + sw * 0.08, sx1]:
+		_post(b, Vector3(x, 0, z1), g + wh, 0.024, 0.02)
+	b.beam(Vector3(sx0 - 0.03, g + wh, z1), Vector3(sx1 + 0.03, g + wh, z1 + 0.01), 0.02, 4, Mat.TIMBER)
+	# Its roof turned gable end to the yard (as the huts stand) and steep:
+	# wattle in the gables, crossed horns over both.
+	var pitch: float = st.roof_pitch
+	var save := b.xf
+	b.xf = save * Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(scx, 0, zc)) # local -x: the front
+	_gable_fill(b, Vector3.ZERO, sd, sw, g, g + wh, pitch, Mat.WATTLE)
+	b.tint = st.roof_tint
+	_gable(b, Vector3(0, g + wh, 0), -sd * 0.5 - 0.12, sd * 0.5 + 0.06, sw, pitch, 0.1, Mat.THATCH, Mat.THATCH, 0.055)
+	b.tint = Color.WHITE
+	for x: float in [-sd * 0.5 - 0.13, sd * 0.5 + 0.07]:
+		_horns(b, Vector3(0, g + wh, 0), x, sw, pitch, 0.2, 0.32, 0.02)
+	b.xf = save
+	# Its stock under the eave: charcoal in baskets, bars of iron.
+	for i in 2:
+		_basket(b, Vector3(sx0 + 0.12 + i * 0.13, 0, z1 - 0.1 + i * 0.02), 0.055, 0.07, Color(0.32, 0.3, 0.3))
+	for i in 3:
+		b.box(Vector3(sx1 - 0.16 + i * 0.012, 0.01 + i * 0.014, z1 - 0.12), Vector3(0.012, 0.014, 0.16), Mat.METAL)
+	# Out in front: the anvil on its stump, the quench tub, tongs.
+	b.prism(Vector3(ax, 0, az), 0.085, 0.16, 7, Mat.LOGS_V)
+	b.prism(Vector3(ax, 0.16, az), 0.08, 0.006, 7, Mat.LOG_END)
+	b.box(Vector3(ax, 0.165, az), Vector3(0.1, 0.032, 0.066), Mat.METAL)
+	b.box(Vector3(ax, 0.197, az), Vector3(0.18, 0.04, 0.082), Mat.METAL)
+	b.beam(Vector3(ax + 0.085, 0.217, az), Vector3(ax + 0.16, 0.224, az), 0.017, 5, Mat.METAL)
+	var tub := Vector3(ax + 0.25, 0, az - 0.07)
+	_barrel(b, tub, 0.07, 0.11)
+	b.prism(tub + Vector3(0, 0.104, 0), 0.058, 0.006, 8, Mat.WATER)
+	for k in 2:
+		b.beam(Vector3(ax - 0.03 + k * 0.025, 0.0, az + 0.09), Vector3(ax - 0.035 + k * 0.012, 0.16, az + 0.075), 0.006, 4, Mat.METAL)
+	b.attached = true
+	# Charcoal heaped at the yard's front left, by the bellows.
+	var coal := Vector3(-xs + 0.18, 0, zf - 0.17)
+	b.tint = Color.WHITE
+	_lumps(b, coal, 0.15, 0.1, int(st.charcoal_lumps), Vector3(0.04, 0.03, 0.034), Mat.DARK)
+	# Bog ore at the yard's front right: rusty lumps, a dark bloom or two.
+	var ore := Vector3(xs - 0.18, 0, zf - 0.17)
+	b.tint = st.ore_tint
+	_lumps(b, ore, 0.14, 0.09, int(st.ore_lumps), Vector3(0.055, 0.04, 0.05), Mat.STONE)
+	b.tint = Color(0.7, 0.66, 0.62)
+	for i in 2:
+		b.box(ore + Vector3(b.rng.randf_range(-0.05, 0.05), 0.07, b.rng.randf_range(-0.04, 0.04)), Vector3(0.06, 0.035, 0.05), Mat.METAL)
+	b.tint = Color.WHITE
+	# Finished work by the tub: a hoe blade, an axe head.
+	b.box(tub + Vector3(0.02, 0.0, 0.13), Vector3(0.08, 0.014, 0.045), Mat.METAL)
+	b.box(tub + Vector3(0.1, 0.0, 0.08), Vector3(0.055, 0.018, 0.034), Mat.METAL)
+	b.attached = false
+	b.footprint = Vector2(w + 0.1, d + 0.1)
+	b.meta["anvil"] = Vector3(ax, 0.237, az)
+	b.meta["smith"] = Vector3(ax - 0.19, 0, az + 0.03)
+	b.meta["hearth"] = Vector3(hx, hh + 0.02, bz)
+	b.meta["chimney"] = head + Vector3(0, 0.05, 0)
+	b.meta["bellows"] = grip
+	b.meta["blower"] = Vector3(bx - 0.2, 0, bz2 + 0.22)
+	b.meta["coal"] = coal
+	b.meta["coaler"] = coal + Vector3(0.26, 0, 0.02)
+	b.meta["stoker"] = Vector3(hx + 0.08, 0, bed_z1 + 0.13)
+
+
+## Charcoal clamp: a low dome of sooty turf over the smouldering wood, dark
+## vents in it, smoking from its top and one vent (mesh meta "smoke": the
+## points, model units); finished charcoal heaped on its right, billets
+## stacked on its left for the next burn, a rake leaning on it.
+static func _charcoal(b: _B) -> void:
+	var st: Resource = style("charcoal")
+	var r: float = st.radius
+	var h: float = st.height
+	var at := Vector3(-0.08, 0, 0)
+	b.tint = Color(0.62, 0.56, 0.5)
+	b.prism(at, r + 0.05, 0.012, 10, Mat.SOIL)
+	b.tint = st.turf_tint
+	# The dome: rings of turf, each a little narrower (rough: not round).
+	var steps := [[1.0, 0.92, 0.26], [0.92, 0.74, 0.3], [0.74, 0.44, 0.26], [0.44, 0.12, 0.18]]
+	var y := 0.0
+	b.begin_piece()
+	for s: Array in steps:
+		var hh: float = h * float(s[2])
+		b.frustum(at + Vector3(0, y, 0), r * float(s[0]), r * float(s[1]), hh, 9, Mat.TURF)
+		y += hh
+	b.prism(at + Vector3(0, y - 0.004, 0), r * 0.12, 0.01, 9, Mat.TURF)
+	b.end_piece()
+	b.tint = Color.WHITE
+	var vent := at + Vector3(-r * 0.55, h * 0.4, r * 0.55)
+	b.box(at + Vector3(0, h - 0.004, 0), Vector3(0.05, 0.016, 0.05), Mat.DARK)
+	b.box(vent, Vector3(0.05, 0.035, 0.03), Mat.DARK)
+	for i in 3:
+		var a := b.rng.randf_range(-0.3, PI + 0.3)
+		b.box(at + Vector3(cos(a) * r * 0.86, h * 0.12, sin(a) * r * 0.86), Vector3(0.04, 0.03, 0.03), Mat.DARK)
+	# Charcoal heaped on the right, billets on the left, a rake.
+	_lumps(b, Vector3(r + 0.12, 0, 0.1), 0.15, 0.09, int(st.charcoal_lumps), Vector3(0.035, 0.026, 0.03), Mat.DARK)
+	_log_pile(b, Vector3(-r - 0.12, 0, -0.08), Vector3.BACK, 0.28, 0.028, int(st.billet_rows))
+	var foot := at + Vector3(r * 0.5, 0, r * 0.95)
+	var head := at + Vector3(r * 0.2, h * 0.8, r * 0.3)
+	b.beam(foot, head, 0.009, 4, Mat.TIMBER)
+	b.beam(foot + Vector3(-0.05, 0.01, 0.02), foot + Vector3(0.05, 0.01, 0.02), 0.008, 4, Mat.TIMBER)
+	b.footprint = Vector2(r * 2.0 + 0.5, r * 2.0 + 0.15)
+	b.meta["smoke"] = [at + Vector3(0, h, 0), vent + Vector3(-0.02, 0.01, 0.02)]
+
+
+## A heap of small lumps (charcoal, ore): `n` blocks of about `size`, turned
+## at random, piled into a cone `r` across and `h` high on `at`.
+static func _lumps(b: _B, at: Vector3, r: float, h: float, n: int, size: Vector3, mat: int) -> void:
+	var save := b.xf
+	b.begin_piece()
+	for i in n:
+		var a := b.rng.randf() * TAU
+		var q := sqrt(b.rng.randf()) * r
+		var y := (1.0 - q / r) * h * b.rng.randf_range(0.55, 1.0)
+		b.xf = save * Transform3D(Basis(Vector3.UP, b.rng.randf() * TAU), at + Vector3(cos(a) * q, y, sin(a) * q * 0.8))
+		b.box(Vector3.ZERO, size * b.rng.randf_range(0.7, 1.3), mat)
+	b.end_piece()
+	b.xf = save
+
+
+## A rough patch of flat ground on `c` (`c.y` its height): an uneven
+## round-cornered oval `rx` x `rz` (`sq` 2: an oval, higher: squarer) of `n`
+## corners, its rim pushed in and out a little.
+static func _patch(b: _B, c: Vector3, rx: float, rz: float, n: int, sq: float, mat: int) -> void:
+	b.begin_piece()
+	var ring: Array[Vector3] = []
+	for i in n:
+		var a := TAU * (i + b.rng.randf_range(-0.3, 0.3)) / n
+		var ca := cos(a)
+		var sa := sin(a)
+		var k := pow(pow(absf(ca), sq) + pow(absf(sa), sq), -1.0 / sq) * b.rng.randf_range(0.86, 1.04)
+		ring.append(c + Vector3(ca * rx * k, 0, sa * rz * k))
+	var size := Vector2(rx * 2.0, rz * 2.0)
+	var uc := Vector2(rx, rz) + Vector2.ONE
+	for i in n:
+		var p0 := ring[i]
+		var p1 := ring[(i + 1) % n]
+		b.tri(c, p0, p1, uc, uc + Vector2(p0.x - c.x, p0.z - c.z), uc + Vector2(p1.x - c.x, p1.z - c.z),
+			Vector3.UP, size, mat)
+	b.end_piece()
+
+
+## Rough stones (or lumps of clay: `mat`) stacked course on course from
+## `at` up `h`: `foot` (x, z across) at the bottom narrowing to `head` at
+## the top, each course about `course` high, set on a little askew and off
+## line, the whole leaning `lean` (x, z) by the top; the odd one juts out of
+## a face. Returns the top's middle.
+static func _stone_stack(b: _B, at: Vector3, foot: Vector2, head: Vector2, h: float, course: float,
+		lean: Vector2, mat := Mat.STONE) -> Vector3:
+	var save := b.xf
+	var n := maxi(1, roundi(h / course))
+	var hs: Array[float] = []
+	var sum := 0.0
+	for i in n:
+		hs.append(b.rng.randf_range(0.8, 1.2))
+		sum += hs[i]
+	var faces: Array[Vector3] = [Vector3.RIGHT, Vector3.LEFT, Vector3.BACK, Vector3.FORWARD]
+	var y := 0.0
+	b.begin_piece()
+	for i in n:
+		var ch := hs[i] / sum * h
+		var t := (y + ch * 0.5) / h
+		var s := foot.lerp(head, t) * Vector2(b.rng.randf_range(0.92, 1.06), b.rng.randf_range(0.92, 1.06))
+		var j := course * 0.16
+		var mid := at + Vector3(lean.x * t + b.rng.randf_range(-j, j), y, lean.y * t + b.rng.randf_range(-j, j))
+		b.xf = save * Transform3D(Basis(Vector3.UP, b.rng.randf_range(-0.12, 0.12)), mid)
+		b.box(Vector3.ZERO, Vector3(s.x, ch + 0.004, s.y), mat)
+		if b.rng.randf() < 0.45:
+			var k := b.rng.randi_range(0, 3)
+			var out: Vector3 = faces[k]
+			var half := s.x * 0.5 if k < 2 else s.y * 0.5
+			var span := s.y if k < 2 else s.x
+			var along := Vector3(out.z, 0, -out.x) * b.rng.randf_range(-0.3, 0.3) * span
+			b.box(out * (half - 0.012) + along + Vector3(0, ch * 0.08, 0),
+				Vector3(0.06, ch * 0.75, 0.06) * b.rng.randf_range(0.8, 1.2), mat)
+		y += ch
+	b.end_piece()
+	b.xf = save
+	return at + Vector3(lean.x, h, lean.y)
+
+
 ## A split-log bench on two stumps.
 static func _bench(b: _B) -> void:
 	for x: float in [-0.28, 0.28]:
@@ -825,6 +1492,212 @@ static func _bench(b: _B) -> void:
 static func _hay(b: _B) -> void:
 	_haystack(b, Vector3.ZERO, 1.0)
 	b.footprint = Vector2(0.6, 0.6)
+
+
+# ---------------------------------------------------------------------------
+# A ruined watch fort (Village.add_camp: a camp in the wild, e.g. Chapter I's
+# outlaws)
+# ---------------------------------------------------------------------------
+
+## Its ring of walls round the yard (to the walls' middle; FORT_RUNS uneven
+## corners), their thickness, their height behind (x, the tallest) and in
+## front (y: the camera's side - the yard stays in view), laid in chunks
+## about FORT_CHUNK long, course on course about FORT_COURSE high.
+const FORT_R := 2.9
+const FORT_RUNS := 11
+const FORT_T := 0.3
+const FORT_H := Vector2(0.95, 0.24)
+const FORT_CHUNK := 0.36
+const FORT_COURSE := 0.16
+## Where the walls are broken through: (direction - radians from +X toward
+## +Z, the front -, width). In front a little to the left, on the left, on
+## the right.
+const FORT_GAPS := [Vector2(PI * 0.5 + 0.2, 1.05), Vector2(PI * 1.06, 0.9), Vector2(-0.1, 0.9)]
+## Within this of a gap's edge the wall breaks down to its rubble.
+const FORT_BREAK := 0.75
+## The tower's stump, standing in the ring behind on the right: its
+## direction, radius, height on its far side (fallen in toward the yard,
+## down to FORT_TOWER_LOW), its walls' thickness, stones per course.
+const FORT_TOWER_AT := -PI * 0.36
+const FORT_TOWER_R := 0.92
+const FORT_TOWER_H := 2.3
+const FORT_TOWER_LOW := 0.26
+const FORT_TOWER_T := 0.3
+const FORT_TOWER_STONES := 14
+## Share of the wall tops grown over with turf, and of the chunks with a
+## stone fallen off them lying by their foot.
+const FORT_TURF := 0.35
+const FORT_FALLEN := 0.3
+
+
+## An old watch fort fallen to ruin: a ring of low dry-stone walls round a
+## yard (the origin), broken through at FORT_GAPS, the stump of a round
+## tower in the ring behind - tall on its far side, fallen in toward the
+## yard - turf on the odd wall top, the fallen stone heaped in the gaps and
+## lying about. Rough: every course and stone a little off.
+## Meta: "walls" (Array of PackedVector2Array: each standing run's line,
+## x z), "wall_t" (their thickness), "gaps" (Array of Vector3: a gap's
+## middle x, z and its width), "tower" (Vector3: middle x, z, radius),
+## "yard" (the open ground's radius inside the walls).
+static func _fort_ruin(b: _B) -> void:
+	var r := b.rng
+	var ring := PackedVector2Array()
+	for i in FORT_RUNS:
+		var a := TAU * (i + r.randf_range(-0.25, 0.25)) / FORT_RUNS
+		ring.append(Vector2(cos(a), sin(a)) * FORT_R * r.randf_range(0.94, 1.06))
+	var tower := Vector2(cos(FORT_TOWER_AT), sin(FORT_TOWER_AT)) * FORT_R
+	var phase := [r.randf() * TAU, r.randf() * TAU]
+	# The ring walked in chunks: [from, to, kept, gap index or -1].
+	var chunks: Array = []
+	for i in FORT_RUNS:
+		var a := ring[i]
+		var e := ring[(i + 1) % FORT_RUNS]
+		var n := maxi(1, roundi(a.distance_to(e) / FORT_CHUNK))
+		for k in n:
+			var p0 := a.lerp(e, float(k) / n)
+			var p1 := a.lerp(e, float(k + 1) / n)
+			var m := (p0 + p1) * 0.5
+			var gap := -1
+			for g in FORT_GAPS.size():
+				var gv: Vector2 = FORT_GAPS[g]
+				if absf(angle_difference(m.angle(), gv.x)) * FORT_R < gv.y * 0.5:
+					gap = g
+			var keep := gap < 0 and m.distance_to(tower) > FORT_TOWER_R - FORT_TOWER_T * 0.3
+			chunks.append([p0, p1, keep, gap])
+	# Each gap's middle: the middle of the chunks it took.
+	var gaps: Array = []
+	for g in FORT_GAPS.size():
+		var sum := Vector2.ZERO
+		var cnt := 0
+		for c: Array in chunks:
+			if c[3] == g:
+				sum += ((c[0] as Vector2) + c[1]) * 0.5
+				cnt += 1
+		var gv: Vector2 = FORT_GAPS[g]
+		var mid := sum / cnt if cnt > 0 else Vector2(cos(gv.x), sin(gv.x)) * FORT_R
+		gaps.append(Vector3(mid.x, mid.y, gv.y))
+	# The standing walls.
+	var save := b.xf
+	for c: Array in chunks:
+		if not c[2]:
+			continue
+		var p0: Vector2 = c[0]
+		var p1: Vector2 = c[1]
+		var m := (p0 + p1) * 0.5
+		var t := (p1 - p0).normalized()
+		var nrm := m.normalized()
+		var l := p0.distance_to(p1)
+		var front := (sin(m.angle()) + 1.0) * 0.5
+		var h := lerpf(FORT_H.x, FORT_H.y, front)
+		h *= 0.78 + 0.22 * sin(m.angle() * 3.0 + phase[0]) * sin(m.angle() * 5.0 + phase[1])
+		h *= r.randf_range(0.85, 1.05)
+		# Broken down toward the gaps, raised a little by the tower.
+		var edge := INF
+		for gv: Vector3 in gaps:
+			edge = minf(edge, m.distance_to(Vector2(gv.x, gv.y)) - gv.z * 0.5)
+		h = lerpf(r.randf_range(0.06, 0.12), h, smoothstep(0.0, FORT_BREAK, edge))
+		h *= lerpf(1.35, 1.0, clampf((m.distance_to(tower) - FORT_TOWER_R) / 0.9, 0.0, 1.0))
+		var yaw := atan2(-t.y, t.x)
+		var n := maxi(1, roundi(h / FORT_COURSE))
+		var ch := h / n
+		var y := -0.06
+		for j in n:
+			var top := j == n - 1 and n > 1
+			var ln := l * (r.randf_range(0.5, 0.95) if top else r.randf_range(1.02, 1.12))
+			var slide := t * (r.randf_range(-1.0, 1.0) * (l - ln) * 0.5 if top else r.randf_range(-0.03, 0.03))
+			var mid := m + slide + nrm * r.randf_range(-0.025, 0.025)
+			b.xf = save * Transform3D(Basis(Vector3.UP, yaw + r.randf_range(-0.05, 0.05)), Vector3(mid.x, y, mid.y))
+			b.box(Vector3.ZERO, Vector3(ln, ch + 0.005 + (0.06 if j == 0 else 0.0), FORT_T * r.randf_range(0.9, 1.05)), Mat.STONE)
+			if top or n == 1:
+				if h > 0.3 and r.randf() < FORT_TURF:
+					b.tint = Color(0.85, 1.0, 0.7) * r.randf_range(0.85, 1.0)
+					b.tint.a = 1.0
+					b.box(Vector3(0, ch + (0.06 if j == 0 else 0.0), 0), Vector3(ln * 0.9, 0.035, FORT_T * 0.86), Mat.TURF)
+					b.tint = Color.WHITE
+			y += ch + (0.06 if j == 0 else 0.0)
+		b.xf = save
+		if r.randf() < FORT_FALLEN:
+			# A stone fallen off it, by its foot (in or out).
+			var side := 1.0 if r.randf() < 0.5 else -1.0
+			var at := m + nrm * side * (FORT_T * 0.5 + r.randf_range(0.08, 0.32)) + t * r.randf_range(-0.15, 0.15)
+			b.xf = save * Transform3D(Basis(Vector3.UP, r.randf() * TAU) * Basis(Vector3.RIGHT, r.randf_range(-0.2, 0.2)),
+				Vector3(at.x, -0.02, at.y))
+			b.box(Vector3.ZERO, Vector3(r.randf_range(0.14, 0.22), r.randf_range(0.08, 0.12), r.randf_range(0.11, 0.17)), Mat.STONE)
+			b.xf = save
+	# The fallen stone heaped in the gaps: low (one steps over it), spilled
+	# out more than in.
+	for gv: Vector3 in gaps:
+		var mid := Vector2(gv.x, gv.y)
+		var out := mid.normalized()
+		var along := Vector2(-out.y, out.x)
+		_lumps(b, Vector3(mid.x + out.x * 0.3, -0.02, mid.y + out.y * 0.3), gv.z * 0.42, 0.13, 12,
+			Vector3(0.17, 0.09, 0.13), Mat.STONE)
+		_lumps(b, Vector3(mid.x - out.x * 0.25, -0.02, mid.y - out.y * 0.25), gv.z * 0.28, 0.08, 6,
+			Vector3(0.15, 0.08, 0.12), Mat.STONE)
+		for s: float in [-1.0, 1.0]:
+			var at := mid + along * s * gv.z * 0.42 + out * r.randf_range(0.1, 0.5)
+			b.xf = save * Transform3D(Basis(Vector3.UP, r.randf() * TAU), Vector3(at.x, -0.03, at.y))
+			b.box(Vector3.ZERO, Vector3(0.24, 0.12, 0.18) * r.randf_range(0.85, 1.15), Mat.STONE)
+			b.xf = save
+	# The tower's stump: course on course round, staggered; tall on the far
+	# side, fallen in toward the yard, every column broken off at its own
+	# height; its own rubble inside.
+	var toward := (-tower).normalized()
+	var caps: Array[float] = []
+	for s in FORT_TOWER_STONES:
+		var phi := TAU * s / FORT_TOWER_STONES
+		var d := Vector2(cos(phi), sin(phi))
+		var k := pow(clampf((d.dot(toward) + 0.4) / 1.4, 0.0, 1.0), 0.8)
+		caps.append(lerpf(FORT_TOWER_H, FORT_TOWER_LOW, k) * r.randf_range(0.78, 1.0))
+	var seg := TAU * (FORT_TOWER_R - FORT_TOWER_T * 0.5) / FORT_TOWER_STONES
+	var tc := FORT_COURSE * 1.1
+	var courses := ceili(FORT_TOWER_H / tc)
+	for j in courses:
+		var y := -0.06 + j * tc
+		for s in FORT_TOWER_STONES:
+			if y + tc * 0.5 > caps[s]:
+				continue
+			if y + tc * 1.5 > caps[s] and r.randf() < 0.3:
+				continue # (the top stones missing here and there)
+			var phi := TAU * (s + (0.5 if j % 2 == 1 else 0.0)) / FORT_TOWER_STONES
+			var d := Vector2(cos(phi), sin(phi))
+			var at := tower + d * (FORT_TOWER_R - FORT_TOWER_T * 0.5 + r.randf_range(-0.02, 0.02))
+			b.xf = save * Transform3D(Basis(Vector3.UP, atan2(d.x, d.y) + r.randf_range(-0.05, 0.05)), Vector3(at.x, y, at.y))
+			b.box(Vector3.ZERO, Vector3(seg * r.randf_range(1.05, 1.18), tc + 0.006, FORT_TOWER_T * r.randf_range(0.9, 1.05)), Mat.STONE)
+	b.xf = save
+	_lumps(b, Vector3(tower.x, -0.02, tower.y), FORT_TOWER_R * 0.62, 0.24, 14, Vector3(0.17, 0.1, 0.14), Mat.STONE)
+	# Spilled out of its broken side into the yard.
+	var spill := tower + toward * FORT_TOWER_R * 1.15
+	_lumps(b, Vector3(spill.x, -0.02, spill.y), 0.32, 0.1, 7, Vector3(0.16, 0.09, 0.13), Mat.STONE)
+	# The standing runs (for the walkers: Village keeps them off them).
+	var start := 0
+	for i in chunks.size():
+		if not chunks[i][2]:
+			start = i
+			break
+	var runs: Array = []
+	var run := PackedVector2Array()
+	for k in chunks.size():
+		var c: Array = chunks[(start + k) % chunks.size()]
+		if c[2]:
+			if run.is_empty():
+				run.append(c[0])
+			run.append(c[1])
+		elif not run.is_empty():
+			runs.append(run)
+			run = PackedVector2Array()
+	if not run.is_empty():
+		runs.append(run)
+	var inner := INF
+	for q in ring:
+		inner = minf(inner, q.length())
+	b.meta["walls"] = runs
+	b.meta["wall_t"] = FORT_T
+	b.meta["gaps"] = gaps
+	b.meta["tower"] = Vector3(tower.x, tower.y, FORT_TOWER_R)
+	b.meta["yard"] = inner - FORT_T * 0.5
+	var outer := FORT_R * 1.06 + FORT_T
+	b.footprint = Vector2(outer * 2.0, outer * 2.0)
 
 
 # ---------------------------------------------------------------------------
@@ -875,6 +1748,12 @@ static func item(key: String) -> ArrayMesh:
 		"barrow": _i_barrow(b)
 		"shovels": _i_shovels(b)
 		"stones": _i_stones(b)
+		"bedroll": _i_bedroll(b, false)
+		"bedroll_furs": _i_bedroll(b, true)
+		"leanto": _i_leanto(b)
+		"stake": _i_stake(b)
+		"leader_bed": _i_leader_bed(b)
+		"spike": _i_spike(b)
 		_: _i_barrel(b)
 	var m := b.commit(material())
 	_cache[ck] = [m, null]
@@ -1086,6 +1965,190 @@ static func _i_stones(b: _B) -> void:
 		b.box(Vector3(b.rng.randf_range(-0.12, 0.12), 0, b.rng.randf_range(-0.1, 0.1)),
 			Vector3(0.07, 0.05, 0.06) * b.rng.randf_range(0.8, 1.3), Mat.STONE)
 	b.footprint = Vector2(0.36, 0.3)
+
+
+# A camp's things (Village.add_camp): where its men sleep, its leader's
+# place, its captive's stake.
+
+## A bedroll on the bare ground: a hide spread out (`furs`: a second, darker
+## one heaped on it), a blanket rolled at its head (-Z; the feet toward +Z,
+## the fire) and one thrown back, a bundle by the head.
+static func _i_bedroll(b: _B, furs: bool) -> void:
+	var r := b.rng
+	_bedroll(b, Vector3.ZERO, r.randf_range(-0.08, 0.08), furs)
+	_sack(b, Vector3(0.22, 0, -0.2), 0.05, 0.09)
+	b.footprint = Vector2(0.34, 0.64)
+
+
+## A bedroll's hide, rolled blanket and thrown-back blanket on `at` (head
+## toward -Z), turned `yaw`.
+static func _bedroll(b: _B, at: Vector3, yaw: float, furs: bool) -> void:
+	var r := b.rng
+	var save := b.xf
+	b.xf = save * Transform3D(Basis(Vector3.UP, yaw), at)
+	b.tint = Color(0.55, 0.48, 0.42) if furs else Color(0.86, 0.76, 0.62) * r.randf_range(0.9, 1.0)
+	b.tint.a = 1.0
+	b.box(Vector3(0, -0.005, 0.02), Vector3(0.3, 0.02, 0.6), Mat.HIDE)
+	if furs:
+		b.tint = Color(0.4, 0.35, 0.32)
+		b.xf = save * Transform3D(Basis(Vector3.UP, yaw + r.randf_range(0.1, 0.25)), at + Vector3(0.02, 0.012, -0.03))
+		b.box(Vector3.ZERO, Vector3(0.26, 0.022, 0.46), Mat.HIDE)
+		b.xf = save * Transform3D(Basis(Vector3.UP, yaw), at)
+	b.tint = Color(0.62, 0.52, 0.46) if r.randf() < 0.5 else Color(0.5, 0.55, 0.5)
+	b.beam(Vector3(-0.13, 0.04, -0.24), Vector3(0.13, 0.045, -0.25), 0.04, 6, Mat.CLOTH)
+	b.xf = save * Transform3D(Basis(Vector3.UP, yaw + r.randf_range(-0.2, 0.2)), at + Vector3(r.randf_range(-0.03, 0.03), 0.014, 0.12))
+	b.box(Vector3.ZERO, Vector3(0.27, 0.016, 0.28), Mat.CLOTH)
+	b.xf = save
+	b.tint = Color.WHITE
+
+
+## A lean-to: two forked posts in front (+Z: its open side, toward the
+## fire), a pole across them, branches from it down to the ground behind, a
+## hide and a heap of boughs thrown over; two bedrolls under it, their feet
+## out in front. Meta "sleep" (PackedVector2Array, x z): where the two lie.
+static func _i_leanto(b: _B) -> void:
+	var r := b.rng
+	var w := 0.95
+	var h := 0.56
+	var d := 0.72
+	var fz := 0.22
+	for x: float in [-w * 0.5, w * 0.5]:
+		var top := _post(b, Vector3(x, -0.02, fz), h + 0.05, 0.022, 0.03)
+		b.beam(top - Vector3(0, 0.07, 0), top + Vector3(0.045 * signf(x), 0.04, 0), 0.01, 4, Mat.TIMBER)
+	b.beam(Vector3(-w * 0.58, h, fz), Vector3(w * 0.58, h + r.randf_range(-0.03, 0.03), fz), 0.02, 5, Mat.LOGS_H, Mat.LOG_END)
+	for i in 7:
+		var x := lerpf(-w * 0.47, w * 0.47, i / 6.0) + r.randf_range(-0.03, 0.03)
+		b.beam(Vector3(x, h + 0.01, fz + 0.02), Vector3(x + r.randf_range(-0.05, 0.05), -0.02, fz - d), 0.011, 4, Mat.TIMBER)
+	# The cover: a hide over one part, boughs over the rest (their lower
+	# edges ragged on the ground behind).
+	b.tint = Color(0.8, 0.7, 0.58)
+	_sheet_quad(b, [Vector3(-w * 0.53, 0.02, fz - d * 0.96), Vector3(0.1, 0.02, fz - d * 0.96),
+		Vector3(0.1, h + 0.025, fz + 0.01), Vector3(-w * 0.53, h + 0.025, fz + 0.01)], Mat.HIDE)
+	b.tint = Color(0.62, 0.8, 0.5)
+	_sheet_quad(b, [Vector3(0.0, 0.01, fz - d), Vector3(w * 0.55, 0.01, fz - d),
+		Vector3(w * 0.55, h + 0.04, fz + 0.03), Vector3(0.0, h + 0.04, fz + 0.03)], Mat.THATCH)
+	b.tint = Color.WHITE
+	var sleep := PackedVector2Array()
+	for x: float in [-0.22, 0.22]:
+		_bedroll(b, Vector3(x, 0, fz - 0.12), r.randf_range(-0.06, 0.06), r.randf() < 0.4)
+		sleep.append(Vector2(x, fz - 0.08))
+	b.meta["sleep"] = sleep
+	b.footprint = Vector2(w + 0.15, d + 0.45)
+
+
+## A stake driven into the ground, a captive's: rope wound round it at
+## sitting height, its end trailing in front, the ground trodden bare round
+## it. Meta "captive" (Vector2, x z): where he sits tied to it, in front.
+static func _i_stake(b: _B) -> void:
+	var r := b.rng
+	b.tint = Color(0.9, 0.85, 0.8)
+	b.prism(Vector3(0, -0.012, 0), 0.2, 0.014, 9, Mat.SOIL)
+	b.tint = Color.WHITE
+	var foot := Vector3(0, -0.05, 0)
+	var top := Vector3(r.randf_range(-0.03, 0.03), 0.8, r.randf_range(-0.05, -0.02))
+	b.beam(foot, top, 0.042, 6, Mat.TIMBER, Mat.LOG_END)
+	b.tint = Color(0.78, 0.66, 0.5)
+	for y: float in [0.24, 0.29, 0.34]:
+		var c := foot.lerp(top, (y - foot.y) / (top.y - foot.y))
+		var prev := Vector3.ZERO
+		for i in 7:
+			var a := TAU * i / 6.0 + y * 9.0
+			var p := c + Vector3(cos(a) * 0.05, i / 6.0 * 0.025, sin(a) * 0.05)
+			if i > 0:
+				b.beam(prev, p, 0.009, 3, Mat.CLOTH)
+			prev = p
+	var knot := foot.lerp(top, (0.3 - foot.y) / (top.y - foot.y)) + Vector3(0.01, 0, 0.05)
+	b.beam(knot, Vector3(0.03, 0.02, 0.18), 0.009, 3, Mat.CLOTH)
+	b.beam(Vector3(0.03, 0.02, 0.18), Vector3(0.13, 0.01, 0.27), 0.009, 3, Mat.CLOTH)
+	b.tint = Color.WHITE
+	b.meta["captive"] = Vector2(0.0, 0.16)
+	b.footprint = Vector2(0.2, 0.2)
+
+
+## A spike at a village's edge (Chapter I, the judgment): a crooked pole
+## cut green and sharpened, driven into a heap of dug earth wedged with
+## stones, a rag of rope round it, a head on top - for all to see. Rough,
+## by hand: nothing on it straight.
+static func _i_spike(b: _B) -> void:
+	var r := b.rng
+	b.tint = Color(0.85, 0.78, 0.7)
+	b.prism(Vector3(0, -0.01, 0), 0.17, 0.05, 7, Mat.SOIL)
+	b.prism(Vector3(0.03, 0.02, -0.02), 0.1, 0.04, 6, Mat.SOIL)
+	b.tint = Color.WHITE
+	for i in 4:
+		var a := TAU * i / 4.0 + r.randf_range(-0.4, 0.4)
+		b.box(Vector3(cos(a) * 0.1, 0.0, sin(a) * 0.1), Vector3(0.06, 0.045, 0.05) * r.randf_range(0.8, 1.2), Mat.STONE)
+	# The pole: three lengths, each bent a little off the last; a stub of a
+	# lopped branch halfway up.
+	var foot := Vector3(0, -0.05, 0)
+	var k1 := Vector3(r.randf_range(0.01, 0.03), 0.46, r.randf_range(-0.02, 0.01))
+	var k2 := k1 + Vector3(r.randf_range(-0.03, 0.0), 0.42, r.randf_range(0.0, 0.03))
+	var top := k2 + Vector3(r.randf_range(0.01, 0.025), 0.26, r.randf_range(-0.015, 0.0))
+	b.beam(foot, k1, 0.034, 6, Mat.TIMBER)
+	b.beam(k1, k2, 0.029, 6, Mat.TIMBER)
+	b.beam(k2, top, 0.024, 5, Mat.TIMBER, Mat.LOG_END)
+	b.beam(k1 + Vector3(0, 0.05, 0), k1 + Vector3(0.09, 0.12, 0.03), 0.011, 4, Mat.TIMBER, Mat.LOG_END)
+	b.tint = Color(0.78, 0.66, 0.5)
+	var prev := Vector3.ZERO
+	for i in 6:
+		var a := TAU * i / 5.0
+		var p := foot.lerp(k1, 0.55) + Vector3(cos(a) * 0.04, i * 0.008, sin(a) * 0.04)
+		if i > 0:
+			b.beam(prev, p, 0.008, 3, Mat.CLOTH)
+		prev = p
+	b.beam(prev, prev + Vector3(0.02, -0.12, 0.04), 0.007, 3, Mat.CLOTH)
+	# The head on the point: a lump turned a little aside, the hair lank
+	# and dark over it, hanging down at the back.
+	var save := b.xf
+	b.xf = save * Transform3D(Basis(Vector3.UP, r.randf_range(-0.5, 0.5)).rotated(Vector3.RIGHT, 0.18), top + Vector3(0, 0.04, 0))
+	b.tint = Color(0.62, 0.5, 0.44)
+	b.box(Vector3(0, 0.0, 0), Vector3(0.1, 0.12, 0.11), Mat.HIDE)
+	b.box(Vector3(0, -0.03, 0.015), Vector3(0.07, 0.04, 0.07), Mat.HIDE)
+	b.tint = Color(0.22, 0.18, 0.16)
+	b.box(Vector3(0, 0.11, -0.01), Vector3(0.115, 0.03, 0.125), Mat.HIDE)
+	b.box(Vector3(0, 0.0, -0.05), Vector3(0.11, 0.12, 0.035), Mat.HIDE)
+	b.box(Vector3(0.05, -0.01, -0.01), Vector3(0.02, 0.1, 0.08), Mat.HIDE)
+	b.box(Vector3(-0.05, -0.01, -0.01), Vector3(0.02, 0.1, 0.08), Mat.HIDE)
+	b.xf = save
+	b.tint = Color.WHITE
+	b.footprint = Vector2(0.36, 0.36)
+
+
+## The leader's place: furs heaped on a bed of boughs under a hide stretched
+## from two poles in front (+Z) down low behind, a stump to sit on in front
+## of it, his spear stuck in the ground by it. Meta "seat" (Vector2, x z):
+## where he sits; "bed": where he lies.
+static func _i_leader_bed(b: _B) -> void:
+	var r := b.rng
+	b.tint = Color(0.55, 0.75, 0.48)
+	b.box(Vector3(0, -0.012, -0.05), Vector3(0.52, 0.03, 0.68), Mat.TURF)
+	b.tint = Color(0.5, 0.42, 0.36)
+	b.xf = Transform3D(Basis(Vector3.UP, 0.15), Vector3(0, 0.016, -0.05))
+	b.box(Vector3.ZERO, Vector3(0.4, 0.03, 0.56), Mat.HIDE)
+	b.tint = Color(0.34, 0.3, 0.3)
+	b.xf = Transform3D(Basis(Vector3.UP, -0.2), Vector3(0.03, 0.044, -0.1))
+	b.box(Vector3.ZERO, Vector3(0.34, 0.025, 0.4), Mat.HIDE)
+	b.xf = Transform3D.IDENTITY
+	b.tint = Color.WHITE
+	var fz := 0.3
+	for x: float in [-0.33, 0.33]:
+		_post(b, Vector3(x, -0.02, fz), 0.66 + r.randf_range(-0.03, 0.03), 0.018, 0.02)
+		b.beam(Vector3(x, -0.02, -0.45), Vector3(x + r.randf_range(-0.02, 0.02), 0.32, -0.43), 0.012, 4, Mat.TIMBER)
+	b.tint = Color(0.78, 0.66, 0.54)
+	_sheet_quad(b, [Vector3(-0.37, 0.3, -0.44), Vector3(0.37, 0.3, -0.44),
+		Vector3(0.37, 0.64, fz + 0.02), Vector3(-0.37, 0.64, fz + 0.02)], Mat.HIDE)
+	b.tint = Color.WHITE
+	var seat := Vector2(0.3, 0.52)
+	b.beam(Vector3(seat.x, -0.02, seat.y), Vector3(seat.x, 0.15, seat.y), 0.075, 7, Mat.LOGS_V, Mat.LOG_END)
+	var foot := Vector3(-0.44, -0.03, 0.42)
+	var tip := foot + Vector3(0.05, 0.95, -0.04)
+	b.beam(foot, tip, 0.011, 4, Mat.TIMBER)
+	b.xf = Transform3D(Basis(Vector3.UP, 0.3), tip - Vector3(0, 0.01, 0))
+	b.box(Vector3.ZERO, Vector3(0.035, 0.11, 0.012), Mat.METAL)
+	b.xf = Transform3D.IDENTITY
+	b.meta["seat"] = seat
+	b.meta["bed"] = Vector2(0.0, -0.08)
+	b.footprint = Vector2(0.85, 0.95)
 
 
 # ---------------------------------------------------------------------------
@@ -1516,6 +2579,154 @@ static func _haystack(b: _B, at: Vector3, k: float) -> void:
 		b.frustum(at + Vector3(0, rings[i][1] * k, 0), rings[i][0] * k, rings[i + 1][0] * k,
 			(rings[i + 1][1] - rings[i][1]) * k, 9, Mat.THATCH)
 	b.end_piece()
+
+
+## A block from (x0, y0, z0) to (x1, y1, z1) without a bottom: its front
+## (+z) and top tinted `cut` (freshly cut faces), its other sides
+## `weathered`.
+static func _block(b: _B, x0: float, x1: float, z0: float, z1: float, y0: float, y1: float,
+		weathered: Color, cut: Color, mat: int) -> void:
+	b.begin_piece()
+	var w := x1 - x0
+	var dd := z1 - z0
+	var h := y1 - y0
+	var prev := b.tint
+	b.tint = weathered
+	b.rect(Vector3(x1, y0, z0), Vector3.LEFT, Vector3.UP, w, h, Vector3.FORWARD, mat)
+	b.rect(Vector3(x1, y0, z1), Vector3.FORWARD, Vector3.UP, dd, h, Vector3.RIGHT, mat)
+	b.rect(Vector3(x0, y0, z0), Vector3.BACK, Vector3.UP, dd, h, Vector3.LEFT, mat)
+	b.tint = cut
+	b.rect(Vector3(x0, y0, z1), Vector3.RIGHT, Vector3.UP, w, h, Vector3.BACK, mat)
+	b.rect(Vector3(x0, y1, z1), Vector3.RIGHT, Vector3.FORWARD, w, dd, Vector3.UP, mat)
+	b.tint = prev
+	b.end_piece()
+
+
+## How much finer than cut stone a rough rock's surface is laid out (its
+## stone courses come out this much broader: strata, not masonry).
+const ROCK_GRAIN := 0.4
+
+
+## A rough lump of rock standing on `at`: `sides` uneven faces, `rx` x `rz`
+## across at the foot, bulging a little at mid height, narrower and a little
+## off center on top, `h` high. Its top is turf (`turf`) or bare rock.
+static func _rough_rock(b: _B, at: Vector3, rx: float, rz: float, h: float, sides: int, turf: bool) -> void:
+	b.begin_piece()
+	var shift := Vector3(b.rng.randf_range(-0.15, 0.15) * rx, 0.0, b.rng.randf_range(-0.15, 0.15) * rz)
+	var rings: Array = [[], [], []]
+	for i in sides:
+		var a := TAU * (i + b.rng.randf_range(-0.2, 0.2)) / sides
+		var dir := Vector3(cos(a) * rx, 0.0, sin(a) * rz) * b.rng.randf_range(0.86, 1.08)
+		rings[0].append(at + dir)
+		rings[1].append(at + dir * b.rng.randf_range(0.9, 1.02) + shift * 0.5 + Vector3(0, h * b.rng.randf_range(0.5, 0.62), 0))
+		rings[2].append(at + dir * b.rng.randf_range(0.42, 0.58) + shift + Vector3(0, h * b.rng.randf_range(0.88, 1.0), 0))
+	var circ := TAU * maxf(rx, rz)
+	for r in 2:
+		var lo: Array = rings[r]
+		var hi: Array = rings[r + 1]
+		for i in sides:
+			var j := (i + 1) % sides
+			var q := [lo[i], lo[j], hi[j], hi[i]]
+			var nn: Vector3 = ((q[1] as Vector3) - q[0]).cross((q[3] as Vector3) - q[0])
+			var out: Vector3 = ((q[0] as Vector3) + q[2]) * 0.5 - at
+			out.y = 0.0
+			if nn.dot(out) < 0.0:
+				nn = -nn
+			# (UV shrunk: the stone's courses come out as broad strata.)
+			var u0 := circ * i / sides * ROCK_GRAIN
+			var u1 := circ * (i + 1) / sides * ROCK_GRAIN
+			var v0 := (0.0 if r == 0 else h * 0.55) * ROCK_GRAIN
+			var v1 := (h * 0.55 if r == 0 else h) * ROCK_GRAIN
+			b.quad(q, [Vector2(u0, v0), Vector2(u1, v0), Vector2(u1, v1), Vector2(u0, v1)], nn.normalized(),
+				Vector2(circ, h) * ROCK_GRAIN, Mat.STONE)
+	var top: Array = rings[2]
+	var mid := Vector3.ZERO
+	for p: Vector3 in top:
+		mid += p
+	mid /= sides
+	var prev := b.tint
+	if turf:
+		b.tint = Color(0.85, 1.0, 0.7)
+	var size := Vector2(rx * 2.0, rz * 2.0)
+	for i in sides:
+		var p0: Vector3 = top[i]
+		var p1: Vector3 = top[(i + 1) % sides]
+		# (UV well away from 0: turf frays only along an edge at v = 0.)
+		b.tri(mid, p0, p1, Vector2(1.0, 1.0), Vector2(1.0 + p0.x - mid.x, 1.0 + p0.z - mid.z),
+			Vector2(1.0 + p1.x - mid.x, 1.0 + p1.z - mid.z), Vector3.UP, size, Mat.TURF if turf else Mat.STONE)
+	b.tint = prev
+	b.end_piece()
+
+
+## Strakes from the keel up to the gunwale of a finished hull (_hull).
+const HULL_STRAKES := 4
+
+
+## A point on a hull's side (_hull): `x` along it from its middle, `t` of
+## the way from the keel (0) up to the gunwale (1), on side `s` (+1: +z).
+## Round in the middle, narrowing to the stem and stern, the sheer rising
+## toward the ends.
+static func _hull_point(at: Vector3, l: float, bw: float, h: float, x: float, t: float, s: float) -> Vector3:
+	var e := clampf(x / (l * 0.5), -1.0, 1.0)
+	var hw := bw * 0.5 * sqrt(maxf(1.0 - e * e, 0.0))
+	var sheer := h * (1.0 + 0.35 * e * e)
+	return at + Vector3(x, sheer * t, s * hw * (1.0 - (1.0 - t) * (1.0 - t)))
+
+
+## A boat's hull along X, the middle of its keel at `at`: `l` long, `bw`
+## across, `h` deep (more at the ends). Keel, stem and stern posts, `ribs`
+## frames and the lower `planked` of HULL_STRAKES strakes, each lapped over
+## the one below (darker inside). All of them: a finished boat.
+static func _hull(b: _B, at: Vector3, l: float, bw: float, h: float, ribs: int, planked: int) -> void:
+	var half := l * 0.5
+	b.beam(at + Vector3(-half - 0.015, -0.012, 0), at + Vector3(half + 0.015, -0.012, 0), 0.016, 4, Mat.TIMBER)
+	for s: float in [-1.0, 1.0]:
+		var top := _hull_point(at, l, bw, h, half * s, 1.0, 1.0)
+		b.beam(at + Vector3(half * s, -0.012, 0), top + Vector3(0.035 * s, 0.03, 0), 0.014, 4, Mat.TIMBER)
+	for i in ribs:
+		var x := lerpf(-half * 0.78, half * 0.78, float(i) / maxf(ribs - 1, 1))
+		for s: float in [-1.0, 1.0]:
+			b.begin_piece()
+			var prev := _hull_point(at, l, bw, h, x, 0.0, s)
+			for k in range(1, 5):
+				var p := _hull_point(at, l, bw, h, x, k / 4.0, s * 0.93)
+				b.beam(prev, p, 0.008, 4, Mat.PLANKS)
+				prev = p
+			b.end_piece()
+	var segs := 8
+	var inside := Color(0.74, 0.7, 0.66)
+	var outside := b.tint
+	for k in mini(planked, HULL_STRAKES):
+		var t0 := float(k) / HULL_STRAKES
+		var t1 := minf(float(k + 1) / HULL_STRAKES + 0.04, 1.0)
+		var u0 := k * 0.11
+		for s: float in [-1.0, 1.0]:
+			b.begin_piece()
+			for j in segs:
+				var xa := lerpf(-half, half, float(j) / segs)
+				var xb := lerpf(-half, half, float(j + 1) / segs)
+				var q := [_hull_point(at, l, bw, h, xa, t0, s), _hull_point(at, l, bw, h, xb, t0, s),
+					_hull_point(at, l, bw, h, xb, t1, s), _hull_point(at, l, bw, h, xa, t1, s)]
+				var nn: Vector3 = ((q[1] as Vector3) - q[0]).cross((q[3] as Vector3) - q[0])
+				if nn.length_squared() < 1e-10:
+					nn = Vector3(0, 0, s)
+				if nn.z * s < 0.0:
+					nn = -nn
+				nn = nn.normalized()
+				var uv := [Vector2(u0, xa + half), Vector2(u0, xb + half), Vector2(u0 + 0.06, xb + half), Vector2(u0 + 0.06, xa + half)]
+				b.quad(q, uv, nn, Vector2(0.06, l), Mat.PLANKS)
+				b.tint = inside
+				b.quad(q, uv, -nn, Vector2(0.06, l), Mat.PLANKS)
+				b.tint = outside
+			b.end_piece()
+	if planked >= HULL_STRAKES:
+		for s: float in [-1.0, 1.0]:
+			b.begin_piece()
+			for j in segs:
+				var xa := lerpf(-half, half, float(j) / segs)
+				var xb := lerpf(-half, half, float(j + 1) / segs)
+				b.beam(_hull_point(at, l, bw, h, xa, 1.0, s), _hull_point(at, l, bw, h, xb, 1.0, s), 0.01, 4, Mat.TIMBER)
+			b.end_piece()
 
 
 # ---------------------------------------------------------------------------

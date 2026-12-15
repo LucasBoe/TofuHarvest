@@ -13,6 +13,10 @@ extends Node3D
 ##             site's flag grows out of it (Construction)
 ##   Alt held: every peg on explored ground, all the way up
 ##
+## While a story places its own building (Zones.story_building), only its
+## pegs (Zones.story_spots) show - invalidate() after setting it. A story's
+## extra pegs (Zones.extra_spots) show beside the usual ones.
+##
 ## A spot is a slot (Village.free_slots) whose building still fits
 ## there exactly: a zoned cell's free slots of its type; an open cell's
 ## settlement slots, plus by the water (shore, swamp) its shore slots (the
@@ -26,10 +30,15 @@ signal focus_changed
 ## Pegs within NEAR of the cursor rise; all the way within NEAR_FULL (map units).
 const NEAR := 9.0
 const NEAR_FULL := 3.0
+## A usual peg this near a story's own (Zones.story_anywhere) gives way to it.
+const STORY_NEAR := 1.2
 ## Peg: a short post standing on the ground. Chunkier than a real peg, so it
 ## still reads at the low-res pixel scale from the steep camera.
 const PEG_SIZE := Vector3(0.26, 0.55, 0.26)
 const PEG_COLOR := Color(0.95, 0.92, 0.84, 0.7)
+## A story's extra peg (Zones.extra_spots: the bridge's, in the river) is
+## this much bigger, and stands up all the time once seen.
+const EXTRA_SCALE := 1.6
 ## A faint glow, so the ghosts still read at night.
 const PEG_GLOW := 0.35
 ## How fast pegs move to their height (1/s, real time: also while paused).
@@ -222,6 +231,39 @@ func focus_node() -> Node3D:
 ## are not worked out by then (Village.slots_ready - the bank search
 ## for the fishers hut takes a few hundred ms; it goes on next call).
 func _work_out(id: int, deadline := 0) -> Variant:
+	var got: Variant = _work_out_story(id, deadline)
+	if got == null or zones.extra_spots.is_empty():
+		return got
+	# A story's extra pegs (Zones.extra_spots) in this cell, beside the rest.
+	var out: PackedVector3Array = (got as PackedVector3Array).duplicate()
+	for s: Vector3 in zones.extra_spots:
+		if zones.gen.cell_at(Vector2(s.x, s.y)) == id:
+			out.append(s)
+	return out
+
+
+func _work_out_story(id: int, deadline := 0) -> Variant:
+	if zones.story_building == "" or zones.story_spots.is_empty():
+		return _work_out_rules(id, deadline)
+	# A story's order (Zones.story_spots): its own pegs - only those, or
+	# (Zones.story_anywhere) the usual ones as well.
+	var mine := PackedVector3Array()
+	for s: Vector3 in zones.story_spots:
+		if zones.gen.cell_at(Vector2(s.x, s.y)) == id:
+			mine.append(s)
+	if not zones.story_anywhere:
+		return mine
+	var rest: Variant = _work_out_rules(id, deadline)
+	if rest == null:
+		return null
+	var out := mine.duplicate()
+	for s: Vector3 in rest:
+		if not Array(mine).any(func(m: Vector3) -> bool: return Vector2(m.x, m.y).distance_to(Vector2(s.x, s.y)) < STORY_NEAR):
+			out.append(s)
+	return out
+
+
+func _work_out_rules(id: int, deadline := 0) -> Variant:
 	var none := PackedVector3Array()
 	var c := zones.gen.cells[id]
 	var v := zones.village
@@ -328,6 +370,12 @@ func _retarget(deadline: int) -> void:
 					target = 1.0 - smoothstep(NEAR_FULL, NEAR, d)
 				if chosen == NONE:
 					_raise(p, target)
+	# A story's extra pegs (Zones.extra_spots: the bridge's) stand up all the
+	# time once seen - not only near the cursor.
+	for s: Vector3 in zones.extra_spots:
+		var p := Vector2(s.x, s.y)
+		if (chosen == NONE or chosen == s) and (not explored.is_valid() or explored.call(p)):
+			_raise(p, 1.0)
 	var near := spot_near(cur, maxi(deadline, Time.get_ticks_usec() + 1)) if hover and not unit_hovered else NONE
 	if hover and not unit_hovered and near == NONE and not _spots.has(zones.gen.cell_at(cur)):
 		_dirty = true # the cell under the cursor is not worked out yet
@@ -336,8 +384,21 @@ func _retarget(deadline: int) -> void:
 
 func _raise(p: Vector2, target: float) -> void:
 	if not _pegs.has(p):
-		_pegs[p] = [Vector3(p.x, zones.gen.surface_at(p), p.y), 0.0, 0.0]
+		_pegs[p] = [Vector3(p.x, _base(p), p.y), 0.0, 0.0]
 	_pegs[p][2] = target
+
+
+## Where the peg at `p` stands: on the ground, or on the water over it (the
+## bridge's, in the river).
+func _base(p: Vector2) -> float:
+	return maxf(zones.gen.surface_at(p), zones.gen.water_at(p))
+
+
+## How big the peg at `p` is: a story's extra one bigger (EXTRA_SCALE).
+func _scale(p: Vector2) -> float:
+	if zones == null or zones.extra_spots.is_empty():
+		return 1.0
+	return EXTRA_SCALE if zones.extra_at(Vector3(p.x, p.y, 0.0)) != "" else 1.0
 
 
 ## The focus peg stands fully up, drawn by its own node (outlined).
@@ -350,7 +411,9 @@ func _set_focus(s: Vector3) -> void:
 		if s != NONE:
 			var p := Vector2(s.x, s.y)
 			_raise(p, 1.0 if chosen == NONE or s == chosen else 0.0)
-			_focus_node.position = Vector3(p.x, zones.gen.surface_at(p) + PEG_SIZE.y * 0.5, p.y)
+			var k := _scale(p)
+			_focus_node.scale = Vector3.ONE * k
+			_focus_node.position = Vector3(p.x, _base(p) + PEG_SIZE.y * 0.5 * k, p.y)
 	_moving = true
 	focus_changed.emit()
 
@@ -397,7 +460,8 @@ func _write() -> void:
 			continue
 		var peg: Array = _pegs[p]
 		var base: Vector3 = peg[0]
-		var y := base.y + PEG_SIZE.y * (float(peg[1]) - 0.5)
-		mm.set_instance_transform(i, Transform3D(Basis(), Vector3(base.x, y, base.z)))
+		var k := _scale(p)
+		var y := base.y + PEG_SIZE.y * k * (float(peg[1]) - 0.5)
+		mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * k), Vector3(base.x, y, base.z)))
 		i += 1
 	mm.visible_instance_count = i

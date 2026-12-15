@@ -20,21 +20,61 @@ extends Node3D
 ## is speared or gone; within PROVOKE it turns on him (Monsters.provoke)
 ## and dives - he stabs it as it comes. Then back to his charge.
 ##
-## Sprites: the NPC sheet's walk row and its spear-attack row, each frame with
+## He sleeps whenever he can: standing at his spot REST_AFTER seconds (and
+## a bit of his own), with nothing to go for, he lies down there (_asleep) -
+## his spear laid before him, his torch planted at his head (still burning,
+## still keeping the monsters off). Up the moment his charge moves on, he is
+## sent somewhere, a monster dives near or one hits him.
+##
+## Given work (work(): a story's companions making camp), he sets his spear
+## aside and goes through its steps - walk somewhere, bend to a task there
+## for a while (gathering, putting a load down, building), take up a load
+## (carried on his head) or set it down - then back to his charge
+## (task_done). A monster diving close by still comes first; the work goes
+## on after.
+##
+## Outlaws (Outlaws: men, not monsters) he fights too: one fighting within
+## FOE_REACT of him he goes for on his own; sent at one (attack: a right
+## click on him) he runs at him, asleep or not. Each thrust that lands takes
+## FOE_DAMAGE (Outlaws.hurt), FOE_COOLDOWN between them. Once the man he
+## was sent at is down or runs off, he goes on to the next of the band near
+## him (FOLLOW_ON) - else back to his charge.
+##
+## Trainers: any spearman given a training camp as his charge (the player's
+## right-click; a man trained there comes out with it as his) takes his
+## place in front of one of its dummies (_drill_spot - one man a dummy; any
+## more keep close by and step in when one falls free) and, while recruits
+## drill there, shows them the thrust at it, again and again (DRILL) -
+## trains_at(camp) then holds (Villagers.drill_rate, set by the level). All
+## led away, training there waits; one sent back, it goes on. A story calls
+## a man over for a word (call_over / come_over: he keeps by the lord) and
+## sends him back to where he was (send_back).
+##
+## Sprites: SHEET's walk row and its spear-attack row, each frame with
 ## a spear from sprites/weapons/spear_spritesheet.png laid in at the front
 ## hand - upright while walking, lowered step by step through the attack, and
 ## the thrust aimed at the monster: one of the art's angles, or one of them
-## mirrored downward. The art faces right.
+## mirrored downward. The art faces right. At rest: his sleeping pose
+## (spearman_sleep.png, Villagers.sleep_art), head to the right.
 
 ## A hit that took health, including a lethal hit.
 signal damaged(pos: Vector2)
 
 signal selected_changed(index: int)
+## Spearman `index` finished the work he was given (work(); `tag`: its).
+signal task_done(index: int, tag: String)
+## A down-beat of his work at map position `at`: `kind` the work step's
+## sound ("hammer", "snap", "put" - see work()).
+signal struck(kind: String, at: Vector2)
 
-const SHEET := "res://sprites/characters/npc_spritesheet.png"
+## His body: the lord on foot (sprites/characters/player_on_foot.png, as
+## the specialists', Villagers.SPECIALIST_SHEET) in a steel cap, a tabard
+## in the clan's colour (Villagers.CLAN_TUNIC, drawn so) and mail - the
+## villagers' rows (Villagers.SHEET: walk, bend, stab).
+const SHEET := "res://sprites/characters/spearman_spritesheet.png"
 const SPEAR := "res://sprites/weapons/spear_spritesheet.png"
-## NPC frame size, frames per row, and the rows used.
-const SRC := 10
+## Body frame size (SHEET's), frames per row, and the rows used.
+const CELL := Vector2i(Villagers.SPEC_W, Villagers.SPEC_H)
 const FRAMES := 4
 const ROW_WALK := 0
 const ROW_STAB := 2
@@ -44,8 +84,8 @@ const SPEAR_PX := 11
 const WINDUP := [1, 2, 3]
 ## The front hand in each frame (pixels from the frame's top-left), where the
 ## spear is held: walk row, spear-attack row.
-const WALK_HAND := [Vector2i(8, 6), Vector2i(8, 5), Vector2i(8, 6), Vector2i(8, 5)]
-const STAB_HAND := [Vector2i(8, 4), Vector2i(8, 2), Vector2i(8, 0), Vector2i(9, 3)]
+const WALK_HAND := [Vector2i(9, 8), Vector2i(10, 9), Vector2i(9, 8), Vector2i(9, 9)]
+const STAB_HAND := [Vector2i(9, 7), Vector2i(9, 5), Vector2i(9, 3), Vector2i(10, 6)]
 ## Where along the shaft (from its butt) the hand grips it.
 const GRIP := 0.3
 
@@ -61,6 +101,13 @@ const GUARD_MARGIN := 1.0
 const LEAVE := 1.4
 const REPLAN := 1.0
 const STUCK := 1.0
+## A unit he guards on the move (the lord riding on): he walks its way after
+## it - its road, its bridges - in file behind it (WalkPaths.file_room), and
+## takes his spot round it once it has stood STILL seconds. Far behind he
+## plans the walk again less often (once it moved TRAIL_REPLAN of the way
+## between them, at least REPLAN).
+const STILL := 0.5
+const TRAIL_REPLAN := 0.15
 ## A monster diving within REACT of him: he runs at it (RUN) and starts his
 ## stab within START of it; the thrust (last frame) spears it if it is still
 ## within REACH (map distance).
@@ -72,14 +119,14 @@ const STAB_FPS := 10.0
 const STAB_HOLD := 0.2
 const COOLDOWN := 0.4
 ## The body's middle above the feet (pixels): aiming, picking, the marker.
-const BODY_PX := 5.0
+const BODY_PX := 6.5
 ## Health: between a villager's (10) and the player's (40); per second out in
 ## the cold / in the fire's warmth (heated cells).
 const MAX_HEALTH := 20.0
 const REGEN := 0.04
 const REGEN_WARM := 0.5
 ## The health bar's bottom above his feet (pixels; clear of the spear tip).
-const BAR_LIFT_PX := 13.0
+const BAR_LIFT_PX := 14.0
 ## The torch stick in the back hand: its color and length (pixels).
 const STICK := Color(0.28, 0.19, 0.12)
 const STICK_PX := 4
@@ -89,9 +136,43 @@ const POKE_COOLDOWN := 0.35
 const POKE_JITTER := 0.3
 ## Hunting a monster (hunt): this close (map units) it turns on him.
 const PROVOKE := 6.0
+## Work (work()): the bend row's frames for gathering (reach down, gather,
+## gather, up), for setting a load down and for building (the villagers'
+## hammering), frames per second of each; a load on his head (a resource
+## icon) sits this many pixels above his feet.
+const GATHER_FRAMES := [1, 2, 2, 1]
+const GATHER_FPS := 3.5
+const PUT_FRAMES := [1, 2, 2, 1]
+const PUT_FPS := 6.0
+const BUILD_FRAMES := [2, 1, 2, 3]
+const BUILD_FPS := 11.0
+const LOAD_PX := 14.0
+## At rest: seconds standing at his spot before he lies down to sleep, plus
+## up to REST_SPREAD of his own (not all at once).
+const REST_AFTER := 3.0
+const REST_SPREAD := 1.5
+## Outlaws: one fighting within FOE_REACT he goes for; a thrust that lands
+## takes FOE_DAMAGE, then FOE_COOLDOWN s before the next. His man down or
+## run off (sent at him: attack), the next of the band within FOLLOW_ON.
+const FOE_REACT := 6.0
+const FOE_DAMAGE := 4.0
+const FOE_COOLDOWN := 0.5
+const FOLLOW_ON := 7.0
+## A trainer at a training camp: his place TRAIN_FRONT (model units) in
+## front of a dummy; there within TRAIN_NEAR (map units) he trains. Showing
+## the thrust: one every DEMO_EVERY s (plus up to DEMO_JITTER).
+const TRAIN_FRONT := 0.42
+const TRAIN_NEAR := 1.2
+const DEMO_EVERY := 1.1
+const DEMO_JITTER := 0.6
+## Called over (come_over): there within CALL_NEAR of whom he was called to;
+## waited for at most CALL_WAIT s.
+const CALL_NEAR := 3.0
+const CALL_WAIT := 25.0
 
-## POKE: a stab at the nest he was sent at.
-enum St { GUARD, WALK, CHASE, STAB, POKE }
+## POKE: a stab at the nest he was sent at. TASK: at his work (work()).
+## DRILL: a trainer showing the thrust at a training camp's dummy.
+enum St { GUARD, WALK, CHASE, STAB, POKE, TASK, DRILL }
 
 var gen: LandGenerator
 var paths: WalkPaths
@@ -99,11 +180,16 @@ var monsters: Monsters
 var villagers: Villagers
 ## The monster nests (set by Land): what he pokes when sent at one.
 var nests: Nests
+## The outlaws (set by a level that has them: Chapter1): men he fights.
+var outlaws: Outlaws
 ## Ground speed factor at a map point (like the player's).
 var slow: Callable
 ## Firelight / night amount (0..1, from the day / night cycle): torches burn
 ## above Villagers.TORCH_ON.
 var night := 0.0
+## While this says so (a Callable returning bool - a level's talk on), none
+## lies down to sleep, and the sleeping get up.
+var awake_while := Callable()
 var _men: Array[Spearman] = []
 ## The sheet, and the same with the torch stick in the back hand; the stick's
 ## tip per sheet frame (pixels from the frame's top-left, unflipped).
@@ -116,6 +202,11 @@ var _fw := 0
 var _fh := 0
 var _feet := 0
 var _aims := PackedFloat32Array()
+## The sheet row of the work poses (the body's bend row, no spear), and of
+## the one at rest (lying; _lie_h: its height in pixels).
+var _bend_row := 0
+var _lie_row := 0
+var _lie_h := 0
 ## The selected spearmen (box / Shift+click select several); the first is
 ## the one the details panel shows (selected()).
 var _sel: Array[Spearman] = []
@@ -142,6 +233,11 @@ class Spearman:
 	var goal := Vector2.INF
 	var stuck_t := 0.0
 	var moving := false
+	## Walking after his charge on the move (_trail); where the charge stood
+	## last frame, and how long it has stood still.
+	var trailing := false
+	var charge_last := Vector2.INF
+	var charge_still := 0.0
 	var walk_t := 0.0
 	var stab_t := 0.0
 	## The stab's sheet row (its aim), the monster he goes for, thrust done.
@@ -155,6 +251,27 @@ class Spearman:
 	var bar: Sprite3D
 	var flame: CPUParticles3D
 	var light: OmniLight3D
+	## His work (work()): its steps, the one under way and how long it has
+	## run; its tag; what he carries (a resource icon on his head).
+	var task: Array = []
+	var task_i := 0
+	var task_t := 0.0
+	var task_tag := ""
+	var load: Sprite3D
+	## Seconds he has stood at his spot with nothing to do (asleep from
+	## REST_AFTER + drowse: _asleep); the "z" over him then (sleep_mark).
+	var rest_t := 0.0
+	var drowse := 0.0
+	var zz: Sprite3D
+	## His place round his charge (assign: angle's; at a training camp the
+	## dummy he holds, see the top); the charge he was called away from
+	## (call_over: send_back's).
+	var slot := 0
+	var called_from: Object
+	## Showing the thrust: seconds to the next one; the dummy he shows it at
+	## (map position).
+	var demo_wait := 0.0
+	var dummy := Vector2.INF
 	var pos: Vector2:
 		get: return Vector2(sprite.position.x, sprite.position.z)
 
@@ -205,6 +322,7 @@ func _spawn(charge: Object, at: Vector2, angle: float, person := "", bed: Placed
 	s.name = person if person != "" else _new_name()
 	s.charge = charge
 	s.angle = angle
+	s.drowse = _rng.randf() * REST_SPREAD
 	s.sprite = _make_sprite()
 	add_child(s.sprite)
 	s.bar = Villagers.health_bar()
@@ -239,23 +357,83 @@ func assign(index: int, charge: Object) -> void:
 	var s := man(index)
 	if s == null or charge == null or charge == s:
 		return
-	var others := 0
+	# The first spot round it no other guard of it holds (again ordered to
+	# a charge he guards: he keeps his).
+	var taken := []
 	for o in _men:
 		if o != s and o.charge == charge:
-			others += 1
+			taken.append(o.angle)
+	var slot := 0
+	while taken.any(func(a: float) -> bool: return is_equal_approx(a, 0.6 + slot * 2.4)):
+		slot += 1
 	if charge is Nests.Nest:
 		if not (s.charge is Nests.Nest):
 			s.before = s.charge
 	else:
 		s.before = null
 	s.charge = charge
-	s.angle = 0.6 + others * 2.4 # the golden angle spreads them round
+	s.called_from = null # (a new order: nothing to send him back to)
+	s.slot = slot
+	s.angle = 0.6 + slot * 2.4 # the golden angle spreads them round
 	s.goal = Vector2.INF
+	s.charge_last = Vector2.INF # (a new charge: not on the move yet)
+	if s.state == St.DRILL:
+		_stand(s)
 	if s.hunted:
 		s.hunted = false
 		if s.state == St.CHASE:
 			s.prey = null
 			_stand(s)
+
+
+## Gives spearman `index` work: steps done one after another -
+##   ["walk", to: Vector2]                  walks there (the path grid)
+##   ["act", secs, frames, fps, face: Vector2, sound]
+##                                          bends to a task there for
+##                                          `secs` (frames of the bend row:
+##                                          GATHER_FRAMES, PUT_FRAMES,
+##                                          BUILD_FRAMES), facing `face`;
+##                                          with a sound ("hammer", "snap",
+##                                          "put"; optional) struck() on
+##                                          each down-beat (the bend's
+##                                          deepest frame)
+##   ["carry", resource]                    takes up a load ("" sets it down)
+## then task_done(index, tag) and back to his charge. Replaces any work he
+## had; an empty list just stops it.
+func work(index: int, steps: Array, tag := "") -> void:
+	var s := man(index)
+	if s == null:
+		return
+	s.task = steps
+	s.task_i = 0
+	s.task_t = 0.0
+	s.task_tag = tag
+	s.goal = Vector2.INF
+	if steps.is_empty():
+		_carry(s, "")
+		if s.state == St.TASK:
+			_stand(s)
+	elif s.state in [St.GUARD, St.WALK]:
+		s.state = St.TASK
+
+
+## Work steps (work()): gather a load at `from` (facing `face`, e.g. the
+## tree) and bring it to `to`, putting it down there.
+static func gather_steps(from: Vector2, face: Vector2, to: Vector2, secs: float, resource := "wood",
+		put_face := Vector2.INF) -> Array:
+	return [["walk", from], ["act", secs, GATHER_FRAMES, GATHER_FPS, face, "snap"], ["carry", resource],
+		["walk", to], ["act", 0.6, PUT_FRAMES, PUT_FPS, to if put_face == Vector2.INF else put_face, "put"], ["carry", ""]]
+
+
+## Work steps: build at `at` for `secs`, facing `face`.
+static func build_steps(at: Vector2, face: Vector2, secs: float) -> Array:
+	return [["walk", at], ["act", secs, BUILD_FRAMES, BUILD_FPS, face, "hammer"]]
+
+
+## Whether spearman `index` has work on hand.
+func working(index: int) -> bool:
+	var s := man(index)
+	return s != null and not s.task.is_empty()
 
 
 ## Sends spearman `index` after monster `m` (a right click on it): he runs
@@ -264,13 +442,149 @@ func hunt(index: int, m: Object) -> void:
 	var s := man(index)
 	if s == null or m == null or monsters == null or not monsters.alive(m):
 		return
-	s.prey = m
+	_go_for(s, m)
+
+
+## Sends spearman `index` at enemy `foe` (a right click on it): a monster
+## (hunt) or an outlaw (Outlaws.Outlaw) - him he runs at, asleep or not,
+## until he is down or runs off; then at the next of the band near him
+## (FOLLOW_ON), else back to his charge.
+func attack(index: int, foe: Object) -> void:
+	if foe is Outlaws.Outlaw:
+		var s := man(index)
+		if s != null and outlaws != null and outlaws.targetable(foe):
+			_go_for(s, foe)
+	else:
+		hunt(index, foe)
+
+
+func _go_for(s: Spearman, foe: Object) -> void:
+	s.prey = foe
 	s.hunted = true
 	s.cooldown = 0.0
 	if s.state != St.STAB: # (a stab under way ends first, then the chase)
 		s.state = St.CHASE
 		s.goal = Vector2.INF
 		s.path = PackedVector2Array()
+
+
+# ---------------------------------------------------------------------------
+# Trainers (any spearman at a training camp: see the top)
+# ---------------------------------------------------------------------------
+
+## Whether `b` is a training camp (built or not).
+static func is_camp(b: Object) -> bool:
+	return b is PlacedBuilding and (b as PlacedBuilding).def_id == "training_camp"
+
+
+## Whether a spearman trains at `camp` now: sent there (his charge) and at
+## his place by one of its dummies (the level's Villagers.drill_rate).
+func trains_at(camp: Object) -> bool:
+	for s in _men:
+		if _training(s) and s.charge == camp:
+			return true
+	return false
+
+
+## Spearman s at his training camp, at his dummy (not off after a monster
+## or an outlaw, nor walking up, nor one too many for its dummies).
+func _training(s: Spearman) -> bool:
+	if s.state not in [St.GUARD, St.DRILL] or not _camp_trainer(s):
+		return false
+	var spot: Variant = _spot(s)
+	return spot != null and s.pos.distance_to(spot) <= TRAIN_NEAR
+
+
+## Recruits drill at the camp spearman s trains at.
+func _recruits_at(s: Spearman) -> bool:
+	return villagers != null and not (villagers.training_info(s.charge).recruits as Array).is_empty()
+
+
+## Calls spearman `index` over to `who` (the lord - a unit he then keeps
+## by, as his charge) for a word; send_back sends him back to where he was
+## (his training camp). The last man there leaving: its training waits.
+func call_over(index: int, who: Object) -> void:
+	var s := man(index)
+	if s == null or who == null:
+		return
+	var was := s.charge
+	if was != who:
+		assign(index, who)
+		s.called_from = was
+	s.rest_t = 0.0
+
+
+## Calls them over (call_over) and waits until each is within CALL_NEAR of
+## `who` (or gone, or CALL_WAIT s passed): `await` it.
+func come_over(indices: Array, who: Object) -> void:
+	var called: Array[Spearman] = []
+	for i: int in indices:
+		call_over(i, who)
+		if man(i):
+			called.append(man(i))
+	var waited := 0.0
+	while waited < CALL_WAIT:
+		var at: Variant = _charge_pos(who)
+		if at == null:
+			return
+		var there := true
+		for s in called:
+			if _men.has(s) and s.charge == who and s.pos.distance_to(at) > CALL_NEAR:
+				there = false
+		if there:
+			return
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+
+
+## Whether spearman `index` stands within CALL_NEAR of `who`.
+func is_near(index: int, who: Object) -> bool:
+	var s := man(index)
+	var at: Variant = _charge_pos(who)
+	return s != null and at != null and s.pos.distance_to(at) <= CALL_NEAR
+
+
+## Sends spearman `index` back to where he was called away from
+## (call_over) - his training camp: there training goes on. False if he
+## wasn't called (or was given another charge since, or it is gone).
+func send_back(index: int) -> bool:
+	var s := man(index)
+	if s == null or s.called_from == null or _charge_pos(s.called_from) == null:
+		return false
+	var to := s.called_from
+	assign(index, to)
+	return true
+
+
+## Puts spearman `index` at `at` at once (a story's cut: carried home after
+## a fall), standing, whatever he was after let go; his charge stays.
+func put(index: int, at: Vector2) -> void:
+	var s := man(index)
+	if s == null:
+		return
+	s.prey = null
+	s.hunted = false
+	s.trailing = false
+	s.path = PackedVector2Array()
+	s.path_i = 0
+	s.goal = Vector2.INF
+	s.charge_last = Vector2.INF
+	_carry(s, "")
+	s.task = []
+	_stand(s)
+	_place(s, paths.walkable_position(at) if paths else at)
+
+
+## The training camp spearman `index` trains at - sent there, or called
+## away from it (null: none).
+func camp_of(index: int) -> PlacedBuilding:
+	var s := man(index)
+	if s == null:
+		return null
+	for c: Object in [s.charge, s.called_from]:
+		if is_camp(c):
+			return c as PlacedBuilding
+	return null
 
 
 # ---------------------------------------------------------------------------
@@ -293,6 +607,8 @@ func _process(delta: float) -> void:
 func _think(s: Spearman, delta: float, cam: Camera3D) -> void:
 	s.cooldown -= delta
 	s.moving = false
+	var rested := s.rest_t if not (awake_while.is_valid() and awake_while.call()) else 0.0
+	s.rest_t = 0.0 # (awake - unless he stands at rest, below)
 	if s.charge is Nests.Nest and not (s.charge as Nests.Nest).alive:
 		# The nest is done for: back to whom he guarded.
 		s.charge = s.before
@@ -304,25 +620,43 @@ func _think(s: Spearman, delta: float, cam: Camera3D) -> void:
 	if s.state == St.POKE:
 		_poke(s, delta, cam)
 		return
-	# A monster diving close by: go for it.
-	if s.cooldown <= 0.0 and monsters and s.state != St.CHASE:
-		var m := _diver_near(s)
+	if s.state == St.DRILL:
+		_drill(s, delta, cam)
+		return
+	# A monster diving close by - else an outlaw fighting: go for it.
+	if s.cooldown <= 0.0 and s.state != St.CHASE:
+		var m: Object = _diver_near(s) if monsters else null
+		if m == null and outlaws:
+			m = outlaws.fighter_near(s.pos, FOE_REACT)
 		if m != null:
 			s.prey = m
 			s.state = St.CHASE
 			s.goal = Vector2.INF
+	if s.state != St.CHASE and not s.task.is_empty():
+		_do_task(s, delta)
+		return
 	if s.state == St.CHASE:
-		if not _diving(s.prey) and not (s.hunted and monsters.alive(s.prey)):
-			s.prey = null
-			s.hunted = false
-			_stand(s)
-			s.goal = Vector2.INF # back to his spot
-		else:
-			var at := _ground(monsters.body_position(s.prey))
-			if s.hunted and s.pos.distance_to(at) <= PROVOKE:
+		if not _still_after(s):
+			# His man down or run off (sent at him): the next of the band.
+			var next: Object = outlaws.next_near(s.prey, s.pos, FOLLOW_ON) \
+				if s.hunted and outlaws and s.prey is Outlaws.Outlaw else null
+			if next != null:
+				s.prey = next
+				s.goal = Vector2.INF
+			else:
+				s.prey = null
+				s.hunted = false
+				_stand(s)
+				s.goal = Vector2.INF # back to his spot (or his work)
+		if s.state == St.CHASE:
+			var at := _ground(_prey_body(s.prey))
+			if s.hunted and s.prey is Monsters.Monster and s.pos.distance_to(at) <= PROVOKE:
 				monsters.provoke(s.prey, s, s.pos)
 			if s.pos.distance_to(at) <= START:
-				_start_stab(s, cam)
+				if s.cooldown <= 0.0 or not (s.prey is Outlaws.Outlaw):
+					_start_stab(s, cam)
+				else:
+					_face(s, at - s.pos) # (squared up, his next thrust coming)
 			else:
 				var to := paths.walkable_position(at) if paths else at
 				if to.distance_to(s.goal) > REPLAN:
@@ -333,18 +667,122 @@ func _think(s: Spearman, delta: float, cam: Camera3D) -> void:
 	var spot: Variant = _spot(s)
 	if spot == null:
 		_stand(s)
+		s.rest_t = rested + delta
 		return
+	if _on_the_move(s, delta):
+		_trail(s, delta)
+		return
+	if s.trailing:
+		# His charge stopped: to his spot round it.
+		s.trailing = false
+		_stand(s)
+		s.goal = Vector2.INF
 	if s.state == St.GUARD:
-		if s.pos.distance_to(spot) > LEAVE and (spot as Vector2).distance_to(s.goal) > REPLAN:
+		var trainer := _camp_trainer(s)
+		var leave := TRAIN_NEAR * 0.5 if trainer else LEAVE
+		if s.pos.distance_to(spot) > leave and (spot as Vector2).distance_to(s.goal) > REPLAN:
 			_set_out(s, spot)
 			s.state = St.WALK
 		elif _can_poke(s):
 			_start_poke(s, cam)
+		elif trainer and _recruits_at(s):
+			# Recruits at the dummies: he shows them the thrust, again and
+			# again (and stays up).
+			_face(s, s.dummy - s.pos)
+			s.demo_wait -= delta
+			if s.demo_wait <= 0.0:
+				_start_drill(s, cam)
+		else:
+			s.rest_t = rested + delta # (at his spot, nothing to do: soon asleep)
 		return
 	if (spot as Vector2).distance_to(s.goal) > REPLAN:
 		_set_out(s, spot) # the charge moved on
 	if _follow(s, SPEED, delta):
 		_stand(s)
+
+
+## The step of his work under way (work()); the next once it is done.
+func _do_task(s: Spearman, delta: float) -> void:
+	s.state = St.TASK
+	var step: Array = s.task[s.task_i]
+	var done := false
+	match String(step[0]):
+		"walk":
+			var to: Vector2 = paths.walkable_position(step[1]) if paths else step[1]
+			if to.distance_to(s.goal) > 0.01:
+				_set_out(s, to)
+			done = _follow(s, SPEED, delta)
+		"act":
+			var was := _act_beat(step, s.task_t)
+			s.task_t += delta
+			var beat := _act_beat(step, s.task_t)
+			if beat != was and step.size() > 5 and String(step[5]) != "" and beat == _down_beat(step[2]):
+				var at: Vector2 = step[4]
+				struck.emit(String(step[5]), s.pos + (at - s.pos).limit_length(0.3))
+			_face(s, (step[4] as Vector2) - s.pos)
+			done = s.task_t >= float(step[1])
+		"carry":
+			_carry(s, String(step[1]))
+			done = true
+	if not done:
+		return
+	s.task_i += 1
+	s.task_t = 0.0
+	s.goal = Vector2.INF
+	if s.task_i < s.task.size():
+		return
+	s.task = []
+	_stand(s)
+	task_done.emit(_men.find(s), s.task_tag)
+
+
+## Where in its frames an "act" step is after t seconds.
+static func _act_beat(step: Array, t: float) -> int:
+	return int(t * float(step[3])) % (step[2] as Array).size()
+
+
+## The down-beat of a bend's frames: its deepest (highest) frame, the first
+## time it comes.
+static func _down_beat(frames: Array) -> int:
+	var best := 0
+	for i in frames.size():
+		if int(frames[i]) > int(frames[best]):
+			best = i
+	return best
+
+
+## Takes up a load (a resource icon on his head; "" sets it down).
+func _carry(s: Spearman, resource: String) -> void:
+	if resource == "":
+		if s.load:
+			s.load.visible = false
+		return
+	if s.load == null:
+		s.load = Sprite3D.new()
+		s.load.pixel_size = CameraController.SPRITE_PIXEL
+		s.load.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		s.load.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		s.load.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+		s.load.shaded = true
+		s.load.double_sided = true
+		Villagers.lit(s.load)
+		s.load.position = Vector3(0, LOAD_PX * CameraController.SPRITE_PIXEL, 0)
+		s.sprite.add_child(s.load)
+	s.load.texture = _load_icon(resource)
+	s.load.visible = true
+
+
+## A resource's icon as a carried load (cropped, outlined; cached).
+var _load_icons := {}
+func _load_icon(resource: String) -> Texture2D:
+	if not _load_icons.has(resource):
+		var icon_name: String = Villagers.CARRY_ICON.get(resource, resource)
+		var icon := Villagers.rgba(load(icon_name if icon_name.begins_with("res://") else Villagers.ICON % icon_name))
+		icon = icon.get_region(icon.get_used_rect())
+		var img := Image.create_empty(icon.get_width() + 2, icon.get_height() + 2, false, Image.FORMAT_RGBA8)
+		img.blit_rect(icon, Rect2i(Vector2i.ZERO, icon.get_size()), Vector2i.ONE)
+		_load_icons[resource] = ImageTexture.create_from_image(Villagers.outlined(img, img.get_width(), img.get_height()))
+	return _load_icons[resource]
 
 
 ## Plans a walk to `to`. A path starts at the center of his grid cell: if
@@ -362,14 +800,57 @@ func _stand(s: Spearman) -> void:
 	s.path_i = 0
 
 
-## Walks his path; true once at its end - or when there is none (his goal is
-## where he stands, or out of reach) or he got nowhere for STUCK seconds.
-func _follow(s: Spearman, speed: float, delta: float) -> bool:
+## Asleep at his spot (rest_t past REST_AFTER and his drowse).
+func _asleep(s: Spearman) -> bool:
+	return s.rest_t >= REST_AFTER + s.drowse
+
+
+## Whether his charge is a unit on the move (moved within STILL seconds).
+## (A unit standing: he keeps his place in its file.)
+func _on_the_move(s: Spearman, delta: float) -> bool:
+	if s.charge is PlacedBuilding or s.charge is Nests.Nest:
+		return false
+	var c: Variant = _charge_pos(s.charge)
+	if c == null:
+		return false
+	if s.charge_last == Vector2.INF:
+		s.charge_still = STILL
+	elif (c as Vector2).distance_to(s.charge_last) > 0.001:
+		s.charge_still = 0.0
+	else:
+		s.charge_still += delta
+	s.charge_last = c
+	if s.charge_still < STILL:
+		return true
+	WalkPaths.file_room(s.charge, s, s.pos, s.pos.distance_to(c))
+	return false
+
+
+## After his charge on the move, its way: the walk to it (planned again as
+## it goes on), no closer than his place in its file - he holds there while
+## it is nearer.
+func _trail(s: Spearman, delta: float) -> void:
+	var c: Vector2 = s.charge_last
+	s.state = St.WALK
+	if not s.trailing or c.distance_to(s.goal) > maxf(REPLAN, s.pos.distance_to(c) * TRAIL_REPLAN):
+		s.trailing = true
+		_set_out(s, c)
+	var room := WalkPaths.file_room(s.charge, s, s.pos,
+		WalkPaths.distance_along(s.pos, s.path, s.path_i, c))
+	if room > 0.0 and _follow(s, SPEED, delta, room) and not s.path.is_empty():
+		s.goal = Vector2.INF # at the walk's end, or stuck: plan it again
+
+
+## Walks his path (at most `limit` this frame); true once at its end - or
+## when there is none (his goal is where he stands, or out of reach) or he
+## got nowhere for STUCK seconds.
+func _follow(s: Spearman, speed: float, delta: float, limit := INF) -> bool:
 	if s.path_i >= s.path.size():
 		return true
 	var here := s.pos
 	var start := here
-	var step := speed * delta * (slow.call(here) as float if slow.is_valid() else 1.0)
+	var step := minf(speed * delta * (slow.call(here) as float if slow.is_valid() else 1.0), limit)
+	var allowed := step
 	while s.path_i < s.path.size():
 		var d := s.path[s.path_i] - here
 		if d.length() > step:
@@ -382,7 +863,7 @@ func _follow(s: Spearman, speed: float, delta: float) -> bool:
 	_place(s, here)
 	var moved := here.distance_to(start)
 	s.moving = moved > 0.0001
-	s.stuck_t = s.stuck_t + delta if moved < speed * delta * 0.1 else 0.0
+	s.stuck_t = s.stuck_t + delta if moved < allowed * 0.1 else 0.0
 	return s.path_i >= s.path.size() or s.stuck_t > STUCK
 
 
@@ -399,7 +880,29 @@ func _diver_near(s: Spearman) -> Object:
 
 
 func _diving(m: Object) -> bool:
-	return m != null and monsters.alive(m) and monsters.diving().has(m)
+	return m is Monsters.Monster and monsters.alive(m) and monsters.diving().has(m)
+
+
+## Whether he keeps after his prey: a monster still diving (or hunted, alive);
+## an outlaw still to be gone for and fighting (or sent at him).
+func _still_after(s: Spearman) -> bool:
+	if s.prey is Outlaws.Outlaw:
+		return outlaws != null and outlaws.targetable(s.prey) and (s.hunted or outlaws.fighting(s.prey))
+	return _diving(s.prey) or (s.hunted and s.prey is Monsters.Monster and monsters.alive(s.prey))
+
+
+## Whether `o` (a monster or an outlaw) is still there to strike.
+func _prey_alive(o: Object) -> bool:
+	if o is Outlaws.Outlaw:
+		return outlaws != null and outlaws.targetable(o)
+	return o is Monsters.Monster and monsters != null and monsters.alive(o)
+
+
+## `o`'s body (world: aiming at it) - a monster's, an outlaw's.
+func _prey_body(o: Object) -> Vector3:
+	if o is Outlaws.Outlaw:
+		return outlaws.body_position(o)
+	return monsters.body_position(o)
 
 
 ## Turns to the monster and starts the stab.
@@ -414,9 +917,9 @@ func _start_stab(s: Spearman, cam: Camera3D) -> void:
 ## Faces the monster and picks the stab row whose thrust points nearest to
 ## it on screen (from his hand).
 func _aim(s: Spearman, cam: Camera3D) -> void:
-	if cam == null or s.prey == null or not monsters.alive(s.prey):
+	if cam == null or s.prey == null or not _prey_alive(s.prey):
 		return
-	_aim_at(s, cam, monsters.body_position(s.prey))
+	_aim_at(s, cam, _prey_body(s.prey))
 
 
 ## The same for any point (world space).
@@ -440,10 +943,10 @@ func _aim_at(s: Spearman, cam: Camera3D, target: Vector3) -> void:
 ## up; the thrust spears the monster if it is still within REACH.
 func _stab(s: Spearman, delta: float, cam: Camera3D) -> void:
 	s.stab_t += delta
-	var alive := s.prey != null and monsters.alive(s.prey)
+	var alive := s.prey != null and _prey_alive(s.prey)
 	if alive and not s.struck:
 		_aim(s, cam)
-		var at := _ground(monsters.body_position(s.prey))
+		var at := _ground(_prey_body(s.prey))
 		if s.pos.distance_to(at) > REACH * 0.7:
 			# The last step in - never off walkable ground (water, a building).
 			var next := s.pos + (at - s.pos).limit_length(RUN * delta)
@@ -451,15 +954,27 @@ func _stab(s: Spearman, delta: float, cam: Camera3D) -> void:
 				_place(s, next)
 	if not s.struck and int(s.stab_t * STAB_FPS) >= FRAMES - 1:
 		s.struck = true
-		if alive and s.pos.distance_to(_ground(monsters.body_position(s.prey))) <= REACH:
-			monsters.spear(s.prey, s.pos)
+		if alive and s.pos.distance_to(_ground(_prey_body(s.prey))) <= REACH:
+			if s.prey is Outlaws.Outlaw:
+				outlaws.hurt(s.prey, FOE_DAMAGE, s.pos, s)
+			else:
+				monsters.spear(s.prey, s.pos)
 	if s.stab_t >= FRAMES / STAB_FPS + STAB_HOLD:
 		_stand(s)
 		s.goal = Vector2.INF # back to his spot
-		s.cooldown = COOLDOWN
-		if s.hunted and monsters.alive(s.prey):
+		if s.prey is Outlaws.Outlaw:
+			# A man fights back: at him again after a moment (or on to the
+			# next of the band, sent at them: the chase picks him).
+			s.cooldown = FOE_COOLDOWN
+			if s.hunted or _still_after(s):
+				s.state = St.CHASE
+			else:
+				s.prey = null
+		elif s.hunted and _prey_alive(s.prey):
+			s.cooldown = COOLDOWN
 			s.state = St.CHASE # missed: after it again
 		else:
+			s.cooldown = COOLDOWN
 			s.prey = null
 			s.hunted = false
 
@@ -495,11 +1010,96 @@ func _poke(s: Spearman, delta: float, cam: Camera3D) -> void:
 		s.cooldown = POKE_COOLDOWN + _rng.randf() * POKE_JITTER
 
 
-## His spot around the charge (null if the charge is gone).
+## A spearman sent to a training camp who holds one of its dummies (trains
+## there once at his place; the rest keep close by).
+func _camp_trainer(s: Spearman) -> bool:
+	return is_camp(s.charge) and _charge_pos(s.charge) != null and not _drill_spot(s).is_empty()
+
+
+func _start_drill(s: Spearman, cam: Camera3D) -> void:
+	s.state = St.DRILL
+	s.stab_t = 0.0
+	s.path = PackedVector2Array()
+	_aim_at(s, cam, _dummy_point(s))
+
+
+## Showing the thrust (the stab, at the dummy - it takes no harm); then a
+## moment before the next (DEMO_EVERY).
+func _drill(s: Spearman, delta: float, _cam: Camera3D) -> void:
+	s.stab_t += delta
+	if s.stab_t >= FRAMES / STAB_FPS + STAB_HOLD:
+		_stand(s)
+		s.demo_wait = DEMO_EVERY + _rng.randf() * DEMO_JITTER
+
+
+## The middle of the dummy he shows the thrust at (world).
+func _dummy_point(s: Spearman) -> Vector3:
+	var d := s.dummy if s.dummy.is_finite() else s.pos + Vector2.RIGHT
+	return Vector3(d.x, gen.walk_at(d) + 0.25, d.y)
+
+
+## A trainer's place at his training camp: TRAIN_FRONT in front of the
+## dummy he holds (_dummy_of; mesh meta "dummies"), and that dummy -
+## [where he stands, the dummy] (map positions); [] if each has its man.
+func _drill_spot(s: Spearman) -> Array:
+	var b := s.charge as PlacedBuilding
+	var c := Vector2(b.node.position.x, b.node.position.z)
+	var mi := b.node as MeshInstance3D
+	var dummies: PackedVector3Array = mi.mesh.get_meta("dummies", PackedVector3Array()) \
+			if mi and mi.mesh else PackedVector3Array()
+	if dummies.is_empty():
+		var p := c + Vector2.from_angle(s.angle) * _charge_radius(b)
+		return [paths.walkable_position(p) if paths else p, c]
+	var k := _dummy_of(s, b, dummies.size())
+	if k < 0:
+		return []
+	var d := dummies[k]
+	var stand := b.node.transform * (d + Vector3(0, 0, TRAIN_FRONT))
+	var at := b.node.transform * d
+	var p2 := Vector2(stand.x, stand.z)
+	return [paths.walkable_position(p2) if paths else p2, Vector2(at.x, at.z)]
+
+
+## Which of camp b's n dummies spearman s holds (-1: none - each has its
+## man). The men sent there hold the one of their slot (assign: the first
+## free, so a man sent back takes his again); any more step in, in slot
+## order, where a dummy falls free.
+func _dummy_of(s: Spearman, b: PlacedBuilding, n: int) -> int:
+	var men: Array[Spearman] = []
+	for o in _men:
+		if o.charge == b:
+			men.append(o)
+	men.sort_custom(func(x: Spearman, y: Spearman) -> bool:
+		return x.slot < y.slot or (x.slot == y.slot and _men.find(x) < _men.find(y)))
+	var held := {}
+	var rest: Array[Spearman] = []
+	for o in men:
+		if o.slot < n and not held.has(o.slot):
+			held[o.slot] = o
+			if o == s:
+				return o.slot
+		else:
+			rest.append(o)
+	var r := rest.find(s)
+	for k in n:
+		if not held.has(k):
+			if r == 0:
+				return k
+			r -= 1
+	return -1
+
+
+## His spot around the charge (null if the charge is gone) - at a training
+## camp, if he holds one of its dummies: his place by it (_drill_spot).
 func _spot(s: Spearman) -> Variant:
 	var c: Variant = _charge_pos(s.charge)
 	if c == null:
 		return null
+	if is_camp(s.charge):
+		var ds := _drill_spot(s)
+		if not ds.is_empty():
+			s.dummy = ds[1]
+			return ds[0]
 	var p: Vector2 = c + Vector2.from_angle(s.angle) * _charge_radius(s.charge)
 	return paths.walkable_position(p) if paths else p
 
@@ -542,7 +1142,7 @@ func _ground(p: Vector3) -> Vector2:
 
 
 func _place(s: Spearman, p: Vector2) -> void:
-	s.sprite.position = Vector3(p.x, gen.surface_at(p) + 0.03, p.y)
+	s.sprite.position = Vector3(p.x, gen.walk_at(p) + 0.03, p.y)
 
 
 ## Faces the way he goes (on screen; the art faces right).
@@ -555,9 +1155,23 @@ func _face(s: Spearman, dir: Vector2) -> void:
 		s.sprite.flip_h = sx < 0.0
 
 
-func _animate(s: Spearman, delta: float, _cam: Camera3D) -> void:
-	if s.state in [St.STAB, St.POKE]:
+func _animate(s: Spearman, delta: float, cam: Camera3D) -> void:
+	var asleep := _asleep(s)
+	if s.zz == null and asleep:
+		s.zz = Villagers.sleep_mark()
+		s.sprite.add_child(s.zz)
+	if s.zz != null:
+		Villagers.place_sleep_mark(s.zz, asleep, Vector2(CELL.y * 0.5 - 1.0, _lie_h), s.sprite.flip_h,
+			float(_men.find(s)) * 0.43, cam)
+	if asleep:
+		s.sprite.frame = _lie_row * FRAMES
+	elif s.state in [St.STAB, St.POKE, St.DRILL]:
 		s.sprite.frame = s.aim_row * FRAMES + mini(int(s.stab_t * STAB_FPS), FRAMES - 1)
+	elif s.state == St.TASK and not s.moving and s.task_i < s.task.size() \
+			and String(s.task[s.task_i][0]) == "act":
+		var step: Array = s.task[s.task_i]
+		var frames: Array = step[2]
+		s.sprite.frame = _bend_row * FRAMES + int(frames[int(s.task_t * float(step[3])) % frames.size()])
 	elif s.moving:
 		s.walk_t += delta * (12.0 if s.state == St.CHASE else 8.0)
 		s.sprite.frame = int(s.walk_t) % FRAMES
@@ -595,6 +1209,7 @@ func hurt(target: Object, amount: float) -> void:
 		return
 	var s := target as Spearman
 	s.health -= amount
+	s.rest_t = 0.0 # (woken: up on his feet)
 	damaged.emit(s.pos)
 	if s.health <= 0.0:
 		_die(s)
@@ -626,7 +1241,8 @@ func _update_bar(s: Spearman, cam: Camera3D) -> void:
 	if not s.bar.visible:
 		return
 	s.bar.texture = Villagers.health_bar_texture(s.health, MAX_HEALTH)
-	s.bar.position = s.sprite.position + cam.global_basis.y * BAR_LIFT_PX * CameraController.SPRITE_PIXEL
+	var lift := _lie_h + 2.0 if _asleep(s) else BAR_LIFT_PX
+	s.bar.position = s.sprite.position + cam.global_basis.y * lift * CameraController.SPRITE_PIXEL
 
 
 ## At night: the torch sheet, and flame + light at the stick's tip (in
@@ -666,7 +1282,7 @@ func pick(origin: Vector3, dir: Vector3, up: Vector3) -> int:
 		var c := _men[i].sprite.position + up * (BODY_PX * px)
 		var t := (c - origin).dot(dir)
 		var off := (c - origin) - dir * t
-		if absf(off.dot(up)) < SRC * 0.6 * px and (off - up * off.dot(up)).length() < SRC * 0.5 * px \
+		if absf(off.dot(up)) < CELL.y * 0.6 * px and (off - up * off.dot(up)).length() < CELL.x * 0.5 * px \
 				and t < best_t:
 			best = i
 			best_t = t
@@ -733,7 +1349,7 @@ func _update_marker(cam: Camera3D) -> void:
 			add_child(m)
 			_markers.append(m)
 		var s := _sel[k]
-		var lift := BAR_LIFT_PX + Villagers.BAR_H + 2.0 if s.bar.visible else SRC + 4.0
+		var lift := BAR_LIFT_PX + Villagers.BAR_H + 2.0 if s.bar.visible else CELL.y + 4.0
 		_markers[k].visible = true
 		_markers[k].position = s.sprite.position + cam.global_basis.y * (lift + bob) * CameraController.SPRITE_PIXEL
 
@@ -744,12 +1360,25 @@ func describe(index: int) -> Dictionary:
 	if s == null:
 		return {}
 	var text := ""
-	if s.state in [St.CHASE, St.STAB]:
+	if s.state in [St.CHASE, St.STAB] and s.prey is Outlaws.Outlaw:
+		text = "Fighting an outlaw!"
+	elif s.state in [St.CHASE, St.STAB]:
 		text = "Going for a diving monster with his spear!"
+	elif _camp_trainer(s):
+		if not _training(s):
+			text = "On his way to the training camp, to train men."
+		elif _recruits_at(s):
+			text = "Training the recruits: showing them the thrust."
+		else:
+			text = "At the training camp, waiting for recruits."
 	elif _charge_pos(s.charge) == null:
 		text = "Standing watch. Right-click a building or someone for him to guard, or a monster nest to attack."
 	elif s.charge is Nests.Nest:
 		text = "Poking the monster nest with his spear!"
+	elif _asleep(s):
+		text = "Asleep at his post - up the moment he is needed."
+	elif is_camp(s.charge):
+		text = "At the training camp. Every dummy has its trainer."
 	else:
 		text = "Keeping close to %s." % _charge_name(s.charge)
 	var job := "Spearman · right-click to assign (Shift: all)"
@@ -789,7 +1418,7 @@ func _new_name() -> String:
 func _make_sheet() -> void:
 	var npc := Villagers.rgba(load(SHEET))
 	var art := Villagers.rgba(load(SPEAR))
-	var stab_row := ROW_STAB if npc.get_height() >= (ROW_STAB + 1) * SRC else ROW_WALK
+	var stab_row := ROW_STAB if npc.get_height() >= (ROW_STAB + 1) * CELL.y else ROW_WALK
 	var poses: Array[Dictionary] = []
 	for i in art.get_width() / SPEAR_PX:
 		poses.append(_spear_pose(art.get_region(Rect2i(i * SPEAR_PX, 0, SPEAR_PX, SPEAR_PX))))
@@ -814,20 +1443,33 @@ func _make_sheet() -> void:
 			var pose: Dictionary = aim if f == FRAMES - 1 else poses[mini(WINDUP[f], poses.size() - 1)]
 			row.append([stab_row, f, STAB_HAND[f], pose])
 		rows.append(row)
+	# Last, the work poses: the body's bend row, the spear set aside.
+	var bend_row := Villagers.ROW_PUT if npc.get_height() >= (Villagers.ROW_PUT + 1) * CELL.y else ROW_WALK
+	var no_spear := {"img": null, "grip": Vector2i.ZERO, "angle": 0.0}
+	var bend: Array = []
+	for f in FRAMES:
+		bend.append([bend_row, f, Vector2i.ZERO, no_spear])
+	_bend_row = rows.size()
+	rows.append(bend)
 	# Canvas: everything in every frame, the body centered, 1 px for the outline.
 	var lo := Vector2i.ZERO
-	var hi := Vector2i(SRC, SRC)
+	var hi := CELL
 	for row: Array in rows:
 		for c: Array in row:
+			if (c[3] as Dictionary).img == null:
+				continue
 			var at: Vector2i = c[2] - (c[3] as Dictionary).grip
 			lo = lo.min(at)
 			hi = hi.max(at + Vector2i(SPEAR_PX, SPEAR_PX))
-	var half := maxi(SRC / 2 - lo.x, hi.x - SRC / 2) + 1
+	# (Room too for him lying, his torch planted at his head, and his spear
+	# laid before him: 2 rows below the feet.)
+	var half := maxi(maxi(CELL.x / 2 - lo.x, hi.x - CELL.x / 2) + 1, CELL.y / 2 + 3)
 	_fw = half * 2
-	_fh = hi.y - lo.y + 2
-	var body := Vector2i(half - SRC / 2, 1 - lo.y)
-	_feet = _fh - (body.y + SRC)
-	var img := Image.create_empty(FRAMES * _fw, rows.size() * _fh, false, Image.FORMAT_RGBA8)
+	_fh = maxi(hi.y, CELL.y + 2) - lo.y + 2
+	var body := Vector2i(half - CELL.x / 2, 1 - lo.y)
+	_feet = _fh - (body.y + CELL.y)
+	_lie_row = rows.size()
+	var img := Image.create_empty(FRAMES * _fw, (rows.size() + 1) * _fh, false, Image.FORMAT_RGBA8)
 	var torch := img.duplicate() as Image
 	_tips.clear()
 	for r in rows.size():
@@ -838,30 +1480,80 @@ func _make_sheet() -> void:
 			# end disappears behind the body.
 			var pose: Dictionary = c[3]
 			for im: Image in [img, torch]:
-				im.blend_rect(pose.img, Rect2i(0, 0, SPEAR_PX, SPEAR_PX), o + c[2] - pose.grip)
-				im.blend_rect(npc, Rect2i(c[1] * SRC, c[0] * SRC, SRC, SRC), o)
+				if pose.img != null:
+					im.blend_rect(pose.img, Rect2i(0, 0, SPEAR_PX, SPEAR_PX), o + c[2] - pose.grip)
+				im.blend_rect(npc, Rect2i(c[1] * CELL.x, c[0] * CELL.y, CELL.x, CELL.y), o)
 			# Torch: a stick held up in the back hand (as the villagers do:
-			# beside the middle of the widest row, the arms).
+			# behind the middle of the widest row, the arms).
 			var arms := _arms(npc, c[0], c[1])
-			var at := o + Vector2i(arms.x - 2, arms.y)
+			var at := o + Vector2i(arms.x - 3, arms.y)
 			for dy in STICK_PX:
 				torch.set_pixel(at.x, at.y - dy, STICK)
 			_tips.append(at - Vector2i(f * _fw, r * _fh) - Vector2i(0, STICK_PX))
+	_lay_row(npc, poses, img, torch)
 	_sheet = ImageTexture.create_from_image(Villagers.outlined(img, _fw, _fh))
 	_sheet_torch = ImageTexture.create_from_image(Villagers.outlined(torch, _fw, _fh))
 
 
-## The arms in an NPC frame: (middle x, y) of its widest row of pixels.
+## The row at rest (_lie_row, every frame alike): his sleeping pose
+## (Villagers.sleep_art: on his back, head to the right, a knee up) on the
+## feet's line, centered across - else walk frame Villagers.SLEEP_FRAME
+## turned on its side; his spear (its flattest pose) laid on the ground
+## before him; in `torch` the stick planted upright at his head.
+func _lay_row(npc: Image, poses: Array[Dictionary], img: Image, torch: Image) -> void:
+	var lie: Image = Villagers.sleep_art(SHEET)
+	var low := 0
+	if lie == null:
+		lie = Image.create_empty(CELL.y, CELL.x, false, Image.FORMAT_RGBA8)
+		low = -1
+		var high := CELL.x
+		for y in CELL.y:
+			for x in CELL.x:
+				var c := npc.get_pixel(Villagers.SLEEP_FRAME * CELL.x + x, ROW_WALK * CELL.y + y)
+				if c.a > 0.5:
+					lie.set_pixel(CELL.y - 1 - y, x, c)
+					high = mini(high, x)
+					low = maxi(low, x)
+		lie = lie.get_region(Rect2i(0, high, CELL.y, maxi(1, low - high + 1)))
+	_lie_h = lie.get_height()
+	var flat: Dictionary = poses[0]
+	for p: Dictionary in poses:
+		if absf(float(p.angle)) < absf(float(flat.angle)):
+			flat = p
+	var floor_y := _fh - _feet - 1
+	var x0 := (_fw - lie.get_width()) / 2
+	for f in FRAMES:
+		var o := Vector2i(f * _fw, _lie_row * _fh)
+		for im: Image in [img, torch]:
+			im.blend_rect(lie, Rect2i(Vector2i.ZERO, lie.get_size()), o + Vector2i(x0, floor_y + 1 - _lie_h))
+			# The spear: its shaft's row on the ground, 2 rows before him.
+			var spear: Image = flat.img
+			var used := spear.get_used_rect()
+			im.blend_rect(spear, used, o + Vector2i((_fw - used.size.x) / 2, floor_y + 2 - used.size.y / 2))
+		var at := o + Vector2i(x0 + lie.get_width() + 1, floor_y)
+		for dy in STICK_PX + 2:
+			torch.set_pixel(at.x, at.y - dy, STICK)
+		_tips.append(at - o - Vector2i(0, STICK_PX + 2))
+
+
+## The arms in a body frame: (middle x, y) of its widest row of pixels
+## among the top Villagers.SPEC_ARMS rows of the figure (the shoulders, not
+## a hand swung low).
 static func _arms(npc: Image, row: int, frame: int) -> Vector2i:
-	var best := Vector2i(SRC / 2, 5)
+	var best := Vector2i(CELL.x / 2, 7)
 	var widest := 0
-	for y in SRC:
-		var lo := SRC
+	var top := -1
+	for y in CELL.y:
+		if top >= 0 and y >= top + Villagers.SPEC_ARMS:
+			break
+		var lo := CELL.x
 		var hi := -1
-		for x in SRC:
-			if npc.get_pixel(frame * SRC + x, row * SRC + y).a > 0.5:
+		for x in CELL.x:
+			if npc.get_pixel(frame * CELL.x + x, row * CELL.y + y).a > 0.5:
 				lo = mini(lo, x)
 				hi = maxi(hi, x)
+		if hi >= 0 and top < 0:
+			top = y
 		if hi - lo + 1 > widest:
 			widest = hi - lo + 1
 			best = Vector2i((lo + hi) / 2, y)
@@ -903,10 +1595,11 @@ func _make_sprite() -> Sprite3D:
 	var s := Sprite3D.new()
 	s.texture = _sheet
 	s.hframes = FRAMES
-	s.vframes = 1 + _aims.size()
+	s.vframes = _lie_row + 1
 	s.pixel_size = CameraController.SPRITE_PIXEL
 	s.centered = false
 	s.offset = Vector2(-_fw * 0.5, -_feet)
+	s.modulate = Villagers.SPEC_LIGHT # (the lord's colours in the units' light)
 	s.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	s.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	s.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD

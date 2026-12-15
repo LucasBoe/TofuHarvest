@@ -27,6 +27,17 @@ extends Node3D
 ## or not, until the nest calms down. A nest poked to pieces takes its
 ## monsters with it (they burst), and its swamp stays empty.
 ##
+## Nest guards: besides those, every nest keeps GUARDS of its own that never
+## stray from it - so the swamp right round a nest is the dangerous part of
+## any road through it. They hover round it all night; by day they keep
+## inside the hive until someone comes within GUARD_WAKE of it (or it is
+## poked), then climb out one by one, shrieking. They go for anyone within
+## GUARD_LEASH of the nest as fiercely as its defenders (DEFEND_*; torches
+## don't scare them, the fire's light still does) and leave be whoever gets
+## past it. By day, with nobody within GUARD_LEASH for GUARD_CALM s, they
+## crawl back in. One lost is made up every GUARD_REGROW s. A nest fighting
+## a story's set brood keeps them in (brood), as does any in `unguarded`.
+##
 ## Animations: horizontal strips of FRAME x FRAME frames, played at FPS
 ## (sprites/characters/monster_<name>.png).
 ##   fly     loop while hovering and flying
@@ -69,9 +80,10 @@ const FLAP_EASE := 8.0
 const RISE_AT := 0.70
 const HIDE_AT := 0.29
 const HIDE_SPREAD := 0.025
-## One monster per this many swamp cells, at most MAX_MONSTERS.
-const CELLS_PER_MONSTER := 1.25
-const MAX_MONSTERS := 40
+## One monster per this many swamp cells, at most MAX_MONSTERS (cut by 60%
+## from one per 1.25 cells, at most 40).
+const CELLS_PER_MONSTER := 3.125
+const MAX_MONSTERS := 16
 ## Seconds over which the night's monsters appear, and how long one takes to
 ## rise out of the swamp to its hover height.
 const RISE_SPREAD := 20.0
@@ -154,6 +166,20 @@ const DEFEND_RANGE := 7.0
 const DEFEND_STING := 3.0
 const DEFEND_COOLDOWN := Vector2(0.7, 1.4)
 const DEFEND_PERSON_COOLDOWN := Vector2(1.2, 2.2)
+## Nest guards (see the top): how many a nest keeps; how near someone has
+## to come to bring them out by day; how far from the nest they go for
+## anyone (and give up a dive beyond it, plus GUARD_GIVE_UP); how far from it
+## they hover with nobody near; how long nobody may be near by day before
+## they go back in; and how long the nest takes to make up one lost.
+const GUARDS := 3
+const GUARD_WAKE := 6.5
+const GUARD_LEASH := 9.0
+const GUARD_GIVE_UP := 2.0
+const GUARD_ORBIT := Vector2(1.5, 4.0)
+const GUARD_CALM := 5.0
+const GUARD_REGROW := 90.0
+## Seconds between looks for people near the nests (their hidden guards).
+const GUARD_LOOK := 0.25
 ## Speared: drawn as a white silhouette (unshaded) for the frame it is hit,
 ## then the burst - knocked back away from the spear at KNOCKBACK, slowing
 ## as it bursts.
@@ -202,6 +228,19 @@ var _cam: Camera3D
 ## Angry nests sending out monsters: nest -> [seconds to the next one, how
 ## many of the first wave are still to come].
 var _rousing := {}
+## A nest's brood, where set: how many more monsters it may still send out
+## (nest -> count) - a fight of a set size (a story's). Not set: it sends
+## them out without end while angry (DEFENDERS at a time).
+var brood := {}
+## Nests whose guards stay in the hive (nest -> true): a story's own fight.
+var unguarded := {}
+## Nests keep guards at all (off: none come out anywhere).
+var guarded := true
+## Nest -> seconds until it makes up a lost guard (set once its first guards
+## are made).
+var _regrow := {}
+## Seconds until the next look for people near the nests.
+var _guard_look := 0.0
 ## Stinger tip in the strike frame: art pixels from the sprite center
 ## (x right, y up; the art faces left).
 var _tip := Vector2(-6.5, -7.5)
@@ -242,6 +281,10 @@ class Monster:
 	## it came out of to defend (while that is angry).
 	var nest: Nests.Nest
 	var defends: Nests.Nest
+	## The nest it guards (null: not a guard), and for how long nobody has
+	## been near that nest.
+	var guards: Nests.Nest
+	var calm := 0.0
 	## Angle around the person it circles, and which way it goes round.
 	var orbit := 0.0
 	var spin := 1.0
@@ -269,6 +312,8 @@ func build(p_gen: LandGenerator, p_village: Village) -> void:
 	_pending.clear()
 	_person_ready.clear()
 	_rousing.clear()
+	_regrow.clear()
+	_guard_look = 0.0
 	_tonight = false
 	_rng.seed = gen.settings.world_seed + 666
 	if _tex.is_empty():
@@ -292,6 +337,7 @@ func _process(delta: float) -> void:
 	_clock += delta
 	_schedule(delta)
 	_defend_nests(delta)
+	_guard_nests(delta)
 	if count() == 0:
 		return # (all hidden: nothing to do by day)
 	_cam = get_viewport().get_camera_3d()
@@ -322,7 +368,7 @@ func _schedule(delta: float) -> void:
 		var hidden := 0
 		var night := _night_count()
 		for m in _monsters.duplicate():
-			if m.state != St.HIDDEN:
+			if m.state != St.HIDDEN or m.guards:
 				continue
 			if hidden >= night:
 				_remove(m) # (more hid than the swamps feed: nests' defenders)
@@ -334,8 +380,8 @@ func _schedule(delta: float) -> void:
 			_pending.append(_rng.randf_range(0.0, RISE_SPREAD))
 	elif not _out() and _tonight:
 		_pending.clear()
-		if count() == 0:
-			_tonight = false
+		if not _monsters.any(func(m: Monster) -> bool: return m.state != St.HIDDEN and m.guards == null):
+			_tonight = false # (guards out by day don't count)
 	for i in range(_pending.size() - 1, -1, -1):
 		_pending[i] -= delta
 		if _pending[i] <= 0.0:
@@ -343,7 +389,7 @@ func _schedule(delta: float) -> void:
 			_rise()
 	if _tonight:
 		for m in _monsters.duplicate():
-			if m.state == St.HIDDEN and _out(m.dawn):
+			if m.state == St.HIDDEN and m.guards == null and _out(m.dawn):
 				m.timer += delta
 				if m.timer >= m.wait:
 					_wake(m)
@@ -467,7 +513,7 @@ func spawn_now() -> void:
 	_pending.clear()
 	var hidden := 0
 	for m in _monsters.duplicate():
-		if m.state == St.HIDDEN:
+		if m.state == St.HIDDEN and m.guards == null:
 			hidden += 1
 			if _wake(m):
 				_idle(m)
@@ -479,12 +525,21 @@ func spawn_now() -> void:
 			m.height = _px(HOVER_PX)
 
 
-## Dev (the console's `npc monster`): a monster out at `at` (map position),
-## hovering; by day it soon flies off to hide.
-func dev_spawn(at: Vector2) -> void:
+## A monster out at `at` (map position), hovering - or (`rise`) rising out
+## of the ground there to hover, as from a swamp: one come out of the dark
+## (RoadHome: the pack round the camp). By day it soon flies off to hide.
+func arrive(at: Vector2, rise := false) -> void:
 	var m := _new_monster(at)
+	if rise:
+		_start_rise(m, _px(SINK_PX), _px(HOVER_PX))
+		return
 	_idle(m)
 	m.height = _px(HOVER_PX)
+
+
+## Dev (the console's `npc monster`): one arrives at `at`.
+func dev_spawn(at: Vector2) -> void:
+	arrive(at)
 
 
 ## Dev: map position of the first monster out (null if none).
@@ -502,6 +557,21 @@ func count() -> int:
 		if m.state != St.HIDDEN:
 			n += 1
 	return n
+
+
+## The nearest monster out (not hidden, rising or bursting) within `r` of
+## `p` (map positions), or null.
+func first_near(p: Vector2, r: float) -> Monster:
+	var best: Monster = null
+	var best_d := r
+	for m in _monsters:
+		if m.state in [St.HIDDEN, St.RISE, St.DIE]:
+			continue
+		var d := m.pos.distance_to(p)
+		if d < best_d:
+			best_d = d
+			best = m
+	return best
 
 
 ## The monsters diving at someone right now (spearmen stab these).
@@ -573,9 +643,11 @@ func spear(m: Monster, from: Vector2) -> void:
 func _think(m: Monster, delta: float, people: Dictionary) -> void:
 	m.timer += delta
 	m.cooldown -= delta
-	if not _out(m.dawn) and not _defending(m) and m.state not in [St.HOME, St.LAND, St.HURT, St.DIE]:
+	if m.guards:
+		_guard_watch(m, delta, people)
+	elif not _out(m.dawn) and not _defending(m) and m.state not in [St.HOME, St.LAND, St.HURT, St.DIE]:
 		_go_hide(m)
-	elif (m.state in [St.IDLE, St.FLY] or (m.state == St.ATTACK and not m.brave)) \
+	if (m.state in [St.IDLE, St.FLY] or (m.state == St.ATTACK and not m.brave)) \
 			and _light(m, m.pos) != Vector2.ZERO:
 		_scare(m)
 	match m.state:
@@ -617,7 +689,10 @@ func _think(m: Monster, delta: float, people: Dictionary) -> void:
 				m.timer = 0.0
 				m.land_from = m.height
 			elif m.timer >= HOME_RETRY:
-				_go_hide(m) # (another spot)
+				if m.guards:
+					_guard_home(m)
+				else:
+					_go_hide(m) # (another spot)
 		St.LAND:
 			_steer(m, m.target, delta, SPEED)
 			var k := clampf(m.timer / LAND_TIME, 0.0, 1.0)
@@ -669,7 +744,7 @@ func _scare(m: Monster) -> void:
 	m.striking = false
 	m.circling = null
 	m.cooldown = maxf(m.cooldown, COOLDOWN.x)
-	m.target = _unlit(m.pos + _light(m, m.pos).normalized() * 2.0, not _defending(m))
+	m.target = _unlit(m.pos + _light(m, m.pos).normalized() * 2.0, not _fierce(m))
 	_play(m, "hurt")
 
 
@@ -705,9 +780,10 @@ func _hide_spot(from: Vector2) -> Vector2:
 
 
 ## Sunk into the swamp: gone from sight (and silent) until dusk (_schedule);
-## that swamp's nest is its nest now.
+## that swamp's nest is its nest now. (A guard: back inside its hive.)
 func _hide(m: Monster) -> void:
-	m.nest = nests.at_cell(gen.cell_at(m.pos)) if nests else null
+	if m.guards == null:
+		m.nest = nests.at_cell(gen.cell_at(m.pos)) if nests else null
 	m.state = St.HIDDEN
 	m.timer = 0.0
 	m.wait = INF
@@ -719,11 +795,13 @@ func _hide(m: Monster) -> void:
 ## Where to fly next: round the nearest person about who isn't crowded yet;
 ## else lurk by a building, or roam - never into light, nor off the map.
 func _next_target(m: Monster, people: Dictionary) -> Vector2:
+	if m.guards:
+		return _guard_target(m, people)
 	m.circling = _person_for(m, people)
 	if m.circling != null:
 		var person: Vector2 = people[m.circling]
 		m.orbit += _rng.randf_range(0.6, 1.5) * m.spin
-		return _unlit(person + Vector2.from_angle(m.orbit) * _rng.randf_range(ORBIT.x, ORBIT.y), not _defending(m))
+		return _unlit(person + Vector2.from_angle(m.orbit) * _rng.randf_range(ORBIT.x, ORBIT.y), not _fierce(m))
 	var places := _places()
 	if not places.is_empty() and _rng.randf() < LURK:
 		var at := places[_rng.randi() % places.size()]
@@ -761,15 +839,18 @@ func _places() -> PackedVector2Array:
 	return out
 
 
-## Dive at the nearest person in range who stands in the dark (defenders:
-## out of the fire's light; from DEFEND_RANGE).
+## Dive at the nearest person in range who stands in the dark (defenders
+## and guards: out of the fire's light; from DEFEND_RANGE; guards: only
+## those within GUARD_LEASH of their nest).
 func _try_attack(m: Monster, people: Dictionary) -> bool:
 	if m.cooldown > 0.0:
 		return false
 	var best: Object = null
-	var best_d := DEFEND_RANGE if _defending(m) else ATTACK_RANGE
+	var best_d := DEFEND_RANGE if _fierce(m) else ATTACK_RANGE
 	for key: Object in people:
 		var p: Vector2 = people[key]
+		if m.guards and p.distance_to(m.guards.pos) > GUARD_LEASH:
+			continue
 		if p.distance_to(m.pos) < best_d and _clock >= _person_ready.get(key, 0.0) \
 				and _light(m, p) == Vector2.ZERO:
 			best = key
@@ -795,7 +876,7 @@ func _crowd_attacks(people: Dictionary) -> void:
 		var close := 0
 		var pick: Monster = null
 		for m in _monsters:
-			if m.state in [St.IDLE, St.FLY] and m.pos.distance_to(light) < guard.w:
+			if m.guards == null and m.state in [St.IDLE, St.FLY] and m.pos.distance_to(light) < guard.w:
 				close += 1
 				if m.cooldown <= 0.0 and (pick == null or m.pos.distance_to(at) < pick.pos.distance_to(at)):
 					pick = m
@@ -814,7 +895,7 @@ func _attack(m: Monster, key: Object, brave: bool, at: Vector2) -> void:
 	m.struck = false
 	var right := _screen_right()
 	m.side = 1.0 if (m.pos - at).dot(right) >= 0.0 else -1.0
-	var wait := DEFEND_PERSON_COOLDOWN if _defending(m) else PERSON_COOLDOWN
+	var wait := DEFEND_PERSON_COOLDOWN if _fierce(m) else PERSON_COOLDOWN
 	_person_ready[key] = _clock + _rng.randf_range(wait.x, wait.y)
 
 
@@ -822,8 +903,9 @@ func _attack(m: Monster, key: Object, brave: bool, at: Vector2) -> void:
 ## stinger tip touching them as the sting lands), following them while it
 ## strikes; then off again (fleeing if it ends up in light).
 func _dive(m: Monster, delta: float, people: Dictionary) -> void:
-	if not people.has(m.victim) or (not m.striking and m.timer > ATTACK_TIMEOUT):
-		_end_dive(m, people) # gone home, or out of reach
+	if not people.has(m.victim) or (not m.striking and m.timer > ATTACK_TIMEOUT) \
+			or (m.guards and (people[m.victim] as Vector2).distance_to(m.guards.pos) > GUARD_LEASH + GUARD_GIVE_UP):
+		_end_dive(m, people) # gone home, out of reach, or (a guard's) got past
 		return
 	var at := _strike_point(m, people[m.victim])
 	var spot := Vector2(at.x, at.z)
@@ -840,7 +922,7 @@ func _dive(m: Monster, delta: float, people: Dictionary) -> void:
 	m.sprite.flip_h = m.side < 0.0
 	if not m.struck and int(m.anim_t * ATTACK_FPS) >= STING_FRAME:
 		m.struck = true
-		stung.emit(m.victim, DEFEND_STING if _defending(m) else STING)
+		stung.emit(m.victim, DEFEND_STING if _fierce(m) else STING)
 	if m.anim_t * ATTACK_FPS >= _frames["attack"]:
 		_end_dive(m, people)
 
@@ -869,7 +951,7 @@ func _screen_right() -> Vector2:
 
 
 func _end_dive(m: Monster, people: Dictionary) -> void:
-	var wait := DEFEND_COOLDOWN if _defending(m) else COOLDOWN
+	var wait := DEFEND_COOLDOWN if _fierce(m) else COOLDOWN
 	m.cooldown = _rng.randf_range(wait.x, wait.y)
 	m.victim = null
 	m.brave = false
@@ -910,6 +992,10 @@ func _defend_nests(delta: float) -> void:
 				out += 1
 		if out >= DEFENDERS:
 			continue
+		if brood.has(n):
+			if int(brood[n]) <= 0:
+				continue
+			brood[n] = int(brood[n]) - 1
 		_emerge(n)
 		r[1] -= 1
 		r[0] = WAVE_GAP if r[1] > 0 else ROUSE_EVERY
@@ -920,7 +1006,7 @@ func _defend_nests(delta: float) -> void:
 func _emerge(n: Nests.Nest) -> void:
 	var m: Monster = null
 	for o in _monsters:
-		if o.state == St.HIDDEN and o.nest == n:
+		if o.state == St.HIDDEN and o.nest == n and o.guards == null:
 			m = o
 			break
 	if m:
@@ -931,13 +1017,34 @@ func _emerge(n: Nests.Nest) -> void:
 	m.nest = n
 	m.defends = n
 	m.cooldown = _rng.randf_range(0.6, 1.5)
-	# From just behind the hive (seen from the camera), hidden by it at first,
-	# climbing out over its top.
-	if _cam:
-		_place(m, n.pos - Vector2(_cam.global_basis.z.x, _cam.global_basis.z.z).normalized() * 0.4)
+	_climb_out(m, n)
+
+
+## Climbs out of nest n's hive: from just behind it (seen from the camera),
+## hidden by it at first, over its top - shrieking, unless not `shriek`.
+func _climb_out(m: Monster, n: Nests.Nest, shriek := true) -> void:
+	_place(m, _behind_hive(n))
 	var top := nests.top(n).y - _ground(n.pos)
 	_start_rise(m, top - _px(FRAME * 0.5 + 2.0), top + _px(RISE_ABOVE))
-	shrieked.emit(n.pos)
+	if shriek:
+		shrieked.emit(n.pos)
+
+
+## Just behind nest n's hive, seen from the camera (where its monsters
+## climb out and guards crawl back in).
+func _behind_hive(n: Nests.Nest) -> Vector2:
+	if _cam == null:
+		return n.pos
+	return n.pos - Vector2(_cam.global_basis.z.x, _cam.global_basis.z.z).normalized() * 0.4
+
+
+## How many of nest n's monsters are out defending it, alive.
+func defenders(n: Nests.Nest) -> int:
+	var out := 0
+	for m in _monsters:
+		if m.defends == n and alive(m):
+			out += 1
+	return out
 
 
 ## Out to defend its nest, and the nest still angry?
@@ -945,10 +1052,143 @@ func _defending(m: Monster) -> bool:
 	return m.defends != null and nests != null and nests.angry(m.defends)
 
 
+## Fights as fiercely as a defender (one, or a nest's guard): dives from
+## farther and more often, stings harder, braves torches.
+func _fierce(m: Monster) -> bool:
+	return m.guards != null or _defending(m)
+
+
+# ---------------------------------------------------------------------------
+# Nest guards
+# ---------------------------------------------------------------------------
+
+## Every standing nest keeps its guards (the first at once, then one lost
+## made up every GUARD_REGROW s), and sends out those inside, one per look:
+## quietly at dusk, shrieking when someone comes near or it is poked.
+func _guard_nests(delta: float) -> void:
+	if nests == null or not guarded:
+		return
+	_guard_look -= delta
+	var look := _guard_look <= 0.0
+	var people := {}
+	if look:
+		_guard_look = GUARD_LOOK
+		people = prey.call() if prey.is_valid() else {}
+	for n in nests.list():
+		if not n.alive:
+			continue
+		var mine := guards_of(n)
+		if mine.size() >= GUARDS:
+			if _regrow.has(n):
+				_regrow[n] = GUARD_REGROW
+		elif not _regrow.has(n):
+			for i in GUARDS - mine.size():
+				mine.append(_new_guard(n))
+			_regrow[n] = GUARD_REGROW
+		else:
+			_regrow[n] -= delta
+			if _regrow[n] <= 0.0:
+				_regrow[n] = GUARD_REGROW
+				mine.append(_new_guard(n))
+		if not look or _held(n):
+			continue
+		var called := nests.angry(n) or _near_nest(n, people, GUARD_WAKE)
+		if not (called or _out()):
+			continue
+		for m in mine:
+			if m.state == St.HIDDEN:
+				_unhide(m)
+				m.calm = 0.0
+				m.cooldown = _rng.randf_range(0.6, 1.5)
+				_climb_out(m, n, called)
+				break
+
+
+## Nest n's guards (out or inside, not bursting).
+func guards_of(n: Nests.Nest) -> Array[Monster]:
+	var out: Array[Monster] = []
+	for m in _monsters:
+		if m.guards == n and m.state not in [St.HURT, St.DIE]:
+			out.append(m)
+	return out
+
+
+## A new guard of nest n, inside its hive.
+func _new_guard(n: Nests.Nest) -> Monster:
+	var m := _new_monster(n.pos)
+	m.nest = n
+	m.guards = n
+	m.height = _px(SINK_PX)
+	_hide(m)
+	return m
+
+
+## Nest n keeps its guards in: guards off, or a story's fight there.
+func _held(n: Nests.Nest) -> bool:
+	return not guarded or unguarded.has(n) or brood.has(n)
+
+
+## Anyone about within r of nest n?
+func _near_nest(n: Nests.Nest, people: Dictionary, r: float) -> bool:
+	for key: Object in people:
+		if (people[key] as Vector2).distance_to(n.pos) < r:
+			return true
+	return false
+
+
+## A guard out: back into the hive once its nest keeps them in, or by day
+## with nobody near it for GUARD_CALM s (and the nest calm).
+func _guard_watch(m: Monster, delta: float, people: Dictionary) -> void:
+	if m.state not in [St.IDLE, St.FLY, St.SCARED]:
+		return
+	var n := m.guards
+	if nests.angry(n) or _near_nest(n, people, GUARD_LEASH):
+		m.calm = 0.0
+	else:
+		m.calm += delta
+	if _held(n) or (not _out(m.dawn) and m.calm >= GUARD_CALM):
+		_guard_home(m)
+
+
+## Off back into its hive (landing behind it, sinking in).
+func _guard_home(m: Monster) -> void:
+	m.timer = 0.0
+	m.victim = null
+	m.brave = false
+	m.striking = false
+	m.circling = null
+	m.state = St.HOME
+	m.target = _behind_hive(m.guards)
+	if m.anim != "fly":
+		_play(m, "fly")
+
+
+## Where a guard flies next: round the nearest person within GUARD_LEASH of
+## its nest (not past that), else round the nest.
+func _guard_target(m: Monster, people: Dictionary) -> Vector2:
+	var n := m.guards
+	m.circling = null
+	var best := GUARD_LEASH
+	for key: Object in people:
+		var d := (people[key] as Vector2).distance_to(n.pos)
+		if d < best:
+			best = d
+			m.circling = key
+	var p: Vector2
+	if m.circling != null:
+		m.orbit += _rng.randf_range(0.6, 1.5) * m.spin
+		p = (people[m.circling] as Vector2) + Vector2.from_angle(m.orbit) * _rng.randf_range(ORBIT.x, ORBIT.y)
+	else:
+		p = n.pos + Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(GUARD_ORBIT.x, GUARD_ORBIT.y)
+	p = n.pos + (p - n.pos).limit_length(GUARD_LEASH)
+	return _unlit(p, false)
+
+
 ## A nest was poked to pieces: its monsters burst - those hiding in its
 ## swamp at once, those out recoiling first.
 func nest_destroyed(n: Nests.Nest) -> void:
 	_rousing.erase(n)
+	_regrow.erase(n)
 	for m in _monsters.duplicate():
 		if m.nest != n and m.defends != n:
 			continue
@@ -1010,10 +1250,10 @@ func _guard(p: Vector2) -> Vector4:
 	return best
 
 
-## The light that pushes monster `m` at p: _repel - a nest's defender only
-## minds the fire's.
+## The light that pushes monster `m` at p: _repel - a nest's defender or
+## guard only minds the fire's.
 func _light(m: Monster, p: Vector2) -> Vector2:
-	return _repel(p, not _defending(m))
+	return _repel(p, not _fierce(m))
 
 
 ## p, or the nearest dark spot pushed out of the light from there (with

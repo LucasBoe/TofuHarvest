@@ -21,11 +21,11 @@ func _init() -> void:
 	var ok := true
 	for sd in [7, 99]:
 		for cs in cases:
-			var s := WorldGenSettings.new()
+			var s := LandSettings.new()
 			s.world_seed = sd
 			for k in cs:
 				s.set(k, cs[k])
-			var gen := WorldGenerator.new()
+			var gen := LandGenerator.new()
 			var cells := gen.generate(s)
 			var st := gen.area_stats()
 			var asym := 0
@@ -33,7 +33,7 @@ func _init() -> void:
 			for c in cells:
 				if not c.playable:
 					continue
-				if c.outline.size() < 3 or WorldGenerator.polygon_area(c.outline) <= 0.0 \
+				if c.outline.size() < 3 or LandGenerator.polygon_area(c.outline) <= 0.0 \
 						or c.outline_labels.size() != c.outline.size():
 					bad += 1
 				for n in c.neighbors:
@@ -51,15 +51,15 @@ func _init() -> void:
 			var miss := 0
 			for c in cells:
 				if c.playable:
-					var shape := WorldGridOverlay.rounded_shape(c.outline, s.grid_line_width * 0.5, s.corner_radius)
-					if shape.size() < 3 or WorldGenerator.polygon_area(shape) <= 0.0 \
-							or WorldGenerator.polygon_area(shape) >= WorldGenerator.polygon_area(c.outline):
+					var shape := GridOverlay.rounded_shape(c.outline, s.grid_line_width * 0.5, s.corner_radius)
+					if shape.size() < 3 or LandGenerator.polygon_area(shape) <= 0.0 \
+							or LandGenerator.polygon_area(shape) >= LandGenerator.polygon_area(c.outline):
 						miss += 1
 			# Roads: a path exists between two far-apart nodes.
 			var a := gen.nearest_road_node(Vector2(-s.cell_size * 3, 0), INF)
 			var b := gen.nearest_road_node(Vector2(s.cell_size * 3, s.cell_size), INF)
 			var route := gen.road_path(a, b)
-			var terrain := WorldTerrainBuilder.new(gen).build_terrain()
+			var terrain := TerrainBuilder.new(gen).build_terrain()
 			var line := "seed %d %s -> cells %d cv %.3f [%.2f..%.2f] | rivers %d broken %d | grid miss %d | road edges %d route %d | asym %d bad %d | tris %d" % [
 				sd, cs, st.get("count", 0), st.get("cv", 0), st.get("min_ratio", 0), st.get("max_ratio", 0),
 				gen.river_paths.size(), broken, miss, gen.road_edge_a.size(), route.size(), asym, bad,

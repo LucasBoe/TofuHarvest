@@ -378,6 +378,24 @@ func clear_cell(id: int, area: Rect2) -> void:
 		tree_removed.emit(p) # (each tree once, not each LOD copy)
 
 
+## Props in `area` for which `drop(Vector2)` holds sink into the ground,
+## staggered (a farm's field spreading over them, see Land); without a fader
+## they go at once.
+func clear_where(area: Rect2, drop: Callable, from: Vector2) -> void:
+	if fader == null:
+		hide_instances(self, area, drop)
+		return
+	var gone := {}
+	for it: Array in fader.scan(self, area):
+		if drop.call(it[2]):
+			fader.fade(it[0], it[1], InstanceFader._hash01(it[0], it[1]) * InstanceFader.STAGGER, InstanceFader.SINK, from)
+			var p: Vector2 = it[2]
+			if InstanceFader.height_of(it[0], it[1]) > InstanceFader.TALL:
+				gone[Vector2i(roundi(p.x * 20.0), roundi(p.y * 20.0))] = p
+	for p: Vector2 in gone.values():
+		tree_removed.emit(p)
+
+
 ## Where the trees (the large and slim models, not bushes or swamp snags)
 ## stood when the props were built: one per tree, not per LOD copy.
 func tree_spots() -> PackedVector2Array:

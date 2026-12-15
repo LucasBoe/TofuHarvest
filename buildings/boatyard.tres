@@ -1,0 +1,30 @@
+[gd_resource type="Resource" script_class="BoatyardStyle" load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/core/village/styles/deco_entry.gd" id="1_bydeco"]
+[ext_resource type="Script" path="res://scripts/core/village/styles/boatyard_style.gd" id="2_bystyle"]
+
+[sub_resource type="Resource" id="Resource_by1"]
+script = ExtResource("1_bydeco")
+item = "log_pyramid"
+chance = 0.8
+
+[sub_resource type="Resource" id="Resource_by2"]
+script = ExtResource("1_bydeco")
+item = "sawhorse"
+chance = 0.7
+
+[sub_resource type="Resource" id="Resource_by3"]
+script = ExtResource("1_bydeco")
+item = "tarp"
+chance = 0.5
+
+[sub_resource type="Resource" id="Resource_by4"]
+script = ExtResource("1_bydeco")
+item = "barrels"
+chance = 0.4
+
+[resource]
+script = ExtResource("2_bystyle")
+ribs = 5
+pool_size = 1.6
+deco = Array[ExtResource("1_bydeco")]([SubResource("Resource_by1"), SubResource("Resource_by2"), SubResource("Resource_by3"), SubResource("Resource_by4")])

@@ -6,6 +6,10 @@ extends PanelContainer
 ## brackets: production minus running consumption averaged over the last day.
 ## The tooltip lists daily production and upkeep by activity, then net.
 ## Anything else in the stock (intermediate goods like planks) is not shown.
+## Beside the population a people strip: per craft (Buildings.CRAFTS) a
+## little figure in the clan's tunic and the craft's hat, its masters and
+## "+n" apprentices - a 0 in red while a workplace of that craft stands
+## without a master; its tooltip names them.
 
 const ICON_DIR := "res://sprites/icons/icon_%s.png"
 ## Resources whose icon file has a different name.
@@ -14,11 +18,82 @@ const ICON_SIZE := 12
 const FLASH_TIME := 0.6
 ## Production / consumption are averaged over this many in-game days...
 const FLOW_WINDOW := 1.0
-## ...and over at least this much (a fresh start doesn't extrapolate the
-## first delivery to a whole day).
-const FLOW_MIN_SPAN := 0.25
+## ...and over at least this much: a whole day, so over the first one the
+## rates are what came in so far - work happens by day only, and a part of a
+## day's deliveries spread over less than a day read up to 2-4x too high.
+const FLOW_MIN_SPAN := 1.0
+## Rates of wear (Economy.wear_rates) under this many a day count as none.
+const WORN_MIN := 0.01
 ## Real milliseconds between updates of the rates.
 const FLOW_REFRESH_MS := 250
+## The people strip's figure (a craft's specialist from the chest up,
+## turned a little to the right as on the map): a head over FIGURE_BODY,
+## bare (this) or in the craft's hat (FIGURE_HATS). k ink, H hair, S skin,
+## t tunic, T its lit top; the hats' colours in FIGURE_HAT_COLORS.
+const FIGURE := [
+	"...kkk...",
+	"..kHHHk..",
+	"..kSSSk..",
+	"..kSSSk..",
+	"..kkSkk..",
+]
+## The heads in the crafts' hats (craft -> rows, as FIGURE's): the
+## carpenter's felt cap, brim forward; the boatwright's knit cap, its tip
+## falling back; the mason's leather cap, its flap down the back.
+const FIGURE_HATS := {
+	"carpenter": [
+		"...kkk...",
+		"..kFEFk..",
+		".kffffffk",
+		".kHSSSk..",
+		".kHSSSk..",
+		"..kkSkk..",
+	],
+	"boatwright": [
+		"...kkk...",
+		"..kKYKk..",
+		".kKKKKKk.",
+		"kqkqqqk..",
+		"kqkSSSk..",
+		".kkSSSk..",
+		"..kkSkk..",
+	],
+	"mason": [
+		"...kkk...",
+		"..kPQPk..",
+		".kpPPPPk.",
+		".kpSSSk..",
+		".kpSSSk..",
+		".kpkSkk..",
+	],
+	"smith": [
+		"...kkk...",
+		"..kGJGk..",
+		"..kGGGk..",
+		"..kSSSk..",
+		"..kSSSk..",
+		"..kkSkk..",
+	],
+}
+## The figure's chest, under the head (FIGURE, FIGURE_HATS).
+const FIGURE_BODY := [
+	".kTTTTTk.",
+	".ktttttk.",
+	".ktttttk.",
+	".ktttttk.",
+	".kkkkkkk.",
+]
+## The figure's hair and skin; the tunic is the clan's (Villagers.CLAN_TUNIC).
+const FIGURE_HAIR := Color("5a3b26")
+const FIGURE_SKIN := Color("e0b088")
+## The hats' cloth and leather, light and shade, as on the map's
+## specialists (Villagers.CRAFT_SHEET): green felt, mustard knit, leather.
+const FIGURE_HAT_COLORS := {
+	"F": Color8(64, 92, 58), "f": Color8(40, 62, 38), "E": Color8(88, 120, 78),
+	"K": Color8(178, 128, 36), "q": Color8(124, 84, 24), "Y": Color8(212, 164, 64),
+	"P": Color8(120, 84, 52), "p": Color8(84, 58, 36), "Q": Color8(152, 110, 70),
+	"G": Color8(74, 70, 70), "J": Color8(104, 100, 98),
+}
 
 ## Native tooltips are plain text; resource entries supply a compact rich label.
 class TooltipEntry extends HBoxContainer:
@@ -45,6 +120,15 @@ var clock: DayNightCycle
 ## Who works where, for the population tooltip: returns rows [place, job
 ## title, [names]] (Villagers.roster; set by Main).
 var roster: Callable
+## The specialists for the people strip: returns craft id -> {masters,
+## apprentices, empty, names} (Villagers.craft_counts; set by Main). Unset:
+## no strip.
+var crafts: Callable
+## The people strip once built: {box, shown: the counts it shows, per craft
+## id: [masters Label, apprentices Label]}.
+var _strip := {}
+## Figure textures per craft (_figure).
+var _figures := {}
 var _row: HBoxContainer
 var _right: HBoxContainer
 ## resource -> {label, tween, box; resources also: net (label), flows:
@@ -92,7 +176,18 @@ func setup(p_economy: Economy) -> void:
 		_on_changed(r, economy.amount(r), 0)
 	economy.changed.connect(_on_changed)
 	economy.flowed.connect(_on_flowed)
+	economy.goods_changed.connect(_show_goods)
+	_show_goods()
 	_update_flows()
+
+
+## Each good's entry only while the bar shows it (Economy.shown: left out
+## of a map, or not had yet - bog ore once the first is dug).
+func _show_goods() -> void:
+	for r: String in Economy.START:
+		var e: Dictionary = _entries.get(r, {})
+		if not e.is_empty():
+			(e.box as Control).visible = economy.shown(r)
 
 
 func _process(_delta: float) -> void:
@@ -106,6 +201,7 @@ func _process(_delta: float) -> void:
 		_next_refresh = Time.get_ticks_msec() + FLOW_REFRESH_MS
 		_update_flows()
 		_update_population_tip()
+		_update_crafts()
 
 
 func _on_changed(resource: String, amount: int, delta: int) -> void:
@@ -113,6 +209,11 @@ func _on_changed(resource: String, amount: int, delta: int) -> void:
 	if e.is_empty():
 		return
 	(e.label as Label).text = str(amount)
+	if resource == ToolWear.RES:
+		# None left: red (tool work goes at half speed, ToolWear); a flash
+		# fades back to it.
+		e.base = UIPalette.XP if amount <= 0 else UIPalette.TEXT
+		(e.label as Label).add_theme_color_override("font_color", e.base)
 	if delta != 0:
 		_flash(e, delta)
 	else:
@@ -153,13 +254,31 @@ func _update_flows() -> void:
 				used -= delta
 				consumers[activity] = int(consumers.get(activity, 0)) - delta
 		var span := clampf(_days - float(e.since), FLOW_MIN_SPAN, FLOW_WINDOW)
+		# Worn away bit by bit (Economy.wear_rates: tools): each activity's
+		# share per day, in place of the few whole units taken.
+		var worn := {}
+		var rates: Variant = economy.wear_rates.get(r)
+		if rates is Callable and (rates as Callable).is_valid():
+			worn = (rates as Callable).call()
+			used -= int(consumers.get(Economy.WORN, 0))
+			consumers.erase(Economy.WORN)
+		var worn_total := 0.0
+		for a: String in worn:
+			worn_total += float(worn[a])
 		var per_made := roundi(made / span)
-		var per_used := roundi(used / span)
+		var per_used := roundi(used / span + worn_total)
 		var net := per_made - per_used
+		# (Worn bit by bit: the net per day, rounded down - "-" while under one.)
+		var net_f := (made - used) / span - worn_total
 		var net_l: Label = e.net
-		net_l.text = "(%s%d)" % ["+" if net > 0 else "", net]
-		net_l.visible = net != 0
-		net_l.add_theme_color_override("font_color", UIPalette.HP if net > 0 else UIPalette.XP)
+		if worn.is_empty():
+			net_l.text = "(%s%d)" % ["+" if net > 0 else "", net]
+			net_l.visible = net != 0
+			net_l.add_theme_color_override("font_color", UIPalette.HP if net > 0 else UIPalette.XP)
+		else:
+			net_l.text = "(%s)" % _rounded_down(net_f)
+			net_l.visible = absf(net_f) >= WORN_MIN
+			net_l.add_theme_color_override("font_color", UIPalette.HP if net_f > 0.0 else UIPalette.XP)
 		var tip := "%s: %d" % [r.capitalize(), economy.amount(r)]
 		tip += "\n" + _colored("____________", UIPalette.TEXT_DIM)
 		for producer: String in e.producers:
@@ -167,12 +286,35 @@ func _update_flows() -> void:
 				producers[producer] = 0
 		tip += _activity_lines(producers, span, UIPalette.HP, "+")
 		tip += _activity_lines(consumers, span, UIPalette.XP, "-")
+		var by_most: Array = worn.keys()
+		by_most.sort_custom(func(x: String, y: String) -> bool: return float(worn[x]) > float(worn[y]))
+		for a: String in by_most:
+			if float(worn[a]) >= WORN_MIN:
+				tip += "\n%s: %s" % [a, _colored(_rounded_down(-float(worn[a])), UIPalette.XP)]
 		var net_color := UIPalette.HP if net > 0 else (UIPalette.XP if net < 0 else UIPalette.TEXT_DIM)
 		tip += "\n" + _colored("____________", UIPalette.TEXT_DIM)
-		tip += "\nNet: " + _colored("%s%d" % ["+" if net > 0 else "", net], net_color)
+		if worn.is_empty():
+			tip += "\nNet: " + _colored("%s%d" % ["+" if net > 0 else "", net], net_color)
+		else:
+			var col := UIPalette.TEXT_DIM if absf(net_f) < WORN_MIN else (UIPalette.HP if net_f > 0.0 else UIPalette.XP)
+			tip += "\nNet: " + _colored(_rounded_down(net_f), col)
+		if r == ToolWear.RES:
+			tip += "\n" + _colored("Worn out by work", UIPalette.TEXT_DIM)
+			if economy.amount(r) <= 0:
+				tip += "\n" + _colored("None left: tool work at half speed", UIPalette.XP)
 		var box: Control = e.box
 		if box.tooltip_text != tip:
 			box.tooltip_text = tip
+
+
+## A daily rate of something worn bit by bit (Economy.wear_rates), whole
+## units rounded down (toward 0): "-1" for -1.7; under one a plain "-" (or
+## "+"); "0" for none.
+static func _rounded_down(v: float) -> String:
+	if absf(v) < WORN_MIN:
+		return "0"
+	var k := int(absf(v))
+	return ("+" if v > 0.0 else "-") + (str(k) if k > 0 else "")
 
 
 static func _colored(text: String, color: Color) -> String:
@@ -208,6 +350,110 @@ func set_population(count: int, beds: int, spearmen := 0) -> void:
 		_flash(e, count - e.count)
 		e.count = count
 	_update_population_tip()
+	_update_crafts()
+
+
+## The people strip (crafts): built right after the population on the first
+## call, then its counts and tooltip whenever they changed.
+func _update_crafts() -> void:
+	if not crafts.is_valid():
+		return
+	if _strip.is_empty():
+		_build_strip()
+	var counts: Dictionary = crafts.call()
+	if _strip.shown is Dictionary and counts == _strip.shown:
+		return
+	_strip.shown = counts.duplicate(true)
+	var tip := "Specialists"
+	tip += "\n" + _colored("____________", UIPalette.TEXT_DIM)
+	for c: String in Buildings.CRAFTS:
+		var k: Dictionary = counts.get(c, {})
+		var masters := int(k.get("masters", 0))
+		var learning := int(k.get("apprentices", 0))
+		var empty := int(k.get("empty", 0))
+		var names: Array = k.get("names", [])
+		var lost := masters == 0 and empty > 0
+		var labels: Array = _strip[c]
+		var n: Label = labels[0]
+		n.text = str(masters)
+		n.add_theme_color_override("font_color", UIPalette.XP if lost else (UIPalette.TEXT if masters > 0 else UIPalette.TEXT_DIM))
+		var plus: Label = labels[1]
+		plus.text = "+%d" % learning
+		plus.visible = learning > 0
+		# "Masons: no master, 1 apprentice (Garrick) - a workplace stands empty"
+		var line := "%ss: " % Buildings.craft_name(c)
+		if masters + learning == 0:
+			line += "none"
+		else:
+			line += "no master" if masters == 0 else "%d %s" % [masters, "master" if masters == 1 else "masters"]
+			if learning > 0:
+				line += ", %d %s" % [learning, "apprentice" if learning == 1 else "apprentices"]
+		if not names.is_empty():
+			line += " (%s)" % ", ".join(names)
+		if lost:
+			line = _colored(line + (" - a workplace stands empty" if empty == 1 else " - %d workplaces stand empty" % empty), UIPalette.XP)
+		tip += "\n" + line
+	var box: Control = _strip.box
+	if box.tooltip_text != tip:
+		box.tooltip_text = tip
+
+
+## The people strip's controls, after the population (else at the end): a
+## figure, the masters and the apprentices per craft.
+func _build_strip() -> void:
+	var box := TooltipEntry.new()
+	box.add_theme_constant_override("separation", 5)
+	box.mouse_filter = Control.MOUSE_FILTER_PASS
+	_row.add_child(box)
+	var pop: Dictionary = _entries.get("population", {})
+	if not pop.is_empty():
+		_row.move_child(box, (pop.box as Control).get_index() + 1)
+	_strip = {"box": box, "shown": null}
+	for c: String in Buildings.CRAFTS:
+		var one := HBoxContainer.new()
+		one.add_theme_constant_override("separation", 1)
+		one.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		box.add_child(one)
+		var fig := TextureRect.new()
+		fig.texture = _figure(c)
+		fig.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+		fig.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		fig.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		one.add_child(fig)
+		var n := Label.new()
+		n.text = "0"
+		one.add_child(n)
+		var plus := Label.new()
+		plus.theme_type_variation = "DimLabel"
+		plus.visible = false
+		one.add_child(plus)
+		_strip[c] = [n, plus]
+
+
+## The strip's figure of `craft`: in the clan's tunic and the craft's hat
+## (FIGURE_HATS; bare-headed without one), standing on the bottom of a
+## frame as tall as the tallest hat's, so the strip's figures line up.
+## Cached.
+func _figure(craft: String) -> Texture2D:
+	if not _figures.has(craft):
+		var tunic := Villagers.CLAN_TUNIC
+		var colors := {"k": UIPalette.INK, "H": FIGURE_HAIR, "S": FIGURE_SKIN, "t": tunic,
+			"T": tunic.lightened(0.25)}
+		colors.merge(FIGURE_HAT_COLORS)
+		var rows: Array = FIGURE_HATS.get(craft, FIGURE) + FIGURE_BODY
+		var tall := FIGURE.size()
+		for head: Array in FIGURE_HATS.values():
+			tall = maxi(tall, head.size())
+		tall += FIGURE_BODY.size()
+		var img := Image.create_empty(FIGURE_BODY[0].length(), tall, false, Image.FORMAT_RGBA8)
+		var top := tall - rows.size()
+		for y in rows.size():
+			var row: String = rows[y]
+			for x in row.length():
+				if colors.has(row[x]):
+					img.set_pixel(x, top + y, colors[row[x]])
+		_figures[craft] = ImageTexture.create_from_image(img)
+	return _figures[craft]
 
 
 ## Population tooltip: villagers (and spearmen) and beds, then who works

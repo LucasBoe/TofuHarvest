@@ -50,6 +50,8 @@ var _props: Vegetation
 ## Fog of war (see fog_of_war()).
 var _vision: FogOfWar
 var _grass: Grass
+var _boards: RoadBoards
+var _fences: FieldFences
 ## Grass, trees and rocks that construction clears go over a moment, bit by
 ## bit as the work goes on (shared by props and grass).
 var _fader: InstanceFader
@@ -58,6 +60,9 @@ var _timber: Timber
 ## Site -> the trees its builders fell before it goes up (map positions).
 var _fell := {}
 var _village: Village
+## The village as Chapter I's story finds it, half burned (Village.ruined):
+## set before the map is generated (Chapter1._enter_tree).
+var ruined := false
 var _fire: CentralFire
 var _villagers: Villagers
 var _monsters: Monsters
@@ -67,6 +72,10 @@ var _spearmen: Spearmen
 var economy := Economy.new()
 ## Paths for the player (whole playable map; water, forest, buildings blocked).
 var player_paths := WalkPaths.new()
+## The lord's own rides: the same, but planned on the land he knows (the
+## fog of war's explored ground) - land never seen is open ground to him,
+## learned as the fog lifts (LandGround.ride_path).
+var lord_paths := WalkPaths.new()
 var _night := 0.0
 var _heat: FireHeat
 ## H toggles the heat overlay emphasis.
@@ -104,6 +113,7 @@ func regenerate() -> void:
 	var t0 := Time.get_ticks_usec()
 	cells = generator.generate(settings)
 	# Starting settlement: decides cell types / terrain before the vegetation bake.
+	_village.ruined = ruined
 	_village.plan(generator)
 	var t1 := Time.get_ticks_usec()
 	var builder := TerrainBuilder.new(generator)
@@ -116,11 +126,16 @@ func regenerate() -> void:
 	_village.build(generator)
 	# A monster nest in each swamp, kept clear of trees and grass.
 	_nests.build(generator, _village)
+	# The wagon wrecked on the road in, by a nest (its clearing: clear_spots).
+	_village.plan_road_in_wagon(_nests)
 	for n in _nests.list():
 		_village.clear_spots.append([n.pos, Nests.CLEAR])
 	_terrain_mat.set_shader_parameter("holes", _village.terrain_holes())
 	economy.reset()
 	_fader.clear()
+	_field_ease.clear()
+	_fields_seen.clear()
+	_fences.setup(generator, _village)
 	_timber.gen = generator
 	_timber.clear()
 	_fell.clear()
@@ -203,6 +218,13 @@ func _rebuild_player_paths() -> void:
 		return
 	player_paths.strict = true
 	player_paths.build(generator, _village, Rect2(lo, hi - lo).grow(1.0), 0.6, overlay, true, true)
+	lord_paths.mirror(player_paths, _vision.explored, _vision.explored_box())
+
+
+## Both the player grids (player_paths, lord_paths) re-stamp `area`.
+func _refresh_paths(area: Rect2) -> void:
+	player_paths.refresh(area)
+	lord_paths.refresh(area)
 
 
 ## A construction site was laid out (Construction): the builders clear
@@ -285,7 +307,86 @@ func building_added(b: PlacedBuilding) -> void:
 	_timber.clear_in(grown[0] if not grown.is_empty() else b.footprint)
 	_grass.clear_building(b, area)
 	_terrain_mat.set_shader_parameter("holes", _village.terrain_holes())
-	player_paths.refresh(area)
+	_refresh_paths(area)
+
+
+## A farm raised a field or ploughed it further (Village.field_changed):
+## a new one gets its footpath, joins the fields next to it and (drained out
+## of the swamp) leaves its neighbours' bog a dry margin at once; then
+## its crop spreads toward the work done over FIELD_SPREAD seconds, the
+## grass and bushes going under it as it reaches them (_process).
+func _on_field_changed(id: int) -> void:
+	if not _fields_seen.has(id):
+		_fields_seen[id] = true
+		var c := generator.cells[id]
+		var rect := cell_rect(generator, id)
+		for nb in c.neighbors:
+			var t := generator.cells[nb].terrain
+			if t == Cell.Terrain.FIELD or t == Cell.Terrain.SWAMP or _village.field_drained.has(id):
+				rect = rect.merge(cell_rect(generator, nb))
+		var farm: PlacedBuilding = _village.field_farm.get(id)
+		if farm:
+			rect = rect.merge(cell_rect(generator, farm.cell_id))
+		overlay.repaint(rect, true)
+		_grass.clear_where(rect, func(p: Vector2) -> bool: return overlay.sample_biome2(p).b > 0.45, c.centroid)
+		if c.field_grow >= 1.0:
+			_clear_field(id) # (a wild field taken in: ripe already)
+	_field_ease[id] = true
+
+
+## Seconds a field's crop takes to spread to a new stage, and between
+## repaints while it does.
+const FIELD_SPREAD := 2.4
+const FIELD_REPAINT := 0.1
+
+## Fields whose crop is still spreading (cell id -> true), fields already
+## seen (their footpath painted), and when the next repaint is due.
+var _field_ease: Dictionary = {}
+var _fields_seen: Dictionary = {}
+var _field_tick := 0.0
+
+
+func _process(delta: float) -> void:
+	if _field_ease.is_empty():
+		return
+	_field_tick -= delta
+	if _field_tick > 0.0:
+		return
+	var step := (FIELD_REPAINT - _field_tick) / FIELD_SPREAD
+	_field_tick = FIELD_REPAINT
+	for id: int in _field_ease.keys():
+		var c := generator.cells[id]
+		var goal := _village.field_shown(id) if _village.field_farm.has(id) else 1.0
+		c.field_grow = move_toward(c.field_grow, goal, step)
+		overlay.repaint(cell_rect(generator, id))
+		if is_equal_approx(c.field_grow, goal):
+			c.field_grow = goal
+			_field_ease.erase(id)
+			_clear_field(id)
+
+
+## The grass and bushes the field's crop covers now go (tall grass would
+## hide it), and the player can walk where they stood.
+func _clear_field(id: int) -> void:
+	var area := cell_rect(generator, id)
+	var from := generator.cells[id].centroid
+	_grass.clear_where(area, func(p: Vector2) -> bool:
+		return generator.cell_at(p) == id and overlay.sample_biome(p).g > 0.3, from)
+	_props.clear_where(area, func(p: Vector2) -> bool:
+		return generator.cell_at(p) == id and overlay.sample_biome(p).g > 0.2, from)
+	_refresh_paths(area)
+
+
+## A stretch of field fence starts going up: the bushes and the tall grass
+## right on its line go (they hid it).
+func _on_stretch_started(p: Village.FencePiece) -> void:
+	var area := Rect2(p.a, Vector2.ZERO).expand(p.b).grow(1.0)
+	var on := func(reach: float) -> Callable:
+		return func(q: Vector2) -> bool:
+			return q.distance_to(Geometry2D.get_closest_point_to_segment(q, p.a, p.b)) < reach
+	var mid := (p.a + p.b) * 0.5
+	_props.clear_where(area, on.call(0.6), mid)
+	_grass.clear_where(area, on.call(0.25), mid)
 
 
 ## Bounding box of a cell (map space), a little grown.
@@ -353,6 +454,9 @@ func set_light_level(level: float, night: float, firelight: float = -1.0) -> voi
 		firelight = night
 	if _fire:
 		_fire.night = firelight
+	if _village:
+		_village.set_ruin_night(firelight)
+		_village.set_outpost_night(firelight)
 	if _spearmen:
 		_spearmen.night = firelight
 	BuildingGen.material().set_shader_parameter("glow", firelight)
@@ -396,6 +500,11 @@ func heat() -> FireHeat:
 ## World position of the central fire.
 func fire_position() -> Vector3:
 	return _fire.global_position
+
+
+## The central fire (the village's big fire).
+func central_fire() -> CentralFire:
+	return _fire
 
 
 func village() -> Village:
@@ -513,10 +622,20 @@ func _ensure_nodes() -> void:
 	_vision.name = "FogOfWar"
 	add_child(_vision)
 	_props.tree_removed.connect(_vision.tree_removed)
+	_vision.explored_grew.connect(func(area: Rect2) -> void: lord_paths.reveal(area))
+	_vision.explored_reset.connect(func() -> void:
+		lord_paths.mirror(player_paths, _vision.explored, _vision.explored_box()))
 
 	_village = Village.new()
 	_village.name = "Village"
 	add_child(_village)
+	_village.field_changed.connect(_on_field_changed)
+	_village.fence_moved.connect(_refresh_paths)
+
+	_fences = FieldFences.new()
+	_fences.name = "FieldFences"
+	add_child(_fences)
+	_fences.stretch_started.connect(_on_stretch_started)
 
 	_villagers = Villagers.new()
 	_villagers.name = "Villagers"
@@ -714,10 +833,154 @@ func road_drawing() -> bool:
 	return _road_start >= 0
 
 
+## A road laid (road graph `edges`, as the road tool lays them): its wood,
+## the trees off it, the walkers' ways. Where it crosses a river at one of
+## `burned` (LandGenerator.burned_bridges), its bridge stands burned down.
+func build_road(edges: PackedInt32Array, burned := PackedVector2Array()) -> void:
+	generator.build_roads(edges)
+	generator.burned_bridges.append_array(burned)
+	_rebuild_roads()
+	_props.build(generator, overlay) # clear trees off the new road
+	_villagers.rebuild_paths()
+	_rebuild_player_paths()
+	_grass.build(generator, overlay, _village)
+
+
+## Other folks' place laid on the made map (Village.add_outpost: `kinds` at
+## `at`, the camera looking from +Z turned by `view_yaw`): its ground
+## painted again (meadow, the trampled yard, the footpath), the trees and
+## grass gone off it, the walkers' ways round it - only round it, not over
+## the whole map. The outpost ({} if none).
+func add_outpost(at: Vector2, kinds: Array, view_yaw := 0.0) -> Dictionary:
+	var op := _village.add_outpost(at, kinds, view_yaw)
+	if op.is_empty():
+		return op
+	var area := cell_rect(generator, op.cell).grow(settings.cell_size * Village.OUTPOST_CLEAR)
+	overlay.repaint(area, true)
+	_props.blocked_cells = _village.cells
+	_props.clear_spots = _village.clear_spots
+	_props.clear_cell(op.cell, area)
+	for b: PlacedBuilding in op.buildings + op.get("ruins", []):
+		_grass.clear_building(b, area)
+	_refresh_paths(area)
+	return op
+
+
+## A camp in an old ruin laid on the made map (Village.add_camp: at `at`,
+## the camera looking from +Z turned by `view_yaw`, `sleepers` sleeping
+## there): its ground painted again (the trodden yard and ways out), the
+## trees and grass gone off it and its camera side, the walkers' ways round
+## it - only round it, not over the whole map. The camp ({} if none).
+func add_camp(at: Vector2, view_yaw := 0.0, sleepers := Village.CAMP_SLEEP) -> Dictionary:
+	var cp := _village.add_camp(at, view_yaw, sleepers)
+	if cp.is_empty():
+		return cp
+	var r := settings.cell_size * 1.6
+	var area := Rect2(at - Vector2.ONE * r, Vector2.ONE * r * 2.0)
+	overlay.repaint(area, true)
+	_props.blocked_cells = _village.cells
+	_props.clear_spots = _village.clear_spots
+	_props.clear_cell(cp.cell, area)
+	var walls: Array = cp.walls
+	var spots: Array = _village.clear_spots.filter(func(s: Array) -> bool: return area.has_point(s[0]))
+	_grass.clear_where(area, func(p: Vector2) -> bool:
+		for s: Array in spots:
+			if p.distance_to(s[0]) < float(s[1]) * 0.6:
+				return true
+		for poly: PackedVector2Array in walls:
+			if Geometry2D.is_point_in_polygon(p, poly):
+				return true
+		return false, at)
+	_refresh_paths(area)
+	return cp
+
+
+## A bog a story lays on the map once it is made (campaign maps: e.g. round
+## a ruin): swamp ground out to about `r` (m) from `at`, firm ground within
+## `island` (LandGenerator.bogs) - the ground's look and reeds (the masks
+## baked again there), slow going (the walk paths).
+func add_bog(at: Vector2, r: float, island := 0.0) -> void:
+	generator.bogs.append(Vector4(at.x, at.y, island, r))
+	var box := Rect2(at, Vector2.ZERO).grow(r * (1.0 + LandGenerator.BOG_RAGGED) + 1.0)
+	overlay.repaint(box, true)
+	_refresh_paths(box)
+
+
+## What the lord would see riding by `points` (map space): FogOfWar's own
+## line of sight from each (SIGHT_PLAYER, through the forests as they stand
+## now), as a mask over its texels for unseen_near. Empty: no fog of war.
+func sight_mask(points: PackedVector2Array) -> PackedByteArray:
+	var out := PackedByteArray()
+	if _vision == null or _vision._w == 0:
+		return out
+	out.resize(_vision._w * _vision._h)
+	var r := roundi(FogOfWar.SIGHT_PLAYER / FogOfWar.CELL)
+	for p in points:
+		var c := ((p - _vision.origin) / FogOfWar.CELL).floor()
+		for i in _vision._sight(int(c.x), int(c.y), r):
+			out[i] = 1
+	return out
+
+
+## Nothing within `r` (m) of `p` is in `mask` (sight_mask): out of sight.
+func unseen_near(mask: PackedByteArray, p: Vector2, r: float) -> bool:
+	if mask.is_empty():
+		return true
+	var w := _vision._w
+	var h := _vision._h
+	var c := Vector2i(((p - _vision.origin) / FogOfWar.CELL).floor())
+	var n := ceili(r / FogOfWar.CELL)
+	for dz in range(-n, n + 1):
+		for dx in range(-n, n + 1):
+			var x := c.x + dx
+			var z := c.y + dz
+			if x < 0 or z < 0 or x >= w or z >= h or dx * dx + dz * dz > n * n:
+				continue
+			if mask[z * w + x] == 1:
+				return false
+	return true
+
+
+## A nest set down by a story at `at` (Nests.add: e.g. round a camp), its
+## ground kept clear of trees, bushes and grass as the swamps' nests' is.
+func add_nest(at: Vector2) -> Nests.Nest:
+	var n := _nests.add(at)
+	_village.clear_spots.append([at, Nests.CLEAR])
+	var r := Nests.CLEAR + 1.0
+	var area := Rect2(at - Vector2.ONE * r, Vector2.ONE * r * 2.0)
+	_props.clear_spots = _village.clear_spots
+	_props.clear_where(area, func(p: Vector2) -> bool: return p.distance_to(at) < Nests.CLEAR, at)
+	_grass.clear_where(area, func(p: Vector2) -> bool: return p.distance_to(at) < Nests.CLEAR * 0.6, at)
+	_refresh_paths(area)
+	return n
+
+
+## The burned bridge at `at` (LandGenerator.burned_bridges) is rebuilt: a
+## new one is laid there with the roads' wood, and walkers go over it again.
+func rebuild_bridge(at: Vector2) -> void:
+	var i := -1
+	for k in generator.burned_bridges.size():
+		if generator.burned_bridges[k].distance_to(at) < LandGenerator.BURNED_R:
+			i = k
+	if i < 0:
+		return
+	generator.burned_bridges.remove_at(i)
+	_rebuild_roads()
+	var r := LandGenerator.BURNED_R + settings.road_width + 1.0
+	_refresh_paths(Rect2(at - Vector2.ONE * r, Vector2.ONE * r * 2.0))
+	_villagers.rebuild_paths()
+
+
 ## Built roads are painted into the ground (a slim worn track, see
 ## terrain_color.gdshaderinc) from a distance mask; the grass base matches.
 ## The same mask makes walking on them faster (VegetationMasks.walk_factor).
+## Where they cross swamp or a river, wood is laid on them (RoadBoards).
 func _rebuild_roads() -> void:
+	if _boards == null:
+		_boards = RoadBoards.new()
+		_boards.name = "RoadBoards"
+		add_child(_boards)
+	_boards.rebuild(generator)
 	var img := TerrainBuilder.new(generator).build_road_mask(generator.roads.keys(),
 		overlay.biome_origin, overlay.biome_size)
 	overlay.set_roads(img.get_data(), img.get_width(), TerrainBuilder.ROAD_RANGE,

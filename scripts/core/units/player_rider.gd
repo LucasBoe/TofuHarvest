@@ -3,8 +3,9 @@ extends Node3D
 ## The player: the lord on horseback (pixel sprite, 1 texel = 1 world texel so
 ## it stays pixel-perfect). Selected (left click on him / Space; a gold arrow
 ## over his head), a right click on the ground rides him there: a path from
-## the level's ground (LevelGround.walk_path - on generated land an A* path
-## around rivers, ponds, forests and buildings), or as close as he can get.
+## the level's ground (LevelGround.ride_path - on generated land an A* path
+## around the rivers, ponds, forests and buildings he knows of, planned anew
+## as he sees more: _learn_way), or as close as he can get.
 ## Knows nothing about the map itself: everything about the ground (height,
 ## paths, slow ground, the fire's warmth) comes from the LevelGround given to
 ## setup(), so he rides on generated land and hand-built levels alike. Faces the way it rides and bobs while moving.
@@ -18,7 +19,9 @@ extends Node3D
 ## attack - play()), no horse, no torch; footsteps (the level picks them for
 ## the ground: set_steps).
 ## Follows a figure (follow(): a level's right click on it) as a spearman
-## his charge; holds a small thing in his hands (hold(): a scene's prop).
+## his charge; holds a small thing in his hands (hold(): a scene's prop);
+## carries someone home lying across the horse's back (carry_person(): a
+## fallen villager, Villagers.carry_home).
 ## On horseback he strikes with his torch (strike(): Chapter I sends him
 ## at monsters and nests, LordStrike) - `struck` as the blow lands.
 
@@ -27,6 +30,9 @@ signal selection_changed(selected: bool)
 signal struck
 ## His cargo changed (packed, or emptied for a new map).
 signal cargo_changed
+## His health ran out (hurt) - he is whole again, and back home unless
+## `respawn` is off (then whoever listens deals with it: a story).
+signal fell
 
 const SPRITE := "res://sprites/characters/player.png"
 const HORSE := "res://audio/horse_loop.wav"
@@ -100,6 +106,15 @@ const STRIKE_FLARE := 1.8
 var ground: LevelGround
 var _path := PackedVector2Array()
 var _path_i := 0
+## Where the ride is to (the spot asked for; INF: none to plan anew), what
+## he knew of the land when it was planned (LevelGround.knowledge), and when
+## he may next plan it anew (_t).
+var _goal := Vector2.INF
+var _known := 0
+var _replan_at := 0.0
+## A ride over land since learned (a river, a forest where he took it for
+## open ground) is planned anew - at most this often (s).
+const REPLAN_GAP := 0.3
 var _target := Vector2.ZERO
 var _moving := false
 var _walk_t := 0.0
@@ -156,6 +171,8 @@ var follow_target: Node3D
 var _follow_goal := Vector2.INF
 ## What he holds (hold), its offset (pixels: bottom-left from his feet).
 var _held: Sprite3D
+## Whom he carries (carry_person): their figure, lying.
+var _person: Sprite3D
 ## How many walks he has been sent on (walk_to): a scene that sends him
 ## itself can tell its own orders from the player's.
 var walk_orders := 0
@@ -169,6 +186,7 @@ func setup(p_ground: LevelGround, start: Vector2) -> void:
 	health = MAX_HEALTH
 	cargo = {}
 	_pack.visible = false
+	carry_person(null)
 	cargo_changed.emit()
 	teleport(start)
 
@@ -381,18 +399,68 @@ func hold(tex: Texture2D, at := Vector2i.ZERO) -> void:
 	_held.visible = true
 
 
+## Carries someone: frame `frame` of `sheet` (`columns` x `rows` frames: a
+## figure lying on its frame's floor - a fallen villager, see
+## Villagers.carry_home) across the horse's back behind him, over his pack
+## if he has one; on foot over his shoulder. Null: nobody (set down -
+## whoever gave it shows them again).
+func carry_person(sheet: Texture2D, columns := 1, rows := 1, frame := 0) -> void:
+	if sheet == null:
+		if _person:
+			_person.visible = false
+		return
+	if _person == null:
+		_person = Sprite3D.new()
+		_person.name = "Person"
+		_person.pixel_size = CameraController.SPRITE_PIXEL
+		_person.centered = false
+		_person.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		_person.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		_person.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+		_person.shaded = true
+		_person.double_sided = true
+		_person.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		Villagers.lit(_person) # lit like him
+		add_child(_person)
+	_person.texture = sheet
+	_person.hframes = maxi(columns, 1)
+	_person.vframes = maxi(rows, 1)
+	_person.frame = frame
+	_person.offset = Vector2(-floorf(sheet.get_width() / float(_person.hframes) * 0.5), 0)
+	_person.visible = true
+	_person.position = _person_offset()
+
+
+## Whether he carries someone (carry_person).
+func carries_person() -> bool:
+	return _person != null and _person.visible
+
+
 ## Walks to `p` (at height `y` on a stacked ground, if given).
 func _go(p: Vector2, y := NAN) -> void:
 	if ground == null:
 		return
 	if not is_nan(y) and ground is GridGround:
 		_path = (ground as GridGround).walk_path_between(global_position, Vector3(p.x, y, p.y))
+		_goal = Vector2.INF
 	else:
-		_path = ground.walk_path(map_position(), p)
+		_path = ground.ride_path(map_position(), p)
+		_goal = p
+		_known = ground.knowledge()
 	_path_i = 0
 	_moving = not _path.is_empty()
 	if _moving:
 		_target = _path[_path.size() - 1]
+
+
+## Felled, he comes to at home (set_home) - off: he only falls (`fell`).
+var respawn := true
+
+
+## Where he comes to again when he falls (hurt): his start, unless a story
+## moves it on (a camp on the way).
+func set_home(p: Vector2) -> void:
+	_home = p
 
 
 ## Takes `amount` damage (a monster's sting); at 0 he comes to again by the
@@ -401,7 +469,9 @@ func hurt(amount: float) -> void:
 	health -= amount
 	if health <= 0.0:
 		health = MAX_HEALTH
-		teleport(_home)
+		fell.emit()
+		if respawn:
+			teleport(_home)
 
 
 ## Distance along a ray (world space; `up`: the camera's up, the way the
@@ -449,6 +519,7 @@ func _process(delta: float) -> void:
 	_t += delta
 	_follow_step()
 	var here := map_position()
+	_learn_way(here)
 	if _moving:
 		var step := speed * delta * ground.speed_factor(here)
 		_walk_t += step / _step_len
@@ -513,12 +584,31 @@ func _process(delta: float) -> void:
 	_update_marker()
 	if _pack.visible:
 		_pack.position = _pack_offset()
+	if _person and _person.visible:
+		_person.position = _person_offset()
+		_person.flip_h = _sprite.flip_h
 	if _held and _held.visible:
 		# In front of him, up a pixel with him on the odd (raised) frames.
 		var cam := get_viewport().get_camera_3d()
 		var up := 1.0 if _foot_frames > 0 and _sprite.frame < _foot_frames and _sprite.frame % 2 == 1 else 0.0
 		_held.position = _sprite.position + (cam.global_basis.z * 0.05 if cam else Vector3.ZERO) \
 			+ (cam.global_basis.y if cam else Vector3.UP) * up * CameraController.SPRITE_PIXEL
+
+
+## Riding into land he had not seen, he learns it as he goes: where his way
+## runs into what he took for open ground and is blocked (a river, a
+## forest), he plans it anew to the same spot.
+func _learn_way(here: Vector2) -> void:
+	if not _moving or _goal == Vector2.INF or _t < _replan_at:
+		return
+	var now := ground.knowledge()
+	if now == _known:
+		return
+	if ground.learned_on(here, _path, _path_i, _known):
+		_replan_at = _t + REPLAN_GAP
+		_go(_goal)
+	else:
+		_known = now
 
 
 ## Following: sets out for his spot beside the figure once it has gone
@@ -562,6 +652,23 @@ func carry(res: String, n: int) -> void:
 	cargo_changed.emit()
 
 
+## Takes one unit of `res` off the horse's back (to put it back into a
+## storage); false if he carries none. The pack goes once it is empty.
+func unpack(res: String) -> bool:
+	if int(cargo.get(res, 0)) <= 0:
+		return false
+	cargo[res] = int(cargo[res]) - 1
+	if int(cargo[res]) <= 0:
+		cargo.erase(res)
+	_pack.visible = not cargo.is_empty()
+	if _pack.visible:
+		_pack.texture = Storage.pack_texture(cargo)
+		_pack.offset = Vector2(-floorf(_pack.texture.get_width() * 0.5), 0)
+		_pack.position = _pack_offset()
+	cargo_changed.emit()
+	return true
+
+
 ## Where his pack's bottom middle is (world): on the horse's back.
 func back_position() -> Vector3:
 	return global_position + _pack_offset()
@@ -579,6 +686,21 @@ func _pack_offset() -> Vector3:
 	var y := PACK_PX.y + (TROT[f][4] as int if f >= 0 else 0)
 	var b := cam.global_basis
 	return _sprite.position + (b.x * x + b.y * y) * texel - b.z * PACK_BEHIND
+
+
+## Where whom he carries lies (carry_person; the frame's bottom middle, from
+## him): on horseback on the horse's back where the pack goes - on the pack
+## if he has one; on foot over his shoulder, in front of him.
+func _person_offset() -> Vector3:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return _sprite.position
+	var texel := CameraController.SPRITE_PIXEL
+	var b := cam.global_basis
+	if _foot_frames > 0:
+		return _sprite.position + b.y * roundf(_figure_px.x * 0.55) * texel + b.z * 0.05
+	var lift := float(_pack.texture.get_height()) - 1.0 if _pack.visible and _pack.texture else 0.0
+	return _pack_offset() + b.y * lift * texel
 
 
 ## The health bar over his head while hurt (bobbing with the sprite).

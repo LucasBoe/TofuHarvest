@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="CharcoalStyle" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/core/village/styles/deco_entry.gd" id="1_chdeco"]
+[ext_resource type="Script" path="res://scripts/core/village/styles/charcoal_style.gd" id="2_chstyle"]
+
+[sub_resource type="Resource" id="Resource_ch1"]
+script = ExtResource("1_chdeco")
+item = "log_pyramid"
+chance = 0.8
+
+[sub_resource type="Resource" id="Resource_ch2"]
+script = ExtResource("1_chdeco")
+item = "barrow"
+chance = 0.5
+
+[resource]
+script = ExtResource("2_chstyle")
+yaw = 0.3
+deco = Array[ExtResource("1_chdeco")]([SubResource("Resource_ch1"), SubResource("Resource_ch2")])

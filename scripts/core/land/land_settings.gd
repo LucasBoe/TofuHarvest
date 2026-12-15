@@ -80,6 +80,25 @@ enum SeedPattern { HEX_JITTER, POISSON }
 
 @export_group("Roads")
 @export_range(0.1, 3.0, 0.05) var road_width: float = 0.9
+## A long road in from the map's rim to the village (Village.road_in_line;
+## a chapter's journey follows it): it leaves the rim and sweeps this many
+## degrees round the village before it turns in. 0: none.
+@export_range(0.0, 300.0, 5.0) var road_in_sweep: float = 0.0
+## Where the road in comes from (degrees from the hamlet's side, the way
+## the sweep runs).
+@export_range(0.0, 360.0, 5.0) var road_in_from: float = 100.0
+## How far the neighbouring hamlet lies from the village's fire (cells):
+## the range allowed (x to y), and the distance wanted most in it.
+@export var hamlet_dist := Vector2(4.5, 7.0)
+@export_range(1.0, 30.0, 0.5) var hamlet_dist_best: float = 6.5
+
+@export_group("Nests")
+## No monster nest within this many cells of the village's fire (Nests).
+## 0: anywhere in a swamp.
+@export_range(0.0, 15.0, 0.5) var nest_clear: float = 0.0
+## The swamp within this many cells of the fire feeds no nest: no monster
+## rises or hides there. 0: all of it.
+@export_range(0.0, 15.0, 0.5) var nest_quiet: float = 0.0
 
 @export_group("Vegetation")
 ## Share of the land covered by forest.

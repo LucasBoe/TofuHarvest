@@ -1,0 +1,7 @@
+[gd_resource type="Resource" script_class="CampfireStyle" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/core/village/styles/campfire_style.gd" id="1_camp"]
+
+[resource]
+script = ExtResource("1_camp")
+yaw = 0.0

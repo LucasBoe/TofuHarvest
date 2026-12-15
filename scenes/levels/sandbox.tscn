@@ -1,0 +1,14 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="PackedScene" uid="uid://dwgx5py5758cr" path="res://scenes/levels/chapter_1.tscn" id="1_chapter"]
+[ext_resource type="Script" path="res://scripts/levels/sandbox/sandbox.gd" id="2_sandbox"]
+[ext_resource type="Script" uid="uid://ddls87qgwqs2v" path="res://scripts/core/land/land_settings.gd" id="3_settings"]
+
+[sub_resource type="Resource" id="Resource_sandbox_settings"]
+script = ExtResource("3_settings")
+
+[node name="Sandbox" instance=ExtResource("1_chapter")]
+script = ExtResource("2_sandbox")
+
+[node name="Land" parent="."]
+settings = SubResource("Resource_sandbox_settings")

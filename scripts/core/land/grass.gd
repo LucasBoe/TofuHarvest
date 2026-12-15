@@ -190,6 +190,17 @@ func clear_building(b: PlacedBuilding, area: Rect2) -> void:
 			fader.fade(it[0], it[1], InstanceFader._hash01(it[0], it[1]) * InstanceFader.STAGGER, InstanceFader.FLATTEN, center)
 
 
+## Tufts in `area` for which `drop(Vector2)` holds are trampled flat,
+## staggered (a farm's field spreading over them, see Land).
+func clear_where(area: Rect2, drop: Callable, from: Vector2) -> void:
+	if fader == null:
+		Vegetation.hide_instances(self, area, drop)
+		return
+	for it: Array in fader.scan(self, area):
+		if drop.call(it[2]):
+			fader.fade(it[0], it[1], InstanceFader._hash01(it[0], it[1]) * InstanceFader.STAGGER, InstanceFader.FLATTEN, from)
+
+
 ## The footprint grown by the grass-free margin around buildings.
 static func _grown(b: PlacedBuilding) -> PackedVector2Array:
 	var grown := Geometry2D.offset_polygon(b.footprint, 0.5)

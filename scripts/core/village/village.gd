@@ -15,6 +15,9 @@ extends Node3D
 const FRONT_YAW := 0.0
 ## Model scale relative to cell_size / 6 (models are ~1 unit per tile).
 const SCALE := 1.1
+## A camp in the wild (Buildings.is_wild) clears this much ground round it
+## (map units).
+const WILD_CLEAR := 1.6
 
 var gen: LandGenerator
 ## Cells without trees / rocks (settlement + farm + fields): id -> true.
@@ -70,23 +73,147 @@ var _slot_test := Vector2i(-1, -1)
 var hamlet_ids := PackedInt32Array()
 var hamlet_center := Vector2.ZERO
 var hamlet_buildings: Array[PlacedBuilding] = []
+## Other folks' places laid out once the map is made (add_outpost - a
+## story's, e.g. Chapter I's smiths): each {cell, center, buildings
+## (Array[PlacedBuilding], the centerpiece first), fires (Array[ForgeFire])}.
+## Not the clan's either, so out of `buildings` as the hamlet's.
+var outposts: Array[Dictionary] = []
+var _outpost_night := 0.0
+## Camps in old ruins laid once the map is made (add_camp - a story's,
+## e.g. Chapter I's outlaws): each as add_camp returns it. Not the clan's.
+var camps: Array[Dictionary] = []
 var road_edges := PackedInt32Array()
+## The long road in from the rim (settings.road_in_sweep; empty without):
+## its edges, and its whole line in order, from the rim to the village.
+var road_in_edges := PackedInt32Array()
+var road_in_line := PackedVector2Array()
+## A clearing beside the road in, a resting place on the way (Chapter I's
+## camp): its middle (x, y) and radius (z; 0: none), and where along the
+## road (share of its length) it lies. No trees or rocks in it, the grass
+## thin, walkable (clear_spots).
+var road_in_clearing := Vector3.ZERO
+var road_in_clearing_at := 0.0
+## The trees cut back on the camera's side of it (middle, radius).
+var road_in_clearing_view := Vector3.ZERO
+## A wagon wrecked on the road in by a monster nest (Chapter I's
+## travellers; plan_road_in_wagon): its spot on the road (x, y) and the
+## clearing round it (z; 0: none), where along the road it lies (share of
+## its length), and the nest's middle.
+var road_in_wagon := Vector3.ZERO
+var road_in_wagon_at := 0.0
+var road_in_wagon_nest := Vector2.INF
+## The village as a story finds it, half burned (set before plan): the
+## cells round the hearth where it burned (cleared as the village's are; the
+## first with STANDING still standing) and its ruins - the ash and charred
+## beams where buildings stood (Ruins), a few still burning. Building over
+## a ruin clears it away.
+var ruined := false
+var ruin_ids := PackedInt32Array()
+## Each: {pos, shape (its footprint), node, fire (CentralFire or null),
+## building (what stood there)}.
+var ruins: Array[Dictionary] = []
+## The ruins decay now (RUIN_FADE_AFTER on): set by the story.
+var ruins_fade := false
+var _ruin_clock := 0.0
 
 ## A cell needs at least this share of land to take fields, and to count as
 ## free room around the farm.
 const FIELD_LAND := 0.5
 ## Settling needs at least this share of land (plus room for the slots).
 const SETTLE_LAND := 0.35
-## How far the hamlet lies from the village (cells): allowed range, ideal.
-const HAMLET_DIST := Vector2(4.5, 7.0)
-const HAMLET_DIST_BEST := 6.5
 ## Share of the road that should run through woods (forest on both sides).
 const ROAD_FOREST := 0.25
 ## The stretch of the road (from, to: share of its length) that is wooded.
 const ROAD_WOODS := Vector2(0.3, 0.75)
+## The road in: its ring round the village (share of the distance from the
+## village to the rim), how many points steer it along the ring, where on
+## it the road starts (share of that distance) and its wooded stretch.
+const ROAD_IN_RING := 0.6
+const ROAD_IN_STEPS := 5
+const ROAD_IN_START := 0.97
+const ROAD_IN_WOODS := Vector2(0.38, 0.62)
+## The clearing by the road in: where along it, its radius, how far its
+## middle lies off the road (less than the radius: the road runs along its
+## edge, so it is reached from the road).
+const ROAD_IN_CLEARING_AT := 0.44
+const ROAD_IN_CLEARING_R := 7.5
+const ROAD_IN_CLEARING_OFF := 5.0
+## Its trampled middle (a share of its radius): a camping place.
+const ROAD_IN_CLEARING_YARD := 0.4
+## The way the camera looks at it: from +Z turned by this yaw (Chapter1's
+## START_YAW). A 40-degree camera loses about 1.2 tree heights past a wood's
+## edge, so on that side the trees are cut back further (a second clear
+## spot this far out and this big, shares of the radius), and the clearing
+## goes on the road's far side if it can.
+const ROAD_IN_VIEW_YAW := 30.0
+const ROAD_IN_CLEARING_VIEW := Vector2(0.95, 0.8)
+## The wagon on the road in: by the nest nearest the road (within
+## WAGON_NEST_ROAD of it) along WAGON_AT of it (share of its length; the
+## one nearest WAGON_AT_BEST), WAGON_NEST from the nest back toward the
+## rim, in a clearing of WAGON_CLEARING_R (cut back on the camera's side
+## as the camp's).
+const WAGON_AT := Vector2(0.52, 0.86)
+const WAGON_AT_BEST := 0.65
+const WAGON_NEST_ROAD := 10.0
+const WAGON_NEST := 7.0
+const WAGON_CLEARING_R := 7.0
+## The burned village (ruined): RUIN_CELLS dry cells round the hearth, the
+## first with STANDING in it (it did not burn: the food stores - every home
+## burned, so a hut has to be built again); RUINS_PER_CELL ruins in
+## each on its free settlement slots, RUIN_OFF_ROAD off the roads, of
+## RUIN_OF's buildings in turn (one that needs solid ground waits for a dry
+## cell: no workshop stood in the swamp); every RUIN_FIRE_EVERY-th still burning
+## (RUIN_FIRE_SIZE: CentralFire's size).
+const RUIN_CELLS := 3
+const STANDING := ["food_storage"]
+const RUINS_PER_CELL := 2
+const RUIN_OF := ["hut", "carpenter", "storage", "hut", "hut"]
+const RUIN_OFF_ROAD := 1.6
+const RUIN_FIRE_EVERY := 2
+const RUIN_FIRE_SIZE := 1.0
+## Once the story lets them (ruins_fade: the fires are out) the ruins decay:
+## after RUIN_FADE_AFTER s, each RUIN_FADE_LAG s after the one before, a
+## ruin settles into the ground over RUIN_FADE s and is gone, its slot free.
+const RUIN_FADE_AFTER := 240.0
+const RUIN_FADE_LAG := 30.0
+const RUIN_FADE := 240.0
+const RUIN_SINK := 0.08
 ## The hamlet's cells and what stands in them (the well in the first one).
 const HAMLET := [["hut", "hut", "gatherers"], ["hut", "hut"]]
 const WELL := "res://meshes/buildings/well_1x1.glb"
+## A smithy hamlet (add_outpost) the outlaws raided: the forge by its
+## yard, one hut still standing, two huts and the wood store burned down,
+## then the clamps further out (those that fit; nearest the yard first, in
+## this order).
+const SMITHY := ["forge", "hut", "burned:hut", "burned:woodcamp", "burned:hut", "charcoal", "charcoal"]
+## An outpost kind written BURNED + kind (add_outpost) stands as that
+## building's ruin (Ruins: ash, charred posts and beams, a few embers),
+## placed where the building would stand; every OUTPOST_SMOULDER-th ruin
+## still smoulders (a thin smoke).
+const BURNED := "burned:"
+const OUTPOST_SMOULDER := 3
+## An outpost (add_outpost): its middle kept open this far round (the yard
+## where visitors come up), its trampled ground (share of the cell size),
+## the trees cleared this far round it (share of the cell size) and cut back
+## on the camera's side as the road in's clearing (ROAD_IN_CLEARING_VIEW);
+## buildings keep OUTPOST_ROAD_GAP past a road's edge.
+const OUTPOST_YARD := 1.0
+const OUTPOST_TRODDEN := 0.36
+const OUTPOST_CLEAR := 1.1
+const OUTPOST_ROAD_GAP := 0.35
+## No building on the yard's camera side: a lane this wide and long (m)
+## from the yard toward the camera, so no roof hides who stands there.
+const OUTPOST_VIEW := Vector2(5.0, 7.0)
+## The other buildings stand within this of the yard (share of the cell
+## size): past its cell if need be, inside the cleared ground, in rings
+## OUTPOST_RING (m) apart, the nearest first; the footpath in from the
+## road kept this wide (m).
+const OUTPOST_REACH := 1.05
+const OUTPOST_RING := 1.4
+const OUTPOST_PATH := 1.4
+## Trees kept this far (m) off an outpost's buildings, and cut back past
+## that on their camera side, so no crown hides them.
+const OUTPOST_TREE_GAP := 1.2
 
 
 # ---------------------------------------------------------------------------
@@ -98,6 +225,11 @@ func plan(p_gen: LandGenerator) -> void:
 	cells.clear()
 	plan_ids = PackedInt32Array()
 	field_ids = PackedInt32Array()
+	farm_fields.clear()
+	field_farm.clear()
+	field_work.clear()
+	field_drained.clear()
+	fences.clear()
 	settlement_cells = PackedInt32Array()
 	hearth_cell = -1
 	_slot_cache.clear()
@@ -105,7 +237,15 @@ func plan(p_gen: LandGenerator) -> void:
 	_scans.clear()
 	_waiting.clear()
 	hamlet_ids = PackedInt32Array()
+	outposts.clear()
+	camps.clear()
 	road_edges = PackedInt32Array()
+	road_in_edges = PackedInt32Array()
+	road_in_line = PackedVector2Array()
+	road_in_clearing = Vector3.ZERO
+	road_in_clearing_at = 0.0
+	road_in_clearing_view = Vector3.ZERO
+	ruin_ids = PackedInt32Array()
 	for c in gen.cells:
 		c.cell_type = Buildings.CellType.NONE
 		c.buildings.clear()
@@ -158,6 +298,8 @@ func plan(p_gen: LandGenerator) -> void:
 	hearth_cell = hearth
 	center = gen.cells[hearth].centroid
 	fire_pos = center
+	if ruined:
+		_plan_ruins(taken)
 
 	if wetland_start:
 		_add_meadow_clearings(taken)
@@ -178,6 +320,13 @@ func plan(p_gen: LandGenerator) -> void:
 			if id != hearth_cell:
 				gen.trodden.append(hc)
 				gen.trodden.append(gen.cells[id].centroid)
+		# The burned cells were the village too: trampled.
+		for id in ruin_ids:
+			if not plan_ids.has(id):
+				var cc := gen.cells[id].centroid
+				gen.trodden_yards.append(Vector3(cc.x, cc.y, gen.settings.cell_size * 0.3))
+				gen.trodden.append(hc)
+				gen.trodden.append(cc)
 	if not hamlet_ids.is_empty():
 		for id in hamlet_ids:
 			var cc := gen.cells[id].centroid
@@ -187,7 +336,37 @@ func plan(p_gen: LandGenerator) -> void:
 				gen.trodden.append(hamlet_center)
 				gen.trodden.append(cc)
 		_plan_road(taken)
+	if gen.settings.road_in_sweep > 0.0:
+		_plan_road_in(taken)
 	gen._build_type_borders()
+
+
+## The burned village (ruined): RUIN_CELLS dry cells round the hearth,
+## nearest first, kept clear of trees as the village's are; the first with
+## STANDING in it, planned as a starting cell (its ruins: _build_ruins).
+func _plan_ruins(taken: Dictionary) -> void:
+	var hc := gen.cells[hearth_cell]
+	var near: Array[Cell] = []
+	for nb in hc.neighbors:
+		var c := gen.cells[nb]
+		if taken.has(nb) or not c.playable or c.rim or c.has_river or c.land_share < 0.9 or not _suitable(c, true):
+			continue
+		near.append(c)
+	near.sort_custom(func(a: Cell, b: Cell) -> bool:
+		return a.centroid.distance_squared_to(hc.centroid) < b.centroid.distance_squared_to(hc.centroid))
+	for k in mini(RUIN_CELLS, near.size()):
+		var c := near[k]
+		taken[c.id] = true
+		cells[c.id] = true
+		ruin_ids.append(c.id)
+		if c.terrain != Cell.Terrain.SWAMP:
+			c.terrain = Cell.Terrain.MEADOW
+		if k == 0:
+			c.cell_type = Buildings.CellType.SETTLEMENT
+			for b: String in STANDING:
+				c.buildings.append(b)
+			plan_ids.append(c.id)
+			settlement_cells.append(c.id)
 
 
 ## Fairly flat, dry land: judged on the cell's land only, so a river through
@@ -222,7 +401,8 @@ func suitable(c: Cell, relaxed := true) -> bool:
 # The neighbouring hamlet and the old road to it
 # ---------------------------------------------------------------------------
 
-## Picks the hamlet: a dry, flat cell HAMLET_DIST cells from the fire that the
+## Picks the hamlet: a dry, flat cell settings.hamlet_dist cells from the
+## fire (nearest settings.hamlet_dist_best) that the
 ## road reaches cheaply (few climbs, no river to bridge, no long detour) and
 ## on which it passes through a stretch of forest, preferably meadow, plus a
 ## neighbour cell for more huts.
@@ -230,13 +410,14 @@ func _plan_hamlet(taken: Dictionary) -> void:
 	if hearth_cell < 0:
 		return
 	var cs := gen.settings.cell_size
+	var dist := gen.settings.hamlet_dist
 	var best := -1
 	var best_s := INF
 	for c in gen.cells:
 		if taken.has(c.id) or c.rim or c.has_river or c.land_share < 0.999 or not _suitable(c, false):
 			continue
 		var d := c.centroid.distance_to(center) / cs
-		if d < HAMLET_DIST.x or d > HAMLET_DIST.y:
+		if d < dist.x or d > dist.y:
 			continue
 		var a := _road_node_toward(center, c.centroid)
 		var b := _road_node_toward(c.centroid, center)
@@ -246,7 +427,7 @@ func _plan_hamlet(taken: Dictionary) -> void:
 		var cost := 0.0
 		for e in path:
 			cost += gen.road_edge_cost[e]
-		var s := cost / (d * cs) + absf(d - HAMLET_DIST_BEST) * 0.6
+		var s := cost / (d * cs) + absf(d - gen.settings.hamlet_dist_best) * 0.6
 		if c.terrain != Cell.Terrain.MEADOW and c.terrain != Cell.Terrain.FLOWERS:
 			s += 0.4
 		# A way through the woods: wanted, the more the better (up to a point).
@@ -304,17 +485,146 @@ func _plan_road(taken: Dictionary) -> void:
 	gen.trodden.append(gen.road_nodes[a])
 	gen.trodden.append(hamlet_center)
 	gen.trodden.append(gen.road_nodes[b])
-	_plant_road_woods(taken)
+	_plant_road_woods(taken, road_edges, ROAD_WOODS)
 
 
-## Dark forest in the open cells on both sides of the road's middle stretch
-## (ROAD_WOODS, share of its length), so it always crosses a wood. Settled
-## cells, the village's clearings and ponds stay as they are; swamp cells may
-## turn (each remaining swamp still gets its nest, see Nests).
-func _plant_road_woods(taken: Dictionary) -> void:
+## The long road in (settings.road_in_sweep): from the rim on the side
+## settings.road_in_from turns away from the hamlet, round the village on a
+## ring (ROAD_IN_RING) and in to the fire cell - cheapest road graph paths
+## between points steering it, so it follows the land. Its middle runs
+## through woods (ROAD_IN_WOODS: there is wood to gather by it).
+func _plan_road_in(taken: Dictionary) -> void:
+	var reach := 0.0
+	for p in gen.road_nodes:
+		reach = maxf(reach, p.distance_to(center))
+	var away := (hamlet_center - center).angle() if not hamlet_ids.is_empty() else 0.0
+	var from := away + deg_to_rad(gen.settings.road_in_from)
+	var sweep := deg_to_rad(gen.settings.road_in_sweep)
+	var stops := PackedInt32Array()
+	stops.append(_rim_node(from, reach))
+	for k in ROAD_IN_STEPS + 1:
+		var a := from + sweep * k / float(ROAD_IN_STEPS)
+		var n := gen.nearest_road_node(center + Vector2.from_angle(a) * reach * ROAD_IN_RING, reach)
+		if n >= 0 and n != stops[stops.size() - 1]:
+			stops.append(n)
+	var last := gen.road_nodes[stops[stops.size() - 1]]
+	stops.append(_road_node_toward(center, last))
+	var cur := stops[0]
+	road_in_line.append(gen.road_nodes[cur])
+	for i in range(1, stops.size()):
+		for e in gen.road_path(cur, stops[i]):
+			var line := gen.road_edge_line[e]
+			var forward := gen.road_edge_a[e] == cur
+			cur = gen.road_edge_b[e] if forward else gen.road_edge_a[e]
+			road_in_edges.append(e)
+			for k in range(1, line.size()):
+				road_in_line.append(line[k] if forward else line[line.size() - 1 - k])
+	if road_in_edges.is_empty():
+		return
+	gen.build_roads(road_in_edges)
+	gen.trodden.append(center)
+	gen.trodden.append(gen.road_nodes[cur])
+	_plant_road_woods(taken, road_in_edges, ROAD_IN_WOODS)
+	_plan_road_in_clearing()
+
+
+## The clearing by the road in (ROAD_IN_CLEARING_AT, in its woods): on the
+## side of the road with the most dry, playable ground round it.
+func _plan_road_in_clearing() -> void:
+	var at: Array = road_in_at(ROAD_IN_CLEARING_AT)
+	var p: Vector2 = at[0]
+	var side := (at[1] as Vector2).orthogonal()
+	var yaw := deg_to_rad(ROAD_IN_VIEW_YAW)
+	var to_cam := Vector2(sin(yaw), cos(yaw))
+	var best_s := -INF
+	for sign in [1.0, -1.0]:
+		var c: Vector2 = p + side * sign * ROAD_IN_CLEARING_OFF
+		var s := -10.0 if gen.is_water(c, 0.3) else 0.0
+		if (c - p).dot(to_cam) < 0.0:
+			s += 3.0 # beyond the road, seen across it
+		for k in 16:
+			var q := c + Vector2.from_angle(k * TAU / 16.0) * ROAD_IN_CLEARING_R * 0.85
+			var id := gen.cell_at(q)
+			if id < 0 or not gen.cells[id].playable or gen.is_water(q, 0.3):
+				s -= 1.0
+		if s > best_s:
+			best_s = s
+			road_in_clearing = Vector3(c.x, c.y, ROAD_IN_CLEARING_R)
+	road_in_clearing_at = ROAD_IN_CLEARING_AT
+	var view := Vector2(road_in_clearing.x, road_in_clearing.y) + to_cam * ROAD_IN_CLEARING_R * ROAD_IN_CLEARING_VIEW.x
+	road_in_clearing_view = Vector3(view.x, view.y, ROAD_IN_CLEARING_R * ROAD_IN_CLEARING_VIEW.y)
+	gen.trodden_yards.append(Vector3(road_in_clearing.x, road_in_clearing.y,
+		ROAD_IN_CLEARING_R * ROAD_IN_CLEARING_YARD))
+
+
+## The road node farthest out (`reach` at most) toward angle `a` from the
+## village: where the land meets the rim that way.
+func _rim_node(a: float, reach: float) -> int:
+	var dir := Vector2.from_angle(a)
+	var best := -1
+	var best_s := -INF
+	for i in gen.road_nodes.size():
+		var v := gen.road_nodes[i] - center
+		var along := v.dot(dir)
+		# Far out along the ray, little off to its side.
+		var s := along - absf(v.cross(dir)) * 1.5
+		if along > reach * 0.5 and s > best_s and v.length() <= reach * ROAD_IN_START:
+			best_s = s
+			best = i
+	return best if best >= 0 else gen.nearest_road_node(center + dir * reach, reach)
+
+
+## How far along the road in (0..1, by length) the point on it nearest `p`
+## lies, and how far off it `p` is: Vector2(share, distance).
+func road_in_progress(p: Vector2) -> Vector2:
+	var total := 0.0
+	var best_d := INF
+	var best_at := 0.0
+	for k in road_in_line.size() - 1:
+		var a := road_in_line[k]
+		var b := road_in_line[k + 1]
+		var q := Geometry2D.get_closest_point_to_segment(p, a, b)
+		var d := q.distance_to(p)
+		if d < best_d:
+			best_d = d
+			best_at = total + a.distance_to(q)
+		total += a.distance_to(b)
+	return Vector2(best_at / maxf(total, 0.001), best_d)
+
+
+## The point on the road in at share `t` of its length (0 the rim, 1 the
+## village), and the way it runs there: [point, direction].
+func road_in_at(t: float) -> Array:
+	var total := 0.0
+	for k in road_in_line.size() - 1:
+		total += road_in_line[k].distance_to(road_in_line[k + 1])
+	var want := clampf(t, 0.0, 1.0) * total
+	for k in road_in_line.size() - 1:
+		var a := road_in_line[k]
+		var b := road_in_line[k + 1]
+		var l := a.distance_to(b)
+		if want <= l or k == road_in_line.size() - 2:
+			return [a.lerp(b, clampf(want / maxf(l, 0.001), 0.0, 1.0)), (b - a).normalized()]
+		want -= l
+	return [center, Vector2.RIGHT]
+
+
+## Length of the road in (map units).
+func road_in_length() -> float:
+	var total := 0.0
+	for k in road_in_line.size() - 1:
+		total += road_in_line[k].distance_to(road_in_line[k + 1])
+	return total
+
+
+## Dark forest in the open cells on both sides of a road's stretch `span`
+## (share of its length), so it always crosses a wood. Settled cells, the
+## village's clearings and ponds stay as they are; swamp cells may turn
+## (each remaining swamp still gets its nest, see Nests).
+func _plant_road_woods(taken: Dictionary, edges: PackedInt32Array, span: Vector2) -> void:
 	var lens := PackedFloat32Array()
 	var total := 0.0
-	for e in road_edges:
+	for e in edges:
 		var line := gen.road_edge_line[e]
 		var l := 0.0
 		for k in line.size() - 1:
@@ -322,12 +632,12 @@ func _plant_road_woods(taken: Dictionary) -> void:
 		lens.append(l)
 		total += l
 	var at := 0.0
-	for i in road_edges.size():
+	for i in edges.size():
 		var mid := (at + lens[i] * 0.5) / maxf(total, 0.001)
 		at += lens[i]
-		if mid < ROAD_WOODS.x or mid > ROAD_WOODS.y:
+		if mid < span.x or mid > span.y:
 			continue
-		var line := gen.road_edge_line[road_edges[i]]
+		var line := gen.road_edge_line[edges[i]]
 		for k in line.size() - 1:
 			var m := (line[k] + line[k + 1]) * 0.5
 			var side := (line[k + 1] - line[k]).orthogonal().normalized() * 1.5
@@ -544,7 +854,10 @@ static func _slot_set(type: int) -> Array[String]:
 	var n := Buildings.slots(type)
 	while not best.is_empty() and best.size() < n:
 		best.append(best[best.size() - 1])
-	return best.slice(0, n) if n > 0 else [] as Array[String]
+	var out: Array[String] = []
+	if n > 0:
+		out.assign(best.slice(0, n)) # (slice and [] come back untyped)
+	return out
 
 
 ## Mesh paths of a building's variants, smallest footprint first. Slots are
@@ -696,12 +1009,16 @@ func build(p_gen: LandGenerator) -> void:
 	for c in get_children():
 		c.queue_free()
 	clear_spots.clear()
+	for cs: Vector3 in [road_in_clearing, road_in_clearing_view]:
+		if cs.z > 0.0:
+			clear_spots.append([Vector2(cs.x, cs.y), cs.z])
 	buildings.clear()
 	holes.clear()
 	deco_footprints.clear()
 	_solid.clear()
 	_site_shapes.clear()
 	_shore_cache.clear()
+	ruins.clear() # (their nodes went with the children)
 	if hearth_cell < 0:
 		return
 	var s := gen.settings
@@ -725,6 +1042,677 @@ func build(p_gen: LandGenerator) -> void:
 			var grown := Geometry2D.offset_polygon(hb.footprint, 0.3)
 			if not grown.is_empty():
 				deco_footprints.append(grown[0])
+	if ruined:
+		_build_ruins(rng)
+
+
+# ---------------------------------------------------------------------------
+# Other folks' places (outposts), laid once the map is made
+# ---------------------------------------------------------------------------
+
+## Lays other folks' place at `at` on the made map (a story's, as it starts;
+## Land.add_outpost repaints and clears the ground round it): its cell turns
+## settled meadow without trees - cut back further on the camera's side
+## (the camera looking from +Z turned by `view_yaw`) - with a trampled yard
+## round `at` and a footpath to it from the nearest road. kinds[0] stands
+## by the yard, behind it as the camera sees it, front to the camera and
+## turned toward the road; the rest beside the yard (_place_beside: those
+## that fit), all clear of the road, the yard (OUTPOST_YARD) and its
+## camera side (OUTPOST_VIEW).
+## Buildings whose model has a hearth (meta "hearth") get its fire
+## (ForgeFire), those with meta "smoke" their smoke. The outpost (as in
+## outposts), or {} if `at` is in no cell.
+func add_outpost(at: Vector2, kinds: Array, view_yaw := 0.0) -> Dictionary:
+	var id := gen.cell_at(at)
+	if id < 0 or kinds.is_empty():
+		return {}
+	var c := gen.cells[id]
+	var s := gen.settings
+	var cs := s.cell_size
+	c.cell_type = Buildings.CellType.SETTLEMENT
+	if c.terrain != Cell.Terrain.SWAMP:
+		c.terrain = Cell.Terrain.MEADOW
+	cells[id] = true
+	var to_cam := Vector2(sin(view_yaw), cos(view_yaw))
+	clear_spots.append([at, cs * OUTPOST_CLEAR])
+	var view := at + to_cam * cs * OUTPOST_CLEAR * ROAD_IN_CLEARING_VIEW.x
+	clear_spots.append([view, cs * OUTPOST_CLEAR * ROAD_IN_CLEARING_VIEW.y])
+	gen.trodden_yards.append(Vector3(at.x, at.y, cs * OUTPOST_TRODDEN))
+	var road := _road_point_near(at, cs * 1.2)
+	if road.is_finite():
+		gen.trodden.append(road)
+		gen.trodden.append(at)
+	var placed: Array = _placed_shapes()
+	placed.append_array(_road_strips(at, cs * 1.2))
+	placed.append(_circle(at, OUTPOST_YARD))
+	placed.append(_rect(at + to_cam * OUTPOST_VIEW.y * 0.5, OUTPOST_VIEW, atan2(to_cam.x, to_cam.y), 0.0))
+	if road.is_finite() and road.distance_to(at) > 0.1:
+		var way := at - road
+		placed.append(_rect((at + road) * 0.5, Vector2(OUTPOST_PATH, way.length()), atan2(way.x, way.y), 0.0))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector3i(s.world_seed, id, 77))
+	# All of it within reach of the yard (past the cell's own build area,
+	# which is too tight for more than a hut or two).
+	var reach := _circle(at, cs * OUTPOST_REACH)
+	var out: Array[PlacedBuilding] = []
+	var first: String = kinds[0]
+	var main := _place_centerpiece(c, reach, first, at, to_cam, road, placed)
+	if main:
+		out.append(main)
+	var ruined: Array[PlacedBuilding] = []
+	for k in range(1, kinds.size()):
+		var kind := String(kinds[k])
+		var burned := kind.begins_with(BURNED)
+		kind = kind.trim_prefix(BURNED)
+		var pb := _place_beside(c, reach, kind, at, to_cam, placed, rng, rng if burned else null)
+		if pb == null:
+			continue
+		if burned:
+			ruined.append(pb)
+		else:
+			out.append(pb)
+			_place_pool(reach, kind, String(pb.node.get_meta("model_path")), pb.node, rng, placed)
+	if main:
+		_place_pool(reach, first, String(main.node.get_meta("model_path", Buildings.DEFS[first].mesh)), main.node, rng, placed)
+	c.buildings.clear()
+	var fires: Array[ForgeFire] = []
+	var smokes: Array[CPUParticles3D] = []
+	for b in out:
+		c.buildings.append(b.def_id)
+		# Not the clan's, but solid: walkers and grass keep off them.
+		var grown := Geometry2D.offset_polygon(b.footprint, 0.3)
+		if not grown.is_empty():
+			deco_footprints.append(grown[0])
+		var bp := Vector2(b.node.position.x, b.node.position.z)
+		var br := 0.0
+		for q in b.footprint:
+			br = maxf(br, q.distance_to(bp))
+		if b != main and bp.distance_to(at) > OUTPOST_YARD + br:
+			# A trodden path from its door to the yard (from its side, when
+			# its door faces away).
+			var fwd := _turned(Vector2(0, 1), b.node.rotation.y)
+			if fwd.dot(at - bp) < 0.0:
+				fwd = (at - bp).normalized()
+			var door := bp + fwd * (br * 0.8)
+			gen.trodden.append(door)
+			gen.trodden.append(at + (door - at).normalized() * OUTPOST_YARD * 0.5)
+		clear_spots.append([bp, br + OUTPOST_TREE_GAP])
+		clear_spots.append([bp + to_cam * (br + 2.5), br + 1.5])
+		var m: Mesh = (b.node as MeshInstance3D).mesh
+		var xf := b.node.transform
+		if m.has_meta("hearth"):
+			var f := ForgeFire.new()
+			f.name = "ForgeFire%d" % outposts.size()
+			add_child(f)
+			var hearth: Vector3 = xf * (m.get_meta("hearth") as Vector3)
+			f.build(hearth, xf * (m.get_meta("chimney", m.get_meta("hearth")) as Vector3), hash(hearth))
+			f.night = _outpost_night
+			fires.append(f)
+		for q: Vector3 in m.get_meta("smoke", []):
+			var sm := ForgeFire.smoke_column(0.6, 12)
+			add_child(sm)
+			sm.position = xf * q
+			sm.color = ForgeFire.smoke_tint(_outpost_night)
+			smokes.append(sm)
+	for i in ruined.size():
+		var r := ruined[i]
+		var rp := Vector2(r.node.position.x, r.node.position.z)
+		var rr := 0.0
+		for q in r.footprint:
+			rr = maxf(rr, q.distance_to(rp))
+		clear_spots.append([rp, rr + OUTPOST_TREE_GAP])
+		clear_spots.append([rp + to_cam * (rr + 2.5), rr + 1.5])
+		if i % OUTPOST_SMOULDER == 0:
+			var sm := ForgeFire.smoke_column(0.45, 7)
+			add_child(sm)
+			sm.position = r.node.position + Vector3(rng.randf_range(-0.4, 0.4), 0.15, rng.randf_range(-0.4, 0.4))
+			sm.color = ForgeFire.smoke_tint(_outpost_night)
+			smokes.append(sm)
+	var op := {"cell": id, "center": at, "buildings": out, "ruins": ruined, "fires": fires, "smokes": smokes}
+	outposts.append(op)
+	return op
+
+
+## An outpost's first building (add_outpost): behind its yard as the camera
+## sees it (`to_cam`: the way to the camera), a little to the side away from
+## the footpath in from `road`, front to the camera turned the building's
+## three-quarter way (its style's yaw) toward `road` (INF: either way), on
+## the nearest spot to there that fits. Null if none does.
+func _place_centerpiece(c: Cell, area: PackedVector2Array, b: String, at: Vector2, to_cam: Vector2,
+		road: Vector2, placed: Array) -> PlacedBuilding:
+	if area.size() < 3:
+		return null
+	var path: String = Buildings.DEFS[b].mesh
+	var sc := gen.settings.cell_size / 6.0 * SCALE * _style_scale(b)
+	var st: Resource = BuildingGen.style(b)
+	var turn: float = st.yaw if st else 0.0
+	var base := atan2(to_cam.x, to_cam.y)
+	var yaws: Array[float] = [base + turn, base - turn]
+	if road.is_finite():
+		var way := (road - at).normalized()
+		yaws.sort_custom(func(x: float, y: float) -> bool:
+			return Vector2(sin(x), cos(x)).dot(way) > Vector2(sin(y), cos(y)).dot(way))
+	var fp := _footprint(path) * sc
+	var start := at - to_cam * (OUTPOST_YARD + fp.y * 0.5 + 0.4)
+	if road.is_finite():
+		# Off to the side away from the footpath in, so it stays close.
+		var side := Vector2(to_cam.y, -to_cam.x)
+		if side.dot(road - at) > 0.0:
+			side = -side
+		start += side * fp.x * 0.3
+	var pb := _place_near(c, area, b, path, sc, start, yaws, 10, placed)
+	if pb == null:
+		push_warning("Village: no room for %s in cell %d" % [b, c.id])
+	return pb
+
+
+## An outpost's other buildings (add_outpost): round its yard, ring by
+## ring outward (OUTPOST_RING), on each ring beside the yard first, then
+## behind it, then at its front corners as the camera sees it (never in
+## OUTPOST_VIEW, kept in `placed`), front to the camera turned the
+## three-quarter way; the smaller variants when the rolled one does not
+## fit. Null if none does.
+func _place_beside(c: Cell, area: PackedVector2Array, b: String, at: Vector2, to_cam: Vector2,
+		placed: Array, rng: RandomNumberGenerator, ruin_rng: RandomNumberGenerator = null) -> PlacedBuilding:
+	if area.size() < 3:
+		return null
+	var paths: Array[String] = []
+	for vp in _variants_by_size(b, _platform_hut(c, b)):
+		# Ground huts on dry ground (the stilted ones are 2 and up).
+		if b == "hut" and not _platform_hut(c, b) and int(vp.get_slice("/", vp.get_slice_count("/") - 1)) >= 2:
+			continue
+		paths.append(vp)
+	if paths.size() > 1:
+		# The rolled one first, then the smaller ones.
+		var roll := rng.randi_range(0, paths.size() - 1)
+		paths = paths.slice(0, roll + 1)
+		paths.reverse()
+	var sc := gen.settings.cell_size / 6.0 * SCALE * _style_scale(b)
+	var st: Resource = BuildingGen.style(b)
+	var turn: float = st.yaw if st else 0.0
+	var base := atan2(to_cam.x, to_cam.y)
+	var hand := 1.0 if rng.randf() < 0.5 else -1.0
+	var yaws: Array[float] = [base + turn * hand, base - turn * hand]
+	var far := gen.settings.cell_size * OUTPOST_REACH
+	for path in paths:
+		var fp := _footprint(path) * sc
+		var r := maxf(fp.x, fp.y) * 0.5
+		var reach := OUTPOST_YARD + r + 0.5
+		while reach + r * 0.5 <= far:
+			for a: float in [0.5, -0.5, 0.33, -0.33, 0.66, -0.66, 0.15, -0.15, 0.8, -0.8, 0.0]:
+				var dir := (-to_cam).rotated(PI * a * hand)
+				var pb := _place_near(c, area, b, path, sc, at + dir * reach, yaws, 2, placed, ruin_rng)
+				if pb:
+					return pb
+			reach += OUTPOST_RING
+	push_warning("Village: no room for %s in cell %d" % [b, c.id])
+	return null
+
+
+## Places `b` (model `path` at scale `sc`) on the first spot that fits
+## in rings round `start` (`rings` of them, 0.45 m apart), turned the first
+## of `yaws` that fits there; with `ruin_rng` its ruin instead (Ruins, as
+## big as it would stand). Null if none does.
+func _place_near(c: Cell, area: PackedVector2Array, b: String, path: String, sc: float,
+		start: Vector2, yaws: Array[float], rings: int, placed: Array,
+		ruin_rng: RandomNumberGenerator = null) -> PlacedBuilding:
+	for ring in rings:
+		var n := 1 if ring == 0 else 12
+		for k in n:
+			var p := start + Vector2.from_angle(TAU * k / n + ring * 0.7) * ring * 0.45
+			for yaw in yaws:
+				if not _fits(c, area, path, p, sc, yaw, 0.3, placed):
+					continue
+				_place(path, p, yaw, sc, placed, -1.0, _shape(path, p, sc, yaw, 0.3))
+				var node := _last_node
+				var shape := _shape(path, p, sc, yaw, 0.0)
+				if ruin_rng:
+					node.name = "Ruin_" + node.name
+					node.mesh = Ruins.mesh(_footprint(path) * sc, ruin_rng)
+					node.transform = Transform3D(Basis(Vector3.UP, yaw), Vector3(p.x, gen.surface_at(p), p.y))
+					return PlacedBuilding.new(b, c.id, node, node.mesh.get_aabb(), shape)
+				node.set_meta("model_path", path)
+				_solid.append(shape)
+				_add_attached(path, node)
+				_contact_shadow(node)
+				return PlacedBuilding.new(b, c.id, node, node.mesh.get_aabb(), shape)
+	return null
+
+
+## The nearest point on a built road within `r` of `p` (INF: none).
+func _road_point_near(p: Vector2, r: float) -> Vector2:
+	var best := Vector2.INF
+	var best_d := r
+	for e: int in gen.roads:
+		var line: PackedVector2Array = gen.road_edge_line[e]
+		for k in line.size() - 1:
+			var q := Geometry2D.get_closest_point_to_segment(p, line[k], line[k + 1])
+			var d := q.distance_to(p)
+			if d < best_d:
+				best_d = d
+				best = q
+	return best
+
+
+## Strips along the built roads within `r` of `p`, as wide as the road and
+## OUTPOST_ROAD_GAP more on each side: what buildings keep off.
+func _road_strips(p: Vector2, r: float) -> Array:
+	var out: Array = []
+	var half := gen.settings.road_width * 0.5 + OUTPOST_ROAD_GAP
+	for e: int in gen.roads:
+		var line: PackedVector2Array = gen.road_edge_line[e]
+		for k in line.size() - 1:
+			var a := line[k]
+			var b := line[k + 1]
+			var d := b - a
+			if d.length() < 0.01 or Geometry2D.get_closest_point_to_segment(p, a, b).distance_to(p) > r + half:
+				continue
+			out.append(_rect((a + b) * 0.5, Vector2(half * 2.0, d.length() + half), atan2(d.x, d.y), 0.0))
+	return out
+
+
+## The outposts' and camps' fires glow as the night goes
+## (Land.set_light_level).
+func set_outpost_night(v: float) -> void:
+	_outpost_night = v
+	for o: Dictionary in outposts:
+		for f: ForgeFire in o.fires:
+			if is_instance_valid(f):
+				f.night = v
+		for sm: CPUParticles3D in o.smokes:
+			if is_instance_valid(sm):
+				sm.color = ForgeFire.smoke_tint(v)
+	for cp: Dictionary in camps:
+		for f: WatchFire in cp.fires:
+			if is_instance_valid(f):
+				f.night = v
+		if is_instance_valid(cp.plume):
+			(cp.plume as SmokePlume).night = v
+
+
+# ---------------------------------------------------------------------------
+# A camp in an old ruin (a story's, laid once the map is made)
+# ---------------------------------------------------------------------------
+
+## A camp (add_camp): this many sleep there - two lean-tos' worth, the rest
+## on bedrolls round the fire in the open.
+const CAMP_SLEEP := 8
+## Its fires: the one in the yard and those by the gaps (WatchFire size),
+## their stone rings (the campfire's model, times this).
+const CAMP_FIRE := 1.2
+const CAMP_WATCH := 0.6
+const CAMP_FIRE_STONES := 1.35
+const CAMP_WATCH_STONES := 0.7
+## Model units (BuildingGen fort_ruin): the yard's fire off its middle, the
+## bedrolls this far round it (and this far apart at least), the captive's
+## stake this far off it: in front (+Z), a little to the right.
+const CAMP_FIRE_AT := Vector2(-0.12, -0.18)
+const CAMP_RING := Vector2(1.12, 1.4)
+const CAMP_ROLL_GAP := 0.52
+const CAMP_STAKE := Vector2(0.62, 1.3)
+## Trees cleared this far (m) past the walls, and on the way out of each
+## gap; the camp's trodden ways run this far (m) out of its gaps.
+const CAMP_CLEAR := 2.2
+const CAMP_WAY_OUT := 3.0
+
+
+## Lays a camp in an old watch fort fallen to ruin at `at` on the made map
+## (a story's, as it starts; Land.add_camp clears and repaints the ground
+## round it): the ruin (BuildingGen fort_ruin) with its front to the camera
+## (from +Z turned by `view_yaw`), its standing walls kept off by walkers
+## (deco_footprints) - one comes in by its gaps -, its yard trodden and the
+## trees cleared round it and on its camera side. In the yard a fire
+## (WatchFire) and the smoke trail over it (SmokePlume); a watch fire
+## outside each gap; `sleepers` places to sleep - two lean-tos against the
+## walls, bedrolls round the fire -, a guard's place in each gap, the
+## leader's place by the tower, a captive's stake in front of the fire.
+## The camp (as in camps): {cell, center, yaw, scale, ruin (MeshInstance3D),
+## walls (Array of world polygons), fires (Array[WatchFire], the yard's
+## first), plume (SmokePlume), gaps, gap_out (PackedVector2Array: the gaps'
+## middles, their way out), sleep (the leader's furs first), sleep_face,
+## guard, guard_face (PackedVector2Array: places, the way each faces),
+## leader, leader_face,
+## captive, captive_face, post (Vector2)}; {} if `at` is in no cell.
+func add_camp(at: Vector2, view_yaw := 0.0, sleepers := CAMP_SLEEP) -> Dictionary:
+	var id := gen.cell_at(at)
+	if id < 0:
+		return {}
+	var cs := gen.settings.cell_size
+	var sc := cs / 6.0 * SCALE
+	var mesh := BuildingGen.mesh("fort_ruin")
+	var xf := Transform3D(Basis(Vector3.UP, view_yaw).scaled(Vector3.ONE * sc), Vector3(at.x, gen.surface_at(at) - 0.02, at.y))
+	var ruin := MeshInstance3D.new()
+	ruin.name = "FortRuin%d" % camps.size()
+	ruin.mesh = _drape(mesh, xf)
+	ruin.transform = xf
+	add_child(ruin)
+	var w := func(q: Vector2) -> Vector2: return at + _turned(q, view_yaw) * sc
+	var turn := func(d: Vector2) -> Vector2: return _turned(d, view_yaw).normalized()
+	var to_cam := Vector2(sin(view_yaw), cos(view_yaw))
+	var wall_t: float = mesh.get_meta("wall_t", 0.3)
+	var yard: float = mesh.get_meta("yard", 2.5)
+	var tw: Vector3 = mesh.get_meta("tower", Vector3.ZERO)
+	var tower := Vector2(tw.x, tw.y)
+	var outer: float = (mesh.get_meta("footprint", Vector2.ONE) as Vector2).x * 0.5
+	# The standing walls and the tower: walkers keep off them.
+	var walls: Array[PackedVector2Array] = []
+	for run: PackedVector2Array in mesh.get_meta("walls", []):
+		var pts := PackedVector2Array()
+		for q in run:
+			pts.append(w.call(q))
+		# Butt ends: square caps would reach into the gaps by the offset on
+		# each side and shut the narrow ones on the walk grid.
+		for poly in Geometry2D.offset_polyline(pts, wall_t * sc * 0.5 + 0.12,
+				Geometry2D.JOIN_SQUARE, Geometry2D.END_BUTT):
+			walls.append(poly)
+	walls.append(_circle(w.call(tower), tw.z * sc + 0.1))
+	for poly in walls:
+		deco_footprints.append(poly)
+		_solid.append(poly)
+	# Model space from here: the yard's fire, the gaps' ways in (from each
+	# gap's middle to the fire: kept open), what is laid (centers, radii).
+	var fire := CAMP_FIRE_AT
+	var gaps: Array = mesh.get_meta("gaps", [])
+	var lanes: Array = []
+	for g: Vector3 in gaps:
+		lanes.append([Vector2(g.x, g.y), fire])
+	var taken: Array = [[fire, 0.5], [tower, tw.z + 0.15]]
+	var free := func(p: Vector2, r: float) -> bool:
+		if p.length() > yard - r * 0.6:
+			return false
+		for t: Array in taken:
+			if p.distance_to(t[0]) < r + float(t[1]):
+				return false
+		for l: Array in lanes:
+			if p.distance_to(Geometry2D.get_closest_point_to_segment(p, l[0], l[1])) < r + 0.22:
+				return false
+		return true
+	# The captive's stake in front of the fire, a little to the right.
+	var post := fire + CAMP_STAKE
+	var stake := BuildingGen.item("stake")
+	taken.append([post, 0.35])
+	# The leader's place before the tower's broken side, facing the fire.
+	var lead := tower + (fire - tower).normalized() * (tw.z + 0.5)
+	var bed := BuildingGen.item("leader_bed")
+	taken.append([lead, 0.45])
+	# Two lean-tos against the walls, one each side, facing the fire (not in
+	# front: the yard stays open toward the camera).
+	var leantos: Array = []
+	var lean := BuildingGen.item("leanto")
+	var lean_r: float = (lean.get_meta("footprint", Vector2.ONE) as Vector2).length() * 0.5
+	for side: float in [-1.0, 1.0]:
+		var best := Vector2.INF
+		var best_s := -INF
+		for k in 36:
+			var a := TAU * k / 36.0
+			var d := Vector2(cos(a), sin(a))
+			if d.x * side < 0.2 or d.y > 0.35:
+				continue
+			var p := d * (yard - 0.5)
+			if not free.call(p, lean_r * 0.75):
+				continue
+			var s := absf(d.x) - absf(d.y + 0.2) * 0.3
+			if s > best_s:
+				best_s = s
+				best = p
+		if best.is_finite():
+			leantos.append(best)
+			taken.append([best, lean_r * 0.75])
+	# Bedrolls round the fire for the rest, spread out (the farthest from
+	# those laid first).
+	var rolls := PackedVector2Array()
+	var want := maxi(0, sleepers - leantos.size() * 2)
+	var cands := PackedVector2Array()
+	for ring: float in [CAMP_RING.x, CAMP_RING.y]:
+		for k in 30:
+			var a := TAU * (k + (0.5 if ring > CAMP_RING.x else 0.0)) / 30.0
+			cands.append(fire + Vector2(cos(a), sin(a)) * ring)
+	while rolls.size() < want:
+		var best := Vector2.INF
+		var best_d := -INF
+		for p in cands:
+			if not free.call(p, 0.3):
+				continue
+			var d := INF
+			for q in rolls:
+				d = minf(d, p.distance_to(q))
+			if d < CAMP_ROLL_GAP:
+				continue
+			# Behind and to the sides of the fire first (the front stays open).
+			var s := minf(d, 2.0) - maxf((p - fire).normalized().y, 0.0) * 0.8
+			if s > best_d:
+				best_d = s
+				best = p
+		if not best.is_finite():
+			break
+		rolls.append(best)
+		taken.append([best, 0.22])
+	# Lay it all (world space).
+	var face := func(p: Vector2, to: Vector2) -> float:
+		var d: Vector2 = turn.call(to - p)
+		return atan2(d.x, d.y)
+	var sleep := PackedVector2Array()
+	var sleep_face := PackedVector2Array()
+	for p: Vector2 in leantos:
+		var y: float = face.call(p, fire)
+		var pw: Vector2 = w.call(p)
+		_place_item("leanto", lean, pw, y, sc)
+		for q: Vector2 in lean.get_meta("sleep", PackedVector2Array()):
+			sleep.append(pw + _turned(q, y) * sc)
+			sleep_face.append(Vector2(sin(y), cos(y)))
+	for i in rolls.size():
+		var p := rolls[i]
+		var key := "bedroll_furs" if i % 3 == 1 else "bedroll"
+		var y: float = face.call(p, fire) + _rng_jitter(p) * 0.25
+		_place_item(key, BuildingGen.item(key), w.call(p), y, sc)
+		sleep.append(w.call(p))
+		sleep_face.append(Vector2(sin(y), cos(y)))
+	var lead_y: float = face.call(lead, fire)
+	var lead_w: Vector2 = w.call(lead)
+	_place_item("leader_bed", bed, lead_w, lead_y, sc)
+	var seat: Vector2 = bed.get_meta("seat", Vector2.ZERO)
+	# His furs the first place to sleep (Outlaws.spawn_band: the leader takes
+	# the one nearest his place).
+	sleep.insert(0, lead_w + _turned(bed.get_meta("bed", Vector2.ZERO), lead_y) * sc)
+	sleep_face.insert(0, Vector2(sin(lead_y), cos(lead_y)))
+	var post_y := view_yaw
+	var post_w: Vector2 = w.call(post)
+	_place_item("stake", stake, post_w, post_y, sc)
+	var held: Vector2 = stake.get_meta("captive", Vector2(0, 0.16))
+	var wood := fire + (Vector2(-0.6, -0.55)).normalized() * 0.85
+	_place_item("log_pyramid", BuildingGen.item("log_pyramid"), w.call(wood), face.call(wood, fire), sc)
+	# The fires: the yard's, then one outside each gap, beside its mouth (on
+	# the side toward the camera), the gap itself open.
+	var fires: Array[WatchFire] = []
+	var spots := [[fire, CAMP_FIRE, CAMP_FIRE_STONES]]
+	var gap_w := PackedVector2Array()
+	var gap_out := PackedVector2Array()
+	var guard := PackedVector2Array()
+	var guard_face := PackedVector2Array()
+	for g: Vector3 in gaps:
+		var mid := Vector2(g.x, g.y)
+		var out := mid.normalized()
+		var along := Vector2(-out.y, out.x)
+		if along.y < 0.0:
+			along = -along
+		spots.append([mid + out * 0.6 + along * (g.z * 0.5 + 0.12), CAMP_WATCH, CAMP_WATCH_STONES])
+		gap_w.append(w.call(mid))
+		gap_out.append(turn.call(out))
+		guard.append(w.call(mid - out * 0.12))
+		guard_face.append(turn.call(out))
+		gen.trodden.append(w.call(fire))
+		gen.trodden.append(w.call(mid) + turn.call(out) * CAMP_WAY_OUT)
+		clear_spots.append([w.call(mid) + turn.call(out) * (CAMP_WAY_OUT * 0.6), CAMP_CLEAR])
+	for i in spots.size():
+		var p: Vector2 = w.call(spots[i][0])
+		_place_item("campfire", BuildingGen.mesh("campfire"), p, view_yaw + i, sc * float(spots[i][2]))
+		var f := WatchFire.new()
+		f.name = "CampFire%d_%d" % [camps.size(), i]
+		add_child(f)
+		f.build(Vector3(p.x, gen.surface_at(p), p.y), float(spots[i][1]), hash(Vector3i(camps.size(), i, gen.settings.world_seed)))
+		f.night = _outpost_night
+		fires.append(f)
+	var plume := SmokePlume.new()
+	plume.name = "SmokePlume%d" % camps.size()
+	add_child(plume)
+	plume.build(fires[0].position + Vector3(0, 1.6, 0))
+	plume.night = _outpost_night
+	# The ground: trodden, the trees off it and its camera side.
+	gen.trodden_yards.append(Vector3(at.x, at.y, yard * sc * 0.9))
+	clear_spots.append([at, outer * sc + CAMP_CLEAR])
+	clear_spots.append([at + to_cam * (outer * sc + CAMP_CLEAR * 1.5), outer * sc * 0.9])
+	var cp := {"cell": id, "center": at, "yaw": view_yaw, "scale": sc, "ruin": ruin, "walls": walls,
+		"fires": fires, "plume": plume, "gaps": gap_w, "gap_out": gap_out,
+		"sleep": sleep, "sleep_face": sleep_face, "guard": guard, "guard_face": guard_face,
+		"leader": lead_w + _turned(seat, lead_y) * sc, "leader_face": Vector2(sin(lead_y), cos(lead_y)),
+		"captive": post_w + _turned(held, post_y) * sc, "captive_face": Vector2(sin(post_y), cos(post_y)),
+		"post": post_w}
+	camps.append(cp)
+	return cp
+
+
+## A small turn (-1..1) for a thing laid at `p`, the same every time.
+static func _rng_jitter(p: Vector2) -> float:
+	return float(hash(Vector2i(roundi(p.x * 100.0), roundi(p.y * 100.0))) % 2001) / 1000.0 - 1.0
+
+
+# ---------------------------------------------------------------------------
+# The burned village (ruined)
+# ---------------------------------------------------------------------------
+
+## The ruins: in each burned cell, its first free settlement slots off the
+## roads (RUINS_PER_CELL), each the ash and charred beams of one of RUIN_OF
+## (as big as it stood there, turned as it would stand: _site_spot); every
+## RUIN_FIRE_EVERY-th still burning. They leave the slot free: a peg stands
+## in each, and building there clears it (_clear_ruins).
+func _build_ruins(rng: RandomNumberGenerator) -> void:
+	var due: Array = [] # RUIN_OF's buildings still to burn, in turn
+	for id in ruin_ids:
+		var made := 0
+		for s: Vector3 in _slots(gen.cells[id], Buildings.CellType.SETTLEMENT):
+			if made >= RUINS_PER_CELL:
+				break
+			if due.is_empty():
+				due.append_array(RUIN_OF)
+			var k := 0
+			while k < due.size() and not _ruin_ground_ok(due[k], gen.cells[id]):
+				k += 1
+			var b: String = due[k] if k < due.size() else "hut"
+			var found := _site_spot(id, b, s)
+			if found.is_empty():
+				continue
+			var spot: Array = found[3]
+			var p: Vector2 = spot[0]
+			if gen.road_distance(p) < RUIN_OFF_ROAD:
+				continue
+			var yaw: float = spot[1]
+			var path: String = spot[3] if spot.size() > 3 else found[1]
+			var sc: float = found[2]
+			var node := MeshInstance3D.new()
+			node.name = "Ruin%d" % ruins.size()
+			node.mesh = Ruins.mesh(_footprint(path) * sc, rng)
+			node.position = Vector3(p.x, gen.surface_at(p), p.y)
+			node.rotation.y = yaw
+			add_child(node)
+			var fire: CentralFire = null
+			if ruins.size() % RUIN_FIRE_EVERY == 0:
+				fire = CentralFire.new()
+				fire.name = "RuinFire%d" % ruins.size()
+				add_child(fire)
+				fire.build(gen, id, p, RUIN_FIRE_SIZE, true, _footprint(path) * sc, yaw)
+			ruins.append({"pos": p, "shape": _shape(path, p, sc, yaw, 0.0), "node": node, "fire": fire, "building": b,
+				"cell": id, "slot": s})
+			if k < due.size():
+				due.remove_at(k)
+			made += 1
+
+
+## Whether `b` could have stood on cell `c`: not in the swamp if it needs
+## solid ground (Buildings.PLACEABLE `avoid`).
+func _ruin_ground_ok(b: String, c: Cell) -> bool:
+	var avoid: Array = Buildings.PLACEABLE.get(b, {}).get("avoid", [])
+	return not (avoid.has("swamp") and c.terrain == Cell.Terrain.SWAMP)
+
+
+func _process(delta: float) -> void:
+	if ruins_fade and not ruins.is_empty():
+		_fade_ruins(delta)
+
+
+## The ruins settle into the ground, one after another (RUIN_FADE...);
+## a burning one waits until its fire is out.
+func _fade_ruins(delta: float) -> void:
+	_ruin_clock += delta
+	for i in range(ruins.size() - 1, -1, -1):
+		var r: Dictionary = ruins[i]
+		if r.fire != null or not is_instance_valid(r.node):
+			continue
+		var k := clampf((_ruin_clock - RUIN_FADE_AFTER - RUIN_FADE_LAG * i) / RUIN_FADE, 0.0, 1.0)
+		if k <= 0.0:
+			continue
+		var node: Node3D = r.node
+		if not r.has("ground"):
+			r.ground = node.position.y
+		node.scale.y = maxf(1.0 - k, 0.02)
+		node.position.y = float(r.ground) - RUIN_SINK * k
+		if k >= 1.0:
+			node.queue_free()
+			ruins.remove_at(i)
+
+
+## Ruins under a new building's ground (`shape`) are cleared away.
+func _clear_ruins(shape: PackedVector2Array) -> void:
+	for r: Dictionary in ruins.duplicate():
+		if not Geometry2D.is_point_in_polygon(r.pos, shape) and Geometry2D.intersect_polygons(shape, r.shape).is_empty():
+			continue
+		for n: Variant in [r.node, r.fire]:
+			if n != null and is_instance_valid(n):
+				(n as Node).queue_free()
+		ruins.erase(r)
+
+
+## The ruins' fires glow as the night goes (Land.set_light_level).
+func set_ruin_night(v: float) -> void:
+	for r: Dictionary in ruins:
+		if r.fire != null and is_instance_valid(r.fire):
+			(r.fire as CentralFire).night = v
+
+
+## The wagon on the road in (Chapter I's travellers), once the nests are
+## known (Land: after Nests.build): by the nest nearest the road along
+## WAGON_AT of it (the one nearest WAGON_AT_BEST), WAGON_NEST from it back
+## toward the rim; its clearing kept clear of trees (clear_spots), cut
+## back on the camera's side as the camp's. None without such a nest.
+func plan_road_in_wagon(nests: Nests) -> void:
+	road_in_wagon = Vector3.ZERO
+	road_in_wagon_at = 0.0
+	road_in_wagon_nest = Vector2.INF
+	if road_in_line.size() < 2 or nests == null:
+		return
+	var best := INF
+	var at := 0.0
+	for n in nests.list():
+		var pr := road_in_progress(n.pos)
+		if pr.x < WAGON_AT.x or pr.x > WAGON_AT.y or pr.y > WAGON_NEST_ROAD:
+			continue
+		var score := absf(pr.x - WAGON_AT_BEST) * 100.0 + pr.y
+		if score < best:
+			best = score
+			at = pr.x
+			road_in_wagon_nest = n.pos
+	if best == INF:
+		return
+	var step := 0.5 / maxf(road_in_length(), 1.0)
+	var p: Vector2 = road_in_at(at)[0]
+	while at > step and p.distance_to(road_in_wagon_nest) < WAGON_NEST:
+		at -= step
+		p = road_in_at(at)[0]
+	road_in_wagon = Vector3(p.x, p.y, WAGON_CLEARING_R)
+	road_in_wagon_at = at
+	clear_spots.append([p, WAGON_CLEARING_R])
+	var yaw := deg_to_rad(ROAD_IN_VIEW_YAW)
+	var view := p + Vector2(sin(yaw), cos(yaw)) * WAGON_CLEARING_R * ROAD_IN_CLEARING_VIEW.x
+	clear_spots.append([view, WAGON_CLEARING_R * ROAD_IN_CLEARING_VIEW.y])
 
 
 ## Places the planned buildings of cell `id` (hall and fire in the hearth
@@ -1382,6 +2370,13 @@ func _place_pool(area: PackedVector2Array, id: String, path: String, node: MeshI
 			break
 
 
+## A deco item (BuildingGen.item `key`) set down by a story at `p`, turned
+## `yaw`, at the settlement's scale (e.g. Chapter I's spike); its node.
+func place_item(key: String, p: Vector2, yaw := 0.0) -> MeshInstance3D:
+	_place_item(key, BuildingGen.item(key), p, yaw, gen.settings.cell_size / 6.0 * SCALE)
+	return get_child(get_child_count() - 1) as MeshInstance3D
+
+
 func _place_item(key: String, mesh: ArrayMesh, p: Vector2, yaw: float, sc: float) -> void:
 	var xf := Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(p.x, gen.surface_at(p) - 0.03, p.y))
 	var mi := MeshInstance3D.new()
@@ -1594,6 +2589,18 @@ func fits_at(cell_id: int, b: String, at: Vector3) -> bool:
 	return not _site_spot(cell_id, b, at).is_empty()
 
 
+## The ground (map space) building b would stand on, ordered exactly on
+## `at` (Vector3(x, z, yaw)) - as add_site would place it; empty if it does
+## not fit there.
+func site_footprint(cell_id: int, b: String, at: Vector3) -> PackedVector2Array:
+	var found := _site_spot(cell_id, b, at)
+	if found.is_empty():
+		return PackedVector2Array()
+	var spot: Array = found[3]
+	var path: String = spot[3] if spot.size() > 3 else found[1]
+	return _shape(path, spot[0], found[2], spot[1], 0.0)
+
+
 ## Slots of `type` in cell c that are free right now: the building tested
 ## there still fits exactly, beside what stands and is planned. Each is
 ## where a building ordered on it will stand: Vector3(x, z, yaw).
@@ -1631,15 +2638,583 @@ func add_site(cell_id: int, b: String, at := Vector3.INF) -> PlacedBuilding:
 		node.set_surface_override_material(Buildings.ROOF_SURFACE[def.mesh], roof)
 	var shape := _shape(path, p, node.basis.get_scale().x, node.rotation.y, 0.0)
 	_site_shapes.append(shape)
-	c.cell_type = type
+	_clear_ruins(shape)
 	c.buildings.append(b)
-	if type == Buildings.CellType.WOODLAND:
-		clear_spots.append([p, gen.settings.cell_size * 0.3])
+	if Buildings.is_wild(b):
+		# A camp in the wild: the cell stays as it is, only its own ground
+		# is cleared.
+		clear_spots.append([p, WILD_CLEAR])
 	else:
-		cells[cell_id] = true # no trees in the cell (like the starting village)
+		c.cell_type = type
+		if type == Buildings.CellType.WOODLAND:
+			clear_spots.append([p, gen.settings.cell_size * 0.3])
+		else:
+			cells[cell_id] = true # no trees in the cell (like the starting village)
 	var wb := PlacedBuilding.new(b, cell_id, node, node.mesh.get_aabb(), shape)
 	wb.node.set_meta("site_path", path)
 	return wb
+
+
+# ---------------------------------------------------------------------------
+# Fields
+# ---------------------------------------------------------------------------
+
+## A farm's field changed - raised, or ploughed further: Land spreads its
+## ground, the villagers learn where to work.
+signal field_changed(id: int)
+
+## Fields a farm raises round it at most, and how far out (cell sizes from
+## the farm) the farthest may lie.
+const FIELDS_MAX := 3
+const FIELD_REACH := 1.9
+
+## Each farm's fields (PlacedBuilding -> PackedInt32Array, in the order
+## raised) and each field's farm (cell id -> PlacedBuilding).
+var farm_fields: Dictionary = {}
+var field_farm: Dictionary = {}
+## Fields still being ploughed: cell id -> share of the work done (0..1).
+var field_work: Dictionary = {}
+## Fields drained out of the swamp (cell id -> true).
+var field_drained: Dictionary = {}
+
+
+## The farm's fields, ploughed or not.
+func fields_of(farm: PlacedBuilding) -> PackedInt32Array:
+	return farm_fields.get(farm, PackedInt32Array())
+
+
+## The farm's field being ploughed (-1: none).
+func rising_field(farm: PlacedBuilding) -> int:
+	for id in fields_of(farm):
+		if field_work.has(id):
+			return id
+	return -1
+
+
+## The farm's fields ready to harvest.
+func ripe_fields(farm: PlacedBuilding) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for id in fields_of(farm):
+		if not field_work.has(id):
+			out.append(id)
+	return out
+
+
+## A new field for `farm` on the best open cell next to it (the nearest,
+## joining its other fields): the cell becomes field ground and the farmers
+## plough it (plough). A wild golden field taken in is ripe at once. Returns
+## the cell, or -1 (the farm has all its fields, one is being ploughed, or
+## there is no room).
+func raise_field(farm: PlacedBuilding) -> int:
+	var own := fields_of(farm)
+	if own.size() >= FIELDS_MAX or rising_field(farm) >= 0:
+		return -1
+	var id := _field_cell(farm)
+	if id < 0:
+		return -1
+	var c := gen.cells[id]
+	var wild := c.terrain == Cell.Terrain.FIELD
+	if c.terrain == Cell.Terrain.SWAMP:
+		field_drained[id] = true
+	c.cell_type = Buildings.CellType.FIELDS
+	c.terrain = Cell.Terrain.FIELD
+	cells[id] = true
+	field_ids.append(id)
+	own.append(id)
+	farm_fields[farm] = own
+	field_farm[id] = farm
+	if not wild:
+		c.field_grow = 0.0
+		field_work[id] = 0.0
+	# A footpath from the barn out into the field.
+	var fp := Vector2(farm.node.position.x, farm.node.position.z)
+	gen.trodden.append(fp)
+	gen.trodden.append(c.centroid.lerp(fp, 0.35))
+	gen.update_type_borders(id)
+	field_changed.emit(id)
+	if wild:
+		_lay_fence(farm)
+	return id
+
+
+## Ploughing on field `id`: `amount` more of its work done. True once it is
+## ripe.
+func plough(id: int, amount: float) -> bool:
+	if not field_work.has(id):
+		return true
+	var done: float = float(field_work[id]) + amount
+	if done >= 0.999:
+		field_work.erase(id)
+	else:
+		field_work[id] = done
+	field_changed.emit(id)
+	if done >= 0.999 and field_farm.has(id):
+		_lay_fence(field_farm[id]) # (round it too now)
+	return done >= 0.999
+
+
+## How far a field's crop should show (0..1, Cell.field_grow): a fresh
+## field a ploughed patch, spreading with the work.
+func field_shown(id: int) -> float:
+	return 0.25 + 0.75 * float(field_work[id]) if field_work.has(id) else 1.0
+
+
+## Whether `farm` could raise another field now (room next to it).
+func field_room(farm: PlacedBuilding) -> bool:
+	return fields_of(farm).size() < FIELDS_MAX and _field_cell(farm) >= 0
+
+
+## The open cell next to the farm or its fields that suits a field best:
+## close to the barn, touching the farm's own ground, dry before boggy.
+func _field_cell(farm: PlacedBuilding) -> int:
+	var own := fields_of(farm)
+	var fp := Vector2(farm.node.position.x, farm.node.position.z)
+	var cs := gen.settings.cell_size
+	var from: Array[int] = [farm.cell_id]
+	for id in own:
+		from.append(id)
+	var seen := {}
+	var best := -1
+	var best_score := INF
+	for f in from:
+		for nb in gen.cells[f].neighbors:
+			if seen.has(nb):
+				continue
+			seen[nb] = true
+			var c := gen.cells[nb]
+			var d := c.centroid.distance_to(fp)
+			if d > cs * FIELD_REACH or not _field_ok(c):
+				continue
+			var touch := 0
+			for n2 in c.neighbors:
+				if n2 == farm.cell_id or own.has(n2):
+					touch += 1
+			var score := d - touch * cs * 0.3 + (cs * 0.3 if c.terrain == Cell.Terrain.SWAMP else 0.0)
+			if score < best_score:
+				best_score = score
+				best = nb
+	return best
+
+
+## Open, unclaimed land: meadow, wildflowers, a wild golden field or swamp
+## (drained for it) nobody builds on, with no nest or camp in it.
+func _field_ok(c: Cell) -> bool:
+	if not c.playable or c.rim or c.has_river or c.land_share < 0.95:
+		return false
+	if c.cell_type != Buildings.CellType.NONE or not c.buildings.is_empty() or cells.has(c.id):
+		return false
+	if hamlet_ids.has(c.id) or ruin_ids.has(c.id):
+		return false
+	if not c.terrain in [Cell.Terrain.MEADOW, Cell.Terrain.FLOWERS, Cell.Terrain.FIELD, Cell.Terrain.SWAMP]:
+		return false
+	for cs: Array in clear_spots:
+		if Geometry2D.is_point_in_polygon(cs[0], c.outline):
+			return false
+	return wet_share(c) < 0.03
+
+
+# ---------------------------------------------------------------------------
+# Fences
+# ---------------------------------------------------------------------------
+# Round a farm's ripe fields its farmers put up a fence: a farmer walks the
+# field's edge from a gate and it goes up beside them, stretch by stretch,
+# as far as the next gate (Villagers) - a gate where each footpath from the
+# barn goes in. When another field turns ripe the fence
+# is laid anew round all of them: stretches still on the new line stay up,
+# those left inside the fields come down (Land, FieldFences), new ones fill
+# the gaps.
+
+## A farm's fence was laid anew (FieldFences shows its stretches).
+signal fence_laid(farm: PlacedBuilding)
+## The fence changed here for walkers (a stretch up, or laid anew): the walk
+## grids weigh it again.
+signal fence_moved(area: Rect2)
+
+## One stretch of fence: rails from post a to post b; `inside` points into
+## the field (unit). `done`: how far it is up (0 nothing; the rails reach
+## along it from its first post, its last goes in at the end; 1 standing).
+## A gate is a gap left for a way in: its posts stand with the stretches
+## beside it, taller, no rails. `open`: a gap where the fence was never put
+## (the fence covers only FENCE_COVER of the edge). `from_b`: put up from
+## b's side (its rails reach from b over to a). `gone`: dropped from the
+## fence (laid anew without it).
+class FencePiece:
+	var a: Vector2
+	var b: Vector2
+	var inside: Vector2
+	var done := 0.0
+	var gate := false
+	var open := false
+	var from_b := false
+	var gone := false
+
+	func _init(p_a: Vector2, p_b: Vector2, p_inside: Vector2) -> void:
+		a = p_a
+		b = p_b
+		inside = p_inside
+
+	## Never put up: a gate or a gap.
+	func left_out() -> bool:
+		return gate or open
+
+## How far in from the fields' edge the fence runs (cell_size / 6 units: the
+## crop starts about 0.75 in), how long a stretch is about (m), and how near
+## (m) a standing stretch must lie to a fence laid anew to stay up (more
+## than its posts stray off the line). The posts are set by eye: each up to
+## FENCE_UNEVEN (of a stretch) along the line from where an even spacing
+## puts it; off the line the fence meanders slowly (up to FENCE_WANDER m,
+## over a few stretches) and each post strays up to FENCE_ASIDE (m) more.
+const FENCE_IN := 0.62
+const FENCE_STRETCH := 1.6
+const FENCE_KEEP := 0.8
+const FENCE_UNEVEN := 0.28
+## How much of the fields' edge the fence covers (of its length); the rest
+## is left open in a few longer gaps (gates count), where FENCE_GAPS (noise
+## over the land, about this many m from one gap to the next) is lowest.
+const FENCE_COVER := 0.6
+const FENCE_GAPS := 16.0
+const FENCE_WANDER := 0.38
+const FENCE_ASIDE := 0.17
+
+## Each farm's fence: PlacedBuilding -> Array of loops (one round each group
+## of its ripe fields that touch), each an Array of FencePiece in order round
+## it.
+var fences: Dictionary = {}
+
+
+## All the stretches of the farm's fence.
+func fence_of(farm: PlacedBuilding) -> Array[FencePiece]:
+	var out: Array[FencePiece] = []
+	for loop: Array in fences.get(farm, []):
+		for p: FencePiece in loop:
+			out.append(p)
+	return out
+
+
+## The farm's fence: how many stretches stand (x) of how many (y); gates
+## and gaps not counted.
+func fence_count(farm: PlacedBuilding) -> Vector2i:
+	var n := Vector2i.ZERO
+	for p in fence_of(farm):
+		if not p.left_out():
+			n.y += 1
+			if p.done >= 1.0:
+				n.x += 1
+	return n
+
+
+## The next run of the farm's fence to put up: the stretches not up yet
+## one after another along a loop, from a gate (or a standing stretch) to
+## the next, each set to go up in that direction (from_b) - a farmer walks
+## it in one go. A half-done stretch first (on the way it went). Empty: the
+## fence is up.
+func fence_run(farm: PlacedBuilding) -> Array[FencePiece]:
+	var loops: Array = fences.get(farm, [])
+	for loop: Array in loops:
+		var n := loop.size()
+		for i in n:
+			var p: FencePiece = loop[i]
+			if not p.left_out() and p.done > 0.0 and p.done < 1.0:
+				var start := p.b if p.from_b else p.a
+				return _fence_run_from(loop, i, 1 if _end_toward(loop[(i + n - 1) % n], start) else -1)
+	for gates_first in [true, false]:
+		for loop: Array in loops:
+			var n := loop.size()
+			for i in n:
+				var back: FencePiece = loop[i]
+				var from_here := back.left_out() if gates_first else (back.done >= 1.0 and not back.left_out())
+				if not from_here:
+					continue
+				for dir: int in [1, -1]:
+					var p: FencePiece = loop[(i + dir + n) % n]
+					if not p.left_out() and p.done < 1.0:
+						return _fence_run_from(loop, (i + dir + n) % n, dir)
+	return []
+
+
+## The stretches from loop[i] on in direction `dir` (1 or -1) up to the next
+## standing one or gate, each set to go up from the end it shares with the
+## one before.
+static func _fence_run_from(loop: Array, i: int, dir: int) -> Array[FencePiece]:
+	var run: Array[FencePiece] = []
+	var n := loop.size()
+	var prev: FencePiece = loop[(i - dir + n) % n]
+	var k := i
+	while run.size() < n:
+		var p: FencePiece = loop[k]
+		if p.left_out() or p.done >= 1.0:
+			break
+		if p.done <= 0.0:
+			p.from_b = minf(p.b.distance_to(prev.a), p.b.distance_to(prev.b)) \
+				< minf(p.a.distance_to(prev.a), p.a.distance_to(prev.b))
+		run.append(p)
+		prev = p
+		k = (k + dir + n) % n
+	return run
+
+
+## Whether stretch q ends at point `at` (one of its posts).
+static func _end_toward(q: FencePiece, at: Vector2) -> bool:
+	return minf(q.a.distance_to(at), q.b.distance_to(at)) < 0.05
+
+
+## Puts stretch `p` up to `done` (0..1); fully up, walkers find it in their
+## way.
+func put_fence(p: FencePiece, done: float) -> void:
+	var was := p.done
+	p.done = clampf(maxf(done, p.done), 0.0, 1.0)
+	if was < 1.0 and p.done >= 1.0 and not p.gone:
+		fence_moved.emit(_fence_rect([p]))
+
+
+## The standing stretches (no gates) near `area`: walkers go round them.
+func fence_in(area: Rect2) -> Array[FencePiece]:
+	var out: Array[FencePiece] = []
+	for loops: Array in fences.values():
+		for loop: Array in loops:
+			for p: FencePiece in loop:
+				if p.done >= 1.0 and not p.left_out() and area.intersects(Rect2(p.a, Vector2.ZERO).expand(p.b)):
+					out.append(p)
+	return out
+
+
+## Lays the farm's fence anew round its ripe fields (one turned ripe).
+func _lay_fence(farm: PlacedBuilding) -> void:
+	var old := fence_of(farm)
+	var standing: Array[FencePiece] = []
+	for p in old:
+		if p.done > 0.0 and not p.left_out():
+			standing.append(p)
+	var barn := Vector2(farm.node.position.x, farm.node.position.z)
+	# The footpaths from the barn into the fields (in the order raised): to
+	# each field's middle, so they reach its edge however far it lies.
+	var ways := PackedVector2Array()
+	for id in fields_of(farm):
+		ways.append(barn)
+		ways.append(gen.cells[id].centroid)
+	var loops: Array = []
+	var kept := {}
+	for ring in _fence_rings(farm):
+		var loop := _fence_loop(ring, standing, kept)
+		_set_gate(loop, barn, ways)
+		_leave_open(loop)
+		loops.append(loop)
+	for p in old:
+		if not kept.has(p):
+			p.gone = true
+	fences[farm] = loops
+	var all: Array = old.duplicate()
+	all.append_array(fence_of(farm))
+	fence_laid.emit(farm)
+	if not all.is_empty():
+		fence_moved.emit(_fence_rect(all))
+
+
+## The lines the farm's fence runs along: the ground of its ripe fields
+## (those touching merged), FENCE_IN in from its edge; closed rings.
+func _fence_rings(farm: PlacedBuilding) -> Array[PackedVector2Array]:
+	var shapes: Array[PackedVector2Array] = []
+	for id in ripe_fields(farm):
+		var p := gen.cells[id].outline
+		var i := 0
+		while i < shapes.size():
+			var m := Geometry2D.merge_polygons(shapes[i], p)
+			if m.size() == 1:
+				p = m[0]
+				shapes.remove_at(i)
+				i = 0
+			else:
+				i += 1
+		shapes.append(p)
+	var rings: Array[PackedVector2Array] = []
+	var inset := FENCE_IN * gen.settings.cell_size / 6.0
+	for s in shapes:
+		var cw := Geometry2D.is_polygon_clockwise(s)
+		for r in Geometry2D.offset_polygon(s, -inset, Geometry2D.JOIN_ROUND):
+			if r.size() >= 3 and Geometry2D.is_polygon_clockwise(r) == cw:
+				rings.append(r)
+	return rings
+
+
+## One loop of fence along `ring` (closed) in stretches about FENCE_STRETCH
+## long: the stretches of `standing` still on it stay (marked in `kept`),
+## new ones fill the gaps between them.
+func _fence_loop(ring: PackedVector2Array, standing: Array[FencePiece], kept: Dictionary) -> Array:
+	var line := ring.duplicate()
+	line.append(ring[0])
+	var acc := PackedFloat32Array([0.0])
+	for i in range(1, line.size()):
+		acc.append(acc[i - 1] + line[i].distance_to(line[i - 1]))
+	var total := acc[acc.size() - 1]
+	# Standing stretches on the line: [where it starts along it, its length,
+	# the stretch, whether it runs b to a along it]; overlapping ones: the
+	# first stays.
+	var on: Array = []
+	for p in standing:
+		if kept.has(p):
+			continue
+		var ta := _along(line, acc, p.a)
+		var tb := _along(line, acc, p.b)
+		if ta.y > FENCE_KEEP or tb.y > FENCE_KEEP:
+			continue
+		var d := fposmod(tb.x - ta.x, total)
+		var rev := d > total * 0.5
+		if rev:
+			d = total - d
+		if d < FENCE_STRETCH * 0.3 or d > FENCE_STRETCH * 2.0:
+			continue
+		on.append([tb.x if rev else ta.x, d, p, rev])
+	on.sort_custom(func(x: Array, y: Array) -> bool: return x[0] < y[0])
+	var spans: Array = []
+	for s: Array in on:
+		if spans.is_empty() or s[0] >= spans[-1][0] + spans[-1][1] - 0.05:
+			spans.append(s)
+	if spans.size() > 1 and spans[-1][0] + spans[-1][1] - total > spans[0][0] - 0.05:
+		spans.pop_back()
+	var loop: Array = []
+	if spans.is_empty():
+		var n := maxi(4, roundi(total / FENCE_STRETCH))
+		var first := _post_by_eye(line, acc, 0.0, total / n)
+		var prev := first
+		for k in range(1, n + 1):
+			var q := first if k == n else _post_by_eye(line, acc, total * k / n, total / n)
+			loop.append(_stretch(prev, q, ring))
+			prev = q
+		return loop
+	for i in spans.size():
+		var s: Array = spans[i]
+		var p: FencePiece = s[2]
+		kept[p] = true
+		loop.append(p)
+		var nx: Array = spans[(i + 1) % spans.size()]
+		var np: FencePiece = nx[2]
+		var from: float = s[0] + s[1]
+		var gap: float = float(nx[0]) + (total if i == spans.size() - 1 else 0.0) - from
+		if gap < 0.15:
+			continue
+		var prev: Vector2 = p.a if s[3] else p.b
+		var end: Vector2 = np.b if nx[3] else np.a
+		var n := maxi(1, roundi(gap / FENCE_STRETCH))
+		for k in range(1, n + 1):
+			var q := end if k == n else _post_by_eye(line, acc, from + gap * k / n, gap / n)
+			loop.append(_stretch(prev, q, ring))
+			prev = q
+	return loop
+
+
+## A post `t` along the closed line, set by eye: a little along it
+## (FENCE_UNEVEN of `step`), off it where the fence meanders (FENCE_WANDER,
+## slowly over the land) and by a stray of its own (FENCE_ASIDE) - the
+## same for the same place.
+static func _post_by_eye(line: PackedVector2Array, acc: PackedFloat32Array, t: float, step: float) -> Vector2:
+	var rng := RandomNumberGenerator.new()
+	var at := _at_along(line, acc, t)
+	rng.seed = hash(Vector2i(roundi(at.x * 10.0), roundi(at.y * 10.0)))
+	t += rng.randf_range(-FENCE_UNEVEN, FENCE_UNEVEN) * step
+	var q := _at_along(line, acc, t)
+	var across := (_at_along(line, acc, t + 0.3) - _at_along(line, acc, t - 0.3)).orthogonal().normalized()
+	var wander := sin(q.x * 0.83 + q.y * 0.37) * 0.6 + sin(q.x * 0.29 - q.y * 0.71 + 1.7) * 0.4
+	return q + across * (wander * FENCE_WANDER + rng.randf_range(-1.0, 1.0) * FENCE_ASIDE)
+
+
+## A new stretch from a to b by `ring`, its inside toward the ring's (told
+## at the ring where it passes nearest: the posts stray off it).
+static func _stretch(a: Vector2, b: Vector2, ring: PackedVector2Array) -> FencePiece:
+	var n := (b - a).orthogonal().normalized()
+	var mid := (a + b) * 0.5
+	var on := ring[0]
+	for i in ring.size():
+		var q := Geometry2D.get_closest_point_to_segment(mid, ring[i], ring[(i + 1) % ring.size()])
+		if q.distance_squared_to(mid) < on.distance_squared_to(mid):
+			on = q
+	if not Geometry2D.is_point_in_polygon(on + n * 0.3, ring):
+		n = -n
+	return FencePiece.new(a, b, n)
+
+
+## The ways in: where each footpath from the barn (`ways`, pairs) first
+## crosses the loop the stretch is left open; none crosses it: the stretch
+## nearest the barn.
+static func _set_gate(loop: Array, barn: Vector2, ways: PackedVector2Array) -> void:
+	var any := false
+	for k in range(0, ways.size(), 2):
+		var best: FencePiece = null
+		var best_d := INF
+		for p: FencePiece in loop:
+			var x: Variant = Geometry2D.segment_intersects_segment(p.a, p.b, ways[k], ways[k + 1])
+			if x != null and (x as Vector2).distance_to(barn) < best_d:
+				best = p
+				best_d = (x as Vector2).distance_to(barn)
+		if best:
+			best.gate = true
+			any = true
+	if any:
+		return
+	var near: FencePiece = null
+	for p: FencePiece in loop:
+		if near == null or barn.distance_to((p.a + p.b) * 0.5) < barn.distance_to((near.a + near.b) * 0.5):
+			near = p
+	if near:
+		near.gate = true
+
+
+## Leaves the loop open where the fence isn't put, till it covers only
+## FENCE_COVER of its length: the stretches not up yet where a slow noise
+## over the land is lowest, so the gaps come a few stretches long and stay
+## where they were when the fence is laid anew.
+static func _leave_open(loop: Array) -> void:
+	var total := 0.0
+	var gap := 0.0
+	var can: Array[FencePiece] = []
+	for p: FencePiece in loop:
+		var l := p.a.distance_to(p.b)
+		total += l
+		if p.gate:
+			gap += l
+		elif p.done <= 0.0:
+			can.append(p)
+	can.sort_custom(func(x: FencePiece, y: FencePiece) -> bool:
+		return _gap_noise((x.a + x.b) * 0.5) < _gap_noise((y.a + y.b) * 0.5))
+	for p in can:
+		if gap >= total * (1.0 - FENCE_COVER):
+			break
+		p.open = true
+		gap += p.a.distance_to(p.b)
+
+
+## A slow noise over the land (about FENCE_GAPS m from low to low).
+static func _gap_noise(q: Vector2) -> float:
+	var f := TAU / FENCE_GAPS
+	return sin(q.x * f * 0.83 + q.y * f * 0.47 + 0.6) * 0.55 \
+		+ sin(-q.x * f * 0.41 + q.y * f * 0.9 + 2.1) * 0.45
+
+
+## Where p lies along the closed line (arc length, distance off it).
+static func _along(line: PackedVector2Array, acc: PackedFloat32Array, p: Vector2) -> Vector2:
+	var best := Vector2(0.0, INF)
+	for i in line.size() - 1:
+		var q := Geometry2D.get_closest_point_to_segment(p, line[i], line[i + 1])
+		var d := p.distance_to(q)
+		if d < best.y:
+			best = Vector2(acc[i] + line[i].distance_to(q), d)
+	return best
+
+
+## The point `t` along the closed line (arc length, wrapping round).
+static func _at_along(line: PackedVector2Array, acc: PackedFloat32Array, t: float) -> Vector2:
+	t = fposmod(t, acc[acc.size() - 1])
+	var i := clampi(acc.bsearch(t) - 1, 0, line.size() - 2)
+	var seg := acc[i + 1] - acc[i]
+	return line[i].lerp(line[i + 1], (t - acc[i]) / seg if seg > 1e-6 else 0.0)
+
+
+## Bounding box of stretches (map space), a little grown.
+static func _fence_rect(pieces: Array) -> Rect2:
+	var p0: FencePiece = pieces[0]
+	var r := Rect2(p0.a, Vector2.ZERO)
+	for p: FencePiece in pieces:
+		r = r.expand(p.a).expand(p.b)
+	return r.grow(1.0)
 
 
 ## The site is built: it becomes a real building (selectable, blocks paths,
@@ -1654,7 +3229,8 @@ func finish_site(wb: PlacedBuilding) -> void:
 	_add_attached(path, node)
 	_contact_shadow(node)
 	buildings.append(wb)
-	if not settlement_cells.has(wb.cell_id) and gen.cells[wb.cell_id].cell_type != Buildings.CellType.WOODLAND:
+	if not settlement_cells.has(wb.cell_id) and gen.cells[wb.cell_id].cell_type != Buildings.CellType.WOODLAND \
+			and not Buildings.is_wild(wb.def_id):
 		settlement_cells.append(wb.cell_id)
 	var placed: Array = []
 	for o in buildings:
@@ -1663,6 +3239,22 @@ func finish_site(wb: PlacedBuilding) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(Vector2i(gen.settings.world_seed, wb.cell_id * 31 + buildings.size()))
 	_place_pool(build_area(gen.cells[wb.cell_id]), wb.def_id, path, node, rng, placed)
+
+
+## Takes a finished building away (a story's: Chapter I's bridge timber
+## yard, once its planks are the bridge).
+func remove_building(wb: PlacedBuilding) -> void:
+	if not buildings.has(wb):
+		return
+	buildings.erase(wb)
+	_solid.erase(wb.footprint)
+	var c := gen.cells[wb.cell_id]
+	c.buildings.erase(wb.def_id)
+	if c.buildings.is_empty() and not buildings.any(func(o: PlacedBuilding) -> bool: return o.cell_id == wb.cell_id):
+		c.cell_type = Buildings.CellType.NONE
+		settlement_cells.erase(wb.cell_id)
+	if is_instance_valid(wb.node):
+		wb.node.queue_free()
 
 
 ## Removes an unfinished site (its plan was cancelled).

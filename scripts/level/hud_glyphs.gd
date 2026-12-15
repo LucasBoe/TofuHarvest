@@ -107,6 +107,20 @@ static func diamond() -> ImageTexture:
 	return tex
 
 
+## A goal's fold mark (StoryHud: a click on the goal folds its steps away):
+## open, a small triangle pointing down (7 x 5); folded, pointing right
+## (5 x 7). Frame colour, ink round it.
+static func fold(open: bool) -> ImageTexture:
+	var key := "fold_%s" % open
+	if _cache.has(key):
+		return _cache[key]
+	var rows := ["IIIIIII", "IfffffI", ".IfffI.", "..IfI..", "...I..."] if open \
+		else ["II...", "IfI..", "IffI.", "IfffI", "IffI.", "IfI..", "II..."]
+	var tex := _from_rows(rows, {"I": UIPalette.INK, "f": UIPalette.FRAME})
+	_cache[key] = tex
+	return tex
+
+
 ## A small separator between parts of a line: a dot of frame colour, 5 x 5.
 static func dot() -> ImageTexture:
 	if _cache.has("dot"):
@@ -258,6 +272,40 @@ static func wedge(strength := 0.72) -> ImageTexture:
 ## Inside a w x h box whose corners are cut by `r` pixels (x + y < r).
 static func _in_rounded(x: int, y: int, w: int, h: int, r: int) -> bool:
 	return mini(x, w - 1 - x) + mini(y, h - 1 - y) >= r
+
+
+## A task's box (StoryHud.tasks): empty, or ticked in gold once done; 9 x 9.
+static func tick_box(done: bool) -> ImageTexture:
+	var key := "tick_%s" % done
+	if _cache.has(key):
+		return _cache[key]
+	var rows := [
+		".IIIIIII.",
+		"IfffffffI",
+		"IfsssssfI",
+		"IfsssssfI",
+		"IfsssssfI",
+		"IfsssssfI",
+		"IfsssssfI",
+		"IfffffffI",
+		".IIIIIII.",
+	]
+	if done:
+		rows = [
+			".IIIIIII.",
+			"IfffffIgI",
+			"IfsssIggI",
+			"IIssIggIf",
+			"IgIIggIfI",
+			"IgggIIsfI",
+			"IfgIsssfI",
+			"IfffffffI",
+			".IIIIIII.",
+		]
+	var tex := _from_rows(rows, {"I": UIPalette.INK, "f": UIPalette.FRAME_DARK,
+		"s": UIPalette.SLOT, "g": UIPalette.GOLD})
+	_cache[key] = tex
+	return tex
 
 
 static func _from_rows(rows: Array, cols: Dictionary) -> ImageTexture:

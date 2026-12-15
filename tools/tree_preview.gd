@@ -53,17 +53,17 @@ func _initialize() -> void:
 	for conifer: bool in [false, true]:
 		if (only == "fir" and not conifer) or (only == "leaf" and conifer):
 			continue
-		var path: String = WorldProps.TREES_SLIM[0] if conifer else WorldProps.TREES_LARGE[0]
-		var lo: Array = WorldProps.lo_tree(path)
+		var path: String = Vegetation.TREES_SLIM[0] if conifer else Vegetation.TREES_LARGE[0]
+		var lo: Array = Vegetation.lo_tree(path)
 		var w: float = (lo[1] as Vector3).x
-		var avg := (WorldProps.SCALE_TREE_SLIM if conifer else WorldProps.SCALE_TREE_LARGE) * sc * WorldProps.TEST_TREE_SCALE
+		var avg := (Vegetation.SCALE_TREE_SLIM if conifer else Vegetation.SCALE_TREE_LARGE) * sc * Vegetation.TEST_TREE_SCALE
 		var card := TreeCards.TILE * CameraController.TEXEL / (w * avg)
 		var meshes := TreeCards.meshes(conifer, (lo[1] as Vector3).y / w, card)
 		var base := (lo[2] as Color).lerp(Color(0.24, 0.29, 0.13), 0.55)
 		if conifer:
 			base = Color(base.r * 0.75, base.g * 0.85, base.b * 0.95)
 		for m: Mesh in meshes:
-			var s := w * WorldProps.TEST_TREE_SCALE * avg
+			var s := w * Vegetation.TEST_TREE_SCALE * avg
 			max_h = maxf(max_h, m.get_aabb().end.y * s)
 			# Per-tree tint comes from the MultiMesh instance color, like in game.
 			var mm := MultiMesh.new()

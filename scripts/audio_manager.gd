@@ -36,6 +36,14 @@ var _forest_mix := 0.0
 ## Separate pools keep simultaneous combat hits audible and survive unit deaths.
 const DAMAGE_POOL := 6
 var _damage_players: Dictionary = {}
+## The clan hall's bells ring the night in, once it is dark (night this far
+## up, DayNightCycle.night); again the next night once it was day again
+## (night under BELLS_DAY).
+const BELLS_DB := -4.0
+const BELLS_DARK := 0.98
+const BELLS_DAY := 0.5
+var _bells: AudioStreamPlayer3D
+var _dark := false
 
 
 ## The world's ambience and sounds (after LevelAudio.setup).
@@ -73,6 +81,9 @@ func setup_world(p_map: Land, p_day_night: DayNightCycle) -> void:
 		_hammers.append(p)
 		_hammer_stop.append(0)
 	map.villagers().hammered.connect(_on_hammer)
+	map.villagers().dug.connect(_on_dug)
+	map.villagers().forged.connect(clang) # (the smith's strokes at the anvil)
+	map.spearmen().struck.connect(_on_struck)
 	for sound: String in ["npc_hit", "monster_shreak", "monster_hit"]:
 		var players: Array[AudioStreamPlayer3D] = []
 		for i in DAMAGE_POOL:
@@ -97,6 +108,13 @@ func setup_world(p_map: Land, p_day_night: DayNightCycle) -> void:
 	map.hovered_cell_changed.connect(func(c: Cell) -> void:
 		if c != null:
 			play("hover"))
+	_bells = AudioStreamPlayer3D.new()
+	_bells.name = "NightBells"
+	_bells.stream = load(DIR + "night_bells.wav")
+	_bells.volume_db = BELLS_DB
+	map.add_child(_bells)
+	register_3d(_bells)
+	_dark = _day_night.night >= BELLS_DARK # (a game begun at night: no bells)
 
 
 func _sync_fire() -> void:
@@ -135,11 +153,25 @@ func _process(delta: float) -> void:
 	_meadow.volume_linear = day_gain * (1.0 - _forest_mix)
 	_forest.volume_linear = day_gain * _forest_mix
 	_open_night.volume_linear = amb * night * open_land
+	if night >= BELLS_DARK and not _dark:
+		_dark = true
+		_ring_bells()
+	elif night < BELLS_DAY:
+		_dark = false
 	var far_zoom := rig.far_zoom_blend()
 	_wind.volume_linear = db_to_linear(-15.0) * far_zoom
-	var fire_db := lerpf(-16.0, -10.0, map.heat().night)
+	var fire_db := lerpf(-19.0, -13.0, map.heat().night)
 	_fire_sound.volume_linear = db_to_linear(fire_db) * (1.0 - far_zoom)
 	set_music_night(music_night(_day_night.time_of_day))
+
+
+## Dark has come: the bells ring from the clan hall (none standing: none).
+func _ring_bells() -> void:
+	for b in map.village().buildings:
+		if b.def_id == "clan_hall" and is_instance_valid(b.node):
+			_bells.global_position = b.node.global_position + Vector3.UP * 3.0
+			_bells.play()
+			return
 
 
 ## How far the music is over to the night track (0..1) at time of day `t`:
@@ -153,12 +185,71 @@ static func music_night(t: float) -> float:
 ## A woodcutter's axe stroke at `pos`: played there (positional).
 ## A builder's hammer lands at map position pos: one short knock there.
 func _on_hammer(pos: Vector2) -> void:
+	_knock(pos, randf_range(1.45, 1.7), HAMMER_DB)
+
+
+## Earth thrown off a spade (onto a fire: Villagers.dug): no knock - the
+## story plays the fire's hiss and steam for it (RoadHome: FireOut.beat).
+func _on_dug(_pos: Vector2) -> void:
+	pass
+
+
+## A spearman's work (Spearmen.struck): his hammer as a builder's; a branch
+## snapped off a tree, a light high crack; a load set down, a dull knock.
+func _on_struck(kind: String, pos: Vector2) -> void:
+	match kind:
+		"hammer":
+			_on_hammer(pos)
+		"snap":
+			_knock(pos, randf_range(2.1, 2.5), HAMMER_DB - 3.0)
+		"put":
+			_knock(pos, randf_range(0.7, 0.85), HAMMER_DB - 2.0)
+
+
+## A smith's hammer on the anvil at map position pos (Chapter I's smithy,
+## Smithy): the swords' clash cut to CLANG_LEN and pitched up - a short,
+## bright clang. Its own small pool, made on the first.
+const CLANG_POOL := 3
+const CLANG_LEN := 0.2
+const CLANG_DB := -13.0
+var _clangs: Array[AudioStreamPlayer3D] = []
+var _clang_n := 0
+
+
+func clang(pos: Vector2) -> void:
+	if map == null:
+		return
+	if _clangs.is_empty():
+		for i in CLANG_POOL:
+			var p := AudioStreamPlayer3D.new()
+			p.name = "Clang%d" % i
+			p.stream = load(DIR + "swords_clash%d.wav" % (1 + i % 2))
+			map.add_child(p)
+			register_3d(p)
+			_clangs.append(p)
+	_clang_n += 1
+	var p := _clangs[_clang_n % _clangs.size()]
+	p.global_position = Vector3(pos.x, map.generator.surface_at(pos) + 0.5, pos.y)
+	p.pitch_scale = randf_range(1.5, 1.75)
+	p.volume_db = CLANG_DB + randf_range(-1.5, 1.0)
+	p.play()
+	var n := _clang_n
+	p.set_meta("clang", n)
+	get_tree().create_timer(CLANG_LEN).timeout.connect(func() -> void:
+		# (unless it rang again since, or the level is gone meanwhile)
+		if is_instance_valid(p) and int(p.get_meta("clang", -1)) == n:
+			p.stop())
+
+
+## One short knock (the chop cut to HAMMER_LEN) at map position pos.
+func _knock(pos: Vector2, pitch: float, db: float) -> void:
 	for i in _hammers.size():
 		var p := _hammers[i]
 		if p.playing:
 			continue
 		p.global_position = Vector3(pos.x, map.generator.surface_at(pos) + 0.3, pos.y)
-		p.pitch_scale = randf_range(1.45, 1.7)
+		p.pitch_scale = pitch
+		p.volume_db = db
 		p.play()
 		_hammer_stop[i] = Time.get_ticks_msec() + int(HAMMER_LEN * 1000.0)
 		return
@@ -174,6 +265,11 @@ func _on_chop(pos: Vector2) -> void:
 
 
 ## A damage cry at its unit's position. Reuse a voice if the whole pool is busy.
+## A hit at `pos` (someone a story keeps: RoadHome's travellers).
+func hit_at(pos: Vector2, sound := "npc_hit") -> void:
+	_on_damage(sound, pos)
+
+
 func _on_damage(sound: String, pos: Vector2) -> void:
 	var players: Array = _damage_players.get(sound, [])
 	if players.is_empty():

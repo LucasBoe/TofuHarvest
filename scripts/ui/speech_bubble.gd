@@ -82,6 +82,22 @@ const PIXEL_PAD := Vector2i(3, 2)
 const PIXEL_LEADING := 2
 const PIXEL_GAP := 2
 const PIXEL_MAX_W := 60
+## The speaker's portrait (`portrait`; screen pixels): on a tab of the
+## bubble rising over the box's top, PORTRAIT_IN in from its left end (its
+## right with `portrait_right`) - the art 1:1 on a lighter inset
+## PORTRAIT_PX square (bigger art: its own size), TAB_PAD of the fill round
+## it, the inset dipping TAB_DIP into the box.
+const PORTRAIT_PX := 24
+const PORTRAIT_IN := 4
+const TAB_PAD := 3
+const TAB_DIP := 3
+## The inset: the bubble's fill this much lighter (the art's dark outline
+## stands out on it).
+const PORTRAIT_LIGHT := 0.25
+## A tab on the tail's side (tail_up: the lord's bubble under his feet)
+## keeps this far from the box's middle, clear of the figure the tail
+## points at: the box widens if need be.
+const TAB_CLEAR := 22
 ## A typed letter hops this high; waving words go this far up and down
 ## (screen pixels).
 const HOP := 3.0
@@ -209,6 +225,20 @@ var voice := 1.0
 ## clips: from a random point in it while a line is typed, at its own pitch
 ## (`voice` then only silences, at 0). Null: the TALK clips.
 var voice_clip: AudioStream = null
+## Who speaks, as a small picture on a tab over the box (null: none; not
+## with pixel_text). Drawn 1:1 - a cut from a sprite comes already scaled up.
+var portrait: Texture2D = null:
+	set(t):
+		if t != portrait:
+			portrait = t
+			_layout()
+## The portrait's tab at the box's right, the art mirrored to face left
+## toward the text (the lord's).
+var portrait_right := false:
+	set(v):
+		if v != portrait_right:
+			portrait_right = v
+			_layout()
 
 ## What is said without the tildes, and per letter whether it waves.
 var _text := ""
@@ -234,6 +264,14 @@ var _box := Vector2i.ONE
 ## The text's top left in the box, the answers' top (screen pixels).
 var _text_at := Vector2i.ZERO
 var _answers_top := 0
+## The portrait's tab over the box and its inset on it, in the box's pixels
+## (the tab's top above it: negative), and the rows the tab adds over the
+## box (whole world pixels; 0: no portrait).
+var _tab_at := Vector2i.ZERO
+var _tab_sz := Vector2i.ZERO
+var _portrait_at := Vector2i.ZERO
+var _portrait_sz := Vector2i.ZERO
+var _tab_h := 0
 ## How far the answers sit right of the text, to clear the arrow's tip.
 var _indent := 0
 var _line_h := 16
@@ -405,15 +443,29 @@ func _layout() -> void:
 	# The last line's leading is not needed under it (item rows have none).
 	var last_line := not _answers.is_empty() or (_items.is_empty() and not _lines.is_empty())
 	var h := maxi(said_h + items_h + _answers.size() * _line_h - (_lead if last_line else 0), 0)
-	_cells = Vector2i(ceili(float(w + _pad.x * 2) / unit), ceili(float(h + _pad.y * 2) / unit))
+	# The portrait's tab: the box wide enough for it - on the tail's side,
+	# with the tab clear of the tail's middle (TAB_CLEAR).
+	_portrait_sz = Vector2i.ZERO
+	_tab_sz = Vector2i.ZERO
+	_tab_h = 0
+	var least_w := 0
+	if portrait and not pixel_text:
+		_portrait_sz = Vector2i(maxi(PORTRAIT_PX, portrait.get_width()), maxi(PORTRAIT_PX, portrait.get_height()))
+		_tab_sz = Vector2i(_portrait_sz.x + TAB_PAD * 2, _portrait_sz.y + TAB_PAD - TAB_DIP)
+		_tab_h = ceili(float(_tab_sz.y) / unit) * unit
+		least_w = 2 * (PORTRAIT_IN + _tab_sz.x + TAB_CLEAR) if tail_up else _tab_sz.x + PORTRAIT_IN * 2
+	_cells = Vector2i(ceili(float(maxi(w + _pad.x * 2, least_w)) / unit), ceili(float(h + _pad.y * 2) / unit))
 	_box = _cells * unit
 	if pixel_text: # centered in whole world pixels
 		_text_at = (_cells - Vector2i(w, h) / unit) / 2 * unit
 	else:
 		_text_at = (_box - Vector2i(w, h)) / 2
+	if _tab_h > 0:
+		_tab_at = Vector2i(_box.x - PORTRAIT_IN - _tab_sz.x if portrait_right else PORTRAIT_IN, -_tab_sz.y)
+		_portrait_at = _tab_at + Vector2i.ONE * TAB_PAD
 	_items_top = _text_at.y + said_h
 	_answers_top = _items_top + items_h
-	size = Vector2(_box.x, _box.y + _tail_rows * unit)
+	size = Vector2(_box.x, _box_top() + _box.y + (0 if tail_up else _tail_rows * unit))
 	_place()
 	queue_redraw()
 
@@ -626,9 +678,40 @@ func _draw_go_on(box_top: int) -> void:
 		_cell(x + r, y + CONT_STEM.y + r, wide - r * 2, 1, col)
 
 
-## The box's top (in the control, screen pixels): under the tail if tail_up.
+## The portrait: its tab in the fill (running on down into the box, its
+## lower corners hidden there), the lighter inset on it with its corners cut
+## a pixel, and the art standing on the inset's bottom, centered across (at
+## the right, mirrored to face the text). `b`: the box's top.
+func _draw_portrait(b: int) -> void:
+	var o := _snap + Vector2(0, b)
+	var tab := Rect2(o + Vector2(_tab_at), Vector2(_tab_sz))
+	var inset := Rect2(o + Vector2(_portrait_at), Vector2(_portrait_sz))
+	_rounded(Rect2(tab.position, tab.size + Vector2(0, 4)), fill, 2)
+	_rounded(inset, fill.lightened(PORTRAIT_LIGHT), 1)
+	var t := Vector2(portrait.get_size())
+	var p := inset.position + Vector2(floorf((inset.size.x - t.x) * 0.5), inset.size.y - t.y)
+	if portrait_right:
+		draw_set_transform(p + Vector2(t.x, 0.0), 0.0, Vector2(-1.0, 1.0))
+		draw_texture(portrait, Vector2.ZERO)
+		draw_set_transform_matrix(Transform2D.IDENTITY)
+	else:
+		draw_texture(portrait, p)
+
+
+## A rect with its corners cut: `cut` rows at top and bottom, each a pixel
+## less cut in than the one before (2: as the box's corners).
+func _rounded(r: Rect2, col: Color, cut: int) -> void:
+	for i in cut:
+		var k := cut - i
+		draw_rect(Rect2(r.position + Vector2(k, i), Vector2(r.size.x - k * 2, 1)), col)
+		draw_rect(Rect2(r.position + Vector2(k, r.size.y - 1 - i), Vector2(r.size.x - k * 2, 1)), col)
+	draw_rect(Rect2(r.position + Vector2(0, cut), Vector2(r.size.x, r.size.y - cut * 2)), col)
+
+
+## The box's top (in the control, screen pixels): under the portrait's
+## tab, and under the tail if tail_up.
 func _box_top() -> int:
-	return _tail_rows * unit if tail_up else 0
+	return maxi(_tab_h, _tail_rows * unit if tail_up else 0)
 
 
 ## Answer row under a local point (-1: none, or still typing).
@@ -643,6 +726,16 @@ func _answer_at(p: Vector2) -> int:
 
 
 ## Item row under a local point (-1: none, or still typing).
+## Item row i on screen (its canvas' pixels; empty while typing, hidden or
+## no such row) - for ClickGuide's frame round it.
+func item_rect(i: int) -> Rect2:
+	if not is_visible_in_tree() or typing() or i < 0 or i >= _items.size():
+		return Rect2()
+	var top := _box_top() + _items_top + i * _item_h
+	var r := Rect2(_text_at.x - 2, top, _box.x - _text_at.x * 2 + 4, _item_h)
+	return get_global_transform_with_canvas() * r
+
+
 func _item_at(p: Vector2) -> int:
 	if typing() or _items.is_empty():
 		return -1
@@ -659,7 +752,10 @@ func _item_at(p: Vector2) -> int:
 func _place() -> void:
 	var u := float(unit)
 	var tail_h := _tail_rows * u
-	var p := anchor - Vector2(_box.x * 0.5, 0.0 if tail_up else _box.y + tail_h)
+	# The tail's tip in the control.
+	var top := float(_box_top())
+	var tip := top - tail_h if tail_up else top + _box.y + tail_h
+	var p := anchor - Vector2(_box.x * 0.5, tip)
 	if is_inside_tree():
 		p = _on_screen(p)
 		if avoid.has_area() and Rect2(p, size).intersects(avoid):
@@ -674,7 +770,7 @@ func _place() -> void:
 	if tail != _tail_x:
 		_tail_x = tail
 		queue_redraw()
-	pivot_offset = _snap + Vector2((_tail_x + 0.5) * u, 0.0 if tail_up else _box.y + tail_h)
+	pivot_offset = _snap + Vector2((_tail_x + 0.5) * u, tip)
 
 
 func _on_screen(p: Vector2) -> Vector2:
@@ -748,7 +844,7 @@ func _draw() -> void:
 	var cw := _cells.x
 	var ch := _cells.y
 	var tr := _tail_rows
-	var top := tr if tail_up else 0
+	var top := _box_top() / unit
 	# Rounded box, no outline: the corner rows cut in, the middle full width.
 	for r in _corners.size():
 		var cut: int = _corners[r]
@@ -758,9 +854,11 @@ func _draw() -> void:
 	# The tail: a stepped triangle, pointing down from the box (or up).
 	for r in tr:
 		var half := tr - 1 - r
-		_cell(_tail_x - half, tr - 1 - r if tail_up else ch + r, half * 2 + 1, 1, fill)
-	# What is said, typed out so far: fresh letters hop, ~words~ wave.
+		_cell(_tail_x - half, top - 1 - r if tail_up else top + ch + r, half * 2 + 1, 1, fill)
 	var b := _box_top()
+	if _tab_h > 0:
+		_draw_portrait(b)
+	# What is said, typed out so far: fresh letters hop, ~words~ wave.
 	var asc := _asc
 	var shown := int(_shown)
 	var k := 0

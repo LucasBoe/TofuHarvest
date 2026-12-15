@@ -3,7 +3,9 @@ extends Node3D
 ## Monster nests in the swamps: a swamp area (swamp cells joined edge to
 ## edge) is split into territories of about TERRITORY cells, each with a nest
 ## near its middle on a cell the player can reach; swamps smaller than
-## MIN_AREA are fed by the nearest nest. A nest feeds its swamp: the
+## MIN_AREA are fed by the nearest nest. Round the village a map can keep
+## them off (LandSettings.nest_clear) and leave the swamp nearest its fire
+## to none (nest_quiet). A nest feeds its swamp: the
 ## monsters rising there at dusk and hiding there at daybreak are its own
 ## (Monsters). Spearmen sent at a nest (Spearmen; right-click it)
 ## poke it with their spears, by day as by night. Poked, it turns angry: its
@@ -11,6 +13,8 @@ extends Node3D
 ## them for as long as it stays angry (Monsters). Poked to pieces it
 ## collapses in a burst of slime: its monsters burst too, and no monster
 ## rises or hides in that swamp again. Left in peace for a while, it mends.
+## Each also keeps a few guards that never stray from it (Monsters: nest
+## guards) - the ground right round a nest is the dangerous part of a swamp.
 ##
 ## Drawn like the monsters: a pixel billboard of sprites/characters/
 ## monster_hive.png (a horizontal strip of FRAMES frames, played at HIVE_FPS),
@@ -73,6 +77,11 @@ var _nests: Array[Nest] = []
 var _by_cell := {}
 var _clock := 0.0
 var _rng := RandomNumberGenerator.new()
+## The village's fire (INF: none) and how far nests keep from it, and the
+## swamp fed by none round it (world units; LandSettings).
+var _hearth := Vector2.INF
+var _clear := 0.0
+var _quiet := 0.0
 
 
 func build(p_gen: LandGenerator, village: Village) -> void:
@@ -82,12 +91,17 @@ func build(p_gen: LandGenerator, village: Village) -> void:
 	_nests.clear()
 	_by_cell.clear()
 	_rng.seed = gen.settings.world_seed + 4242
+	_hearth = gen.cells[village.hearth_cell].centroid if village and village.hearth_cell >= 0 else Vector2.INF
+	_clear = gen.settings.nest_clear * gen.settings.cell_size
+	_quiet = gen.settings.nest_quiet * gen.settings.cell_size
 	var seen := {}
 	var small: Array[PackedInt32Array] = []
 	for c in gen.cells:
 		if c.terrain != Cell.Terrain.SWAMP or seen.has(c.id):
 			continue
-		var area := _area(c.id, seen)
+		var area := _fed(_area(c.id, seen))
+		if area.is_empty():
+			continue
 		if area.size() < MIN_AREA:
 			small.append(area)
 		else:
@@ -104,6 +118,18 @@ func build(p_gen: LandGenerator, village: Village) -> void:
 
 func list() -> Array[Nest]:
 	return _nests
+
+
+## `area` without its cells nearer the village's fire than _quiet (fed by
+## no nest).
+func _fed(area: PackedInt32Array) -> PackedInt32Array:
+	if _quiet <= 0.0 or _hearth == Vector2.INF:
+		return area
+	var out := PackedInt32Array()
+	for id in area:
+		if gen.cells[id].centroid.distance_to(_hearth) >= _quiet:
+			out.append(id)
+	return out
 
 
 ## The nest feeding swamp cell `id` (null if none; also once destroyed).
@@ -129,6 +155,13 @@ func top(n: Nest) -> Vector3:
 ## Where a spear aims at it (world space): the middle of its side.
 func body_point(n: Nest) -> Vector3:
 	return Vector3(n.pos.x, _ground(n.pos) + HEIGHT * 0.4, n.pos.y)
+
+
+## Stirs it up as a poke would, without harm: angry (again) - its monsters
+## come out to defend it (Monsters), by day too.
+func rouse(n: Nest) -> void:
+	if n != null and n.alive:
+		n.poked_at = _clock
 
 
 ## A spear thrust from `from` (map position) hits it for `damage`: angry
@@ -162,6 +195,21 @@ func pick(origin: Vector3, dir: Vector3) -> Nest:
 			best = n
 			best_t = t
 	return best
+
+
+## A nest set down by a story at `pos` (e.g. round Chapter I's outlaws'
+## camp: Land.add_nest), after the swamps' own: it keeps its guards as any
+## (Monsters) and feeds `cells` - none of the swamps' (their monsters stay
+## their own nests'), unless given.
+func add(pos: Vector2, cells := PackedInt32Array()) -> Nest:
+	var n := Nest.new()
+	n.pos = pos
+	n.cells = cells
+	_add_node(n)
+	for id in cells:
+		_by_cell[id] = n
+	_nests.append(n)
+	return n
 
 
 ## The standing nest nearest to `p` (null if none).
@@ -222,7 +270,8 @@ func _area(start: int, seen: Dictionary) -> PackedInt32Array:
 func _split(area: PackedInt32Array, village: Village) -> void:
 	var cands := PackedInt32Array()
 	for id in area:
-		if gen.cells[id].playable and not (village and village.cells.has(id)):
+		if gen.cells[id].playable and not (village and village.cells.has(id)) \
+				and (_hearth == Vector2.INF or gen.cells[id].centroid.distance_to(_hearth) >= _clear):
 			cands.append(id)
 	if cands.is_empty():
 		return

@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="CarpenterStyle" load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://scripts/core/village/styles/deco_entry.gd" id="1_cpdeco"]
+[ext_resource type="Script" path="res://scripts/core/village/styles/carpenter_style.gd" id="2_cpstyle"]
+
+[sub_resource type="Resource" id="Resource_cp1"]
+script = ExtResource("1_cpdeco")
+item = "sawhorse"
+chance = 0.9
+
+[sub_resource type="Resource" id="Resource_cp2"]
+script = ExtResource("1_cpdeco")
+item = "firewood"
+chance = 0.6
+
+[sub_resource type="Resource" id="Resource_cp3"]
+script = ExtResource("1_cpdeco")
+item = "chopping_block"
+chance = 0.5
+
+[resource]
+script = ExtResource("2_cpstyle")
+deco = Array[ExtResource("1_cpdeco")]([SubResource("Resource_cp1"), SubResource("Resource_cp2"), SubResource("Resource_cp3")])

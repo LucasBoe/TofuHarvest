@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="QuarryStyle" load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/core/village/styles/deco_entry.gd" id="1_qrdeco"]
+[ext_resource type="Script" path="res://scripts/core/village/styles/quarry_style.gd" id="2_qrstyle"]
+
+[sub_resource type="Resource" id="Resource_qr1"]
+script = ExtResource("1_qrdeco")
+item = "stones"
+chance = 0.9
+
+[sub_resource type="Resource" id="Resource_qr2"]
+script = ExtResource("1_qrdeco")
+item = "barrow"
+chance = 0.7
+
+[sub_resource type="Resource" id="Resource_qr3"]
+script = ExtResource("1_qrdeco")
+item = "shovels"
+chance = 0.5
+
+[sub_resource type="Resource" id="Resource_qr4"]
+script = ExtResource("1_qrdeco")
+item = "bucket"
+chance = 0.4
+
+[resource]
+script = ExtResource("2_qrstyle")
+deco = Array[ExtResource("1_qrdeco")]([SubResource("Resource_qr1"), SubResource("Resource_qr2"), SubResource("Resource_qr3"), SubResource("Resource_qr4")])

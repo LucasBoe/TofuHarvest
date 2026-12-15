@@ -1,0 +1,1161 @@
+class_name Outlaws
+extends Node3D
+## Outlaws: men, not monsters - soldiers of the lost war's other side and the
+## deserters they took in (Chapter I's last fight). A story spawns a band of
+## them (spawn_band: a leader and his men, each with a spot to guard and one
+## to sleep at) and they keep to it:
+##
+##   By day they stand at their guard spots, awake. Armed men (the spearmen,
+##   the lord) within SIGHT_DAY - or a villager within SIGHT_UNARMED - and the
+##   one who sees them shouts: the band is roused (alarm) and every man of it
+##   who is up goes for the nearest enemy.
+##   By night (sleep_at .. wake_at) most of them sleep at their sleep spots
+##   (by the fires the camp keeps); SENTRY_SHARE of them stay up at their
+##   guard spots and see less far in the dark - a torch from SIGHT_TORCH,
+##   anyone else from SIGHT_DARK. Sleepers are slow to wake: roused by the
+##   alarm, each gets up only after WAKE_SLOW seconds (his own), and lies
+##   defenceless until then. Struck in his sleep he is up sooner (WAKE_HIT)
+##   and the band is roused. An armed man right beside a sleeper (NOTICE_ASLEEP)
+##   wakes him slowly too.
+##
+## Fighting, each runs at an enemy (the nearest within ENGAGE, never farther
+## than LEASH from his own guard spot - spread out: a man others already go
+## for counts as farther) and strikes in melee with his axe or spear (the
+## villagers' work rows of that tool: Villagers.work_frame_at) - DAMAGE a
+## blow that lands within REACH. They strike the spearmen, the lord (he takes
+## LORD_TAKES of it: mounted, mailed) and villagers.
+##
+## Hurt (hurt(): a spearman's thrust, the lord's blow) they lose health (an
+## enemy-coloured bar while hurt); one by one, badly hurt (below his own
+## share of FLEE_AT), a man runs off (fled) and is gone. At none left he falls
+## (fell) and lies there. The leader never runs and is never killed: beaten
+## down he lies on the ground, taken alive (leader_down) - and the band
+## breaks (broken): every man left runs off (sleepers get up first).
+##
+## The lord's own attack on them (lord_attack: a right click on one with him
+## selected - MapControls) rides him at the man and strikes from the saddle
+## (PlayerRider.strike), LORD_BLOW a blow; struck while he stands idle, he
+## turns on whoever struck him. Spearmen go for them on their own
+## (Spearmen: an outlaw fighting within FOE_REACT) or sent (Spearmen.attack).
+##
+## Look: Folk's sheet (Villagers.folk_sheet) in their dark cloth (LOOKS, as
+## RoadHome.OUTLAWS - the leader's LEADER_LOOK), plus a row lying down (the
+## standing frame on its back, head to the right): asleep (with the
+## sleepers' "z") and down.
+
+## One of them fell (not the leader: he is taken - leader_down).
+signal fell(outlaw: Outlaw, pos: Vector2)
+## One of them ran off (badly hurt, or the band broke).
+signal fled(outlaw: Outlaw, pos: Vector2)
+## The band's leader is beaten down: he lies there, taken alive.
+signal leader_down(band: Band, pos: Vector2)
+## The band broke (its leader down): every man left runs off.
+signal broken(band: Band)
+## The band was roused (someone saw the enemy, or a sleeper was struck).
+signal alarmed(band: Band)
+## A hit that took health (the hit sound).
+signal damaged(pos: Vector2)
+## The selected one changed (NpcDetails): its index, -1 none.
+signal selected_changed(index: int)
+
+## Their cloth [tunic, hair]: RoadHome.OUTLAWS' dark colours; the leader in
+## darker cloth, his hair grey.
+const LOOKS := [[Color("3b3a30"), Color("221e1a")], [Color("4a3a2c"), Color("1e1a16")],
+	[Color("34362e"), Color("3a2a1e")]]
+const LEADER_LOOK := [Color("2a241e"), Color("8a847a")]
+const LEADER_NAME := "Their captain"
+const NAMES := ["Outlaw", "Cutthroat", "Deserter", "Raider", "Brigand", "Footman"]
+## Their weapons, by turns (a Villagers.WORK_KINDS row: its strike); the
+## leader's.
+const WEAPONS := ["axe", "spear"]
+const LEADER_WEAPON := "axe"
+
+## Health: a man's, the leader's (a spearman has 20, the lord 40).
+const HEALTH := 30.0
+const LEADER_HEALTH := 120.0
+## A blow that lands (a spearman's thrust takes Spearmen.FOE_DAMAGE); the
+## leader's; the share of it the lord takes (mounted, in mail).
+const DAMAGE := 5.0
+const LEADER_DAMAGE := 7.0
+const LORD_TAKES := 0.6
+## Seconds after a blow before the next (plus up to COOLDOWN_JITTER of his
+## own, so a crowd doesn't strike in step).
+const COOLDOWN := 0.25
+const COOLDOWN_JITTER := 0.3
+## A blow starts this close (map units) and lands within REACH.
+const START := 1.3
+const REACH := 1.6
+## Walking (to his spot, his bed), running at an enemy, running off.
+const SPEED := 2.2
+const RUN := 3.7
+const FLEE_SPEED := 4.3
+## Seeing the enemy: armed men by day; a villager (unarmed) any time; by
+## night a torch, anyone else in the dark.
+const SIGHT_DAY := 10.0
+const SIGHT_UNARMED := 5.0
+const SIGHT_TORCH := 7.0
+const SIGHT_DARK := 3.5
+## Fighting: an enemy within ENGAGE of him (and within LEASH of his own
+## guard spot) is his to go for; looked for again every RETARGET s. A man
+## other outlaws already go for counts SPREAD farther per one of them.
+const ENGAGE := 14.0
+const LEASH := 18.0
+const RETARGET := 0.4
+const SPREAD := 1.4
+## The roused band calms down after CALM s with no enemy within ENGAGE of
+## any man up (night: back to sleep).
+const CALM := 8.0
+## Asleep: an armed man this near wakes him (slowly); roused he gets up after
+## WAKE_SLOW s (his own, between the two), struck after WAKE_HIT s; getting
+## up takes RISE_TIME (defenceless). At dawn they get up within DAWN_WAKE s.
+const NOTICE_ASLEEP := 2.2
+const WAKE_SLOW := Vector2(2.5, 7.0)
+const WAKE_HIT := Vector2(0.8, 1.6)
+const RISE_TIME := 0.7
+const DAWN_WAKE := 4.0
+## By night this share of a band stays up (sentries; at least one).
+const SENTRY_SHARE := 0.25
+## Badly hurt: a man runs off below his own share of his health, between
+## these; running FLEE_DIST away, gone after FLEE_TIME s or at the walk's end.
+const FLEE_AT := Vector2(0.15, 0.35)
+const FLEE_DIST := 22.0
+const FLEE_TIME := 6.0
+## Too close to another of them: pushed apart (map units; per second).
+const ROOM := 0.5
+const PUSH := 1.2
+## After the man he went at fell or ran: the next of the band within FOLLOW_ON
+## of the lord (lord_attack) - see also Spearmen.attack.
+const FOLLOW_ON := 7.0
+## Walking: plan again once the goal moved this far; give up after STUCK s
+## without getting anywhere.
+const REPLAN := 0.9
+const STUCK := 1.0
+## Walk frames per second (times speed / SPEED).
+const WALK_FPS := 8.0
+## The lord's attack (lord_attack): his speed while he charges (times his
+## own), his reach, a blow's damage and the seconds between blows.
+const LORD_GALLOP := 1.5
+const LORD_REACH := 1.6
+const LORD_BLOW := 5.0
+const LORD_COOLDOWN := 0.35
+## The time of day they go to sleep and get up (0..1, 0.5 noon).
+const SLEEP_AT := 0.80
+const WAKE_AT := 0.26
+
+## GUARD: at (or on the way to) his guard spot. SLEEP: lying at his sleep
+## spot. RISE: getting up. FIGHT: going for an enemy. STRIKE: a blow under
+## way. FLEE: running off. DOWN: on the ground (fallen; the leader taken).
+## GONE: ran off, out of sight.
+enum St { GUARD, SLEEP, RISE, FIGHT, STRIKE, FLEE, DOWN, GONE }
+
+
+class Band:
+	var men: Array[Outlaw] = []
+	var leader: Outlaw
+	## Roused: every man up goes for the enemy (calm_t: seconds with none in
+	## reach).
+	var alarm := false
+	var calm_t := 0.0
+	var broken := false
+	## The middle of its guard spots (where it runs off from).
+	var center := Vector2.ZERO
+
+
+class Outlaw:
+	var name := ""
+	var band: Band
+	var leader := false
+	var sentry := false
+	## His weapon (a Villagers.WORK_KINDS row).
+	var kind := "axe"
+	var sprite: Sprite3D
+	var bar: Sprite3D
+	var zz: Sprite3D
+	var bar_lift := 12.0
+	var pos := Vector2.ZERO
+	## His guard spot, where he sleeps, which way he looks on guard.
+	var home := Vector2.ZERO
+	var bed := Vector2.ZERO
+	var look := Vector2.ZERO
+	var health := HEALTH
+	var max_health := HEALTH
+	var damage := DAMAGE
+	var flee_at := 0.0
+	var state: int = St.GUARD
+	## Whom he goes for (a Spearmen.Spearman, the PlayerRider, a
+	## Villagers.Worker), and who struck him last.
+	var target: Object
+	var hit_by: Object
+	var retarget := 0.0
+	var path := PackedVector2Array()
+	var path_i := 0
+	var goal := Vector2.INF
+	var stuck_t := 0.0
+	var moving := false
+	var cooldown := 0.0
+	## The blow under way: seconds in, landed yet.
+	var act_t := 0.0
+	var hit := false
+	## Asleep: seconds until he gets up (-1: sound asleep); getting up.
+	var wake_t := -1.0
+	var rise_t := 0.0
+	var anim := 0.0
+	var flee_left := 0.0
+	## The leader, beaten down and taken alive.
+	var taken := false
+
+
+var map: Land
+var player: PlayerRider
+var spearmen: Spearmen
+var villagers: Villagers
+var paths: WalkPaths
+## The time of day (0..1; -1: unknown - then `night` decides bedtime) and the
+## night's amount (0..1, the firelight's: Land.heat().night).
+var time_of_day := -1.0
+var night := 0.0
+## Out of sight under the fog of war (FogOfWar.seen: a map point -> bool);
+## unset: always shown.
+var seen: Callable
+## The lord is busy with an order of his own (LordStrike under way): he
+## doesn't turn on whoever strikes him.
+var lord_busy: Callable
+## Bedtime: (sleep_at, wake_at) of the day (story: another night).
+var sleep_at := SLEEP_AT
+var wake_at := WAKE_AT
+
+var _bands: Array[Band] = []
+var _all: Array[Outlaw] = []
+## The sheets per look (folk_sheet plus the row lying): [texture, rows, the
+## lying row, frame width, frame height, the bar's lift].
+var _sheets := {}
+var _rng := RandomNumberGenerator.new()
+var _sel: Outlaw
+var _marker: Sprite3D
+## The lord's attack: whom, his walk orders as of our last own one, where he
+## rides, the blow's cooldown, his speed before.
+var lord_target: Outlaw
+var _lord_orders := 0
+var _lord_goal := Vector2.INF
+var _lord_cd := 0.0
+var _lord_speed := 0.0
+
+
+func setup(p_map: Land, p_player: PlayerRider) -> void:
+	map = p_map
+	player = p_player
+	spearmen = map.spearmen()
+	villagers = map.villagers()
+	paths = map.player_paths
+	_rng.seed = map.generator.settings.world_seed + 4021
+	if not player.struck.is_connected(_on_lord_struck):
+		player.struck.connect(_on_lord_struck)
+
+
+## Every band gone (a new map).
+func clear() -> void:
+	lord_stop()
+	select(-1)
+	for o in _all:
+		for n: Node in [o.sprite, o.bar]:
+			if is_instance_valid(n):
+				n.queue_free()
+	_all.clear()
+	_bands.clear()
+
+
+# ---------------------------------------------------------------------------
+# The story's side
+# ---------------------------------------------------------------------------
+
+## A band of `n` men (the leader among them) - the leader on guard at
+## `leader_at`, his men at `guard` (map points; fewer than the men: the rest
+## spread round them, none: round him). Sleep spots: `sleep` (the same; the
+## leader takes the one nearest his guard spot; none: each where he guards).
+## Awake or asleep as the hour is; SENTRY_SHARE of the men stay up at night.
+func spawn_band(n: int, leader_at: Vector2, guard: Array = [], sleep: Array = []) -> Band:
+	var b := Band.new()
+	n = maxi(n, 1)
+	var homes: Array = [leader_at] + _spots(guard, leader_at, n - 1, 2.2)
+	var beds: Array = homes.duplicate()
+	if not sleep.is_empty():
+		var pool := _spots(sleep, leader_at, n, 1.4)
+		var k := 0
+		for j in pool.size():
+			if (pool[j] as Vector2).distance_to(leader_at) < (pool[k] as Vector2).distance_to(leader_at):
+				k = j
+		beds = [pool[k]]
+		pool.remove_at(k)
+		beds.append_array(pool)
+	var c := Vector2.ZERO
+	for h: Vector2 in homes:
+		c += h
+	b.center = c / homes.size()
+	var sentries := maxi(1, roundi((n - 1) * SENTRY_SHARE)) if n > 1 else 0
+	for i in n:
+		var o := Outlaw.new()
+		o.band = b
+		o.leader = i == 0
+		o.sentry = not o.leader and i <= sentries
+		o.name = LEADER_NAME if o.leader else NAMES[(i - 1) % NAMES.size()]
+		o.kind = LEADER_WEAPON if o.leader else WEAPONS[(i - 1) % WEAPONS.size()]
+		o.max_health = LEADER_HEALTH if o.leader else HEALTH
+		o.health = o.max_health
+		o.damage = LEADER_DAMAGE if o.leader else DAMAGE
+		o.flee_at = 0.0 if o.leader else o.max_health * _rng.randf_range(FLEE_AT.x, FLEE_AT.y)
+		o.home = paths.walkable_position(homes[i])
+		o.bed = paths.walkable_position(beds[i])
+		o.look = (o.home - b.center).normalized() if o.home.distance_to(b.center) > 0.3 else Vector2.from_angle(i * 2.4)
+		var look: Array = LEADER_LOOK if o.leader else LOOKS[(i - 1) % LOOKS.size()]
+		var sh: Array = _sheet(look[0], look[1])
+		o.sprite = _make_sprite(sh)
+		o.bar_lift = sh[5]
+		add_child(o.sprite)
+		o.bar = Villagers.health_bar()
+		add_child(o.bar)
+		o.zz = Villagers.sleep_mark()
+		o.sprite.add_child(o.zz)
+		var asleep := _bedtime() and not o.sentry
+		o.pos = o.bed if asleep else o.home
+		o.state = St.SLEEP if asleep else St.GUARD
+		_place(o)
+		b.men.append(o)
+		_all.append(o)
+	b.leader = b.men[0]
+	_bands.append(b)
+	return b
+
+
+## `n` spots: those given, then more spread round them (none given: round
+## `at`).
+func _spots(given: Array, at: Vector2, n: int, spread: float) -> Array:
+	var out: Array = given.slice(0, n)
+	var k := 0
+	while out.size() < n:
+		var base: Vector2 = given[k % given.size()] if not given.is_empty() else at
+		out.append(base + Vector2.from_angle(k * 2.39996 + 0.7) * spread * (1.0 + floorf(k / 6.0)))
+		k += 1
+	return out
+
+
+func bands() -> Array[Band]:
+	return _bands
+
+
+## Whether the band (null: every band) sleeps: most of its men left asleep.
+func asleep(band: Band = null) -> bool:
+	var up := 0
+	var down := 0
+	for o in _all:
+		if band != null and o.band != band or o.state in [St.DOWN, St.GONE, St.FLEE]:
+			continue
+		if o.state == St.SLEEP:
+			down += 1
+		else:
+			up += 1
+	return down > 0 and down >= up
+
+
+## Men of the band (null: all) asleep now.
+func sleeping(band: Band = null) -> int:
+	return _all.filter(func(o: Outlaw) -> bool:
+		return (band == null or o.band == band) and o.state == St.SLEEP).size()
+
+
+## Men of the band (null: all) still in it: not fallen, not run off (the
+## leader taken counts as out).
+func standing(band: Band = null) -> int:
+	return _all.filter(func(o: Outlaw) -> bool:
+		return (band == null or o.band == band) and o.state not in [St.DOWN, St.GONE, St.FLEE]).size()
+
+
+## Men of the band (null: all) fallen (dead), run off.
+func fallen(band: Band = null) -> int:
+	return _all.filter(func(o: Outlaw) -> bool:
+		return (band == null or o.band == band) and o.state == St.DOWN and not o.taken).size()
+
+
+func run_off(band: Band = null) -> int:
+	return _all.filter(func(o: Outlaw) -> bool:
+		return (band == null or o.band == band) and o.state in [St.FLEE, St.GONE]).size()
+
+
+## Whether the band is roused (fighting, or up and looking).
+func roused(band: Band) -> bool:
+	return band != null and band.alarm
+
+
+## Sends the band to sleep now (the story's night): every man not a sentry
+## lies down at his sleep spot.
+func sleep_now(band: Band) -> void:
+	band.alarm = false
+	for o in band.men:
+		if o.state in [St.GUARD, St.RISE] and not o.sentry:
+			o.pos = o.bed
+			o.state = St.SLEEP
+			o.wake_t = -1.0
+			o.path = PackedVector2Array()
+			_place(o)
+
+
+## Gets the band up now (the story's morning), unroused.
+func wake_now(band: Band) -> void:
+	for o in band.men:
+		if o.state in [St.SLEEP, St.RISE]:
+			o.state = St.GUARD
+			o.goal = Vector2.INF
+
+
+## The leader of `band` taken alive, lying where he was beaten (null: not
+## yet).
+func taken(band: Band) -> Outlaw:
+	return band.leader if band and band.leader and band.leader.taken else null
+
+
+## Takes `o` off the map (the story leads the leader away: its own figure
+## takes over).
+func remove(o: Outlaw) -> void:
+	if o == null or not _all.has(o):
+		return
+	if lord_target == o:
+		lord_stop()
+	if _sel == o:
+		select(-1)
+	o.state = St.GONE
+	o.sprite.visible = false
+	o.bar.visible = false
+
+
+## Out here for the monsters (Monsters.prey) - the men up and about. (Not
+## wired by default: the beasts are theirs to set on others.)
+func people() -> Dictionary:
+	var out := {}
+	for o in _all:
+		if o.state in [St.GUARD, St.FIGHT, St.STRIKE]:
+			out[o] = o.pos
+	return out
+
+
+# ---------------------------------------------------------------------------
+# For the spearmen, the lord and the clicks
+# ---------------------------------------------------------------------------
+
+## Whether `o` can be gone for: one of them, not down, not running off.
+func targetable(o: Object) -> bool:
+	return o is Outlaw and _all.has(o) and (o as Outlaw).state not in [St.DOWN, St.GONE, St.FLEE]
+
+
+## Whether `o` is fighting (going for someone, striking).
+func fighting(o: Object) -> bool:
+	return targetable(o) and (o as Outlaw).state in [St.FIGHT, St.STRIKE]
+
+
+## The nearest outlaw fighting within `r` of `p`, else null (Spearmen: go
+## for him).
+func fighter_near(p: Vector2, r: float) -> Outlaw:
+	var best: Outlaw = null
+	var best_d := r
+	for o in _all:
+		if o.state in [St.FIGHT, St.STRIKE]:
+			var d := o.pos.distance_to(p)
+			if d < best_d:
+				best = o
+				best_d = d
+	return best
+
+
+## The nearest of `o`'s band (else of any band) to go for within `r` of
+## `p` - asleep or not (the fight goes on: Spearmen.attack, lord_attack).
+func next_near(o: Object, p: Vector2, r: float) -> Outlaw:
+	var band: Band = (o as Outlaw).band if o is Outlaw else null
+	var best: Outlaw = null
+	var best_d := r
+	for x in _all:
+		if not targetable(x) or (band != null and x.band != band):
+			continue
+		var d := x.pos.distance_to(p)
+		if d < best_d:
+			best = x
+			best_d = d
+	return best
+
+
+## Where he stands, and his body's middle (world: aiming at him).
+func ground_position(o: Outlaw) -> Vector2:
+	return o.pos
+
+
+func body_position(o: Outlaw) -> Vector3:
+	var lying := o.state in [St.SLEEP, St.DOWN]
+	return o.sprite.position + Vector3(0, (2.0 if lying else 6.0) * CameraController.SPRITE_PIXEL, 0)
+
+
+## `amount` damage to outlaw `o` (anyone else is ignored), struck from map
+## point `from` by `by` (a spearman, the lord): woken and roused if asleep;
+## badly hurt he runs off, at none left he falls - the leader is taken.
+func hurt(o: Object, amount: float, from := Vector2.INF, by: Object = null) -> void:
+	if amount <= 0.0 or not targetable(o):
+		return
+	var x := o as Outlaw
+	x.health -= amount
+	x.hit_by = by
+	damaged.emit(x.pos)
+	if from.is_finite() and x.state != St.SLEEP:
+		# Knocked back a little (never off walkable ground).
+		var to := x.pos + (x.pos - from).normalized() * 0.12
+		if paths.walkable_position(to) == to:
+			x.pos = to
+	_rouse(x.band)
+	if x.state == St.SLEEP:
+		var t := _rng.randf_range(WAKE_HIT.x, WAKE_HIT.y)
+		x.wake_t = t if x.wake_t < 0.0 else minf(x.wake_t, t)
+	if x.health <= 0.0:
+		x.health = 0.0
+		if x.leader:
+			_take(x)
+		else:
+			_fall(x)
+	elif not x.leader and x.health <= x.flee_at:
+		_flee(x)
+
+
+## The outlaw under screen point `p` (one that can be gone for), or null.
+func pick(p: Vector2, cam: Camera3D) -> Outlaw:
+	var list: Array[Outlaw] = []
+	for o in _all:
+		if targetable(o) and o.sprite.visible:
+			list.append(o)
+	var i := UnitPicking.nearest(p, list.map(func(o: Outlaw) -> Sprite3D: return o.sprite), cam)
+	return list[i] if i >= 0 else null
+
+
+## How many there are (every band; the fallen and gone too: an index stays
+## its man's).
+func count() -> int:
+	return _all.size()
+
+
+func index_of(o: Outlaw) -> int:
+	return _all.find(o)
+
+
+func outlaw(index: int) -> Outlaw:
+	return _all[index] if index >= 0 and index < _all.size() else null
+
+
+# ---------------------------------------------------------------------------
+# The lord's attack
+# ---------------------------------------------------------------------------
+
+## Sends the lord at outlaw `o`: he gallops at him and strikes (PlayerRider
+## .strike); once `o` is down or gone, at the next of the band near him.
+## Any other order (a ride, LordStrike) ends it.
+func lord_attack(o: Outlaw) -> void:
+	if player == null or not targetable(o):
+		return
+	if lord_target == null:
+		_lord_speed = player.speed
+	lord_target = o
+	_lord_goal = Vector2.INF
+	_lord_orders = player.walk_orders
+	player.speed = _lord_speed * LORD_GALLOP
+	_lord_step()
+
+
+func lord_stop() -> void:
+	if lord_target != null and player:
+		player.speed = _lord_speed
+	lord_target = null
+
+
+func _lord_tick(delta: float) -> void:
+	_lord_cd -= delta
+	if lord_target == null:
+		return
+	if player.walk_orders != _lord_orders:
+		lord_stop() # (sent elsewhere)
+		return
+	if not targetable(lord_target):
+		var next := next_near(lord_target, player.map_position(), FOLLOW_ON)
+		if next == null:
+			lord_stop()
+			return
+		lord_target = next
+		_lord_goal = Vector2.INF
+	_lord_step()
+
+
+func _lord_step() -> void:
+	if player.is_striking():
+		return
+	var at := lord_target.pos
+	var here := player.map_position()
+	if here.distance_to(at) <= LORD_REACH:
+		if _lord_cd <= 0.0:
+			player.face_toward(at)
+			player.strike()
+			_lord_orders = player.walk_orders
+		return
+	if at.distance_to(_lord_goal) > REPLAN or (not player.is_moving() and here.distance_to(at) > LORD_REACH):
+		_lord_goal = at
+		player.walk_to(at)
+		_lord_orders = player.walk_orders
+
+
+## His blow lands: the man he went at, if still in reach.
+func _on_lord_struck() -> void:
+	if lord_target == null:
+		return
+	_lord_cd = LORD_COOLDOWN
+	if targetable(lord_target) and player.map_position().distance_to(lord_target.pos) <= LORD_REACH * 1.25:
+		hurt(lord_target, LORD_BLOW, player.map_position(), player)
+
+
+# ---------------------------------------------------------------------------
+# Behaviour
+# ---------------------------------------------------------------------------
+
+func _process(delta: float) -> void:
+	if map == null or _all.is_empty():
+		return
+	var cam := get_viewport().get_camera_3d()
+	var foes := _foes()
+	for b in _bands:
+		_band_tick(b, delta, foes)
+	for o in _all:
+		if o.state == St.GONE:
+			continue
+		_think(o, delta, foes)
+		_separate(o, delta)
+		_place(o)
+		_animate(o, delta, cam)
+		_update_bar(o, cam)
+	_lord_tick(delta)
+	_update_marker(cam)
+
+
+## Their enemies about: [who, map position, armed, a torch].
+func _foes() -> Array:
+	var out := []
+	var lit := night > Villagers.TORCH_ON
+	if spearmen:
+		var men := spearmen.people()
+		for s: Object in men:
+			out.append([s, men[s], true, lit])
+	if player and player.sprite() and player.health > 0.0:
+		out.append([player, player.map_position(), true, true])
+	if villagers:
+		var vs := villagers.outdoor()
+		for w: Object in vs:
+			out.append([w, vs[w], false, false])
+	return out
+
+
+## Bedtime (the hour; unknown: the night's amount).
+func _bedtime() -> bool:
+	if time_of_day < 0.0:
+		return night > 0.5
+	return time_of_day >= sleep_at or time_of_day < wake_at
+
+
+## The roused band calms down once no enemy is within ENGAGE of any man up.
+func _band_tick(b: Band, delta: float, foes: Array) -> void:
+	if not b.alarm or b.broken:
+		return
+	var near := false
+	for o in b.men:
+		if o.state in [St.GUARD, St.FIGHT, St.STRIKE, St.RISE] and _nearest(o, foes, ENGAGE, false) != null:
+			near = true
+			break
+	b.calm_t = 0.0 if near else b.calm_t + delta
+	if b.calm_t > CALM:
+		b.alarm = false
+		b.calm_t = 0.0
+
+
+func _rouse(b: Band) -> void:
+	if b == null or b.alarm or b.broken:
+		return
+	b.alarm = true
+	b.calm_t = 0.0
+	alarmed.emit(b)
+
+
+func _think(o: Outlaw, delta: float, foes: Array) -> void:
+	o.cooldown -= delta
+	o.moving = false
+	match o.state:
+		St.DOWN:
+			return
+		St.FLEE:
+			o.flee_left -= delta
+			if _walk(o, FLEE_SPEED, delta) or o.flee_left <= 0.0:
+				o.state = St.GONE
+				o.sprite.visible = false
+				o.bar.visible = false
+				if _sel == o:
+					select(-1)
+		St.SLEEP:
+			_sleep(o, delta, foes)
+		St.RISE:
+			o.rise_t -= delta
+			if o.rise_t <= 0.0:
+				o.state = St.GUARD
+				o.goal = Vector2.INF
+				if o.band.broken:
+					_flee(o)
+		St.GUARD:
+			_guard(o, delta, foes)
+		St.FIGHT:
+			_fight(o, delta, foes)
+		St.STRIKE:
+			_strike(o, delta)
+
+
+## Asleep: up after his wake time once it runs (roused, struck, an armed
+## man beside him, the morning, the band broken).
+func _sleep(o: Outlaw, delta: float, foes: Array) -> void:
+	if o.wake_t < 0.0:
+		if o.band.broken:
+			o.wake_t = _rng.randf_range(WAKE_HIT.x, WAKE_HIT.y)
+		elif o.band.alarm:
+			o.wake_t = _rng.randf_range(WAKE_SLOW.x, WAKE_SLOW.y)
+		elif not _bedtime():
+			o.wake_t = _rng.randf() * DAWN_WAKE
+		else:
+			var f: Variant = _nearest(o, foes, NOTICE_ASLEEP, true)
+			if f != null:
+				o.wake_t = _rng.randf_range(WAKE_SLOW.x, WAKE_SLOW.y)
+		return
+	o.wake_t -= delta
+	if o.wake_t <= 0.0:
+		o.wake_t = -1.0
+		o.state = St.RISE
+		o.rise_t = RISE_TIME
+
+
+## On guard: an enemy seen rouses the band; roused, after the nearest; at
+## bedtime (not a sentry) to his sleep spot and down - else to his guard spot.
+func _guard(o: Outlaw, delta: float, foes: Array) -> void:
+	if o.band.broken:
+		_flee(o)
+		return
+	if not o.band.alarm and _sees(o, foes):
+		_rouse(o.band)
+	if o.band.alarm:
+		var t: Variant = _nearest(o, foes, ENGAGE, false)
+		if t != null:
+			o.target = t
+			o.retarget = RETARGET
+			o.state = St.FIGHT
+			o.goal = Vector2.INF
+			return
+	var bed := _bedtime() and not o.sentry and not o.band.alarm
+	var to := o.bed if bed else o.home
+	if o.pos.distance_to(to) > 0.3:
+		if to.distance_to(o.goal) > 0.1:
+			_set_out(o, to)
+		if _walk(o, SPEED, delta):
+			o.goal = Vector2.INF
+		return
+	if bed:
+		o.state = St.SLEEP
+		o.wake_t = -1.0
+		return
+	_face(o, o.look)
+
+
+## Whether he sees an enemy: armed men within his sight (by day SIGHT_DAY;
+## by night a torch SIGHT_TORCH, else SIGHT_DARK), villagers SIGHT_UNARMED.
+func _sees(o: Outlaw, foes: Array) -> bool:
+	var dark := night > 0.5
+	for f: Array in foes:
+		var r := SIGHT_UNARMED
+		if f[2]:
+			r = (SIGHT_TORCH if f[3] else SIGHT_DARK) if dark else SIGHT_DAY
+		if o.pos.distance_to(f[1]) < r:
+			return true
+	return false
+
+
+## The nearest enemy within `r` of him (`armed` only: no villagers), within
+## LEASH of his guard spot; spread: one others go for counts SPREAD farther
+## per one of them. Null if none.
+func _nearest(o: Outlaw, foes: Array, r: float, armed: bool) -> Variant:
+	var best: Variant = null
+	var best_d := INF
+	for f: Array in foes:
+		if armed and not f[2]:
+			continue
+		var p: Vector2 = f[1]
+		var d := o.pos.distance_to(p)
+		if d > r or p.distance_to(o.home) > LEASH:
+			continue
+		var score := d
+		for x in o.band.men:
+			if x != o and x.target == f[0] and x.state in [St.FIGHT, St.STRIKE]:
+				score += SPREAD
+		if f[0] == o.hit_by:
+			score -= SPREAD * 1.5 # (whoever struck him first)
+		if score < best_d:
+			best = f[0]
+			best_d = score
+	return best
+
+
+## Where enemy `t` stands (INF: gone - dead, carried, home).
+func _foe_pos(t: Object, foes: Array) -> Vector2:
+	for f: Array in foes:
+		if f[0] == t:
+			return f[1]
+	return Vector2.INF
+
+
+## Fighting: at his man (picked again every RETARGET s), and his blow once
+## close; no one left in reach: back on guard.
+func _fight(o: Outlaw, delta: float, foes: Array) -> void:
+	if o.band.broken:
+		_flee(o)
+		return
+	o.retarget -= delta
+	var at := _foe_pos(o.target, foes) if o.target != null else Vector2.INF
+	if o.retarget <= 0.0 or not at.is_finite():
+		o.retarget = RETARGET
+		var t: Variant = _nearest(o, foes, ENGAGE, false)
+		if t == null:
+			o.target = null
+			o.state = St.GUARD
+			o.goal = Vector2.INF
+			return
+		o.target = t
+		at = _foe_pos(t, foes)
+	var d := o.pos.distance_to(at)
+	if d <= START:
+		_face(o, at - o.pos)
+		if o.cooldown <= 0.0:
+			o.state = St.STRIKE
+			o.act_t = 0.0
+			o.hit = false
+		return
+	if at.distance_to(o.goal) > REPLAN or o.path_i >= o.path.size():
+		_set_out(o, paths.walkable_position(at))
+	_walk(o, RUN, delta)
+
+
+## A blow under way (the work row of his weapon); it lands on its hit frame
+## if his man is still within REACH.
+func _strike(o: Outlaw, delta: float) -> void:
+	o.act_t += delta
+	var w: Array = villagers.work_frame_at(o.kind, o.act_t)
+	var at := _target_pos(o.target)
+	if at.is_finite():
+		_face(o, at - o.pos)
+	if not o.hit and int(w[1]) >= Villagers.work_hit_frame(o.kind):
+		o.hit = true
+		if at.is_finite() and o.pos.distance_to(at) <= REACH:
+			_deal(o, o.target)
+	if o.act_t >= _cycle(o.kind):
+		o.state = St.FIGHT
+		o.cooldown = COOLDOWN + _rng.randf() * COOLDOWN_JITTER
+
+
+## Where enemy `t` is now (INF: gone).
+func _target_pos(t: Object) -> Vector2:
+	if t == null or not is_instance_valid(t):
+		return Vector2.INF
+	if t == player:
+		return player.map_position()
+	if t is Spearmen.Spearman:
+		return (t as Spearmen.Spearman).pos if spearmen.index_of(t) >= 0 else Vector2.INF
+	if t is Villagers.Worker:
+		var w := t as Villagers.Worker
+		return w.pos if villagers.outdoor().has(w) else Vector2.INF
+	return Vector2.INF
+
+
+## His blow on `t`: a spearman, the lord (LORD_TAKES of it - standing idle he
+## turns on him), a villager.
+func _deal(o: Outlaw, t: Object) -> void:
+	if t == player:
+		player.hurt(o.damage * LORD_TAKES)
+		var busy := lord_busy.is_valid() and bool(lord_busy.call())
+		if lord_target == null and not busy and not player.is_moving() and not player.is_striking():
+			lord_attack(o)
+	elif t is Spearmen.Spearman:
+		spearmen.hurt(t, o.damage)
+	elif t is Villagers.Worker:
+		villagers.hurt(t, o.damage)
+
+
+## Seconds of one blow (its tool's work cycle: Villagers.WORK_TIMES).
+static func _cycle(kind: String) -> float:
+	var s := 0.0
+	for d: float in Villagers.WORK_TIMES[kind][0]:
+		s += d
+	return s
+
+
+## He runs off: away from the enemy near him (else from his band's middle),
+## FLEE_DIST - fled.
+func _flee(o: Outlaw) -> void:
+	if o.state in [St.FLEE, St.GONE, St.DOWN]:
+		return
+	if o.state in [St.SLEEP, St.RISE]:
+		# (Up first: one asleep is woken quickly by the break.)
+		if o.state == St.SLEEP and o.wake_t < 0.0:
+			o.wake_t = _rng.randf_range(WAKE_HIT.x, WAKE_HIT.y)
+		return
+	var from := o.band.center
+	var foes := _foes()
+	var sum := Vector2.ZERO
+	var k := 0
+	for f: Array in foes:
+		if o.pos.distance_to(f[1]) < ENGAGE:
+			sum += f[1]
+			k += 1
+	if k > 0:
+		from = sum / k
+	var dir := (o.pos - from)
+	if dir.length() < 0.1:
+		dir = Vector2.from_angle(_rng.randf() * TAU)
+	var to := paths.walkable_position(o.pos + dir.normalized() * FLEE_DIST)
+	o.state = St.FLEE
+	o.target = null
+	o.flee_left = FLEE_TIME
+	_set_out(o, to)
+	fled.emit(o, o.pos)
+
+
+func _fall(o: Outlaw) -> void:
+	o.state = St.DOWN
+	o.target = null
+	o.path = PackedVector2Array()
+	o.bar.visible = false
+	fell.emit(o, o.pos)
+
+
+## The leader beaten down: taken alive, lying there; the band breaks.
+func _take(o: Outlaw) -> void:
+	o.state = St.DOWN
+	o.taken = true
+	o.target = null
+	o.path = PackedVector2Array()
+	o.bar.visible = false
+	leader_down.emit(o.band, o.pos)
+	_break(o.band)
+
+
+func _break(b: Band) -> void:
+	if b.broken:
+		return
+	b.broken = true
+	b.alarm = true
+	broken.emit(b)
+	for o in b.men:
+		_flee(o)
+
+
+func _set_out(o: Outlaw, to: Vector2) -> void:
+	o.goal = to
+	o.path = paths.path(o.pos, to)
+	o.path_i = 1 if o.path.size() > 1 and o.path[0].distance_to(o.pos) < 0.5 else 0
+	o.stuck_t = 0.0
+
+
+## Walks his path at `speed` (slower on rough ground); true once at its end
+## (or stuck STUCK s).
+func _walk(o: Outlaw, speed: float, delta: float) -> bool:
+	if o.path_i >= o.path.size():
+		return true
+	var here := o.pos
+	var step := speed * delta * map.overlay.walk_factor(here)
+	var allowed := step
+	while o.path_i < o.path.size():
+		var d := o.path[o.path_i] - here
+		if d.length() > step:
+			here += d.normalized() * step
+			_face(o, d)
+			break
+		here = o.path[o.path_i]
+		step -= d.length()
+		o.path_i += 1
+	var moved := here.distance_to(o.pos)
+	o.pos = here
+	o.moving = moved > 0.0001
+	o.anim += delta * WALK_FPS * speed / SPEED
+	o.stuck_t = o.stuck_t + delta if moved < allowed * 0.1 else 0.0
+	return o.path_i >= o.path.size() or o.stuck_t > STUCK
+
+
+## Those standing (not walking a path) step apart from another of them too
+## close.
+func _separate(o: Outlaw, delta: float) -> void:
+	if o.state not in [St.FIGHT, St.STRIKE, St.GUARD] or o.moving:
+		return
+	var push := Vector2.ZERO
+	for x in _all:
+		if x == o or x.state in [St.DOWN, St.GONE, St.SLEEP]:
+			continue
+		var d := o.pos - x.pos
+		if d.length() < ROOM:
+			push += d.normalized() if d.length() > 0.01 else Vector2.from_angle(_all.find(o) * 2.4)
+	if push == Vector2.ZERO:
+		return
+	var to := o.pos + push.normalized() * PUSH * delta
+	if paths.walkable_position(to) == to:
+		o.pos = to
+
+
+# ---------------------------------------------------------------------------
+# Drawing
+# ---------------------------------------------------------------------------
+
+func _place(o: Outlaw) -> void:
+	o.sprite.position = Vector3(o.pos.x, map.generator.walk_at(o.pos) + 0.03, o.pos.y)
+	if o.state != St.GONE:
+		o.sprite.visible = not seen.is_valid() or bool(seen.call(o.pos))
+
+
+func _face(o: Outlaw, dir: Vector2) -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null or dir.length() < 0.05:
+		return
+	var b := cam.global_basis
+	var sx := dir.x * b.x.x + dir.y * b.x.z
+	if absf(sx) > 0.05:
+		o.sprite.flip_h = sx < 0.0
+
+
+func _animate(o: Outlaw, _delta: float, cam: Camera3D) -> void:
+	var sh: Array = o.sprite.get_meta("sheet")
+	var lie_row: int = sh[2]
+	var lying := o.state in [St.SLEEP, St.DOWN]
+	Villagers.place_sleep_mark(o.zz, o.state == St.SLEEP and o.sprite.visible, Vector2(5.0, 3.0), o.sprite.flip_h,
+		float(_all.find(o)) * 0.37, cam)
+	if lying:
+		o.sprite.frame = lie_row * Villagers.FRAMES + (1 if o.state == St.DOWN else 0)
+	elif o.state == St.RISE:
+		# Getting up: bent, then up (the put-down row, played back).
+		var k := clampi(int((1.0 - o.rise_t / RISE_TIME) * Villagers.FRAMES), 0, Villagers.FRAMES - 1)
+		o.sprite.frame = Villagers.ROW_PUT * Villagers.FRAMES + (Villagers.FRAMES - 1 - k)
+	elif o.state == St.STRIKE:
+		o.sprite.frame = int(villagers.work_frame_at(o.kind, o.act_t)[0])
+	elif o.moving:
+		o.sprite.frame = int(o.anim) % Villagers.FRAMES
+	else:
+		o.sprite.frame = 0
+
+
+func _update_bar(o: Outlaw, cam: Camera3D) -> void:
+	o.bar.visible = cam != null and o.sprite.visible and o.health < o.max_health \
+		and o.state not in [St.DOWN, St.GONE]
+	if not o.bar.visible:
+		return
+	o.bar.texture = Villagers.health_bar_texture(o.health, o.max_health, true)
+	var lift := 6.0 if o.state == St.SLEEP else o.bar_lift
+	o.bar.position = o.sprite.position + cam.global_basis.y * lift * CameraController.SPRITE_PIXEL
+
+
+## The sheet in `tunic` and `hair` (cached): Folk's (Villagers.folk_sheet)
+## and a row under it lying on his back, head to the right (frame 0 asleep,
+## 1 down). [texture, rows, lying row, frame width, frame height, bar lift].
+func _sheet(tunic: Color, hair: Color) -> Array:
+	var key := tunic.to_html() + hair.to_html()
+	if _sheets.has(key):
+		return _sheets[key]
+	var tex := villagers.folk_sheet(tunic, hair)
+	var rows := villagers.sheet_rows()
+	var img := tex.get_image()
+	var fw := img.get_width() / Villagers.FRAMES
+	var fh := img.get_height() / rows
+	var out := Image.create_empty(img.get_width(), img.get_height() + fh, false, Image.FORMAT_RGBA8)
+	out.blit_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), Vector2i.ZERO)
+	var stand := img.get_region(Rect2i(0, 0, fw, fh))
+	var used := stand.get_used_rect()
+	var fig := stand.get_region(used)
+	fig.rotate_90(COUNTERCLOCKWISE)
+	fig.flip_x()
+	for f in Villagers.FRAMES:
+		var at := Vector2i(f * fw + (fw - fig.get_width()) / 2, rows * fh + fh - fig.get_height())
+		out.blit_rect(fig, Rect2i(Vector2i.ZERO, fig.get_size()), at)
+	var lift := float(fh - used.position.y + 1)
+	var sh := [ImageTexture.create_from_image(out), rows + 1, rows, fw, fh, lift]
+	_sheets[key] = sh
+	return sh
+
+
+func _make_sprite(sh: Array) -> Sprite3D:
+	var tex: Texture2D = sh[0]
+	var s := Sprite3D.new()
+	s.texture = tex
+	s.hframes = Villagers.FRAMES
+	s.vframes = sh[1]
+	s.pixel_size = CameraController.SPRITE_PIXEL
+	s.centered = false
+	s.offset = Vector2(-float(sh[3]) * 0.5, 0)
+	s.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	s.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	s.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+	s.shaded = true
+	s.double_sided = true
+	Villagers.lit(s)
+	s.add_child(Villagers.blob_shadow(0.7))
+	s.set_meta("sheet", sh)
+	return s
+
+
+# ---------------------------------------------------------------------------
+# Selection and details (a left click on one: who he is, what he does)
+# ---------------------------------------------------------------------------
+
+## Selects outlaw `index` (-1: none): the details panel shows him, a marker
+## over him.
+func select(index: int) -> void:
+	var o := outlaw(index)
+	if o == _sel:
+		return
+	_sel = o
+	selected_changed.emit(index if o else -1)
+
+
+func selected() -> int:
+	return _all.find(_sel) if _sel else -1
+
+
+func _update_marker(cam: Camera3D) -> void:
+	var on := _sel != null and cam != null and _sel.sprite.visible and _sel.state != St.GONE
+	if on and _marker == null:
+		_marker = Villagers.selection_marker()
+		add_child(_marker)
+	if _marker == null:
+		return
+	_marker.visible = on
+	if on:
+		var bob := roundf(sin(Time.get_ticks_msec() * 0.006))
+		var lift := (8.0 if _sel.state in [St.SLEEP, St.DOWN] else _sel.bar_lift + Villagers.BAR_H + 1.0) + bob
+		_marker.position = _sel.sprite.position + cam.global_basis.y * lift * CameraController.SPRITE_PIXEL
+
+
+## Name, title and what he is doing, for the HUD (NpcDetails).
+func describe(index: int) -> Dictionary:
+	var o := outlaw(index)
+	if o == null or o.state == St.GONE:
+		return {}
+	var text := ""
+	match o.state:
+		St.SLEEP:
+			text = "Asleep by the fire." if o.wake_t < 0.0 else "Stirring in his sleep."
+		St.RISE:
+			text = "Getting up, reaching for his %s." % o.kind
+		St.FIGHT, St.STRIKE:
+			text = "Fighting with his %s!" % o.kind
+		St.FLEE:
+			text = "Running off!"
+		St.DOWN:
+			text = "Beaten down. Taken alive." if o.taken else "Fallen."
+		_:
+			text = "On watch." if not o.band.alarm else "Looking for the enemy."
+	var job := "Outlaw leader" if o.leader else "Outlaw"
+	if targetable(o):
+		job += " · [RMB] with your men: attack"
+	return {"name": o.name, "job": job, "text": text}

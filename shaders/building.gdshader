@@ -30,6 +30,8 @@ uniform vec3 rope : source_color = vec3(0.3, 0.24, 0.16);
 uniform vec3 metal : source_color = vec3(0.4, 0.36, 0.32);
 // 0..1: windows glow warm (set with the firelight, evening / night).
 uniform float glow = 0.0;
+// How dark the foot of a wall or post gets (1: not at all - RoadBoards).
+uniform float foot_shade = 0.62;
 // Wrap lighting: walls turned away from the sun stay readable.
 uniform float wrap = 0.65;
 
@@ -175,11 +177,17 @@ void fragment() {
 	} else if (mat == 20) {
 		// Metal (bell, hoops, blades): a bright streak across.
 		col = metal * (0.78 + 0.42 * step(0.72, fract(U.x * 2.3 + U.y * 0.7)));
+	} else if (mat == 21) {
+		// Loose board (RoadBoards; timber's color): plain - a texel pattern
+		// on a board lying at a slant breaks up into a checker - a little
+		// lighter and darker along its length, its ends darker.
+		col = timber * (0.93 + h21(vec2(floor(U.y / 0.7), 2.0)) * 0.1);
+		if (U.y < PIXEL || U.y > S.y - PIXEL) col *= 0.72;
 	}
 	// Contact darkening at the foot of walls and posts (near model y = 0).
 	float foot = smoothstep(0.0, 0.22, model_y);
 	if (mat != 18) {
-		col *= mix(0.62, 1.0, foot);
+		col *= mix(foot_shade, 1.0, foot);
 	}
 	ALBEDO = col * COLOR.rgb;
 	EMISSION = emit;

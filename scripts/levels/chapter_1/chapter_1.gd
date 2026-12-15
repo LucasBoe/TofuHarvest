@@ -40,7 +40,13 @@ extends Level
 ##   --village[=yaw] --zoom=n  frame the village
 ##   --monsters             swamp monsters out now (use with --time=0), view the first
 ##   --nofow                no fog of war (the whole map and every monster shown)
+##   --sandbox              no story (RoadHome): start in the village as it is
+##                          (--shot and --perf too, unless --beat is given)
+##   --beat=<name>          the story from that beat (RoadHome.BEATS)
 ##   --seltest[=box|player|assign|ring|near]  box-select the spearmen and player (near: click beside him) with simulated mouse events
+##   --outlaws=n            dev: a band of n outlaws (Outlaws) some way off the
+##                          lord, framed (with --time: by day awake, by night
+##                          asleep); --warband=n: n more spearmen by him
 @onready var map: Land = $Land
 
 var day_night: DayNightCycle
@@ -57,6 +63,10 @@ var storage_visit: StorageVisit
 var hamlet_folk: HamletFolk
 ## The world's controls (Level.controls): units, buildings, the ring, roads.
 var world_input: MapControls
+## The chapter's story ("The Road Home"; null with --sandbox).
+var story: RoadHome
+## The outlaws (Outlaws): the bands a story spawns (spawn_band).
+var outlaws: Outlaws
 
 const START_YAW := 30.0
 const START_ZOOM := 32.0
@@ -65,6 +75,14 @@ const START_ZOOM := 32.0
 func _init() -> void:
 	xray = false # (no hand-built walls to see through)
 	clouds = true # (the pause menu's "Zoom clouds" may turn them off)
+
+
+## The story's village is half burned (Land.ruined), and that is planned with
+## the map: Land is told before it generates (its _ready runs after this) -
+## from the options story_on() goes by.
+func _enter_tree() -> void:
+	var a: Dictionary = Level.next_args if Level.next_args is Dictionary else Level.user_args()
+	($Land as Land).ruined = a.has("beat") or not (a.has("sandbox") or a.has("shot") or a.has("perf"))
 
 
 ## The generated world (--seed=n: another one).
@@ -84,7 +102,41 @@ func _fit_camera() -> void:
 
 ## The player starts next to the fire.
 func spawn_point() -> Vector2:
+	if story_on():
+		# (--fires-out: by the fire, as the errand start)
+		return RoadHome.start_point(map, "errand" if args.has("fires-out") else String(args.get("beat", "journey")))
 	return map.village().spawn_pos
+
+
+## The story plays (RoadHome): the party starts out on the road in, far from
+## the village - unless --sandbox, or the tools' renders (--shot, --perf:
+## the map as it is) without a --beat (or the map has no road in).
+func story_on() -> bool:
+	if map.village().road_in_line.is_empty():
+		return false
+	if args.has("beat"):
+		return true
+	return not (args.has("sandbox") or args.has("shot") or args.has("perf"))
+
+
+## The settlement's HUD - the stock across the top, the clock's speed -
+## shown (home) or not (on the road). Without it the game runs at 1x and
+## the speed keys do nothing (the story holds the clock).
+## The settlement is the player's (on) or not yet (Chapter I's road): its
+## HUD (resources, the speed keys) and command of its people and buildings
+## (MapControls.village_ours) - off, whatever of it was picked is let go.
+func show_settlement(on: bool) -> void:
+	_settlement_shown = on
+	var bar := ui.get_node_or_null("ResourceBar") as Control
+	if bar:
+		bar.visible = on
+	var wi := world_input as MapControls
+	if wi:
+		wi.village_ours = on
+	if not on:
+		set_game_speed(1.0)
+		map.villagers().select_worker(-1)
+		map.set_selected_building(null)
 
 
 func _make_audio() -> LevelAudio:
@@ -98,7 +150,11 @@ func _make_controls() -> PlayerControls:
 
 ## Opening view: the village in the middle, following its character.
 func _frame_start() -> void:
-	_frame_village()
+	if story_on():
+		var p := player.map_position()
+		rig.set_view(Vector3(p.x, 0.0, p.y), deg_to_rad(START_YAW), START_ZOOM)
+	else:
+		_frame_village()
 	rig.follow(player)
 
 
@@ -148,9 +204,18 @@ func _level_ready() -> void:
 	# A new map: the player by its fire.
 	map.generated.connect(func(_s: Dictionary) -> void: player.setup(ground, spawn_point()))
 	# The starting spearmen guard the player (a new map brings new ones).
-	map.spearmen().spawn_defaults(player, map.village().spawn_pos)
+	map.spearmen().spawn_defaults(player, spawn_point())
 	map.generated.connect(func(_s: Dictionary) -> void:
-		map.spearmen().spawn_defaults(player, map.village().spawn_pos))
+		map.spearmen().spawn_defaults(player, spawn_point()))
+	# The outlaws: men the spearmen and the lord fight (a story's bands).
+	outlaws = Outlaws.new()
+	outlaws.name = "Outlaws"
+	map.add_child(outlaws)
+	outlaws.setup(map, player)
+	outlaws.seen = map.fog_of_war().seen
+	map.spearmen().outlaws = outlaws
+	outlaws.damaged.connect(func(pos: Vector2) -> void: (audio as AudioManager).hit_at(pos))
+	map.generated.connect(func(_s: Dictionary) -> void: outlaws.clear())
 	# Swamp monsters are drawn to the people about: the player and villagers out.
 	map.monsters().prey = func() -> Dictionary:
 		var p := map.villagers().outdoor()
@@ -190,8 +255,13 @@ func _level_ready() -> void:
 	storage_visit.name = "StorageVisit"
 	map.add_child(storage_visit)
 	storage_visit.setup(storage, player, pixel_view.render_camera(), rig, ui)
+	# Clicking an item in the lord's pack (under his portrait) puts it back.
+	(ui.get_node("PlayerPortrait") as PlayerPortrait).pack_item_clicked.connect(storage_visit.put_back)
 	world_input.setup_world(map, zones, spots, zone_ring, storage, storage_visit)
 	world_input.hamlet_folk = hamlet_folk
+	world_input.outlaws = outlaws
+	# (Struck while he rides at a monster or nest, the lord keeps at it.)
+	outlaws.lord_busy = func() -> bool: return world_input.lord.target != null
 	# Details panel for the selected building (bottom left).
 	var details := BuildingDetails.new()
 	details.name = "BuildingDetails"
@@ -222,6 +292,22 @@ func _level_ready() -> void:
 	guard.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	guard.position += Vector2(6, -6)
 	map.spearmen().selected_changed.connect(guard.show_worker)
+	# The selected outlaw (same corner): who he is, what he does.
+	var foe := NpcDetails.new()
+	foe.name = "OutlawDetails"
+	foe.source = outlaws
+	ui.add_child(foe)
+	foe.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	foe.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	foe.position += Vector2(6, -6)
+	outlaws.selected_changed.connect(foe.show_worker)
+	for sel: Signal in [map.spearmen().selected_changed, map.villagers().selected_changed]:
+		sel.connect(func(i: int) -> void:
+			if i >= 0:
+				outlaws.select(-1))
+	map.selected_building_changed.connect(func(b: PlacedBuilding) -> void:
+		if b:
+			outlaws.select(-1))
 	map.selected_building_changed.connect(func(b: PlacedBuilding) -> void:
 		if b:
 			map.villagers().select_worker(-1)
@@ -249,10 +335,92 @@ func _level_ready() -> void:
 	map.generated.connect(func(_s: Dictionary) -> void:
 		_fit_camera()
 		_frame_start()) # a new map opens following its character
+	if story_on():
+		story = RoadHome.new()
+		story.name = "Story"
+		add_child(story)
+		story.setup(self)
+	_trainers()
+	# Out of view, the lord's pin on the edge of the screen, with Space.
+	var marker := FocusMarker.new()
+	if story:
+		marker.setup(self, PlayerPortrait.PORTRAIT, story.hud.view_band, story.hud.edge_room)
+	else:
+		marker.setup(self, PlayerPortrait.PORTRAIT)
+	add_child(marker)
+
+
+## Trainers: recruits at a training camp drill while a spearman stands
+## there - any the player sends (select him, right-click the camp), a man
+## trained there too, as he comes out (Villagers.drill_rate;
+## Spearmen.trains_at). With the story and without (--sandbox). With no
+## spearman left at all they drill on their own (no dead end). Recruits left
+## waiting say so, once the camp is in view (RecruitComplaints).
+func _trainers() -> void:
+	map.villagers().drill_rate = func(camp: PlacedBuilding) -> float:
+		var sp := map.spearmen()
+		return 1.0 if sp.count() == 0 or sp.trains_at(camp) else 0.0
+	RecruitComplaints.add_to(self)
+
+
+## Dev (--outlaws, --warband): a band this far off the lord.
+const DEV_BAND_OFF := 22.0
+## Its sleep spots this far round its middle (a fire's place), its guard
+## spots this far.
+const DEV_BAND_SLEEP := 1.6
+const DEV_BAND_GUARD := 3.6
+
+
+## Dev: `men` more spearmen by the lord (guarding him), and a band of `n`
+## outlaws at `at` (else DEV_BAND_OFF off him on open ground) - sleep spots
+## round its middle, guard spots round those - framed between them.
+func dev_war(n: int, men := 0, at := Vector2.INF) -> Outlaws.Band:
+	var lord := player.map_position()
+	for i in men:
+		map.spearmen().recruit(player, lord)
+	if n <= 0:
+		return null
+	var mid := at if at.is_finite() else _open_spot(lord, DEV_BAND_OFF)
+	var sleep := []
+	var guard := []
+	for i in n:
+		sleep.append(mid + Vector2.from_angle(i * TAU / n) * DEV_BAND_SLEEP)
+	for i in n - 1:
+		guard.append(mid + Vector2.from_angle(0.4 + i * TAU / maxi(n - 1, 1)) * DEV_BAND_GUARD)
+	if day_night:
+		outlaws.time_of_day = day_night.time_of_day # (before the first frame's: asleep at once by night)
+	var band := outlaws.spawn_band(n, mid + Vector2(0.6, 0.0), guard, sleep)
+	if not at.is_finite():
+		var c := (lord + mid) * 0.5
+		rig.set_view(Vector3(c.x, 0.0, c.y), deg_to_rad(START_YAW), float(args.get("zoom", "30")))
+	print("OUTLAWS %d at %s (lord at %s), asleep %s" % [n, mid, lord, outlaws.asleep(band)])
+	return band
+
+
+## Open, walkable ground `dist` from `from` that the lord can ride to, room
+## round it for a camp (DEV_BAND_GUARD).
+func _open_spot(from: Vector2, dist: float) -> Vector2:
+	var paths := map.player_paths
+	for k in 16:
+		var p := from + Vector2.from_angle(k * TAU / 16.0 + 0.3) * dist
+		if paths.walkable_position(p).distance_to(p) > 0.5:
+			continue
+		var ok := true
+		for j in 8:
+			var q := p + Vector2.from_angle(j * TAU / 8.0) * DEV_BAND_GUARD
+			if paths.walkable_position(q).distance_to(q) > 0.5:
+				ok = false
+				break
+		var way := paths.path(from, p)
+		if ok and not way.is_empty() and way[way.size() - 1].distance_to(p) < 0.5:
+			return p
+	return paths.walkable_position(from + Vector2(dist, 0.0))
 
 
 ## Dev checks and views from the command line (see the top).
 func _dev_args() -> void:
+	if args.has("outlaws") or args.has("warband"):
+		dev_war(int(args.get("outlaws", "0")), int(args.get("warband", "0")))
 	if args.has("hamlet"):
 		# Dev: the hamlet up close; --hamlet=talk puts the player by the one
 		# with something to say (the bubble opens), --hamlet=near a few steps off.
@@ -334,7 +502,7 @@ func _dev_args() -> void:
 	if args.has("plan"):
 		# Dev: plan the first cell in the lord's reach where this building fits
 		# (e.g. --plan=hut; --plan=hut:2 orders it twice), so --sim shows the
-		# builders at work.
+		# helpers and carpenters at work.
 		var pa := String(args.plan).split(":")
 		var pb := pa[0]
 		var times := int(pa[1]) if pa.size() > 1 else 1
@@ -365,7 +533,7 @@ func _dev_args() -> void:
 	if args.has("build"):
 		# Dev: these buildings stand at once (e.g. --build=woodcamp,fishers), each
 		# in the cell nearest the village where it fits; their crews come from
-		# the builders (and newcomers).
+		# the helpers (and newcomers).
 		for i in 3:
 			await get_tree().process_frame
 		var vc := map.village_center()
@@ -386,10 +554,11 @@ func _dev_args() -> void:
 		for res in ["wood", "reed"]:
 			storage.deposit(res, int(args.stock), sc, null, true)
 	if args.has("boats"):
-		# Dev: queue N boats at the first fishers hut (e.g. --build=fishers
-		# --boats=2), select it (its panel shows the queue) and frame it.
+		# Dev: queue N boats at the first boatyard (e.g. --build=boatyard
+		# --boats=2; its boatwright builds them), select it (its panel shows
+		# the queue) and frame it.
 		for b in map.village().buildings:
-			if b.def_id == "fishers" and is_instance_valid(b.node):
+			if b.def_id == "boatyard" and is_instance_valid(b.node):
 				map.villagers().queue_boat(b, int(args.boats))
 				map.set_selected_building(b)
 				var bp := b.node.position
@@ -443,7 +612,7 @@ func _dev_args() -> void:
 			print("SITE cell %d %s progress %.2f" % [id, zones.planned[id], construction.cell_progress(id)])
 		print("BUILDINGS %d population %d/%d (%d spearmen)" % [map.village().buildings.size(), map.villagers().population(), map.villagers().housing(), map.villagers().guard_count()])
 		for b in map.village().buildings:
-			if b.def_id == "fishers":
+			if b.def_id == "boatyard":
 				print("BOATS %s stock boat %d" % [map.villagers().boat_info(b), map.economy.amount("boat")])
 			if b.def_id == "training_camp":
 				print("TRAIN %s spearmen %d" % [map.villagers().training_info(b), map.spearmen().count()])
@@ -496,6 +665,8 @@ func _dev_args() -> void:
 ## Fog of war: we see what our people see - the player, the villagers out,
 ## the spearmen, and a little around every building. Never-seen ground is
 ## dark, seen ground out of sight dimmed, and monsters show only in sight.
+## The villagers and buildings only once the village is ours (show_settlement:
+## Chapter I's road - till then it is dark like any place not yet seen).
 func _setup_fog_of_war(off: bool) -> void:
 	var fog := map.fog_of_war()
 	fog.enabled = not off
@@ -503,14 +674,16 @@ func _setup_fog_of_war(off: bool) -> void:
 		var s := {}
 		var vp := player.map_position()
 		s[player] = Vector3(vp.x, vp.y, FogOfWar.SIGHT_PLAYER)
-		var people := map.villagers().outdoor()
-		for w: Object in people:
-			var p: Vector2 = people[w]
-			s[w] = Vector3(p.x, p.y, FogOfWar.SIGHT_VILLAGER)
 		var men := map.spearmen().people()
 		for m: Object in men:
 			var p: Vector2 = men[m]
 			s[m] = Vector3(p.x, p.y, FogOfWar.SIGHT_SPEARMAN)
+		if world_input is MapControls and not (world_input as MapControls).village_ours:
+			return s
+		var people := map.villagers().outdoor()
+		for w: Object in people:
+			var p: Vector2 = people[w]
+			s[w] = Vector3(p.x, p.y, FogOfWar.SIGHT_VILLAGER)
 		for b in map.village().buildings:
 			if is_instance_valid(b.node):
 				var bp := b.node.global_position
@@ -552,6 +725,7 @@ func _frame_village() -> void:
 
 ## Resource bar across the top edge of the screen (on Level's UI layer).
 func _build_hud() -> void:
+	SiteLabels.add_to(self) # (what each building site will be, and how far along)
 	var bar := ResourceBar.new()
 	bar.name = "ResourceBar"
 	ui.add_child(bar)
@@ -562,6 +736,7 @@ func _build_hud() -> void:
 	speed_control.set_speed = set_game_speed
 	bar.add_right(speed_control)
 	bar.roster = map.villagers().roster
+	bar.crafts = map.villagers().craft_counts # the people strip (refreshed with the population)
 	var portrait := PlayerPortrait.new()
 	portrait.name = "PlayerPortrait"
 	portrait.player = player
@@ -582,6 +757,7 @@ func _build_zones() -> void:
 	zones.name = "Zones"
 	map.add_child(zones)
 	zones.setup(map.generator, map.grid_overlay(), map.village())
+	zones.villagers = map.villagers() # who could build (carpenters, crafts' masters); kept across maps
 	# Construction: plans put sites down, the free villagers build them.
 	construction = Construction.new()
 	construction.name = "Construction"
@@ -596,6 +772,11 @@ func _build_zones() -> void:
 	map.add_child(storage)
 	storage.setup(map.village(), map.economy, map.generator)
 	map.villagers().storage = storage
+	# Units set down at a site lie there (an icon each) for the carpenters;
+	# a cancelled site's go back into the stock where they lie.
+	construction.pile_icon = storage.site_unit
+	construction.refund = func(res: String, at: Vector2) -> void:
+		storage.deposit(res, 1, at, null, true)
 	# Woodcutters fell the trees around their camp, gatherers pick mushrooms.
 	map.villagers().prop_finder = map.find_props
 	map.villagers().tree_feller = map.fell_tree_at
@@ -638,6 +819,10 @@ func _build_zones() -> void:
 const GAME_SPEEDS := [1.0, 2.0, 4.0, 8.0]
 var _last_speed := 1.0
 var speed_control: SpeedControl
+## The settlement's HUD is up (show_settlement): the speed keys work.
+var _settlement_shown := true
+## The big fire burns wood from the store (Hearth) - while the village is his.
+var hearth: Hearth
 
 
 func set_game_speed(s: float) -> void:
@@ -657,9 +842,20 @@ func _process(delta: float) -> void:
 		map.villagers().time_of_day = day_night.time_of_day
 		map.monsters().time_of_day = day_night.time_of_day
 	map.villagers().night = map.heat().night
+	outlaws.night = map.heat().night
+	outlaws.time_of_day = day_night.time_of_day if day_night else -1.0
 	if day_night:
+		if hearth == null:
+			hearth = Hearth.new()
+			hearth.name = "Hearth"
+			hearth.economy = map.economy
+			hearth.fire = map.central_fire()
+			add_child(hearth)
+		hearth.active = _settlement_shown
+		hearth.update(day_night.time_of_day, day_night.night, delta)
 		storage.set_night(day_night.night)
 		Vegetation.set_night(day_night.night)
+	_night_goal()
 	# Orthographic camera: view size drives the vegetation LOD.
 	var cam := rig.camera
 	var zoom := cam.size if cam.projection == Camera3D.PROJECTION_ORTHOGONAL \
@@ -668,6 +864,22 @@ func _process(delta: float) -> void:
 	# Ground radius covered by the view (oblique view stretches the depth).
 	var radius := zoom * 0.5 * maxf(aspect, 1.0 / maxf(sin(-cam.global_rotation.x), 0.3))
 	map.update_prop_lod(Vector2(rig.global_position.x, rig.global_position.z), radius, zoom)
+
+
+## The goal shown while the monsters are out (Monsters: from RISE_AT at
+## dusk until they go to hide at HIDE_AT), in place of the story's.
+const NIGHT_GOAL := "Survive the night"
+
+
+## Home (show_settlement), the night's goal shows under the story's (which
+## stays, with its tasks) while the monsters are out; gone at daybreak.
+## Not on the road: the camp night there is the story's own.
+func _night_goal() -> void:
+	if story == null or not is_instance_valid(story.hud) or day_night == null:
+		return
+	var t := day_night.time_of_day
+	var out := t >= Monsters.RISE_AT or t < Monsters.HIDE_AT
+	story.hud.urgent(NIGHT_GOAL if out and _settlement_shown else "")
 
 
 ## The world's keys (the player's and the clicks: MapControls).
@@ -679,15 +891,19 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	match k.physical_keycode:
 		KEY_N:
-			map.randomize_seed()
+			if story == null: # (the story is laid out on this map)
+				map.randomize_seed()
 		KEY_1, KEY_2, KEY_3, KEY_4:
-			set_game_speed(GAME_SPEEDS[k.physical_keycode - KEY_1])
+			if _settlement_shown:
+				set_game_speed(GAME_SPEEDS[k.physical_keycode - KEY_1])
 		KEY_P:
-			set_game_speed(_last_speed if Engine.time_scale == 0.0 else 0.0)
+			if _settlement_shown:
+				set_game_speed(_last_speed if Engine.time_scale == 0.0 else 0.0)
 		KEY_V:
 			map.set_tree_mode((map.tree_mode() + 1) % Vegetation.TreeMode.size())
 		KEY_B:
-			map.set_road_tool(not map.road_tool)
+			if world_input.settle:
+				map.set_road_tool(not map.road_tool)
 		KEY_G:
 			map.set_overlay_visible(not map.overlay_visible())
 		KEY_H:
@@ -717,13 +933,18 @@ func dev_spawn_item(id: String, count: int, at: Vector3) -> String:
 
 func dev_npcs() -> Dictionary:
 	return {
-		"villager": "a newcomer builder (at night: home in bed)",
+		"villager": "a newcomer helper (at night: home in bed)",
 		"spearman": "guards the player",
 		"monster": "a swamp monster (by day it flies off to hide)",
+		"outlaw": "a band of outlaws, its leader among them (by night asleep)",
 	}
 
 
 func dev_spawn_npc(id: String, count: int, at: Vector3) -> String:
+	if id == "outlaw":
+		dev_war(count, 0, map.player_paths.walkable_position(Vector2(at.x, at.z)))
+		audio.play("plop_high")
+		return ""
 	for i in count:
 		var p := map.player_paths.walkable_position(dev_spread(Vector2(at.x, at.z), i, count))
 		match id:

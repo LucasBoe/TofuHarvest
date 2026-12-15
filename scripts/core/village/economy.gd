@@ -8,12 +8,28 @@ signal changed(resource: String, amount: int, delta: int)
 ## material reaches the site, separately from the HUD's operating rates.
 signal flowed(resource: String, delta: int, activity: String, construction: bool)
 
-## Display order and starting stock.
+## The goods shown (shown()) changed: one was left out (leave_out), or the
+## stock had a late good (one starting at 0, e.g. bog ore) for the first time.
+signal goods_changed
+
+## Display order and starting stock. Tools wear out with work (ToolWear);
+## the smith makes them at the forge from bog ore ("ore", dug at a bog pit).
 const START := {
-	"reed": 10, "food": 25, "stone": 12, "wood": 40, "turf": 8, "mud": 8,
+	"reed": 10, "food": 25, "stone": 12, "wood": 40, "turf": 8, "mud": 8, "ore": 0, "tools": 5,
 }
 
 var stock: Dictionary = {}
+## Goods out of play on this map (leave_out; Chapter I: stone): none in the
+## stock, and kept so across reset - a level's own say, not the map's.
+var left_out := PackedStringArray()
+## Goods the stock has held since the start (a late good shows from then on).
+var _had := {}
+## Use that wears a resource away bit by bit (resource -> Callable()
+## returning {activity: units per in-game day}): the resource bar lists it
+## by activity in place of the whole units taken, which go as WORN (tools:
+## ToolWear.rates).
+var wear_rates := {}
+const WORN := "Worn out"
 
 
 func _init() -> void:
@@ -22,8 +38,47 @@ func _init() -> void:
 
 func reset() -> void:
 	stock = START.duplicate()
+	for r in left_out:
+		stock[r] = 0
+	_had.clear()
 	for r: String in stock:
+		if int(stock[r]) > 0:
+			_had[r] = true
 		changed.emit(r, stock[r], 0)
+
+
+## Takes good `res` out of play (a level's call: Chapter I has no stone):
+## whatever of it is left in the stock goes (a story takes it out of the
+## piles and storages first: Villagers.leave_out), it is not shown, and the
+## buildings making it are not offered (Villagers.in_play).
+func leave_out(res: String) -> void:
+	if not left_out.has(res):
+		left_out.append(res)
+	var n := amount(res)
+	if n > 0:
+		stock[res] = 0
+		changed.emit(res, 0, -n)
+	goods_changed.emit()
+
+
+## Whether good `res` is in play on this map (not left out).
+func in_play(res: String) -> bool:
+	return not left_out.has(res)
+
+
+## Whether the resource bar shows good `res`: in play, and in the starting
+## stock or had since (bog ore shows once the first is dug).
+func shown(res: String) -> bool:
+	return in_play(res) and (int(START.get(res, 0)) > 0 or _had.has(res))
+
+
+## The goods shown (shown()), in display order.
+func goods() -> Array[String]:
+	var out: Array[String] = []
+	for r: String in START:
+		if shown(r):
+			out.append(r)
+	return out
 
 
 func amount(resource: String) -> int:
@@ -34,6 +89,9 @@ func amount(resource: String) -> int:
 func add(resource: String, n: int, building := false, activity := "") -> void:
 	stock[resource] = amount(resource) + n
 	changed.emit(resource, stock[resource], n)
+	if n > 0 and not _had.has(resource):
+		_had[resource] = true
+		goods_changed.emit()
 	if not building:
 		flowed.emit(resource, n, activity, false)
 

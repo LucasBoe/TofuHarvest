@@ -76,6 +76,9 @@ var _piles: Array[Pile] = []
 var _incoming := {}
 ## Icon stacks, reused on every refresh (extra ones hidden).
 var _sprites: Array[Sprite3D] = []
+## Units lying at building sites (site_unit): an icon each, freed by
+## Construction once worked in.
+var _site_sprites: Array[Sprite3D] = []
 var _dirty := false
 var _tint := DAY_TINT
 
@@ -113,6 +116,11 @@ func set_night(night: float) -> void:
 	_tint = t
 	for s in _sprites:
 		s.modulate = _tint
+	for i in range(_site_sprites.size() - 1, -1, -1):
+		if is_instance_valid(_site_sprites[i]):
+			_site_sprites[i].modulate = _tint
+		else:
+			_site_sprites.remove_at(i) # (worked in)
 
 
 func _process(_delta: float) -> void:
@@ -171,6 +179,21 @@ func storage_with_room(from: Vector2, res := "wood") -> PlacedBuilding:
 		var d := from.distance_to(door(b))
 		if d < best_d:
 			best_d = d
+			best = b
+	return best
+
+
+## Where `res` goes from `from`: the nearest storage with room for it, else
+## the nearest that takes it at all (full: set down loose by its door, for
+## the haulers - deposit), or null if none takes it.
+func storage_for(from: Vector2, res: String) -> PlacedBuilding:
+	var best := storage_with_room(from, res)
+	if best:
+		return best
+	var best_d := INF
+	for b in storages():
+		if Buildings.storage_accepts(b.def_id, res) and from.distance_to(door(b)) < best_d:
+			best_d = from.distance_to(door(b))
 			best = b
 	return best
 
@@ -271,6 +294,17 @@ func lift_item(b: PlacedBuilding, res: String) -> Sprite3D:
 	return s
 
 
+## One item of `res` as the storages draw it (an icon, its position the
+## bottom middle), added here: the caller moves it and frees it (the lord
+## putting an item back, StorageVisit).
+func item_sprite(res: String) -> Sprite3D:
+	var s := _sprite()
+	s.texture = _stack_texture(res, 1)
+	s.offset = Vector2(-s.texture.get_width() * 0.5, 0)
+	add_child(s)
+	return s
+
+
 ## Where a villager coming from `from` stands to reach into a pile.
 static func approach(pile: Pile, from: Vector2) -> Vector2:
 	var away := from - pile.pos
@@ -357,6 +391,45 @@ func cancel_haul(pile: Pile, res: String, n: int, into: PlacedBuilding) -> void:
 		pile.reserved[res] = maxi(int(pile.reserved.get(res, 0)) - n, 0)
 	if into != null:
 		_incoming[into] = maxi(int(_incoming.get(into, 0)) - n, 0)
+
+
+## The icon of a unit a helper set down at a building site (no longer in
+## the stock: Construction holds it until a carpenter works it in and frees
+## the icon).
+func site_unit(res: String, at: Vector2) -> Node3D:
+	var s := _sprite()
+	s.texture = _stack_texture(res, 1)
+	s.offset = Vector2(-s.texture.get_width() * 0.5, 0)
+	add_child(s)
+	s.position = Vector3(at.x, gen.surface_at(at) + 0.02, at.y)
+	_site_sprites.append(s)
+	return s
+
+
+## Loose goods of `res` ("": all) put straight into storages with room for
+## them, no hauler (a story's start: RoadHome - the burned village's food
+## in the food storage that stood). Units moved.
+func stow_loose(res := "") -> int:
+	var moved := 0
+	for pile in _piles.duplicate():
+		for r: String in pile.items.keys():
+			if res != "" and r != res:
+				continue
+			while pile.available(r) > 0:
+				var into := storage_with_room(pile.pos, r)
+				if into == null:
+					break
+				var n := mini(pile.available(r), free_room(into))
+				pile.items[r] = int(pile.items[r]) - n
+				var held: Dictionary = _held[into]
+				held[r] = int(held.get(r, 0)) + n
+				moved += n
+			if int(pile.items.get(r, 0)) <= 0:
+				pile.items.erase(r)
+		if pile.total() <= 0:
+			_piles.erase(pile)
+	_dirty = true
+	return moved
 
 
 ## Goods a villager had in hand set down loose at `at` (still in the stock).

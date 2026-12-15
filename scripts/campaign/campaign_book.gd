@@ -4,7 +4,8 @@ extends Control
 ## a single page of a book listing every chapter in order ("Prologue - The
 ## End of an Age"). An open one has Begin beside it (Play again, once
 ## finished); one not yet open is faded, with the padlock. Enter begins the
-## chapter the player is at (Campaign.current).
+## chapter the player is at (Campaign.current). At the page's foot, under a
+## rule of its own, the sandbox (Campaign.SANDBOX): always open, with Play.
 ##
 ## The game starts here (the main scene). Started with dev options though
 ## (anything after -- on the command line: the tools' shots, perf runs) it
@@ -22,6 +23,12 @@ const RULE_Y := 66
 ## The list: its rows' left and width, the first one's top, their height.
 const LIST := Rect2i(40, 84, 368, 0)
 const ROW := 32
+## The sandbox's line at the page's foot, set apart from the chapters: the
+## rule over it (its y, as RULE_Y over the list) and its row's top.
+const SANDBOX_RULE_Y := 428
+const SANDBOX_Y := 446
+## The width of a row's button (Begin, Play again, Play).
+const BUTTON_W := 88
 const FADE := 0.35
 ## Where dev runs go (OS user args given): Chapter I.
 const DEV_START := "res://scenes/levels/chapter_1.tscn"
@@ -78,6 +85,7 @@ func _ready() -> void:
 	heading.text = "Chronicle"
 	for i in Campaign.count():
 		_row(i)
+	_sandbox_row()
 
 	var quit := Button.new()
 	quit.text = "Quit"
@@ -106,13 +114,24 @@ func _unhandled_input(e: InputEvent) -> void:
 
 ## Starts chapter `i` (if it is open), after a fade to black.
 func play(i: int) -> void:
-	if _leaving or not Campaign.unlocked(i):
+	if Campaign.unlocked(i):
+		_leave(func() -> void: Campaign.open(Campaign.chapter(i).scene))
+
+
+## Starts the sandbox (Campaign.SANDBOX), after a fade to black.
+func play_sandbox() -> void:
+	_leave(Campaign.open_sandbox)
+
+
+## Fades to black, then calls `go` (once: the first choice made counts).
+func _leave(go: Callable) -> void:
+	if _leaving:
 		return
 	_leaving = true
 	var t := create_tween()
 	t.tween_property(_black, "modulate:a", 1.0, FADE)
 	await t.finished
-	Campaign.open(Campaign.chapter(i).scene)
+	go.call()
 
 
 ## Chapter `i`'s row: its full name, and at the right Begin / Play again or
@@ -124,15 +143,7 @@ func _row(i: int) -> void:
 			INK_RED if open else INK_FADED, HEADLINE, 16)
 	title.text = Campaign.full_name(i)
 	if open:
-		var b := Button.new()
-		b.text = "Play again" if Campaign.finished(i) else "Begin"
-		b.focus_mode = FOCUS_NONE
-		b.mouse_default_cursor_shape = CURSOR_POINTING_HAND
-		b.custom_minimum_size = Vector2(88, 0)
-		b.pressed.connect(play.bind(i))
-		_book.add_child(b)
-		b.reset_size()
-		b.position = Vector2(LIST.end.x - b.size.x, y + roundi((ROW - b.size.y) / 2.0))
+		_button("Play again" if Campaign.finished(i) else "Begin", y, play.bind(i))
 	else:
 		var lock := TextureRect.new()
 		lock.texture = HudGlyphs.padlock(false)
@@ -145,6 +156,28 @@ func _row(i: int) -> void:
 	line.size = Vector2(LIST.size.x, 1)
 	line.mouse_filter = MOUSE_FILTER_IGNORE
 	_book.add_child(line)
+
+
+## The sandbox's row at the page's foot (under its rule: _book_image): its
+## name and Play, as an open chapter's; no line under.
+func _sandbox_row() -> void:
+	var title := _label(Rect2i(LIST.position.x, SANDBOX_Y + 7, LIST.size.x - 110, 18),
+			INK_RED, HEADLINE, 16)
+	title.text = Campaign.SANDBOX.title
+	_button("Play", SANDBOX_Y, play_sandbox)
+
+
+## A row's button at its right (row top `y`), centred in the row.
+func _button(text: String, y: int, on_pressed: Callable) -> void:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = FOCUS_NONE
+	b.mouse_default_cursor_shape = CURSOR_POINTING_HAND
+	b.custom_minimum_size = Vector2(BUTTON_W, 0)
+	b.pressed.connect(on_pressed)
+	_book.add_child(b)
+	b.reset_size()
+	b.position = Vector2(LIST.end.x - b.size.x, y + roundi((ROW - b.size.y) / 2.0))
 
 
 func _label(r: Rect2i, color: Color, font: Font, size: int) -> Label:
@@ -163,8 +196,8 @@ func _label(r: Rect2i, color: Color, font: Font, size: int) -> Label:
 # --- the book's art ---------------------------------------------------
 
 ## The cover (its binding down the left), the stack of pages under the open
-## one, the parchment (shaded toward the binding) and the rule under the
-## heading.
+## one, the parchment (shaded toward the binding), the rule under the
+## heading and the one over the sandbox.
 static func _book_image() -> Image:
 	var img := Image.create_empty(SIZE.x, SIZE.y, false, Image.FORMAT_RGBA8)
 	var all := Rect2i(Vector2i.ZERO, SIZE)
@@ -184,15 +217,20 @@ static func _book_image() -> Image:
 		img.fill_rect(r, PAGE_EDGE)
 		img.fill_rect(r.grow(-1), PAGE_DARK if k > 1 else PAGE_SHADE)
 	_parchment(img, PAGE)
-	# The rule under the heading, a diamond in its middle.
+	_rule(img, RULE_Y)
+	_rule(img, SANDBOX_RULE_Y)
+	return img
+
+
+## A rule across the page's middle at `y`, a diamond in its middle.
+static func _rule(img: Image, y: int) -> void:
 	var cx := PAGE.get_center().x
 	for x in range(cx - 84, cx + 85):
 		if absi(x - cx) > 5:
-			img.set_pixel(x, RULE_Y, INK_FADED)
+			img.set_pixel(x, y, INK_FADED)
 	for d in range(-3, 4):
 		for e in range(-(3 - absi(d)), 4 - absi(d)):
-			img.set_pixel(cx + e, RULE_Y + d, INK_RED)
-	return img
+			img.set_pixel(cx + e, y + d, INK_RED)
 
 
 ## The open page: plain parchment, shaded in steps toward the binding at

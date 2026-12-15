@@ -4,19 +4,53 @@ extends RefCounted
 ## the whole playable map with forests blocked too).
 ## Blocked: water (rivers, ponds), building and deco footprints and the fire ring;
 ## optionally forest and everything outside the playable cells.
-## Built roads are cheaper to walk, so workers prefer them. Found paths are
-## smoothed (string pulling over the grid), so walkers go straight wherever
-## nothing is in the way instead of zig-zagging along cells.
+## Built roads are quicker to walk, so walkers take them where that saves
+## time (and only there). Found paths are smoothed (string pulling over the
+## grid), so walkers go straight wherever nothing is in the way and it is no
+## slower, instead of zig-zagging along cells.
+##
+## Walking after someone (followers: spearmen, travellers, a recruit): plan
+## the path to them, walk it no closer than their place in file (file_room,
+## distance_along), so they walk the leader's way - his road, his bridge.
+##
+## A grid of what a walker knows (mirror(): the lord, the land he has seen)
+## is the full one (`truth`) where the land is known, open ground elsewhere
+## - no river, forest, building or road there - till reveal() shows it as
+## it is; a walk that runs into land since learned to be blocked
+## (learned_on) is to be planned anew (slow ground or a road found only
+## weigh in the next plan).
 
 const STEP := 0.4
 ## true: no straight-line fallback; unreachable targets snap to the nearest
 ## reachable cell (the player must never end up in a river or a forest).
 var strict := false
 var _step := STEP
-## Cost of open ground vs. roads (roads = 1.0, keeps the heuristic admissible).
-## A bit above the speed gain on roads (VegetationMasks.ROAD_SPEED): walkers
-## take a road even when it is a fair detour.
-const GROUND_COST := 2.0
+## Cost of open ground vs. roads (roads = 1.0, keeps the heuristic admissible):
+## the time it takes, as walkers go VegetationMasks.ROAD_SPEED times faster
+## on roads (walk_factor) - a road is taken only where it is quicker.
+const GROUND_COST := VegetationMasks.ROAD_SPEED
+## Climbing over a field fence (its rails) costs this many times open ground.
+const FENCE_COST := 25.0
+## Smoothing takes a straight line instead of the grid route only if it is no
+## slower than the route (cost) plus this (a fraction of a cell on a road:
+## lets the line clip a road's edge on a bend).
+const SHORTCUT_SLACK := 0.3
+## Smoothing tries the straight line to the route's end first from its start
+## and from every point within this many cells of the end.
+const END_TRY := 60
+## Followers walk in file behind their leader: the first FILE_FIRST behind
+## him (along the way), each next FILE_GAP further; walking, one keeps
+## FILE_HEELS behind any before it in the file.
+const FILE_FIRST := 1.6
+const FILE_GAP := 0.8
+const FILE_HEELS := 0.6
+## A follower that asked for no room for this many frames (of the file's
+## own: none pass while nobody follows, e.g. paused) is out of the file
+## (a short chase keeps the place).
+const FILE_FORGET := 240
+## leader -> {frame, tick, who: [followers in file], seen: [tick last
+## asked], pos: [where], left: [how far from him along the way]}.
+static var _files := {}
 
 var _grid := AStarGrid2D.new()
 var _origin := Vector2.ZERO
@@ -27,6 +61,17 @@ var _village: Village
 var _overlay: VegetationMasks
 var _block_forest := false
 var _playable_only := false
+
+## A knowing grid's full grid (mirror) and what the walker knows
+## (Callable(p: Vector2) -> bool).
+var _truth: WalkPaths
+var _known: Callable
+## Bumped by every reveal() that showed land blocked that was planned open.
+var revision := 0
+## Per grid point: planned as open ground (not known yet); the revision it
+## was revealed blocked at.
+var _hidden := PackedByteArray()
+var _learned := PackedInt32Array()
 
 
 ## `bounds`: the area (map space) to cover. `overlay`: slow ground (lush
@@ -49,7 +94,43 @@ func build(gen: LandGenerator, village: Village, bounds: Rect2, step := STEP,
 	_grid.default_compute_heuristic = AStarGrid2D.HEURISTIC_OCTILE
 	_grid.default_estimate_heuristic = AStarGrid2D.HEURISTIC_OCTILE
 	_grid.update()
+	_truth = null
 	_stamp(_grid.region)
+
+
+## A grid of what a walker knows: `truth` (a built grid: the same area and
+## step) where `known_at` (Callable(p: Vector2) -> bool) knows the land,
+## open ground elsewhere. `box`: where any land is known (map space).
+func mirror(truth: WalkPaths, known_at: Callable, box: Rect2) -> void:
+	if truth._gen == null:
+		return
+	_truth = truth
+	_known = known_at
+	_gen = truth._gen
+	_village = truth._village
+	_overlay = truth._overlay
+	_block_forest = truth._block_forest
+	_playable_only = truth._playable_only
+	strict = truth.strict
+	_step = truth._step
+	_origin = truth._origin
+	_size = truth._size
+	_grid = AStarGrid2D.new()
+	_grid.region = Rect2i(Vector2i.ZERO, _size)
+	_grid.cell_size = Vector2.ONE
+	_grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	_grid.default_compute_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+	_grid.default_estimate_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+	_grid.update()
+	_grid.fill_weight_scale_region(_grid.region, GROUND_COST)
+	_hidden = PackedByteArray()
+	_hidden.resize(_size.x * _size.y)
+	_hidden.fill(1)
+	_learned = PackedInt32Array()
+	_learned.resize(_size.x * _size.y)
+	revision += 1
+	if box.has_area():
+		_show(box, false)
 
 
 ## The area the grid covers (map space).
@@ -64,7 +145,17 @@ func refresh(area: Rect2) -> void:
 		return
 	var c0 := _cell(area.position)
 	var c1 := _cell(area.end)
-	_stamp(Rect2i(c0, c1 - c0 + Vector2i.ONE))
+	var r := Rect2i(c0, c1 - c0 + Vector2i.ONE)
+	if _truth == null:
+		_stamp(r)
+		return
+	# A knowing grid: the known points as the full grid has them now (it is
+	# refreshed first).
+	r = r.intersection(_grid.region)
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
+			if _hidden[y * _size.x + x] == 0:
+				_copy(Vector2i(x, y))
 
 
 ## Classifies every grid point in `r` (grid coords): ground, water, forest,
@@ -110,7 +201,16 @@ func _stamp(r: Rect2i) -> void:
 			_fill_poly(grown[0], r)
 	for fp in village.deco_footprints:
 		_fill_poly(fp, r)
-	# Roads: cheaper (and never blocked).
+	# Field fences: low enough to climb over, but slow to - walkers go in
+	# and out by the gate. (Two points thick at least: no slipping through
+	# diagonally.)
+	var reach := _step * 0.75
+	for p in village.fence_in(Rect2(_world(r.position), Vector2(r.size) * _step).grow(reach + _step)):
+		var k := maxi(1, ceili(p.a.distance_to(p.b) / (_step * 0.5)))
+		for i in k + 1:
+			_mark_fence(p.a.lerp(p.b, float(i) / k), reach, r)
+	# Roads: cheaper (and never blocked) - but for a burned bridge's water
+	# (LandGenerator.burned_bridges: no way over).
 	var half := gen.settings.road_width * 0.5
 	var area := Rect2(_world(r.position) - Vector2.ONE * (_step + half),
 		Vector2(r.size) * _step + Vector2.ONE * (_step + half) * 2.0)
@@ -124,8 +224,63 @@ func _stamp(r: Rect2i) -> void:
 			var n := maxi(1, ceili(a.distance_to(bb) / (_step * 0.5)))
 			for i in n + 1:
 				var q := a.lerp(bb, float(i) / n)
-				if area.has_point(q):
+				if area.has_point(q) and not (gen.burned_at(q) and gen.is_water(q, 0.09)):
 					_mark_road(q, half, r)
+
+
+## The land in `area` (map space) became known: its points not known till
+## now are planned as they are; those blocked (water, forest, a building,
+## the rim) are learned (revision).
+func reveal(area: Rect2) -> void:
+	if _truth != null:
+		_show(area, true)
+
+
+func _show(area: Rect2, learn: bool) -> void:
+	var c0 := _cell(area.position)
+	var c1 := _cell(area.end)
+	var r := Rect2i(c0, c1 - c0 + Vector2i.ONE).intersection(_grid.region)
+	var learned := false
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
+			var i := y * _size.x + x
+			if _hidden[i] == 0:
+				continue
+			var c := Vector2i(x, y)
+			if not _known.call(_world(c)):
+				continue
+			_hidden[i] = 0
+			if not _copy(c) or not learn:
+				continue
+			if not learned:
+				learned = true
+				revision += 1
+			_learned[i] = revision
+
+
+## Point c as the full grid has it; whether it is blocked.
+func _copy(c: Vector2i) -> bool:
+	var solid := _truth._grid.is_point_solid(c)
+	_grid.set_point_solid(c, solid)
+	_grid.set_point_weight_scale(c, _truth._grid.get_point_weight_scale(c))
+	return solid
+
+
+## Whether a walk from `here` along `path` (from point i on) runs into land
+## learned blocked since revision `since`: it was planned on what it is not.
+func learned_on(here: Vector2, path: PackedVector2Array, i: int, since: int) -> bool:
+	if revision == since or _learned.is_empty():
+		return false
+	var a := here
+	for k in range(i, path.size()):
+		var b := path[k]
+		var n := maxi(1, ceili(a.distance_to(b) / (_step * 0.5)))
+		for t in n + 1:
+			var c := _cell(a.lerp(b, float(t) / n))
+			if _learned[c.y * _size.x + c.x] > since:
+				return true
+		a = b
+	return false
 
 
 ## Keep a position on walkable ground, snapping only when its grid cell is blocked.
@@ -145,14 +300,19 @@ func path(a: Vector2, b: Vector2) -> PackedVector2Array:
 	var ids := _grid.get_id_path(ia, ib, true)
 	if ids.size() < 2:
 		return PackedVector2Array() if strict else PackedVector2Array([b])
+	# The route's cost up to each of its points (as _clear weighs a line).
+	var acc := PackedFloat32Array()
+	acc.resize(ids.size())
+	acc[0] = 0.0
+	for k in range(1, ids.size()):
+		acc[k] = acc[k - 1] + Vector2(ids[k] - ids[k - 1]).length() * 0.5 \
+			* (_grid.get_point_weight_scale(ids[k - 1]) + _grid.get_point_weight_scale(ids[k]))
 	var out := PackedVector2Array()
 	if strict:
 		out.append(_world(ids[0])) # start via the cell center: never clip a corner
 	var i := 0
 	while i < ids.size() - 1:
-		var j := ids.size() - 1
-		while j > i + 1 and not _clear(ids[i], ids[j]):
-			j -= 1
+		var j := _farthest(ids, acc, i)
 		out.append(_world(ids[j]))
 		i = j
 	# End exactly on the clicked spot - unless that is blocked (strict), or
@@ -160,6 +320,65 @@ func path(a: Vector2, b: Vector2) -> PackedVector2Array:
 	if ids[ids.size() - 1] == ib and not (strict and _grid.is_point_solid(_cell(b))):
 		out[out.size() - 1] = b
 	return out
+
+
+## How far follower `who` (at `pos`, `left` from `leader` along its way)
+## may walk on toward him this frame: up to its place in his file (first
+## come, nearest: FILE_FIRST + FILE_GAP per place before it), and not into
+## the heels of one before it in the file (those walk first, so two set
+## off from one spot fall into line). Followers of every kind (spearmen,
+## travellers, a recruit) share one file, so none aims for the same spot.
+## Ask every frame while following (standing too, to keep the place): one
+## that stops asking drops out after FILE_FORGET frames, and those behind
+## move up.
+static func file_room(leader: Object, who: Object, pos: Vector2, left: float) -> float:
+	var f: Dictionary = _files.get(leader, {})
+	if f.is_empty():
+		for gone: Variant in _files.keys(): # (leaders of a map left behind)
+			if not is_instance_valid(gone):
+				_files.erase(gone)
+		f = {"frame": -1, "tick": 0, "who": [], "seen": [], "pos": [], "left": []}
+		_files[leader] = f
+	var frame := Engine.get_process_frames()
+	if frame != f.frame:
+		f.frame = frame
+		f.tick += 1
+		var keep := {"who": [], "seen": [], "pos": [], "left": []}
+		for k in (f.who as Array).size():
+			if int(f.seen[k]) >= int(f.tick) - FILE_FORGET:
+				for key: String in keep:
+					(keep[key] as Array).append(f[key][k])
+		for key: String in keep:
+			f[key] = keep[key]
+	var who_list: Array = f.who
+	var i := who_list.find(who)
+	if i < 0:
+		who_list.append(who)
+		(f.seen as Array).append(0)
+		(f.pos as Array).append(pos)
+		(f.left as Array).append(left)
+		i = who_list.size() - 1
+	f.seen[i] = f.tick
+	f.pos[i] = pos
+	f.left[i] = left
+	var room := left - (FILE_FIRST + FILE_GAP * i)
+	for k in i:
+		# (Only those that asked this frame or the last: where they are now.)
+		if int(f.seen[k]) >= int(f.tick) - 1 and float(f.left[k]) <= left + 0.01 \
+				and (f.pos[k] as Vector2).distance_to(pos) < FILE_GAP:
+			room = minf(room, left - float(f.left[k]) - FILE_HEELS)
+	return room
+
+
+## How far it is from `pos` along `path` (waypoints from `i` on) and from
+## its end on to `to` (a leader who walked on since it was planned).
+static func distance_along(pos: Vector2, path: PackedVector2Array, i: int, to: Vector2) -> float:
+	var d := 0.0
+	var here := pos
+	for k in range(i, path.size()):
+		d += here.distance_to(path[k])
+		here = path[k]
+	return d + here.distance_to(to)
 
 
 func _cell(p: Vector2) -> Vector2i:
@@ -186,18 +405,56 @@ func _free_near(c: Vector2i, max_r := 8) -> Vector2i:
 	return Vector2i(-1, -1)
 
 
-## Straight line between two cells is walkable: no blocked cell within a
-## margin of the line (so it never cuts a corner into water or woods), and no
-## slower ground than at its ends (so smoothing never cuts through a swamp).
-func _clear(a: Vector2i, b: Vector2i) -> bool:
-	var limit := maxf(_grid.get_point_weight_scale(a), _grid.get_point_weight_scale(b)) + 0.05
+## The farthest point of the route after i that a straight walk from i
+## reaches (_clear): doubling the reach, then halving back. (What is in
+## reach along a route mostly is one stretch, so this is near the best
+## string pulling at a fraction of the checks on long routes.)
+func _farthest(ids: Array[Vector2i], acc: PackedFloat32Array, i: int) -> int:
+	var last := ids.size() - 1
+	# Straight to the end, first (from the start, or once it is near).
+	if (i == 0 or last - i <= END_TRY) and _clear(ids[i], ids[last], acc[last] - acc[i]):
+		return last
+	var lo := i + 1
+	var hi := -1
+	var reach := 2
+	while lo < last:
+		var j := mini(i + reach, last)
+		if _clear(ids[i], ids[j], acc[j] - acc[i]):
+			lo = j
+			reach *= 2
+		else:
+			hi = j
+			break
+	if hi < 0:
+		return lo
+	while hi - lo > 1:
+		var m := (lo + hi) / 2
+		if _clear(ids[i], ids[m], acc[m] - acc[i]):
+			lo = m
+		else:
+			hi = m
+	return lo
+
+
+## Straight line between two cells is walkable and quick: no blocked cell
+## within a margin of the line (so it never cuts a corner into water or
+## woods), and walking it (each bit weighted by its cell: slow swamp, quick
+## road) takes no longer than the grid route's `cost` - so smoothing never
+## cuts through a swamp, nor off a road the route keeps to.
+func _clear(a: Vector2i, b: Vector2i, cost := INF) -> bool:
 	var n := maxi(absi(b.x - a.x), absi(b.y - a.y)) * 3
+	var seg := Vector2(b - a).length() / n
+	var limit := cost + SHORTCUT_SLACK
+	var spent := seg * 0.5 * (_grid.get_point_weight_scale(a) + _grid.get_point_weight_scale(b))
 	for i in range(1, n):
 		var q := Vector2(a).lerp(Vector2(b), float(i) / n)
 		for o: Vector2 in [Vector2(0.3, 0.3), Vector2(-0.3, 0.3), Vector2(0.3, -0.3), Vector2(-0.3, -0.3)]:
 			var c := Vector2i((q + o).round())
-			if not _grid.is_in_boundsv(c) or _grid.is_point_solid(c) or _grid.get_point_weight_scale(c) > limit:
+			if not _grid.is_in_boundsv(c) or _grid.is_point_solid(c):
 				return false
+		spent += seg * _grid.get_point_weight_scale(Vector2i(q.round()))
+		if spent > limit:
+			return false
 	return true
 
 
@@ -214,6 +471,18 @@ func _fill_poly(poly: PackedVector2Array, r: Rect2i) -> void:
 		for x in range(c0.x, c1.x + 1):
 			if Geometry2D.is_point_in_polygon(_world(Vector2i(x, y)), poly):
 				_grid.set_point_solid(Vector2i(x, y))
+
+
+## Grid points within `reach` of p on a field fence: FENCE_COST times
+## slower to cross than open ground.
+func _mark_fence(p: Vector2, reach: float, r: Rect2i) -> void:
+	var n := ceili(reach / _step)
+	var c := _cell(p)
+	for dy in range(-n, n + 1):
+		for dx in range(-n, n + 1):
+			var q := c + Vector2i(dx, dy)
+			if r.has_point(q) and not _grid.is_point_solid(q) and _world(q).distance_to(p) <= reach:
+				_grid.set_point_weight_scale(q, maxf(_grid.get_point_weight_scale(q), GROUND_COST * FENCE_COST))
 
 
 func _mark_road(p: Vector2, half: float, r: Rect2i) -> void:

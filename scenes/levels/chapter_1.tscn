@@ -40,6 +40,13 @@ adjustment_saturation = 0.72
 
 [sub_resource type="Resource" id="Resource_settings"]
 script = ExtResource("3_settings")
+map_radius = 11.0
+road_in_sweep = 150.0
+road_in_from = 110.733
+hamlet_dist = Vector2(6, 8.5)
+hamlet_dist_best = 7.5
+nest_clear = 5.5
+nest_quiet = 3.5
 
 [sub_resource type="ShaderMaterial" id="Mat_fog_swamp"]
 render_priority = 0

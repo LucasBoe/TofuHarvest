@@ -4,13 +4,16 @@ extends Node3D
 ## The big fire on the central cell: a ring of stones with crossed logs,
 ## particle flames, sparks and smoke, and a flickering warm light. Its light
 ## matters most at night: set `night` (0 = day, 1 = night) from the day/night
-## cycle to boost it.
+## cycle to boost it. build()'s `size` makes a smaller one (a campfire).
 
 const STONE := "res://meshes/foliage/rocks/2_rock.glb"
 const LOG := "res://meshes/decoration/1_plank.glb"
 
 ## 0 = full day, 1 = deep night (set by DayNightCycle).
 var night := 0.0
+## 0 = burning, 1 = down to embers (Hearth: no wood): less light, small flames.
+var low := 0.0
+var _low_shown := 0.0
 ## The fire's shadows fade in from this `night` value, full at SHADOW_FULL.
 const SHADOW_FROM := 0.15
 const SHADOW_FULL := 0.5
@@ -19,8 +22,22 @@ var _light: OmniLight3D
 var _flicker := FastNoiseLite.new()
 var _t := 0.0
 
+## A burning building (build's `area`): flames in BLAZE_CLUMPS clumps of
+## BLAZE_CLUMP particles at random spots on the ash - the beams still
+## burning - and low ones licking over BLAZE_SHARE of it, BLAZE_LOW of them;
+## sparks off all of it; smoke darker and thicker than a fire pit's.
+const BLAZE_CLUMPS := 5
+const BLAZE_CLUMP := 46
+const BLAZE_SHARE := 0.8
+const BLAZE_LOW := 90
 
-func build(gen: LandGenerator, cell_id: int, at: Vector2) -> void:
+
+## `bare`: flames, embers and light only - the stones and logs are a
+## building's (the campfire's model, BuildingGen). `area` (m, footprint
+## across x / z, turned `yaw`): a burning building instead (Village.ruined):
+## no stones, logs or round bed, the fire spread over the ruin (_blaze).
+func build(gen: LandGenerator, cell_id: int, at: Vector2, size := 1.0, bare := false,
+		area := Vector2.ZERO, yaw := 0.0) -> void:
 	for c in get_children():
 		c.queue_free()
 	_light = null
@@ -28,14 +45,19 @@ func build(gen: LandGenerator, cell_id: int, at: Vector2) -> void:
 		return
 	var s := gen.settings
 	var c := gen.cells[cell_id]
-	var k := s.cell_size / 9.8 # sized for the default cell
+	var k := s.cell_size / 9.8 * size # sized for the default cell
 	position = Vector3(at.x, gen.surface_at(at), at.y)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = s.world_seed + 777
+	if area != Vector2.ZERO:
+		rng.seed = hash(at)
+		_blaze(k, area, yaw, rng)
+		_add_light(s, size, k)
+		return
 
 	# Stone ring.
 	var stone_mesh := Vegetation.model_mesh(STONE)
-	var stones := 11
+	var stones := 0 if bare else 11
 	for i in stones:
 		var a := TAU * i / stones + rng.randf_range(-0.1, 0.1)
 		var r := 1.35 * k
@@ -49,7 +71,7 @@ func build(gen: LandGenerator, cell_id: int, at: Vector2) -> void:
 
 	# Crossed logs (a small tipi).
 	var log_mesh := Vegetation.model_mesh(LOG)
-	for i in 5:
+	for i in 0 if bare else 5:
 		var a := TAU * i / 5.0 + rng.randf() * 0.3
 		var mi := MeshInstance3D.new()
 		mi.mesh = log_mesh
@@ -77,12 +99,15 @@ func build(gen: LandGenerator, cell_id: int, at: Vector2) -> void:
 	add_child(_flames(k))
 	add_child(_sparks(k))
 	add_child(_smoke(k))
+	_add_light(s, size, k)
 
+
+func _add_light(s: LandSettings, size: float, k: float) -> void:
 	_light = OmniLight3D.new()
 	_light.name = "FireLight"
 	_light.light_color = Color(1.0, 0.58, 0.24)
 	# Reaches the adjacent cells (about 1.5 cells from the center), no further.
-	_light.omni_range = s.cell_size * (0.5 + s.heat_rings) * 1.05
+	_light.omni_range = s.cell_size * (0.5 + s.heat_rings) * 1.05 * sqrt(size)
 	_light.omni_attenuation = 0.9
 	# Shadows from the buildings and people only (not the terrain, trees and
 	# rocks: Land.LAYER_*), and only toward night (_process) - a cube
@@ -101,12 +126,68 @@ func _process(delta: float) -> void:
 	_t += delta
 	var f := 0.85 + 0.15 * _flicker.get_noise_1d(_t * 10.0) + 0.06 * sin(_t * 23.0)
 	# Barely noticeable by day, the main light source at night.
-	_light.light_energy = lerpf(0.9, 4.0, night) * f
+	_light.light_energy = lerpf(0.9, 4.0, night) * f * lerpf(1.0, 0.22, low)
+	if absf(low - _low_shown) > 0.01 or (low == 0.0 and _low_shown != 0.0):
+		_low_shown = low
+		# (Embers: the flames and sparks shrink and stay low.)
+		var k := lerpf(1.0, 0.3, low)
+		for n: String in ["Flames", "Sparks"]:
+			var p := get_node_or_null(n) as CPUParticles3D
+			if p:
+				if not p.has_meta("base"):
+					p.set_meta("base", Vector4(p.scale_amount_min, p.scale_amount_max,
+						p.initial_velocity_min, p.initial_velocity_max))
+				var b: Vector4 = p.get_meta("base")
+				p.scale_amount_min = b.x * k
+				p.scale_amount_max = b.y * k
+				p.initial_velocity_min = b.z * k
+				p.initial_velocity_max = b.w * k
 	# By day the sun's shadows rule and the fire's are lost in them: fade them
 	# in with the evening, off (no shadow passes at all) in daylight.
 	_light.shadow_opacity = smoothstep(SHADOW_FROM, SHADOW_FULL, night)
 	_light.shadow_enabled = night > SHADOW_FROM
 	_light.position.x = _flicker.get_noise_1d(_t * 6.0 + 50.0) * 0.12
+
+
+## A burning building over `area` (turned `yaw`): clumps of flame where
+## the beams burn, low flames over the ash between, sparks, a dark column of
+## smoke - all on a turned holder, the ruin's way.
+func _blaze(k: float, area: Vector2, yaw: float, rng: RandomNumberGenerator) -> void:
+	var holder := Node3D.new()
+	holder.name = "Blaze"
+	holder.rotation.y = yaw
+	add_child(holder)
+	var half := Vector3(area.x, 0.0, area.y) * 0.5 * BLAZE_SHARE
+	var low := _flames(k * 0.5)
+	low.name = "LowFlames"
+	low.amount = BLAZE_LOW
+	low.lifetime = 0.7
+	low.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	low.emission_box_extents = half + Vector3(0.0, 0.05, 0.0)
+	low.position.y = 0.08
+	holder.add_child(low)
+	for i in BLAZE_CLUMPS:
+		var c := _flames(k * rng.randf_range(0.55, 0.85))
+		c.name = "Clump%d" % i
+		c.amount = BLAZE_CLUMP
+		c.lifetime = rng.randf_range(0.8, 1.15)
+		c.emission_sphere_radius = 0.25 * k
+		c.position = Vector3(rng.randf_range(-half.x, half.x), 0.15 * k, rng.randf_range(-half.z, half.z))
+		holder.add_child(c)
+	var sp := _sparks(k)
+	sp.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	sp.emission_box_extents = half + Vector3(0.0, 0.2, 0.0)
+	holder.add_child(sp)
+	var sm := _smoke(k * 1.2)
+	sm.amount = 40
+	sm.lifetime = 6.5
+	sm.preprocess = 6.5
+	sm.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	sm.emission_box_extents = half * 0.7 + Vector3(0.0, 0.2, 0.0)
+	sm.color_ramp = _ramp([[0.0, Color(0.12, 0.1, 0.09, 0.0)], [0.12, Color(0.16, 0.14, 0.13, 0.5)],
+		[0.6, Color(0.26, 0.25, 0.24, 0.3)], [1.0, Color(0.38, 0.37, 0.37, 0.0)]])
+	sm.position.y = 1.6 * k
+	holder.add_child(sm)
 
 
 ## Square, unshaded particles - they read as chunky pixels in the low-res view.

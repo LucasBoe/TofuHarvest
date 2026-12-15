@@ -2,8 +2,17 @@ class_name ZoneRing
 extends Control
 ## Ring of building buttons around a cell's center (the lord's building
 ## order, see Zones). Follows its world point while the camera moves.
-## Buildings the terrain rules out stay visible but locked; hovering one names
-## it and why it is locked. Closes on a pick, Esc, or a click elsewhere.
+## The buildings that can be planned here are shown, and, locked (greyed,
+## the reason on hover: "Needs a smith"), a craft's building only its master
+## is missing for (Zones.options' `needs_people`). Ones the terrain rules out,
+## or all while there is no carpenter, are left out; with none left, the
+## info panel says why (no carpenter) or that nothing can be built here.
+## Closes on a pick, Esc, or a click elsewhere.
+##
+## A craft's building opening up (Zones.unlocked: a smith joined - the
+## forge) gets a short note on screen (announce_unlock; held while the
+## settlement's HUD is away) and a pulsing gold frame the first time the
+## ring offers it.
 ##
 ## Readability on busy terrain: the buttons sit on a dark framed band (theme
 ## palette), and an info panel (theme PanelContainer) below the ring always
@@ -23,20 +32,34 @@ const BUTTON := 26.0
 const BUTTON_GAP := 4.0
 ## Backdrop band around the buttons.
 const DISC_PAD := 5.0
+## A wanted building's frame (highlight): this many px out from its button,
+## pulsing at GLOW_PULSE rad/s.
+const GLOW := 1.0
+const GLOW_PULSE := 5.0
+## The unlock note's name for a building, where "the <its name>" won't do.
+const NEWS_NAMES := {"carpenter": "carpenter's workshop"}
+## The unlock note: seconds shown (fading in and out round it), and how far
+## under the story's notes (StoryHud.note, at NOTE_AT of the view down) it
+## sits, so both can show at once.
+const NEWS_TIME := 3.2
+const NEWS_AT := 0.28
+const NEWS_BELOW := 24.0
 const ICON_DIR := "res://sprites/icons/icon_%s.png"
 ## Resource -> icon file, where they differ (cost row).
 const RESOURCE_ICON := {"reed": "grain"}
 const COST_ICON := 12
-## Building -> icon file of what it yields (hut, storage, training camp and cancel are drawn
-## below).
+## Building -> icon file of what it yields (hut, storage, training camp,
+## carpenter, campfire, boatyard and cancel are drawn below).
 const ICONS := {
 	"reedcamp": "grain",
+	"quarry": "stone",
 	"farm": "fields",
 	"gatherers": "food",
 	"food_storage": "food",
 	"fishers": "water",
 	"woodcamp": "wood",
 	"digpit": "mud",
+	"forge": "tools",
 }
 const HUT := [
 	"............",
@@ -96,10 +119,40 @@ const SPEARS := [
 	"kwk......kwk",
 	"kk........kk",
 ]
+## Carpenter: a hammer.
+const HAMMER := [
+	"............",
+	"..kkkkkkkk..",
+	".kmmmmmmmmk.",
+	".kmmmmmmmmk.",
+	"..kkkwwkkk..",
+	"....kwwk....",
+	"....kwwk....",
+	"....kwwk....",
+	"....kwwk....",
+	"....kwwk....",
+	"....kddk....",
+	"....kkkk....",
+]
+## Campfire: a flame over crossed branches on stones.
+const FIRE := [
+	"............",
+	".....k......",
+	"....kxk.....",
+	"....kxxk....",
+	"...kxyxk....",
+	"...kxyyxk...",
+	"..kxxyyxk...",
+	"..kwkxxkwk..",
+	"...kwkkwk...",
+	"..kwkwwkwk..",
+	".kmmkmmkmmk.",
+	"..kk.kk.kk..",
+]
 const PIXEL_COLORS := {
 	"k": Color("120c10"), "r": Color("c9a45a"), "R": Color("e6cf9c"),
 	"w": Color("8a6a44"), "d": Color("3a2418"), "x": Color("d24a40"),
-	"m": Color("d6dae0"),
+	"m": Color("d6dae0"), "y": Color("f2c14e"),
 }
 
 ## Where the ring sits: a world point, projected each frame by `camera`.
@@ -116,9 +169,26 @@ var _detail: Label
 var _buttons: Array[Button] = []
 ## Shown while no button is hovered (the cell's terrain).
 var _cell_title := ""
+## Why every building is locked, shown while none is hovered: the reason
+## they all share when it is about people (no carpenter), else "".
+var _all_locked := ""
 ## Ring radius for the current number of buttons.
 var _radius := MIN_RADIUS
 
+## Buildings a story wants now (e.g. a quest's list): their buttons get a
+## pulsing gold frame (_glows) - set before the ring opens.
+var highlight := PackedStringArray()
+var _glows: Array[Control] = []
+## Buildings newly open to order (announce_unlock), framed like `highlight`
+## until a ring has offered them once; those this one offers.
+var _fresh := {}
+var _fresh_shown: Array[String] = []
+## The unlock note (icon + words) and the buildings waiting for it.
+var _news: HBoxContainer
+var _news_icon: TextureRect
+var _news_text: Label
+var _news_queue: Array[String] = []
+var _news_tween: Tween
 var _drawn: Dictionary = {}
 ## The band behind the buttons, per [outer, inner] radius (_disc_texture).
 var _discs := {}
@@ -129,6 +199,8 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	visible = false
+	add_to_group(Zones.RING_GROUP) # (announce_unlock)
+	_build_news()
 	_disc = Control.new()
 	_disc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_disc.draw.connect(_draw_disc)
@@ -158,7 +230,8 @@ func is_open() -> bool:
 	return visible
 
 
-## Opens around `point` with Zones.options() entries; `title` names the
+## Opens around `point` with Zones.options() entries, showing the available
+## ones and those only people are missing for (greyed); `title` names the
 ## cell (its terrain) in the info panel.
 func open(point: Vector3, options: Array, title := "") -> void:
 	world_point = point
@@ -166,10 +239,13 @@ func open(point: Vector3, options: Array, title := "") -> void:
 	for b in _buttons:
 		b.queue_free()
 	_buttons.clear()
-	var n := options.size()
+	_glows.clear()
+	_forget_fresh()
+	var shown := options.filter(func(o: Dictionary) -> bool: return o.ok or o.get("needs_people", false))
+	var n := shown.size()
 	_radius = ceilf(maxf(MIN_RADIUS, n * (BUTTON + BUTTON_GAP) / TAU))
 	for i in n:
-		var o: Dictionary = options[i]
+		var o: Dictionary = shown[i]
 		var b := _make_button(o)
 		add_child(b)
 		# Start at the top, clockwise; a single option sits on top.
@@ -177,7 +253,12 @@ func open(point: Vector3, options: Array, title := "") -> void:
 		b.set_meta("offset", Vector2(cos(a), sin(a)) * _radius - Vector2(BUTTON, BUTTON) * 0.5)
 		_buttons.append(b)
 	_disc_tex = _disc_texture(int(_disc_radius()), int(_inner_radius()))
+	_disc.visible = n > 0
 	_disc.queue_redraw()
+	_all_locked = ""
+	if n == 0 and not options.is_empty() \
+			and options.all(func(o: Dictionary) -> bool: return o.reason == Zones.NO_BUILDER):
+		_all_locked = "No carpenter: nothing can be built"
 	_show_info()
 	visible = true
 	_follow()
@@ -192,21 +273,28 @@ func _show_info(name_text := "", reason := "", ok := true, slots := 0, max_slots
 	if name_text == "":
 		_title.text = _cell_title if _cell_title != "" else "Build here"
 		_detail.text = "Choose a building" if _buttons.any(func(b: Button) -> bool: return not b.disabled) \
-			else "Nothing fits here"
+			else ("Nothing can be built yet" if not _buttons.is_empty() else "Nothing can be built here")
 		_detail.theme_type_variation = "DimLabel"
 		_detail.remove_theme_color_override("font_color")
+		if _all_locked != "":
+			_detail.text = _all_locked
+			_detail.add_theme_color_override("font_color", UIPalette.XP)
 	else:
 		_title.text = name_text
 		_detail.text = "Click to plan" if ok else reason
 		if ok and max_slots > 1:
 			_detail.text = "%d of %d slots free - click to plan" % [slots, max_slots]
+		var short := _short_hint(building) if ok else ""
+		if short != "":
+			_detail.text += "\n" + short
 		_detail.theme_type_variation = ""
 		_detail.add_theme_color_override("font_color", UIPalette.HP if ok else UIPalette.XP)
 
 
 ## Fills the cost row (amount + icon per resource); hidden for no building.
 ## Amounts the stock can't cover right now are red (sites already planned
-## don't reserve stock, so they aren't counted).
+## don't reserve stock, so they aren't counted; a camp in the wild is built
+## from what its crew gathers).
 func _show_cost(building: String) -> void:
 	for c in _cost.get_children():
 		_cost.remove_child(c)
@@ -222,7 +310,7 @@ func _show_cost(building: String) -> void:
 		var v := Label.new()
 		v.text = str(cost[r])
 		v.theme_type_variation = "GoldLabel"
-		if economy and economy.amount(r) < int(cost[r]):
+		if economy and not Buildings.is_wild(building) and economy.amount(r) < int(cost[r]):
 			v.add_theme_color_override("font_color", UIPalette.XP)
 		pair.add_child(v)
 		var path := ICON_DIR % RESOURCE_ICON.get(r, r)
@@ -237,13 +325,34 @@ func _show_cost(building: String) -> void:
 			v.text += " " + r
 
 
+## Where a good the stock is short of for `building` comes from ("Short of
+## mud: a Bog Pit digs it"), for the first one short; "" if none is (or
+## nothing makes it).
+func _short_hint(building: String) -> String:
+	if economy == null or Buildings.is_wild(building):
+		return ""
+	var cost: Dictionary = Buildings.PLACEABLE.get(building, {}).get("cost", {})
+	for r: String in cost:
+		if economy.amount(r) >= int(cost[r]):
+			continue
+		var from := Villagers.resource_producers(r)
+		if from.is_empty():
+			continue
+		var an := "an" if from[0].left(1).to_lower() in ["a", "e", "i", "o", "u"] else "a"
+		if r in ["mud", "ore"]:
+			return "Short of %s: %s %s digs it" % [r, an, from[0]]
+		return "Short of %s: from %s %s" % [r, an, from[0]]
+	return ""
+
+
 ## Simulates hovering the i-th button (dev screenshots).
 func debug_hover(i: int) -> void:
 	if i >= 0 and i < _buttons.size():
 		_buttons[i].mouse_entered.emit()
 
 
-## Index of the first available / locked button (-1: none).
+## Index of the first available / locked button (-1: none; of the locked
+## ones only those people are missing for show).
 func first_button(available: bool) -> int:
 	for i in _buttons.size():
 		if _buttons[i].disabled != available:
@@ -254,6 +363,7 @@ func first_button(available: bool) -> int:
 func close() -> void:
 	if not visible:
 		return
+	_forget_fresh()
 	visible = false
 	hovered.emit("")
 	closed.emit()
@@ -280,12 +390,111 @@ func _make_button(o: Dictionary) -> Button:
 	b.pressed.connect(func() -> void:
 		picked.emit(t)
 		close())
+	var fresh: bool = o.ok and _fresh.has(t)
+	if fresh:
+		_fresh_shown.append(t)
+	if t != "" and (highlight.has(t) or fresh):
+		# Wanted now (or new): a gold frame round it, GLOW px out, pulsing (_process).
+		var glow := Control.new()
+		glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		glow.position = Vector2(-GLOW - 1, -GLOW - 1)
+		glow.size = Vector2(BUTTON, BUTTON) + Vector2(GLOW + 1, GLOW + 1) * 2.0
+		glow.draw.connect(func() -> void:
+			var sz := glow.size
+			for r: Rect2 in [Rect2(0, 0, sz.x, 1), Rect2(0, sz.y - 1, sz.x, 1), Rect2(0, 0, 1, sz.y), Rect2(sz.x - 1, 0, 1, sz.y)]:
+				glow.draw_rect(r.grow(1.0), UIPalette.INK)
+			for r: Rect2 in [Rect2(0, 0, sz.x, 1), Rect2(0, sz.y - 1, sz.x, 1), Rect2(0, 0, 1, sz.y), Rect2(sz.x - 1, 0, 1, sz.y)]:
+				glow.draw_rect(r, UIPalette.GOLD))
+		b.add_child(glow)
+		_glows.append(glow)
 	return b
 
 
 func _process(_delta: float) -> void:
 	if visible:
 		_follow()
+		var k := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.001 * GLOW_PULSE)
+		for g in _glows:
+			g.modulate.a = lerpf(0.35, 1.0, k)
+	if not _news_queue.is_empty() and not (_news_tween and _news_tween.is_running()) and not _settlement_away():
+		_show_news(_news_queue.pop_front())
+
+
+# ---------------------------------------------------------------------------
+# New buildings: the note and the pulse
+# ---------------------------------------------------------------------------
+
+## A craft's building can be ordered for the first time (Zones.unlocked,
+## through Zones.RING_GROUP): "The forge can be built now" on screen, and a pulsing
+## frame round it the first time a ring offers it.
+func announce_unlock(building: String) -> void:
+	_fresh[building] = true
+	if not _news_queue.has(building):
+		_news_queue.append(building)
+
+
+## The note's words while it shows ("" none) - for checks.
+func news_text() -> String:
+	if _news_tween and _news_tween.is_running():
+		return _news_text.text
+	return ""
+
+
+## Whether `building` still waits for its first pulse in a ring.
+func is_fresh(building: String) -> bool:
+	return _fresh.has(building)
+
+
+## The fresh buildings this ring offered have had their pulse.
+func _forget_fresh() -> void:
+	for t in _fresh_shown:
+		_fresh.erase(t)
+	_fresh_shown.clear()
+
+
+func _build_news() -> void:
+	_news = HBoxContainer.new()
+	_news.name = "UnlockNote"
+	_news.add_theme_constant_override("separation", 4)
+	_news.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_news.modulate.a = 0.0
+	_news_icon = TextureRect.new()
+	_news_icon.stretch_mode = TextureRect.STRETCH_KEEP
+	_news_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_news_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_news.add_child(_news_icon)
+	_news_text = Label.new()
+	_news_text.theme_type_variation = "GoldLabel"
+	_news_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_news.add_child(_news_text)
+	# Beside the ring, not in it: the ring hides while closed.
+	if get_parent():
+		get_parent().add_child.call_deferred(_news)
+	else:
+		add_child(_news)
+
+
+func _show_news(building: String) -> void:
+	_news_icon.texture = _icon(building)
+	_news_text.text = "The %s can be built now" % NEWS_NAMES.get(building, Buildings.building_name(building).to_lower())
+	_news.reset_size()
+	var vs := get_viewport().get_visible_rect().size
+	_news.position = Vector2(roundf((vs.x - _news.size.x) * 0.5), roundf(vs.y * NEWS_AT + NEWS_BELOW))
+	if _news_tween:
+		_news_tween.kill()
+	_news_tween = create_tween()
+	_news_tween.tween_property(_news, "modulate:a", 1.0, 0.2)
+	_news_tween.tween_interval(NEWS_TIME)
+	_news_tween.tween_property(_news, "modulate:a", 0.0, 0.6)
+
+
+## The settlement's HUD is away (Chapter I's road: the resource bar hidden):
+## the note waits for home.
+func _settlement_away() -> bool:
+	if get_parent() == null:
+		return false
+	var bar := get_parent().get_node_or_null("ResourceBar") as Control
+	return bar != null and not bar.is_visible_in_tree()
 
 
 func _follow() -> void:
@@ -361,9 +570,11 @@ func _icon(t: String) -> Texture2D:
 		var path: String = ICON_DIR % ICONS[t]
 		if ResourceLoader.exists(path):
 			return load(path)
-	var key := "cross" if t == "" else (t if t in ["storage", "training_camp"] else "hut")
+	var key := "cross" if t == "" else (t if t in ["storage", "training_camp", "carpenter", "campfire", "boatyard"] else "hut")
 	if not _drawn.has(key):
-		_drawn[key] = _draw_icon({"cross": CROSS, "storage": STORE, "hut": HUT, "training_camp": SPEARS}[key])
+		# The boatyard: the boat its queue builds (ProductionQueue).
+		_drawn[key] = ProductionQueue.boat_icon() if key == "boatyard" else _draw_icon({"cross": CROSS,
+			"storage": STORE, "hut": HUT, "training_camp": SPEARS, "carpenter": HAMMER, "campfire": FIRE}[key])
 	return _drawn[key]
 
 

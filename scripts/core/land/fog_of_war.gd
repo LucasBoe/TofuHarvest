@@ -43,11 +43,22 @@ const BUDGET_USEC := 2500
 ## Texture uploads at most this often (s, real time); the shade blends over it.
 const UPLOAD_EVERY := 0.12
 
+## Ground seen for the first time this frame (map space, the box round it):
+## what the lord knows of the land grew (Land: his paths learn it).
+signal explored_grew(area: Rect2)
+## What counts as explored changed all over (switched on or off): what the
+## lord knows is to be told anew.
+signal explored_reset
+
 ## Who sees: Dictionary {key (Object): Vector3(x, z, radius)}, called every
 ## frame (set by Main).
 var sources: Callable
 ## Off: everything is shown (dev, --nofow).
-var enabled := true
+var enabled := true:
+	set(v):
+		if v != enabled:
+			enabled = v
+			explored_reset.emit()
 
 var origin := Vector2.ZERO
 var size := Vector2.ONE
@@ -57,6 +68,12 @@ var _h := 0
 ## texel of sight line.
 var _trees := PackedFloat32Array()
 var _opacity := PackedFloat32Array()
+## Texels first seen this frame, and all ever seen: the box round them
+## (texel coords; lo.x > hi.x: none).
+var _grew_lo := Vector2i(1 << 30, 1 << 30)
+var _grew_hi := Vector2i(-1, -1)
+var _box_lo := Vector2i(1 << 30, 1 << 30)
+var _box_hi := Vector2i(-1, -1)
 ## How many sources see each texel.
 var _count := PackedInt32Array()
 ## The texture's bytes: [explored, visible] per texel.
@@ -99,6 +116,10 @@ func build(gen: LandGenerator, trees: PackedVector2Array) -> void:
 	size = Vector2(_w, _h) * CELL
 	_count = PackedInt32Array()
 	_count.resize(_w * _h)
+	_grew_lo = Vector2i(1 << 30, 1 << 30)
+	_grew_hi = Vector2i(-1, -1)
+	_box_lo = Vector2i(1 << 30, 1 << 30)
+	_box_hi = Vector2i(-1, -1)
 	_bytes = PackedByteArray()
 	_bytes.resize(_w * _h * 2)
 	_cache.clear()
@@ -149,6 +170,15 @@ func seen(p: Vector2) -> bool:
 	var x := floori((p.x - origin.x) / CELL)
 	var z := floori((p.y - origin.y) / CELL)
 	return x >= 0 and z >= 0 and x < _w and z < _h and _count[z * _w + x] > 0
+
+
+## The box round all ground ever seen (map space; off: all of it).
+func explored_box() -> Rect2:
+	if not enabled or _w == 0:
+		return Rect2(origin, size).grow(1.0)
+	if _box_lo.x > _box_hi.x:
+		return Rect2()
+	return Rect2(origin + Vector2(_box_lo) * CELL, Vector2(_box_hi - _box_lo + Vector2i.ONE) * CELL)
 
 
 ## Has `p` ever been seen? (Off: always.)
@@ -205,6 +235,13 @@ func _process(_delta: float) -> void:
 			_apply(_cache[k][3], false)
 		_cache[k] = [s[1], s[2], s[3], list, Engine.get_process_frames()]
 		_dirty.erase(k)
+	if _grew_lo.x <= _grew_hi.x:
+		var area := Rect2(origin + Vector2(_grew_lo) * CELL, Vector2(_grew_hi - _grew_lo + Vector2i.ONE) * CELL)
+		_box_lo = _box_lo.min(_grew_lo)
+		_box_hi = _box_hi.max(_grew_hi)
+		_grew_lo = Vector2i(1 << 30, 1 << 30)
+		_grew_hi = Vector2i(-1, -1)
+		explored_grew.emit(area)
 	if _changed and blend() >= 1.0:
 		_upload()
 
@@ -229,6 +266,10 @@ func _apply(list: PackedInt32Array, add: bool) -> void:
 	if add:
 		for i in list:
 			if _count[i] == 0:
+				if _bytes[i * 2] == 0:
+					var t := Vector2i(i % _w, i / _w)
+					_grew_lo = _grew_lo.min(t)
+					_grew_hi = _grew_hi.max(t)
 				_bytes[i * 2] = 255
 				_bytes[i * 2 + 1] = 255
 			_count[i] += 1

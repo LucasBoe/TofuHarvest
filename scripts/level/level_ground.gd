@@ -24,6 +24,24 @@ func walk_path(_from: Vector2, to: Vector2) -> PackedVector2Array:
 	return PackedVector2Array([to])
 
 
+## The player's own ride: like walk_path, but planned on what he knows of
+## the land (default: all of it).
+func ride_path(from: Vector2, to: Vector2) -> PackedVector2Array:
+	return walk_path(from, to)
+
+
+## Goes up whenever the player learns land other than he took it for
+## (ride_path; learned_on tells whether a ride runs over it).
+func knowledge() -> int:
+	return 0
+
+
+## Whether a ride from `here` along `path` (from point i on) runs over land
+## learned since `since` (knowledge()): it is to be planned anew.
+func learned_on(_here: Vector2, _path: PackedVector2Array, _i: int, _since: int) -> bool:
+	return false
+
+
 ## Ground speed factor at p (1 = full speed; swamp, forest are slower).
 func speed_factor(_p: Vector2) -> float:
 	return 1.0

@@ -192,6 +192,12 @@ func setup(p_level: Level) -> void:
 		if c is LevelFigure:
 			_courtiers.append(c)
 	_friend.set_meta("voice", 1.05)
+	_friend.set_meta("portrait", preload("res://sprites/characters/portraits/barrek.png"))
+	_emperor.set_meta("portrait", preload("res://sprites/characters/portraits/emperor.png"))
+	for c in _courtiers:
+		var face := "res://sprites/characters/portraits/%s.png" % String(c.name).to_lower()
+		if ResourceLoader.exists(face):
+			c.set_meta("portrait", load(face))
 	_emperor.set_meta("voice", 0.85)
 	_emperor.set_meta("voice_clip", preload("res://audio/emperor_talk.wav"))
 	for c in _courtiers:

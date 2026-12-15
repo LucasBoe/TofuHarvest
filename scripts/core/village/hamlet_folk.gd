@@ -8,8 +8,24 @@ extends Node3D
 ## they say; once it is said, the player's answers pop up in a bubble of their
 ## own (tinted, under the lord's feet). The picked one is what the lord says
 ## there, then the talker answers. The camera frames the talk; walking off
-## closes it. Once talked to,
-## the "!" is gone.
+## closes it. Sent to them again (a right click on them while he stands by),
+## the lord talks again.
+##
+## The talker is the clan's first recruit: RECRUIT_NAME, a master mason
+## (Buildings.CRAFTS). Asked to come, they name their price - want_n of
+## want_res (WANT_N wood) brought on the lord's horse (his pack:
+## StorageVisit) - and say it again while it is unmet; the "!" is gone
+## meanwhile. Once he carries it the "!" is back, and in the talk he pays
+## or not yet (his answer hands it over: StorageVisit.hand_over, the goods
+## flying off the horse to them), and they come: they walk after the lord,
+## his way, in his file, until he reaches home (home_reached; else the
+## village's central fire, within HOME_NEAR);
+## there they walk up to it, leave the hamlet and join the village
+## (Villagers.join). If he
+## gets more than WAIT_FAR ahead they stop and wait, a "!" over them, until
+## he is back within WAIT_BACK.
+## Dev: the console's `recruit` (_cmd_recruit) tells how far it got and
+## walks it through.
 
 const MARK := preload("res://sprites/ui/exclamation.png")
 ## The "!" - its red fill drawn in MARK_FILL - flashes MARK_FLASH and hops a
@@ -24,7 +40,9 @@ const MARK_FILL := UIPalette.GOLD
 const MARK_FLASH := Color("fff6c8")
 ## How many live there; the first is the one by the well.
 const COUNT := 3
-## Their looks, [tunic, hair]: brighter than the clan's browns.
+## Their looks, [tunic, hair]: brighter than the clan's browns. (The talker,
+## RECRUIT_NAME, is drawn as the village's specialists are instead,
+## _specialist; the first look is theirs only if that sheet is missing.)
 const LOOKS := [
 	[Color("4a90b0"), Color("d9823b")],
 	[Color("c0573e"), Color("3a2a20")],
@@ -41,7 +59,11 @@ const FRAMES := Villagers.FRAMES
 ## Built frames: a pixel of room around the figure (top, sides) for the outline.
 const FRAME_W := SRC_W + 2
 const FRAME_H := SRC_H + 1
+## Pottering about: walking speed, and walk frames per second at it (faster
+## walks step faster, up to WALK_FPS_MAX).
 const SPEED := 1.1
+const WALK_FPS := 8.0
+const WALK_FPS_MAX := 14.0
 ## The player this close to the talker opens the bubble; this far closes it.
 const TALK_NEAR := 2.4
 const TALK_FAR := 3.6
@@ -56,17 +78,67 @@ const LORD_VOICE := 0.8
 ## Longest line in either bubble (UI pixels, about 40 letters).
 const LINE_W := 320
 ## What the talker says: id -> [line, [[answer, next id], ...]] ("" ends;
-## ~tildes~ make words wave, SpeechBubble).
+## ~tildes~ make words wave, SpeechBubble; {want} is the price, "5 wood").
+## A line without answers stays up END_BEAT once typed, then the talk ends.
+## Where a talk starts: _entry(); "want" turns into "want_met" once the want
+## is met. A story can put its own in place of any (`lines`).
 const DIALOG := {
 	"start": ["oh! someone came up the old road. that hasn't happened in ~ages~.",
 		[["who are you?", "who"], ["just passing by", "bye"]]],
-	"who": ["we're the ~reed folk~. a few huts and a well, that's all of us.",
+	"who": ["i'm sten. we're the ~reed folk~ - a few huts and a well, that's all of us.",
 		[["nice well", "well"], ["see you around", "bye"]]],
-	"well": ["~dug it myself!~ drink from it whenever you like, neighbour.",
-		[["thanks!", "bye"]]],
+	"well": ["~dug it and lined it myself!~ stone's my trade - i'm a mason.",
+		[["come build with us", "ask"], ["thanks!", "bye"]]],
+	"ask": ["leave the reed folk? hm. not for ~nothing~.",
+		[["what would it take?", "want"]]],
+	"want": ["bring me ~{want}~ on your horse. then i'll pack my chisels.",
+		[["i'll see to it", ""]]],
+	"want_met": ["~{want}~ on your horse? that's my price! well then...",
+		[["here, take it", "go"], ["not now", "later"]]],
+	"want_again": ["~{want}~ on your horse, my lord. not a splinter less.",
+		[["working on it", ""]]],
+	"ready": ["you brought ~{want}~? a deal's a deal - i'll come.",
+		[["here, take it", "go"], ["not now", "later"]]],
+	"later": ["ha. bring it when you can ~spare~ it.", []],
+	"go": ["lead the way, my lord. i'm right ~behind~ you.", []],
 	"bye": ["safe travels. mind the ~woods~ on your way back.", [["bye", ""]]],
-	"again": ["back again? the well's still the ~best water~ around.", [["see you", ""]]],
+	"again": ["back again? the well's still the ~best water~ around.",
+		[["come build with us", "ask"], ["see you", ""]]],
 }
+## A line without answers (DIALOG) stays up this long once typed.
+const END_BEAT := 1.6
+## The recruit: their name and craft (Buildings.CRAFTS); they join as a
+## master.
+const RECRUIT_NAME := "Sten"
+const RECRUIT_CRAFT := "mason"
+## Their price: this much wood brought on the lord's horse (a full pack:
+## PlayerRider.CARRY_MAX), handed over in the talk (want_res, want_n: a
+## story may ask another).
+const WANT_N := 5
+const WANT_RES := "wood"
+## Coming along: they walk the way to the lord, no closer than their place
+## in his file (WalkPaths.file_room); standing, they set out once he rides
+## off or is FOLLOW_LEAVE further, the walk
+## planned again as he moves on (FOLLOW_REPLAN) - at FOLLOW_SPEED, a little
+## faster than he rides (PlayerRider.speed), so they keep up on the way. More
+## than WAIT_FAR behind (sent far ahead, or rough ground) they stop and wait
+## until he is back within WAIT_BACK.
+const FOLLOW_LEAVE := 1.2
+const FOLLOW_REPLAN := 1.0
+const FOLLOW_SPEED := 3.3
+const WAIT_FAR := 12.0
+const WAIT_BACK := 5.0
+## The lord within HOME_NEAR of the home fire: the recruit walks up to it,
+## to HOME_STAND from it on their side, and joins once within HOME_JOIN (or
+## as close as the paths get). If the village can't take them yet, they try
+## again after JOIN_RETRY s.
+const HOME_NEAR := 4.0
+const HOME_STAND := 2.2
+const HOME_JOIN := 3.0
+const JOIN_RETRY := 1.0
+## How far the talker has come with the lord: not talked to yet, talked to,
+## asked to come (their want named), coming along, waiting for him, joined.
+enum Stage { NEW, MET, ASKED, FOLLOW, WAIT, JOINED }
 
 class Folk:
 	var sprite: Sprite3D
@@ -92,14 +164,48 @@ var _reply: SpeechBubble
 var _node := ""
 var _answers := PackedStringArray()
 ## After the lord said his answer: where the talk goes next ("" ends) once
-## _beat has run out.
+## _beat has run out. (A line without answers: the talk ends once _beat has.)
 var _said := false
 var _next := ""
 var _beat := 0.0
-var _talked := false
 var _mark_base: Texture2D
 var _mark_lit: Texture2D
 var _mark_beat := 0.0
+## How far the talker has come with the lord (Stage).
+var _stage := Stage.NEW
+## The lord's walk orders (PlayerRider.walk_orders) as the last line was
+## said: a new one, him standing by the talker, talks again.
+var _talk_orders := 0
+## Coming along: where the walk after the lord goes (INF: none).
+var _goal := Vector2.INF
+## The recruit walks after the lord (not standing).
+var _trailing := false
+## Time until joining is tried again (JOIN_RETRY).
+var _join_wait := 0.0
+## Dev (`recruit auto`): every talk takes its first answer, the lord rides
+## home once the recruit comes along, and how it goes is printed.
+var _auto := false
+## A story's scene in the hamlet (Chapter I's errand): no "!" and no talk
+## from the talker meanwhile (an open one closes).
+var quiet := false
+## false: the hamlet has no recruit (a story without one - Chapter I): the
+## talker is plain folk like the rest, wandering about, no "!" and no talk.
+var recruiting := true:
+	set(v):
+		if v != recruiting:
+			recruiting = v
+			if _map:
+				build()
+## The price (see WANT_N).
+var want_res := WANT_RES
+var want_n := WANT_N
+## A story's hooks: `lines` (id -> [line, answers], as DIALOG) in place of
+## DIALOG's; `can_talk` (-> bool, unset: always) - no talk opens while it
+## says no (another talk is on); `home_reached` (-> bool, unset: the lord
+## within HOME_NEAR of the fire) - where the recruit following him joins.
+var lines := {}
+var can_talk: Callable
+var home_reached: Callable
 
 
 ## `overlay`: a 2D layer over the low-res image (the "!"), drawn with
@@ -145,6 +251,14 @@ func setup(map: Land, lord: PlayerRider, overlay: Node2D, render_cam: Camera3D,
 		b.max_width = LINE_W
 	map.generated.connect(func(_s: Dictionary) -> void: build())
 	build()
+	var con := (Engine.get_main_loop() as SceneTree).root.get_node_or_null("Console") as DevConsole
+	if con and OS.is_debug_build():
+		con.add_command("recruit", _cmd_recruit,
+			"The hamlet's mason: how far it got. talk: the lord by them (a talk opens); pick <n>: answer n of the open talk; pack: their price onto the lord's horse; home: the lord rides to the home fire; auto: every talk takes its first answer, the lord rides home once they come along, and how it goes is printed.",
+			"recruit [talk|pick <n>|pack|home|auto]",
+			func(i: int, _a: PackedStringArray) -> PackedStringArray:
+				return PackedStringArray(["talk", "pick", "pack", "home", "auto"]) if i == 0 else PackedStringArray(),
+			self)
 
 
 ## `tex` with its red fill (not the black and white rims) in `fill`.
@@ -158,13 +272,16 @@ static func _recolored(tex: Texture2D, fill: Color) -> Texture2D:
 	return ImageTexture.create_from_image(img)
 
 
-## New map: the folk of its hamlet (none without one).
+## New map: the folk of its hamlet (none without one), the talker not yet
+## talked to.
 func build() -> void:
 	for f in _folk:
 		f.sprite.queue_free()
 	_folk.clear()
 	_spots = PackedVector2Array()
-	_talked = false
+	_stage = Stage.NEW
+	_goal = Vector2.INF
+	_join_wait = 0.0
 	_node = ""
 	_close()
 	var vl := _map.village()
@@ -178,13 +295,22 @@ func build() -> void:
 		var p := c + Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(1.8, 4.5)
 		_spots.append(paths.walkable_position(p))
 	var src := Villagers.rgba(load(Villagers.SHEET))
+	var recruit := Villagers.CRAFT_SHEET % RECRUIT_CRAFT
+	if not ResourceLoader.exists(recruit):
+		recruit = Villagers.SPECIALIST_SHEET
 	for i in COUNT:
 		var f := Folk.new()
 		var look: Array = LOOKS[i % LOOKS.size()]
-		f.sprite = _sprite(_dressed(src, look[0], look[1]))
+		if i == 0 and recruiting and ResourceLoader.exists(recruit):
+			# The talker, a master of their craft: a specialist to look at, in
+			# the craft's hat - in undyed cloth, not of the clan (yet).
+			f.sprite = _sprite(_specialist(Villagers.rgba(load(recruit)), Villagers.OUTSIDER_TUNIC))
+			f.sprite.modulate = Villagers.SPEC_LIGHT # (as the village's specialists)
+		else:
+			f.sprite = _sprite(_dressed(src, look[0], look[1]))
 		add_child(f.sprite)
 		# The talker by the well, on the camera side; the others somewhere about.
-		f.pos = paths.walkable_position(vl.hamlet_center + Vector2(0.3, 1.5)) if i == 0 \
+		f.pos = paths.walkable_position(vl.hamlet_center + Vector2(0.3, 1.5)) if i == 0 and recruiting \
 			else _spots[_rng.randi() % _spots.size()]
 		f.wait = _rng.randf_range(0.5, 4.0)
 		_folk.append(f)
@@ -194,27 +320,24 @@ func build() -> void:
 func _process(delta: float) -> void:
 	if _folk.is_empty():
 		return
-	for i in _folk.size():
-		var f := _folk[i]
-		if i > 0:
-			_wander(f, delta)
+	for i in range(1 if recruiting else 0, _folk.size()):
+		_wander(_folk[i], delta)
+	if _stage == Stage.FOLLOW or _stage == Stage.WAIT:
+		_come_along(delta)
+	for f in _folk:
 		_place(f)
-	_talk(delta)
+	if _stage != Stage.JOINED:
+		if quiet or not recruiting:
+			if _bubble.visible:
+				_close()
+			_mark.visible = false
+		else:
+			_talk(delta)
 
 
 ## Stands a while, then walks to another spot.
 func _wander(f: Folk, delta: float) -> void:
-	if f.path_i < f.path.size():
-		var to := f.path[f.path_i] - f.pos
-		var step := SPEED * delta * _map.overlay.walk_factor(f.pos)
-		if to.length() <= step:
-			f.pos = f.path[f.path_i]
-			f.path_i += 1
-		else:
-			f.pos += to.normalized() * step
-		f.anim += delta * 8.0
-		f.sprite.frame = int(f.anim) % FRAMES
-		_face(f, to)
+	if _walk(f, SPEED, delta):
 		return
 	f.sprite.frame = 0
 	f.wait -= delta
@@ -222,6 +345,105 @@ func _wander(f: Folk, delta: float) -> void:
 		f.wait = _rng.randf_range(3.0, 8.0)
 		f.path = _map.player_paths.path(f.pos, _spots[_rng.randi() % _spots.size()])
 		f.path_i = 0
+
+
+## Walks f on along its path at `speed` (slower on rough ground; at most
+## `limit` this frame), turned the way it goes, the walk frames playing;
+## false once at its end.
+func _walk(f: Folk, speed: float, delta: float, limit := INF) -> bool:
+	if f.path_i >= f.path.size():
+		return false
+	var to := f.path[f.path_i] - f.pos
+	var step := minf(speed * delta * _map.overlay.walk_factor(f.pos), limit)
+	if to.length() <= step:
+		f.pos = f.path[f.path_i]
+		f.path_i += 1
+	else:
+		f.pos += to.normalized() * step
+	f.anim += delta * minf(WALK_FPS * speed / SPEED, WALK_FPS_MAX)
+	f.sprite.frame = int(f.anim) % FRAMES
+	_face(f, to)
+	return true
+
+
+## The recruit comes along (Stage.FOLLOW): after the lord, his way (his
+## road, his bridges), in his file, setting out once he has gone on; more than
+## WAIT_FAR behind they stand and wait (Stage.WAIT) until he is back within
+## WAIT_BACK. Once he is home (home_reached; else by the home fire), they
+## walk up to the fire on their own and join the village there (_join).
+func _come_along(delta: float) -> void:
+	var f := _folk[0]
+	var lord := _lord.map_position()
+	var away := f.pos.distance_to(lord)
+	var fp := _map.fire_position()
+	var fire := Vector2(fp.x, fp.z)
+	# Home (once there, the rest of the way is theirs: no waiting for him).
+	var home: bool = home_reached.call() if home_reached.is_valid() else lord.distance_to(fire) < HOME_NEAR
+	if _stage == Stage.FOLLOW and away > WAIT_FAR and not home:
+		_set_stage(Stage.WAIT)
+	elif _stage == Stage.WAIT and (away < WAIT_BACK or home):
+		_set_stage(Stage.FOLLOW)
+	if _stage == Stage.WAIT or _bubble.visible:
+		# (Still saying their last line, or waiting for him.)
+		f.path = PackedVector2Array()
+		f.path_i = 0
+		_goal = Vector2.INF
+		f.sprite.frame = 0
+		_face(f, lord - f.pos)
+		return
+	var walking := f.path_i < f.path.size()
+	if home:
+		# Home: up to the fire, and in.
+		var stand := fire + (f.pos - fire).normalized() * HOME_STAND
+		if f.pos.distance_to(fire) < HOME_JOIN or (not walking and _goal.distance_to(stand) < FOLLOW_REPLAN):
+			_join_wait -= delta
+			if _join_wait <= 0.0 and _join(f):
+				return
+		elif not walking or stand.distance_to(_goal) > FOLLOW_REPLAN:
+			_set_out(f, stand, walking)
+	else:
+		if _goal == Vector2.INF or lord.distance_to(_goal) > FOLLOW_REPLAN:
+			_set_out(f, lord, walking) # he moved on
+		var room := WalkPaths.file_room(_lord, f, f.pos,
+			WalkPaths.distance_along(f.pos, f.path, f.path_i, lord))
+		var go := 0.0 if _trailing or _lord.is_moving() else FOLLOW_LEAVE
+		_trailing = room > go and _walk(f, FOLLOW_SPEED, delta, room)
+		if not _trailing:
+			f.sprite.frame = 0
+			_face(f, lord - f.pos)
+		return
+	if not _walk(f, FOLLOW_SPEED, delta):
+		f.sprite.frame = 0
+		_face(f, lord - f.pos)
+
+
+## Plans f's walk to `to` (as close as the paths get). The paths start at
+## the middle of f's grid cell (WalkPaths.strict); `onward` (planned again
+## on the way): not back to it, straight on to the next waypoint.
+func _set_out(f: Folk, to: Vector2, onward := false) -> void:
+	_goal = to
+	f.path = _map.player_paths.path(f.pos, _map.player_paths.walkable_position(to))
+	f.path_i = 1 if onward and f.path.size() > 1 else 0
+
+
+## The recruit leaves the hamlet and joins the village where they stand
+## (Villagers.join): true if they did; else they try again after JOIN_RETRY.
+func _join(f: Folk) -> bool:
+	var i := _map.villagers().join(RECRUIT_NAME, RECRUIT_CRAFT, Villagers.RANK_MASTER, f.pos)
+	if i < 0:
+		_join_wait = JOIN_RETRY
+		if _auto:
+			print("RECRUIT join refused at %s, trying again" % f.pos)
+		return false
+	f.sprite.visible = false
+	f.path = PackedVector2Array()
+	f.path_i = 0
+	_mark.visible = false
+	_close()
+	_set_stage(Stage.JOINED)
+	if _auto:
+		print("RECRUIT joined the village as villager %d" % i)
+	return true
 
 
 func _face(f: Folk, dir: Vector2) -> void:
@@ -234,13 +456,14 @@ func _face(f: Folk, dir: Vector2) -> void:
 
 
 func _place(f: Folk) -> void:
-	f.sprite.position = Vector3(f.pos.x, _map.generator.surface_at(f.pos) + 0.03, f.pos.y)
+	f.sprite.position = Vector3(f.pos.x, _map.generator.walk_at(f.pos) + 0.03, f.pos.y)
 
 
 ## The one by the well who has a word to say (riding up to them talks),
-## while they are out and their spot has been seen (as the "!"); else null.
+## while they are out, there to talk to (not on their way with the lord)
+## and their spot has been seen (as the "!"); else null.
 func talker_sprite() -> Sprite3D:
-	if _folk.is_empty() or not _folk[0].sprite.visible:
+	if _folk.is_empty() or not recruiting or not _folk[0].sprite.visible or _stage == Stage.FOLLOW:
 		return null
 	var fog := _map.fog_of_war()
 	if fog != null and not fog.explored(_folk[0].pos):
@@ -248,24 +471,100 @@ func talker_sprite() -> Sprite3D:
 	return _folk[0].sprite
 
 
-## The talker: the "!" over their head until talked to, the bubble while
-## the player stands close.
+## The want is met: the price on the lord's horse.
+func _want_met() -> bool:
+	return int(_lord.cargo.get(want_res, 0)) >= want_n
+
+
+## What the talker wants brought while they wait for it (asked, not yet
+## paid; nothing while a story keeps them quiet): {resource: units}, else
+## {} - for a story's hints (Chapter I: PackLesson).
+func price() -> Dictionary:
+	return {want_res: want_n} if _stage == Stage.ASKED and not quiet and recruiting else {}
+
+
+## The recruit is on the way with the lord (paid, not yet joined).
+func coming() -> bool:
+	return _stage == Stage.FOLLOW or _stage == Stage.WAIT
+
+
+## The recruit joined the village.
+func joined() -> bool:
+	return _stage == Stage.JOINED
+
+
+## A talk with the talker is open.
+func talking() -> bool:
+	return _bubble != null and _bubble.visible and not _bubble.closing()
+
+
+## The price as said: "5 wood".
+func _want_words() -> String:
+	return "%d %s" % [want_n, want_res]
+
+
+## What `id` says: the story's line, else DIALOG's.
+func _line(id: String) -> Array:
+	return lines.get(id, DIALOG[id])
+
+
+## The price handed over, as the lord says his answer: the price off his
+## horse to the talker (StorageVisit.hand_over: flying over to them;
+## without one, just off the horse).
+func _pay() -> void:
+	var visit := _map.get_node_or_null("StorageVisit") as StorageVisit
+	if visit and not _folk.is_empty():
+		visit.hand_over(want_res, want_n, _folk[0].sprite)
+		return
+	for k in want_n:
+		_lord.unpack(want_res)
+
+
+## Where a talk with the talker starts now ("" while there is none to have).
+func _entry() -> String:
+	match _stage:
+		Stage.NEW:
+			return "start"
+		Stage.MET:
+			return "again"
+		Stage.ASKED:
+			return "ready" if _want_met() else "want_again"
+	return ""
+
+
+## The "!" over the talker: not talked to yet, their want met (they'd come
+## now), or waiting for the lord on the way.
+func _marked() -> bool:
+	return _stage == Stage.NEW or _stage == Stage.WAIT or (_stage == Stage.ASKED and _want_met())
+
+
+func _set_stage(s: Stage) -> void:
+	if s == _stage:
+		return
+	_stage = s
+	if _auto:
+		print("RECRUIT %s (%s on the horse %d/%d, lord %.1f m away)" % [Stage.keys()[s], want_res,
+			int(_lord.cargo.get(want_res, 0)), want_n, _lord.map_position().distance_to(_folk[0].pos)])
+
+
+## The talker: the "!" over their head while _marked(), the bubble while the
+## player stands close.
 func _talk(delta: float) -> void:
 	var t := _folk[0]
 	var near := _lord.map_position().distance_to(t.pos)
 	if _bubble.visible:
 		if near > TALK_FAR:
 			_close()
-	elif near < TALK_NEAR and _node == "":
-		_open("again" if _talked else "start")
-	elif near > TALK_FAR:
-		_node = "" # walked off: talks again next time
+	elif _node != "" and (near > TALK_FAR or (_lord.walk_orders != _talk_orders and not _lord.is_moving())):
+		_node = "" # walked off, or sent to them again: talks again
+	elif near < TALK_NEAR and _node == "" and _entry() != "" and (not can_talk.is_valid() or can_talk.call()):
+		_open(_entry())
 	# Turned toward the player while talking.
 	if _bubble.visible:
 		_face(t, _lord.map_position() - t.pos)
-	var head := t.sprite.position + _render_cam.global_basis.y * (FRAME_H + 1.0) * CameraController.SPRITE_PIXEL
+	var head := t.sprite.position + _render_cam.global_basis.y * (_tall(t) + 1.0) * CameraController.SPRITE_PIXEL
 	var fog := _map.fog_of_war()
-	_mark.visible = not _talked and not _bubble.visible and (fog == null or fog.explored(t.pos)) \
+	_mark.visible = _marked() and not _bubble.visible and (fog == null or fog.explored(t.pos)) \
 		and not _render_cam.is_position_behind(head)
 	if _mark.visible:
 		# The beat quickens most over the last few steps.
@@ -274,26 +573,34 @@ func _talk(delta: float) -> void:
 		var lit := _mark_beat < MARK_LIT
 		_mark.texture = _mark_lit if lit else _mark_base
 		_mark.position = _render_cam.unproject_position(head).round() + Vector2(0, -1.0 if lit else 0.0)
-	if not _bubble.visible:
-		return
+	if not _bubble.visible or _bubble.closing():
+		return # (closing: the talk is over, the camera let go)
 	# Turns: the talker's line typed out, then the lord's answers; once he
-	# said one (and a beat passed), the talker goes on (or the talk ends).
+	# said one (and a beat passed), the talker goes on (or the talk ends). A
+	# line without answers ends the talk a beat after it is typed.
 	if _said:
 		if not _reply.typing():
 			_beat -= delta
 			if _beat <= 0.0:
 				_said = false
 				if _next == "":
-					_talked = true
-					_close()
+					_end_talk()
 					return
 				_open(_next)
-	elif not _reply.visible and not _bubble.typing() and not _answers.is_empty():
+	elif _answers.is_empty():
+		if not _bubble.typing():
+			_beat -= delta
+			if _beat <= 0.0:
+				_end_talk()
+				return
+	elif not _reply.visible and not _bubble.typing():
 		_reply.say("", _answers)
 		_reply.visible = true
+		if _auto:
+			_on_picked(0)
 	# Placed with the gameplay camera (this runs after PixelView snapped its
 	# camera, so they follow the low-res image without lagging a frame).
-	var top := t.sprite.position + _view_cam.global_basis.y * float(FRAME_H) * CameraController.SPRITE_PIXEL
+	var top := t.sprite.position + _view_cam.global_basis.y * _tall(t) * CameraController.SPRITE_PIXEL
 	_bubble.anchor = _view_cam.unproject_position(top).round()
 	var lp := _lord.map_position()
 	var lord_ground := Vector3(lp.x, _map.generator.surface_at(lp), lp.y)
@@ -314,20 +621,43 @@ func _talk(delta: float) -> void:
 
 
 ## The talker says `id`'s line; the lord's answers wait (laid out already,
-## so the camera makes room for them) until it is said.
+## so the camera makes room for them) until it is said. Saying the want
+## counts as asked; "go" sets them on their way with the lord.
 func _open(id: String) -> void:
+	if id == "want" and _want_met():
+		id = "want_met"
 	_node = id
-	var d: Array = DIALOG[id]
+	_talk_orders = _lord.walk_orders
+	if (id == "want" or id == "want_met") and _stage < Stage.ASKED:
+		_set_stage(Stage.ASKED)
+	elif id == "go":
+		_set_stage(Stage.FOLLOW)
+	if _auto:
+		print("RECRUIT says \"%s\"" % id)
+	var d: Array = _line(id)
 	_answers = PackedStringArray()
 	for a: Array in d[1]:
 		_answers.append(a[0])
-	_bubble.say(d[0], PackedStringArray())
+	_bubble.say((d[0] as String).format({"want": _want_words()}), PackedStringArray())
 	_bubble.visible = true
 	if _reply.visible:
 		_reply.close() # (laid out once it has closed)
-	else:
+	elif not _answers.is_empty():
 		_reply.say("", _answers)
 	_said = false
+	_beat = END_BEAT
+
+
+## The talk's last line is said: it ends (talked to, at least). Dev (auto):
+## the lord rides home once the recruit comes along.
+func _end_talk() -> void:
+	_talk_orders = _lord.walk_orders
+	if _stage == Stage.NEW:
+		_set_stage(Stage.MET)
+	_close()
+	if _auto and _stage == Stage.FOLLOW:
+		var fp := _map.fire_position()
+		_lord.walk_to(Vector2(fp.x, fp.z))
 
 
 func _close() -> void:
@@ -342,11 +672,47 @@ func _close() -> void:
 ## The picked answer stays in the lord's bubble (the others go; not typed
 ## out again); the talker goes on after a beat.
 func _on_picked(i: int) -> void:
-	var a: Array = DIALOG[_node][1][i]
+	var a: Array = _line(_node)[1][i]
+	if a[1] == "go" and _node in ["want_met", "ready"]:
+		_pay() # ("here, take it")
 	_reply.say(a[0], PackedStringArray(), false)
 	_next = a[1]
 	_said = true
 	_beat = REPLY_BEAT
+
+
+## Dev console `recruit` (see setup): how far the mason has come, after
+## doing what the arguments say.
+func _cmd_recruit(args: PackedStringArray) -> String:
+	if _folk.is_empty():
+		return "No hamlet on this map."
+	var t := _folk[0]
+	var fp := _map.fire_position()
+	var what: String = args[0] if not args.is_empty() else ""
+	match what:
+		"talk":
+			_lord.teleport(_map.player_paths.walkable_position(t.pos + Vector2(1.2, 1.0)))
+			_node = ""
+		"pick":
+			if not _reply.visible or _said or _answers.is_empty():
+				return "No answers to pick from."
+			var i := int(args[1]) if args.size() > 1 else 0
+			if i < 0 or i >= _answers.size():
+				return "No answer %d (0 to %d)." % [i, _answers.size() - 1]
+			_on_picked(i)
+		"pack":
+			_lord.carry(want_res, maxi(0, want_n - int(_lord.cargo.get(want_res, 0))))
+		"home":
+			_lord.walk_to(Vector2(fp.x, fp.z))
+		"auto":
+			_auto = true
+		"":
+			pass
+		_:
+			return "recruit [talk|pick <n>|pack|home|auto]"
+	return "%s (%s): %s, %s on the horse %d of %d, the lord %.1f m away, the home fire %.1f m" % [RECRUIT_NAME,
+		Buildings.craft_name(RECRUIT_CRAFT), Stage.keys()[_stage], want_res, int(_lord.cargo.get(want_res, 0)), want_n,
+		_lord.map_position().distance_to(t.pos), t.pos.distance_to(Vector2(fp.x, fp.z))]
 
 
 func _sprite(tex: Texture2D) -> Sprite3D:
@@ -355,7 +721,7 @@ func _sprite(tex: Texture2D) -> Sprite3D:
 	s.hframes = FRAMES
 	s.pixel_size = CameraController.SPRITE_PIXEL
 	s.centered = false
-	s.offset = Vector2(-FRAME_W * 0.5, 0)
+	s.offset = Vector2(-tex.get_width() / float(FRAMES) * 0.5, 0)
 	s.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	s.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	s.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
@@ -393,3 +759,22 @@ static func _dressed(src: Image, tunic: Color, hair: Color) -> ImageTexture:
 				d.a = 1.0
 				img.set_pixel(f * FRAME_W + 1 + x, 1 + y, d)
 	return ImageTexture.create_from_image(Villagers.outlined(img, FRAME_W, FRAME_H))
+
+
+## The recruit's figure: the specialists' walk frames (`src`: their craft's
+## Villagers.CRAFT_SHEET, a little taller than the sheet's) in `tunic`,
+## framed and outlined as _dressed's.
+static func _specialist(src: Image, tunic: Color) -> ImageTexture:
+	var cell := Vector2i(Villagers.SPEC_W, Villagers.SPEC_H)
+	var size := cell + Vector2i(2, 1)
+	var img := Image.create_empty(FRAMES * size.x, size.y, false, Image.FORMAT_RGBA8)
+	for f in FRAMES:
+		img.blit_rect(src, Rect2i(f * cell.x, 0, cell.x, cell.y), Vector2i(f * size.x + 1, 1))
+	Villagers.dress_tunic(img, tunic)
+	return ImageTexture.create_from_image(Villagers.outlined(img, size.x, size.y))
+
+
+## Pixels from `f`'s feet to the top of their frame (the talker, drawn as a
+## specialist, stands taller than the others).
+static func _tall(f: Folk) -> float:
+	return float(f.sprite.texture.get_height())

@@ -5,8 +5,10 @@ extends VBoxContainer
 ## and to its left one card for the spearmen selected - with more than one,
 ## cards stacked behind it to the left and their count left of those.
 ## Spearmen selected without the lord sit at the right edge on their own.
-## Under the lord's, while he is selected: his horse's pack, a slot per item
-## he can carry (PlayerRider.CARRY_MAX), filled with what he carries.
+## Under the lord's, while he is selected and carries something: his horse's
+## pack, a slot per item he can carry (PlayerRider.CARRY_MAX), filled with what
+## he carries. Clicking an item puts it back into a storage (pack_item_clicked:
+## StorageVisit.put_back).
 ##
 ## The camera lock on the lord's card: a padlock in its corner, shut while
 ## the camera follows him (Space selects him and locks it on him), open once
@@ -28,6 +30,9 @@ const HINT := "Camera unlocked [SEP] [KEY:SPACE] lock onto you"
 const HINT_TIME := 6.0
 ## A pack slot's art: a resource icon, centered on this square.
 const ICON_PX := 12
+
+## An item in his pack was clicked: put one of `res` back into a storage.
+signal pack_item_clicked(res: String)
 
 var player: PlayerRider
 var spearmen: Spearmen
@@ -57,6 +62,9 @@ var _level: Level
 var _locked := false
 ## Space went down since the last frame.
 var _pressed := false
+## The camera is off him while he could take it back (the controls on):
+## as last seen.
+var _free := false
 
 
 ## A portrait as a clean card: its art on a dark rect the art's size,
@@ -164,11 +172,12 @@ func _ready() -> void:
 	_show_lock()
 	if player:
 		player.selection_changed.connect(_refresh.unbind(1))
-		player.cargo_changed.connect(_refresh_pack)
+		player.cargo_changed.connect(_refresh)
 	if spearmen:
 		spearmen.selected_changed.connect(_refresh.unbind(1))
 	if resource_bar:
 		resource_bar.resized.connect(_place)
+		resource_bar.visibility_changed.connect(_place)
 	get_viewport().size_changed.connect(_place)
 	_refresh()
 
@@ -178,7 +187,7 @@ func _ready() -> void:
 func _refresh() -> void:
 	var lord := player != null and player.selected
 	_lord.visible = lord
-	_pack.visible = lord and show_pack
+	_pack.visible = lord and show_pack and player.carried() > 0
 	var n := spearmen.selection().size() if spearmen else 0
 	_men.visible = n > 0
 	_men_card.behind = n - 1
@@ -208,12 +217,14 @@ func _process(delta: float) -> void:
 	if locked != _locked:
 		if locked and _pressed:
 			FollowLesson.used()
-		elif not locked and _level and _level.rig.follow_target == player and _level.controls.enabled \
-				and not FollowLesson.learned():
-			# Panned off him by hand (a script letting go clears the target).
-			_hint_for(HINT_TIME)
 		_locked = locked
 		_show_lock()
+	# The camera came off him - panned away by hand, or left elsewhere by a
+	# talk or cutscene as the controls come back: the hint, until learned.
+	var free := not locked and _level != null and _level.controls.enabled
+	if free and not _free and not FollowLesson.learned():
+		_hint_for(HINT_TIME)
+	_free = free
 	_pressed = false
 	if _hint_left > 0.0:
 		_hint_left -= delta
@@ -273,7 +284,8 @@ func _build_pack() -> PanelContainer:
 	for i in PlayerRider.CARRY_MAX:
 		var slot := PanelContainer.new()
 		slot.theme_type_variation = "IconSlot"
-		slot.mouse_filter = Control.MOUSE_FILTER_PASS # (its tooltip)
+		slot.mouse_filter = Control.MOUSE_FILTER_STOP # (its tooltip, its click)
+		slot.gui_input.connect(_on_slot_input.bind(slot))
 		var icon := TextureRect.new()
 		icon.name = "Icon"
 		icon.custom_minimum_size = Vector2.ONE * ICON_PX
@@ -301,12 +313,25 @@ func _refresh_pack() -> void:
 		var res := items[i] if i < items.size() else ""
 		(_slots[i].get_node("Icon") as TextureRect).texture = \
 			UIPalette.icon(Storage.ICON % Storage.ICON_FILE.get(res, res), ICON_PX) if res != "" else null
-		_slots[i].tooltip_text = res.capitalize()
+		_slots[i].tooltip_text = "%s - click to put it back into storage" % res.capitalize() if res != "" else ""
+		_slots[i].set_meta("res", res)
+		_slots[i].mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if res != "" else Control.CURSOR_ARROW
 	_place.call_deferred() # (once the minimum sizes have caught up)
+
+
+## A left click on a filled slot asks to put that item back into storage.
+func _on_slot_input(event: InputEvent, slot: PanelContainer) -> void:
+	var mb := event as InputEventMouseButton
+	if mb == null or not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
+		return
+	var res: String = slot.get_meta("res", "")
+	if res != "":
+		slot.accept_event()
+		pack_item_clicked.emit(res)
 
 
 ## Top right under the resource bar, on whole pixels.
 func _place() -> void:
 	reset_size()
-	var top := resource_bar.size.y + MARGIN if resource_bar else float(TOP_ALONE)
+	var top := resource_bar.size.y + MARGIN if resource_bar and resource_bar.visible else float(TOP_ALONE)
 	position = Vector2(get_parent_area_size().x - size.x - MARGIN, top).floor()

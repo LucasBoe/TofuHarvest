@@ -11,6 +11,7 @@ extends CanvasLayer
 ##   prompts.put("talk_lady", "[LMB] Talk", lady, 2.0, true)       # on hover
 ##   prompts.put("step", "[RMB] Step back!", func() -> Vector3: return spot)
 ##   prompts.put("walk", "[RMB] Walk here", WorldPrompts.CURSOR)
+##   prompts.beside("row", "[LMB] Onto your horse", func() -> Rect2: ...)  # a UI thing (screen rect)
 ##   prompts.remove("walk")
 
 ## A target meaning: beside the mouse cursor.
@@ -23,6 +24,8 @@ const PAD := 12
 const WEDGE_H := 5
 ## From the cursor to a prompt beside it (its top left).
 const CURSOR_OFFSET := Vector2(14, 10)
+## From a UI thing (beside()) to its prompt.
+const BESIDE_GAP := 6.0
 ## The cursor counts as on a figure this near its sprite (px).
 const HOVER_PX := 4.0
 const FADE_RATE := 8.0
@@ -43,6 +46,9 @@ class Prompt:
 	var target: Variant
 	var lift := 0.0
 	var hover := false
+	## beside(): `target` gives a screen Rect2 (a UI thing): the prompt
+	## sits by its right side (else its left), no point.
+	var beside := false
 	var alpha := 0.0
 	var leaving := false
 
@@ -92,8 +98,19 @@ func put(key: String, text: String, target: Variant, lift := 2.0, hover := false
 	p.target = target
 	p.lift = lift
 	p.hover = hover
+	p.beside = false
 	p.leaving = false
 	p.wedge.visible = not (target is StringName and target == CURSOR)
+
+
+## Shows (or updates) the prompt `key` beside a UI thing: `rect` gives its
+## screen Rect2 (in this layer's pixels; empty: not shown now). The prompt
+## sits by its right side, or its left where the view ends.
+func beside(key: String, text: String, rect: Callable) -> void:
+	put(key, text, rect, 0.0)
+	var p: Prompt = _prompts[key]
+	p.beside = true
+	p.wedge.visible = false
 
 
 ## Fades the prompt `key` out (and lets it go).
@@ -140,6 +157,9 @@ func _process(delta: float) -> void:
 func _screen_point(p: Prompt, mouse: Vector2) -> Variant:
 	if p.target is StringName and p.target == CURSOR:
 		return mouse
+	if p.beside:
+		var r: Variant = (p.target as Callable).call() if (p.target as Callable).is_valid() else null
+		return r.get_center() if r is Rect2 and (r as Rect2).has_area() else null
 	var w: Variant = null
 	if p.target is Node3D:
 		if not is_instance_valid(p.target) or not (p.target as Node3D).is_visible_in_tree():
@@ -180,7 +200,12 @@ func _lay_out(p: Prompt, at: Vector2, b: Rect2) -> void:
 	p.back.size = Vector2(w, H)
 	p.row.position = Vector2(PAD, floorf((H - row.y) * 0.5))
 	var pos: Vector2
-	if p.wedge.visible:
+	if p.beside:
+		var r: Rect2 = (p.target as Callable).call()
+		pos = Vector2(r.end.x + BESIDE_GAP, at.y - H * 0.5)
+		if pos.x + w > b.end.x - MARGIN:
+			pos.x = r.position.x - BESIDE_GAP - w
+	elif p.wedge.visible:
 		pos = Vector2(at.x - w * 0.5, at.y - H - WEDGE_H)
 	else:
 		# Below right of the cursor; by the right / bottom edge, to its

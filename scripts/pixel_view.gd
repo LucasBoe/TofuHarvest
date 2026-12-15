@@ -65,6 +65,13 @@ var _occluder_root: Node3D
 var _sprite_targets: Array = []
 var _sprite_root: Node3D
 var _mesh_outlines := false
+## The callers' own outlines (set_outlines, set_sprite_outlines) and the
+## guide's (set_guide_outlines: ClickGuide's pulses, in the selected look),
+## drawn together.
+var _own_meshes: Array = []
+var _own_sprites: Array = []
+var _guide_meshes: Array = []
+var _guide_sprites: Array = []
 ## Sprite texture -> the same texture with every opaque pixel white.
 var _white_textures := {}
 
@@ -181,9 +188,30 @@ func add_camera_child(node: Node3D) -> void:
 ## Parts hidden in the ground (outline_occluders) are left out. The mask is
 ## only rendered while there is an outline.
 func set_outlines(targets: Array) -> void:
+	_own_meshes = targets
+	_build_mesh_outlines()
+
+
+## Outlines a guide adds over the callers' own (ClickGuide: what to click,
+## pulsing - [] takes them away): `meshes` [Node3D], `sprites` [Sprite3D],
+## each in the selected look.
+func set_guide_outlines(meshes: Array, sprites: Array) -> void:
+	if meshes != _guide_meshes:
+		_guide_meshes = meshes
+		_build_mesh_outlines()
+	if sprites != _guide_sprites:
+		_guide_sprites = sprites
+		set_sprite_outlines(_own_sprites)
+
+
+func _build_mesh_outlines() -> void:
 	for c in _mask_root.get_children():
 		c.queue_free()
 	var any := false
+	var targets := _own_meshes.duplicate()
+	for n: Variant in _guide_meshes:
+		if is_instance_valid(n):
+			targets.append([n, true])
 	for t in targets:
 		var node: Node3D = t[0]
 		if not is_instance_valid(node):
@@ -214,7 +242,13 @@ func set_outlines(targets: Array) -> void:
 ## [[Sprite3D, selected: bool]]. Call every frame they may change; flat
 ## copies of their current frames follow them in the mask (see _process).
 func set_sprite_outlines(targets: Array) -> void:
+	_own_sprites = targets
 	_sprite_targets = targets
+	if not _guide_sprites.is_empty():
+		_sprite_targets = targets.duplicate()
+		for sp: Variant in _guide_sprites:
+			if is_instance_valid(sp):
+				_sprite_targets.append([sp, true])
 	if not targets.is_empty() and _occluder_root.get_child_count() == 0:
 		_rebuild_occluders()
 	_update_outline_mode()

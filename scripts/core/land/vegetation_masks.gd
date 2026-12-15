@@ -33,6 +33,44 @@ func build(p_gen: LandGenerator) -> void:
 	_build_biome()
 
 
+## Cells in `rect` (map space) changed (e.g. a farm's field spreading):
+## bakes the mask again there only and updates its texture (the same object
+## the shaders hold) and the data the props look up; with `paths`, the
+## second mask (footpaths, swamp) too.
+func repaint(rect: Rect2, paths := false) -> void:
+	if gen == null or biome_texture == null or _biome_data.is_empty():
+		return
+	var texel := biome_size / _biome_res
+	var lo := ((rect.position - biome_origin) / texel).floor()
+	var hi := ((rect.end - biome_origin) / texel).ceil()
+	var x0 := clampi(int(lo.x), 0, _biome_res - 1)
+	var z0 := clampi(int(lo.y), 0, _biome_res - 1)
+	var x1 := clampi(int(hi.x), 0, _biome_res - 1)
+	var z1 := clampi(int(hi.y), 0, _biome_res - 1)
+	for zi in range(z0, z1 + 1):
+		for xi in range(x0, x1 + 1):
+			var p := biome_origin + Vector2(xi + 0.5, zi + 0.5) * texel
+			var b := gen.biome_at(p)
+			var k := (zi * _biome_res + xi) * 4
+			_biome_data[k] = b.r8
+			_biome_data[k + 1] = b.g8
+			_biome_data[k + 2] = b.b8
+			_biome_data[k + 3] = b.a8
+			if paths:
+				var b2 := gen.biome2_at(p)
+				_biome2_data[k] = b2.r8
+				_biome2_data[k + 1] = b2.g8
+				_biome2_data[k + 2] = b2.b8
+				_biome2_data[k + 3] = b2.a8
+	var img := Image.create_from_data(_biome_res, _biome_res, false, Image.FORMAT_RGBA8, _biome_data)
+	img.generate_mipmaps()
+	biome_texture.update(img)
+	if paths:
+		var img2 := Image.create_from_data(_biome_res, _biome_res, false, Image.FORMAT_RGBA8, _biome2_data)
+		img2.generate_mipmaps()
+		biome2_texture.update(img2)
+
+
 ## The roads changed: the road mask's bytes (L8, res x res over the biome
 ## area), the distance a byte of 255 stands for, and the half width of the
 ## band walked as road.

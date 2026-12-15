@@ -61,6 +61,22 @@ func _close_and_free(b: SpeechBubble) -> void:
 	b.queue_free()
 
 
+## `mark` kept over `fig` while `on` (a villager with a word for the lord):
+## popped once, then up until taken away (`on` false) - or while the figure
+## is out of sight (indoors), popped again once it is back.
+func hold(fig: Node3D, on: bool, mark := "!") -> void:
+	if fig == null or not is_instance_valid(fig):
+		return
+	var spr: Node3D = fig.sprite() if fig.has_method("sprite") else fig
+	if on and spr and spr.is_visible_in_tree():
+		if not _shown.has(fig):
+			pop(fig, mark, INF)
+	elif _shown.has(fig):
+		var s: Shown = _shown[fig]
+		_shown.erase(fig)
+		_close_and_free(s.bubble)
+
+
 ## Takes every bubble away at once.
 func clear() -> void:
 	for s: Shown in _shown.values():

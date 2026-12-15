@@ -4,12 +4,15 @@ extends Node
 ##
 ##   Left click the player / Space   select him (Space also locks the
 ##                                   camera on him: it follows him)
-##   Right click (no drag)           he rides there, if selected
+##   Right click (no drag)           he rides there, if selected (the
+##                                   gold arrow drops on the spot: WalkMarker)
 ##   Esc                             deselect, else the pause menu
 ##   The camera's own keys and drags (CameraController) as everywhere.
 ##
 ## The player gets a light outline under the cursor and a gold one while
 ## selected (PixelView), as do the level's other figures (`units`: NPCs).
+## A selected unit following another shows a dashed gold line to it
+## (FollowLines; _follow_pairs).
 ## Clicks on those don't move anyone; they are passed on as signals, so a
 ## scenario decides what they do (talk, follow, ...) - as are left clicks on
 ## the ground (skipping a stone on a pond, ...).
@@ -54,6 +57,10 @@ var talk: LevelTalk
 ## Asked each frame unless the shared rules already show the arrow
 ## (_cursor_kind). Subclasses override _cursor_at instead.
 var cursor_hook: Callable
+## The arrow dropping where he was sent to walk (show_walk).
+var walk_marker: WalkMarker
+## The lines from selected followers to whom they follow.
+var follow_lines: FollowLines
 ## Off during cutscenes and dialogue: no clicks, no keys, no outlines.
 var enabled := true:
 	set(value):
@@ -83,11 +90,39 @@ func _ready() -> void:
 	process_priority = -1
 
 
+## Who follows whom, for the lines: [[from, to], ...] (world, at the feet).
+## Here the selected player toward the figure he follows; a map with more
+## units adds theirs.
+func _follow_pairs() -> Array:
+	var out := []
+	if player and player.selected and player.sprite() and is_instance_valid(player.follow_target):
+		out.append([player.sprite().global_position, player.follow_target.global_position])
+	return out
+
+
+## The player was sent to walk to ground point `at` (world space): the arrow
+## drops there.
+func show_walk(at: Vector3) -> void:
+	if walk_marker and walk_marker.is_inside_tree():
+		walk_marker.drop(at)
+
+
 func setup(p_player: PlayerRider, p_rig: CameraController, p_view: PixelView, p_ground: LevelGround) -> void:
 	player = p_player
 	rig = p_rig
 	view = p_view
 	ground = p_ground
+	if walk_marker == null:
+		# Beside the player: in the 3D world the pixel view draws.
+		walk_marker = WalkMarker.new()
+		walk_marker.name = "WalkMarker"
+		player.get_parent().add_child.call_deferred(walk_marker)
+	if follow_lines == null and view:
+		follow_lines = FollowLines.new()
+		follow_lines.name = "FollowLines"
+		follow_lines.view = view
+		follow_lines.pairs = _follow_pairs
+		view.add_overlay.call_deferred(follow_lines)
 
 
 func _input(event: InputEvent) -> void:
@@ -226,6 +261,7 @@ func _right_click(pos: Vector2, _shift: bool) -> void:
 		return
 	var p: Vector3 = hit
 	player.walk_to(Vector2(p.x, p.z))
+	show_walk(p)
 	sound.emit("plop_high")
 
 

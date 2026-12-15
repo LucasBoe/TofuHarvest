@@ -41,7 +41,8 @@ const DEFS := {
 	"clan_hall": {"name": "Clan Hall", "mesh": "gen://clan_hall", "roof": [], "props": []},
 	"hut": {"name": "Hut", "mesh": "gen://hut", "variants": 4, "roof": [], "props": []},
 	"gatherers": {"name": "Gatherers Hut", "mesh": "gen://gatherers", "roof": [], "props": []},
-	"digpit": {"name": "Digpit", "mesh": "gen://digpit", "roof": [], "props": []},
+	# Mud or bog ore, as the lord picks in its panel (Villagers.set_dig).
+	"digpit": {"name": "Bog Pit", "mesh": "gen://digpit", "roof": [], "props": []},
 	"farm": {"name": "Farm", "mesh": "gen://farm", "roof": [], "props": []},
 	"woodcamp": {"name": "Woodcamp", "mesh": "gen://woodcamp", "roof": [], "props": []},
 	"fishers": {"name": "Fishers Hut", "mesh": "gen://fishers", "roof": [], "props": []},
@@ -49,30 +50,91 @@ const DEFS := {
 	"food_storage": {"name": "Food Storage", "mesh": "gen://food_storage", "roof": [], "props": []},
 	"storage": {"name": "Storage", "mesh": "gen://storage", "roof": [], "props": []},
 	"training_camp": {"name": "Training Camp", "mesh": "gen://training_camp", "roof": [], "props": []},
+	"carpenter": {"name": "Carpenter", "mesh": "gen://carpenter", "roof": [], "props": []},
+	"quarry": {"name": "Quarry", "mesh": "gen://quarry", "roof": [], "props": []},
+	"boatyard": {"name": "Boatyard", "mesh": "gen://boatyard", "roof": [], "props": []},
+	"campfire": {"name": "Campfire", "mesh": "gen://campfire", "roof": [], "props": []},
+	"bridge": {"name": "Bridge", "mesh": "gen://bridge", "roof": [], "props": []},
+	# The smith's (the smith craft): tools from bog ore and wood. Also the
+	# heart of Chapter I's bog-iron smiths' own place (Village.add_outpost).
+	"forge": {"name": "Forge", "mesh": "gen://forge", "roof": [], "props": []},
+	# Other folks' places only (Village.add_outpost: Chapter I's bog-iron
+	# smiths), not for the lord to order.
+	"charcoal": {"name": "Charcoal Clamp", "mesh": "gen://charcoal", "roof": [], "props": []},
 }
 ## Buildings the lord can order (zone ring, Zones), in ring order:
 ## id -> {type: the cell type the cell becomes, needs: terrain tags, any one
 ## of which must hold}. Tags: "meadow" (meadow, wildflowers, golden field),
 ## "swamp", "forest" (dark or lush), "shore" (cell at a water's edge), "any".
-## The folk build as many of it as fit the cell's slots. `cost`: what builders
+## `avoid` (optional): tags none of which may hold (e.g. no swamp).
+## The folk build as many of it as fit the cell's slots. `cost`: what helpers
 ## carry from the stock to the site, one unit per trip, per building.
+## `wild`: a camp out in the wild, offered only while a story asks for it
+## (Zones.story_building, on its own pegs): the cell stays as it was - no
+## zone, no settlement, its trees cleared only where it stands.
 const PLACEABLE := {
 	"hut": {"type": CellType.SETTLEMENT, "needs": ["meadow", "swamp", "shore"], "cost": {"wood": 8, "reed": 4}},
 	"reedcamp": {"type": CellType.SHORE, "needs": ["swamp", "shore"], "cost": {"wood": 6}},
 	"farm": {"type": CellType.AGRICULTURE, "needs": ["meadow"], "cost": {"wood": 10, "reed": 4}},
 	"gatherers": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6, "reed": 2}},
 	"fishers": {"type": CellType.SHORE, "needs": ["shore"], "cost": {"wood": 8, "reed": 2}},
+	"boatyard": {"type": CellType.SHORE, "needs": ["shore"], "cost": {"wood": 10, "reed": 2}},
 	"woodcamp": {"type": CellType.WOODLAND, "needs": ["forest"], "cost": {"wood": 6}},
 	"digpit": {"type": CellType.SETTLEMENT, "needs": ["swamp"], "cost": {"wood": 4}},
+	"quarry": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 8, "reed": 2}},
 	"storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6}},
 	"food_storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 8, "reed": 4}},
 	"training_camp": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 8, "reed": 2}},
+	"carpenter": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 6, "reed": 2}},
+	# A wattle shed over a clay hearth: mostly mud (the bog pit's).
+	"forge": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 6, "mud": 10}},
+	"campfire": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6}, "wild": true},
+	# A burned bridge rebuilt (Chapter I: the smiths' road): its site the
+	# timber yard by the bank; once it stands, the bridge is laid over the
+	# river (Land.rebuild_bridge).
+	"bridge": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 8}, "wild": true},
 }
+
+## A camp out in the wild (PLACEABLE `wild`).
+static func is_wild(id: String) -> bool:
+	return PLACEABLE.get(id, {}).get("wild", false)
+
+
+## Crafts (people & professions): trades only a specialist can work. A
+## specialist unlocks their craft's building - without one it can't be
+## ordered - and takes it by themselves once it stands; a master there can
+## teach one apprentice at a time. The carpenter is also the only builder:
+## without a carpenter nothing gets built.
+## id -> {name: shown in the HUD and panels, building: the workplace it
+## unlocks (a PLACEABLE id), teach_days: in-game days an apprentice learns
+## for}. (They are drawn in the clan's tunic and their craft's hat:
+## Villagers.CRAFT_SHEET.)
+const CRAFTS := {
+	"carpenter": {"name": "Carpenter", "building": "carpenter", "teach_days": 2.0},
+	"boatwright": {"name": "Boatwright", "building": "boatyard", "teach_days": 3.0},
+	"mason": {"name": "Mason", "building": "quarry", "teach_days": 3.0},
+	"smith": {"name": "Smith", "building": "forge", "teach_days": 3.0},
+}
+
+
+## The craft whose specialist `building_id` needs ("" for none).
+static func craft_of(building_id: String) -> String:
+	for c: String in CRAFTS:
+		if CRAFTS[c].building == building_id:
+			return c
+	return ""
+
+
+## A craft's name ("Mason"), or `craft` itself if unknown.
+static func craft_name(craft: String) -> String:
+	return CRAFTS[craft].name if CRAFTS.has(craft) else craft
+
 ## Goods kept in their matching storages (Storage) once there is one -
 ## producers bring them there and builders fetch them from there; before
 ## that, loose piles hold stock near the clan hall. Water stays at the hall.
-## Display order on the storage deck.
-const STORED := ["wood", "planks", "reed", "stone", "turf", "mud", "food"]
+## Tools too (ToolWear: worn ones are replaced from the nearest), and the
+## bog ore the smith makes them from. Display order on the storage deck.
+const STORED := ["wood", "planks", "reed", "stone", "turf", "mud", "ore", "tools", "food"]
 ## Storage categories share placement rules but keep their goods separate.
 static func is_storage(id: String) -> bool:
 	return id in ["storage", "food_storage"]

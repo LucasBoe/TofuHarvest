@@ -23,6 +23,14 @@ extends Node3D
 @export var drag_tilt_speed: float = 0.004   ## Radians per pixel.
 ## Wheel and pinch sensitivity; 0.5 takes twice as much input per zoom step.
 @export_range(0.1, 2.0, 0.1) var zoom_sensitivity: float = 0.5
+## Trackpad: a two-finger scroll zooms as a mouse wheel does (zoom per unit
+## of the gesture's delta); with Shift held it pans the map instead. Its
+## steps come at most every TRACKPAD_STEP_MS: macOS keeps sending a flick's
+## glide after the fingers lift, which would race through every step.
+const TRACKPAD_ZOOM := 0.5
+const TRACKPAD_STEP_MS := 110
+var _pad_accum := 0.0
+var _pad_last_ms := -100000
 ## World units per low-res texel. Keep equal to PIXEL in pixel.gdshaderinc.
 const TEXEL := 0.09
 ## World units per pixel of the sprite art (rider, villagers): same as the
@@ -267,6 +275,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		_wheel(mg.position, (mg.factor - 1.0) * 8.0)
 	elif event is InputEventPanGesture:
 		var pg := event as InputEventPanGesture
+		if not pg.shift_pressed:
+			_pad_zoom(pg.position, -pg.delta.y * TRACKPAD_ZOOM)
+			return
 		if pg.delta != Vector2.ZERO:
 			following = false
 			_let_go()
@@ -291,6 +302,28 @@ func _wheel(screen_pos: Vector2, amount: float) -> void:
 		var step := signi(int(signf(_wheel_accum)))
 		_wheel_accum -= step
 		_set_zoom_step(_zoom_step + step, screen_pos)
+
+
+## A two-finger scroll's share of zoom (TRACKPAD_ZOOM): one step once it
+## adds up to one, but no more often than TRACKPAD_STEP_MS - meanwhile at
+## most one step waits, so a long glide doesn't pile up. Turning back
+## starts afresh.
+func _pad_zoom(screen_pos: Vector2, amount: float) -> void:
+	if amount == 0.0:
+		return
+	if signf(amount) != signf(_pad_accum):
+		_pad_accum = 0.0
+	_pad_accum += amount * zoom_sensitivity
+	if absf(_pad_accum) < 1.0:
+		return
+	var now := Time.get_ticks_msec()
+	if now - _pad_last_ms < TRACKPAD_STEP_MS:
+		_pad_accum = clampf(_pad_accum, -1.0, 1.0)
+		return
+	_pad_last_ms = now
+	var step := 1 if _pad_accum > 0.0 else -1
+	_pad_accum -= step
+	_set_zoom_step(_zoom_step + step, screen_pos)
 
 
 ## Switch zoom steps, keeping the ground point under the cursor in place.

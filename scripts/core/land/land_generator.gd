@@ -52,6 +52,25 @@ var road_edge_line: Array[PackedVector2Array] = [] # smooth polyline a -> b
 var road_edge_cost := PackedFloat32Array()
 ## Built roads: edge id -> true.
 var roads: Dictionary = {}
+## Footbridges' walking surface (RoadBoards fills it with the roads' wood):
+## each {pts: the rests along it, ys: the boards' top over each rest, half:
+## how far to either side of the line someone stands on it}. See walk_at.
+var bridge_decks: Array[Dictionary] = []
+## Footbridges burned down (Chapter I: the outlaws'), by their middle: the
+## road's wood lays charred stumps there and no deck (RoadBoards), and
+## nobody walks over (WalkPaths keeps the water there solid) - within
+## BURNED_R of one. Taken out again once rebuilt (Land.rebuild_bridge).
+var burned_bridges := PackedVector2Array()
+const BURNED_R := 3.0
+## Bogs a story lays on the map once it is made (Land.add_bog; campaign
+## maps): Vector4(x, z, island, r) each - swamp ground (biome2_at's swamp:
+## its look, reeds, slow going) out to about r (m) from (x, z), ragged at the
+## edge, and firm ground within `island` (a rise in it); fields, flowers and
+## rocks drown under it (biome_at). See bog_at. Gone with a new map.
+var bogs := PackedVector4Array()
+## How far past a bridge's end its boards still lift a walker (m), easing
+## down to the bank.
+const DECK_RAMP := 0.5
 
 var _w_vel := PackedFloat32Array()
 var _offset_cache: Dictionary = {}
@@ -126,6 +145,8 @@ func generate(p_settings: LandSettings) -> Array[Cell]:
 	# 5. Roads: graph along the cell borders; the player builds on it.
 	_build_road_graph()
 	roads.clear()
+	burned_bridges.clear()
+	bogs.clear()
 	return cells
 
 
@@ -627,6 +648,39 @@ func surface_at(p: Vector2) -> float:
 	return h11 + (h01 - h11) * (1.0 - fx) + (h10 - h11) * (1.0 - fz)
 
 
+## Where someone walking stands at p: on a footbridge's boards where one
+## crosses, else on the ground (surface_at). Walkers use this, not
+## surface_at: over a river that is the river bed, and a walker on the bridge
+## went through the water under it.
+func walk_at(p: Vector2) -> float:
+	var g := surface_at(p)
+	for d in bridge_decks:
+		var pts: PackedVector2Array = d.pts
+		var ys: PackedFloat32Array = d.ys
+		var half: float = d.half
+		var last := pts.size() - 2
+		for k in last + 1:
+			var a := pts[k]
+			var ab := pts[k + 1] - a
+			var l := ab.length()
+			if l < 1e-4:
+				continue
+			var dir := ab / l
+			var along := (p - a).dot(dir)
+			if absf((p - a).cross(dir)) > half:
+				continue
+			var lo := -DECK_RAMP if k == 0 else 0.0
+			var hi := l + (DECK_RAMP if k == last else 0.0)
+			if along < lo or along > hi:
+				continue
+			var h := lerpf(ys[k], ys[k + 1], clampf(along / l, 0.0, 1.0))
+			var over := maxf(-along, along - l)
+			if over > 0.0:
+				h = lerpf(h, g, over / DECK_RAMP)
+			g = maxf(g, h)
+	return g
+
+
 ## Water at p: a lake (ground below the water level) or a river over the
 ## ground. `margin` widens it a little (keeps walkers off the very edge).
 ## The one water test for walking, building and the wet share.
@@ -829,15 +883,26 @@ func shape_starting_wetland(hearth: Cell) -> void:
 ## grow into one forest and adjacent field cells into one field.
 func _build_type_borders() -> void:
 	for c in cells:
-		var segs := PackedVector2Array()
-		var n := c.outline.size()
-		for k in n:
-			var nb := c.outline_labels[k] if k < c.outline_labels.size() else -1
-			if nb >= 0 and not pinned[nb] and cells[nb].terrain == c.terrain:
-				continue
-			segs.append(c.outline[k])
-			segs.append(c.outline[(k + 1) % n])
-		c.type_border = segs
+		_type_border(c)
+
+
+## Cell `id` changed terrain: its borders and its neighbours' again.
+func update_type_borders(id: int) -> void:
+	_type_border(cells[id])
+	for nb in cells[id].neighbors:
+		_type_border(cells[nb])
+
+
+func _type_border(c: Cell) -> void:
+	var segs := PackedVector2Array()
+	var n := c.outline.size()
+	for k in n:
+		var nb := c.outline_labels[k] if k < c.outline_labels.size() else -1
+		if nb >= 0 and not pinned[nb] and cells[nb].terrain == c.terrain:
+			continue
+		segs.append(c.outline[k])
+		segs.append(c.outline[(k + 1) % n])
+	c.type_border = segs
 
 
 # ---------------------------------------------------------------------------
@@ -851,10 +916,45 @@ static func _cover(n: float, amount: float, soft: float) -> float:
 	return smoothstep(threshold - soft, threshold + soft, n)
 
 
+## Vegetation at p as Color(forest, field, flowers, rock): the cell's own
+## (_biome_cell), but for a story's bog (bogs): no field, flowers or rock in it.
+func biome_at(p: Vector2) -> Color:
+	var b := _biome_cell(p)
+	if not bogs.is_empty():
+		var wet := 1.0 - bog_at(p)
+		b.g *= wet
+		b.b *= wet
+		b.a *= wet
+	return b
+
+
+## A story's bog (bogs) deepens out from its firm rise over BOG_RISE (m)
+## and fades to nothing at its edge, ragged by BOG_RAGGED (a share of its
+## reach) from the noise.
+const BOG_RISE := 3.0
+const BOG_RAGGED := 0.3
+
+
+## How deep in a story's bog (bogs) p is: 0 (none) to 1 (its core).
+func bog_at(p: Vector2) -> float:
+	var out := 0.0
+	var q := p / settings.cell_size
+	var wob := _hill_noise.get_noise_2d(q.x * 1.6 + 31.0, q.y * 1.6 - 17.0) \
+		+ _hill_noise.get_noise_2d(q.x * 5.0 - 11.0, q.y * 5.0 + 5.0) * 0.35
+	for b in bogs:
+		var d := p.distance_to(Vector2(b.x, b.y))
+		var edge := b.w * (1.0 + wob * BOG_RAGGED)
+		var w := 1.0 - smoothstep(edge * 0.55, edge, d)
+		if b.z > 0.0:
+			w *= smoothstep(b.z, b.z + BOG_RISE, d + wob * 0.8)
+		out = maxf(out, w)
+	return out
+
+
 ## Vegetation at p as Color(forest, field, flowers, rock), driven by the type
 ## of the cell under p: each type fills its cell (or its cluster of same-type
 ## cells) up to an organic, noise-wobbled margin from the border to other types.
-func biome_at(p: Vector2) -> Color:
+func _biome_cell(p: Vector2) -> Color:
 	if height_at(p) < settings.water_level + 0.15 or water_at(p) > -INF:
 		# River banks and pond shores: pebbles (rock channel), nothing else.
 		return Color(0, 0, 0, 0.6 if water_at(p) > -INF else 0.0)
@@ -878,7 +978,10 @@ func biome_at(p: Vector2) -> Color:
 			# Looser woods: trees thinned by the props, see biome2_at.
 			return Color(0.6 * smoothstep(0.1 * sc, 0.9 * sc, d + wob * 0.7 * sc), 0, 0, 0)
 		Cell.Terrain.FIELD:
-			return Color(0, smoothstep(0.75 * sc, 1.05 * sc, d + wob * 0.35 * sc), 0, 0)
+			# A field being raised spreads out from its deepest ground (from
+			# the field next door, if it joins one) as `field_grow` rises.
+			var lag := (1.0 - c.field_grow) * 3.4 * sc
+			return Color(0, smoothstep(0.75 * sc + lag, 1.05 * sc + lag, d + wob * 0.35 * sc), 0, 0)
 		Cell.Terrain.ROCKY:
 			# Rock clusters inside the cell, grass between them.
 			var patch := smoothstep(-0.3, 0.2, _rock_noise.get_noise_2d(q.x * 3.0, q.y * 3.0))
@@ -910,6 +1013,8 @@ func biome2_at(p: Vector2) -> Color:
 				+ _hill_noise.get_noise_2d(q.x * 1.6 + 7.0, q.y * 1.6) * y.z * 0.45
 			path = maxf(path, 1.0 - smoothstep(y.z * 0.6, y.z, d))
 	var base := _biome2_core(p)
+	if not bogs.is_empty():
+		base.g = maxf(base.g, bog_at(p))
 	base.b = path
 	return base
 
@@ -1478,6 +1583,14 @@ func build_roads(edges: PackedInt32Array) -> void:
 func remove_roads(edges: PackedInt32Array) -> void:
 	for e in edges:
 		roads.erase(e)
+
+
+## A burned bridge stands within BURNED_R of p (burned_bridges).
+func burned_at(p: Vector2) -> bool:
+	for q in burned_bridges:
+		if p.distance_squared_to(q) < BURNED_R * BURNED_R:
+			return true
+	return false
 
 
 ## Distance from p to the nearest built road (INF without roads).

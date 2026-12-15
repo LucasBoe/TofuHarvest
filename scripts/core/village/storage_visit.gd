@@ -8,6 +8,14 @@ extends Node
 ## Clicking a row takes one item of that material into the lord's pack (up
 ## to PlayerRider.CARRY_MAX items): it flies off the top of its stack on the
 ## deck onto the horse's back (PlayerRider.carry).
+## Putting back (put_back: a click on an item in the lord's pack under his
+## portrait): at a storage that takes it, the item flies off the horse onto
+## its deck (a full one: set down by its door, for the haulers); elsewhere
+## he first rides to the nearest storage for it (Storage.storage_for: one
+## with room, else any that takes it), and puts it back once he is there.
+## Handing over (hand_over: a payment, e.g. the hamlet's mason paid in his
+## talk): items fly off the horse to someone, one after another, and are
+## gone - out of the village for good.
 
 ## He is there this close to the door - or once he stops this close to it,
 ## if that is as near as he gets; this far off closes the bubble.
@@ -20,6 +28,10 @@ const LIFT_PX := 26.0
 ## An item's flight onto the horse: seconds, and how high it arcs (world units).
 const FLY_TIME := 0.45
 const FLY_ARC := 0.9
+## Handed over: one item every HAND_GAP s, landing HAND_LIFT over the
+## feet of the one paid.
+const HAND_GAP := 0.18
+const HAND_LIFT := 0.5
 ## What taking out shows as in the resource bar's tooltip.
 const ACTIVITY := "Lord's pack"
 
@@ -36,6 +48,11 @@ var _shown := {}
 var _icons := {}
 ## Items taken out and still in the air (they count against the pack's room).
 var _flying := 0
+## Items to put back once he is at _target (put_back while away from it).
+var _pending: Array[String] = []
+## Items put back and still in the air, per storage (they count against its
+## room).
+var _landing := {}
 
 
 ## `render_cam`: the low-res image's camera; `ui`: the UI layer the bubble
@@ -72,6 +89,7 @@ func visit(b: PlacedBuilding) -> void:
 func end() -> void:
 	_target = null
 	_shown = {}
+	_pending.clear()
 	if _bubble:
 		_bubble.close()
 
@@ -95,7 +113,147 @@ func _process(_delta: float) -> void:
 		_bubble.visible = true
 	else:
 		return
+	# There: what he came to put back goes in.
+	while not _pending.is_empty():
+		_put(_pending.pop_front())
 	_place()
+
+
+## The storage whose list is open (null: none).
+func open_storage() -> PlacedBuilding:
+	return _target if _target != null and _bubble.visible else null
+
+
+## The open list's row for `res` on screen (empty: no list open, or no such
+## row) - for ClickGuide.
+func row_rect(res: String) -> Rect2:
+	if open_storage() == null:
+		return Rect2()
+	return _bubble.item_rect(_shown.keys().find(res))
+
+
+## One item of `res` from the lord's pack back into a storage: at once if he
+## is at one that takes it and has room, else he rides to the nearest that
+## does and puts it back there (nothing happens if no storage can take it).
+func put_back(res: String) -> void:
+	if int(_lord.cargo.get(res, 0)) - _pending.count(res) <= 0:
+		return
+	if _target != null and Buildings.storage_accepts(_target.def_id, res):
+		if _bubble.visible:
+			_put(res)
+		else:
+			_pending.append(res) # on his way there already
+		return
+	var b := _storage.storage_for(_lord.map_position(), res)
+	if b == null:
+		return
+	var queued := _pending.duplicate()
+	visit(b)
+	_pending.assign(queued)
+	_pending.append(res)
+
+
+## Hands up to `n` of `res` off the lord's horse to `to` (a payment: out of
+## the village for good - the stock lost it when it was packed). One after
+## another, HAND_GAP s apart, each comes off the pack as it leaves and flies
+## in an arc to `to` (followed as it moves), gone once it lands. Returns how
+## many go.
+func hand_over(res: String, n: int, to: Node3D) -> int:
+	var count := mini(n, int(_lord.cargo.get(res, 0)))
+	for k in count:
+		var flyer := _storage.item_sprite(res)
+		flyer.visible = false
+		var from := {"at": Vector3.ZERO} # (set as it leaves)
+		var tw := create_tween()
+		tw.tween_interval(k * HAND_GAP)
+		tw.tween_callback(func() -> void:
+			if not is_instance_valid(flyer):
+				return
+			from.at = _lord.back_position()
+			flyer.global_position = from.at
+			flyer.visible = _lord.unpack(res))
+		tw.tween_method(func(t: float) -> void:
+			if not is_instance_valid(flyer) or not is_instance_valid(to):
+				return
+			var dest := to.global_position + Vector3.UP * HAND_LIFT
+			flyer.global_position = (from.at as Vector3).lerp(dest, t * t * (3.0 - 2.0 * t)) + Vector3.UP * sin(t * PI) * FLY_ARC,
+			0.0, 1.0, FLY_TIME)
+		tw.tween_callback(func() -> void:
+			if is_instance_valid(flyer):
+				flyer.queue_free())
+	return count
+
+
+## The other way (a trade's goods for him): up to `n` of `res` from `from`
+## onto the lord's horse, as much as the pack has room for (counting what
+## is in the air) - one after another, HAND_GAP s apart, each in an arc to
+## his back, packed when it lands. Returns how many come. (Not out of the
+## village's stock: they come from outside; put into a storage at home, they
+## join it.)
+func receive(res: String, n: int, from: Node3D) -> int:
+	var count := mini(n, PlayerRider.CARRY_MAX - _lord.carried() - _flying)
+	for k in maxi(count, 0):
+		var flyer := _storage.item_sprite(res)
+		flyer.visible = false
+		_flying += 1
+		var at := {"from": Vector3.ZERO} # (set as it leaves)
+		var tw := create_tween()
+		tw.tween_interval(k * HAND_GAP)
+		tw.tween_callback(func() -> void:
+			if is_instance_valid(flyer):
+				at.from = (from.global_position if is_instance_valid(from) else _lord.back_position()) + Vector3.UP * HAND_LIFT
+				flyer.global_position = at.from
+				flyer.visible = true)
+		tw.tween_method(func(t: float) -> void:
+			if is_instance_valid(flyer):
+				flyer.global_position = (at.from as Vector3).lerp(_lord.back_position(), t * t * (3.0 - 2.0 * t)) \
+					+ Vector3.UP * sin(t * PI) * FLY_ARC,
+			0.0, 1.0, FLY_TIME)
+		tw.tween_callback(func() -> void:
+			_flying -= 1
+			if is_instance_valid(flyer):
+				flyer.queue_free()
+				_lord.carry(res, 1))
+	return maxi(count, 0)
+
+
+## Storage b takes `res` and has room for one more (counting what is on its
+## way in from the pack).
+func _fits(b: PlacedBuilding, res: String) -> bool:
+	return Buildings.storage_accepts(b.def_id, res) \
+		and _storage.room(b) - int(_landing.get(b, 0)) - _pending.size() > 0
+
+
+## Off the horse's back in an arc onto _target's deck, stored when it lands
+## (back in the settlement's stock).
+func _put(res: String) -> void:
+	var into := _target
+	if into == null or not Buildings.storage_accepts(into.def_id, res) or not _lord.unpack(res):
+		return
+	var flyer := _storage.item_sprite(res)
+	# A full storage: set down by its door instead (deposit: loose there).
+	var room := _fits(into, res)
+	_landing[into] = int(_landing.get(into, 0)) + (1 if room else 0)
+	var from := _lord.back_position()
+	var box := into.local_box
+	var c := box.get_center()
+	var to := into.node.global_transform * Vector3(c.x, box.end.y, c.z)
+	if not room:
+		var d := Storage.door(into)
+		to = Vector3(d.x, into.node.global_position.y, d.y)
+	var tw := create_tween()
+	tw.tween_method(func(k: float) -> void:
+		if is_instance_valid(flyer):
+			flyer.global_position = from.lerp(to, k * k * (3.0 - 2.0 * k)) + Vector3.UP * sin(k * PI) * FLY_ARC,
+		0.0, 1.0, FLY_TIME)
+	tw.tween_callback(func() -> void:
+		_landing[into] = int(_landing.get(into, 0)) - (1 if room else 0)
+		if is_instance_valid(flyer):
+			flyer.queue_free()
+		# Into the storage if it still stands, else set down by the lord.
+		var there := is_instance_valid(into.node) and _storage.storages().has(into)
+		_storage.deposit(res, 1, Storage.door(into) if there else _lord.map_position(),
+			into if there else null, false, ACTIVITY))
 
 
 ## What the bubble lists: per material its icon, count and name.

@@ -2,7 +2,8 @@ class_name Campaign
 extends RefCounted
 ## The campaign: its chapters in order (each a map: a scene of its own) and
 ## the player's progress through them. They are played one after another: a
-## chapter opens once the one before it is finished. Between them the
+## chapter opens once the one before it is finished (or from the start, if
+## marked "open": Chapter I, the core game). Between them the
 ## player is at the chronicle (CampaignBook, scenes/campaign.tscn): a page
 ## listing them all, from where each starts and finished ones are played
 ## again.
@@ -15,7 +16,8 @@ const SAVE_PATH := "user://campaign.cfg"
 const SECTION := "finished"
 
 ## In order. title / sub: the chapter's name ("Prologue - The End of an
-## Age"; no sub: just the title).
+## Age"; no sub: just the title). open: playable from the start, not only
+## once the one before is finished.
 const CHAPTERS: Array[Dictionary] = [
 	{
 		"id": &"prologue",
@@ -26,10 +28,19 @@ const CHAPTERS: Array[Dictionary] = [
 	{
 		"id": &"chapter_1",
 		"title": "Chapter I",
-		"sub": "",
+		"sub": "The Road Home",
 		"scene": "res://scenes/levels/chapter_1.tscn",
+		"open": true,
 	},
 ]
+
+## Free play beside the campaign (the chronicle's last line): the core game
+## with no story, on a new map each start (Sandbox). Not a chapter: always
+## open, never finished, it counts for nothing in the progress.
+const SANDBOX := {
+	"title": "Sandbox",
+	"scene": "res://scenes/levels/sandbox.tscn",
+}
 
 
 static func count() -> int:
@@ -44,9 +55,10 @@ static func finished(i: int) -> bool:
 	return _load().get_value(SECTION, String(CHAPTERS[i].id), false)
 
 
-## Open to play: the first chapter, and each one after a finished one.
+## Open to play: the first chapter, one marked open, and each one after a
+## finished one.
 static func unlocked(i: int) -> bool:
-	return i == 0 or finished(i - 1)
+	return i == 0 or CHAPTERS[i].get("open", false) or finished(i - 1)
 
 
 ## The chapter the book opens at: the first open one not yet finished (all
@@ -81,6 +93,14 @@ static func reset() -> void:
 
 static func open_book() -> void:
 	open(BOOK)
+
+
+## Starts the sandbox (SANDBOX) behind the loading screen, as open() a
+## chapter - titled "Sandbox".
+static func open_sandbox() -> void:
+	var path: String = SANDBOX.scene
+	var title: String = SANDBOX.title
+	(func() -> void: LoadingScreen.swap(path, title)).call_deferred()
 
 
 ## Loads the scene at `path` in place of the running one, unpaused at normal
