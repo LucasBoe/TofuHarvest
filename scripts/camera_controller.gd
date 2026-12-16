@@ -11,9 +11,12 @@ extends Node3D
 ##   Mouse wheel / + -             zoom toward the cursor in steps
 ##   Home                          reset view
 ##
-## Regular zoom steps keep a low-res texel at TEXEL world units and change
-## the integer upscale. The last step keeps the widest pixel scale and
-## covers more world units per texel.
+## Whole-pixel zoom steps keep a low-res texel at TEXEL world units and
+## change the integer upscale (scale_max: the closest). Where one of them
+## would jump too far (STEP_RATIO_MAX: far out, 2 -> 1 doubles the view)
+## steps in between keep the closer step's pixel scale and cover more world
+## units per texel; so do the steps wider than the widest whole one
+## (FAR_STEPS). The clouds and wind come in over those (far_zoom_blend).
 
 @export var pan_speed: float = 1.0           ## Fraction of zoom distance per second.
 @export var fast_multiplier: float = 2.5
@@ -36,16 +39,24 @@ const TEXEL := 0.09
 ## World units per pixel of the sprite art (rider, villagers): same as the
 ## world texel, so sprite pixels line up with everything else.
 const SPRITE_PIXEL := TEXEL
-const FAR_ZOOM_MULTIPLIER := 1.3
 const FAR_ZOOM_FADE_RATE := 6.0
+## No zoom step is more than this many times as wide as the next closer one
+## (steps in between where whole pixel scales jump further).
+const STEP_RATIO_MAX := 1.34
+## Steps wider than the widest whole-pixel one (overview_zoom), at its pixel
+## scale: these times its view height. The first always; the others while
+## within max_view_height.
+const FAR_STEPS := [1.3, 1.69]
 @export_range(1, 16) var scale_min: int = 1
-@export_range(1, 64) var scale_max: int = 22
+## The closest zoom (window pixels per texel): a villager about a quarter of
+## the view's height, the lord on his horse a third.
+@export_range(1, 64) var scale_max: int = 9
 ## View height limit for regular steps (set by Main from the map size).
 var max_view_height: float = INF
 ## Current integer upscale factor (window pixels per texel). Read by PixelView.
 var pixel_scale: int:
 	get:
-		return maxi(_zoom_step, _scale_floor)
+		return _step_scale[_zoom_step] if _zoom_step >= 0 and _zoom_step < _step_scale.size() else _scale_floor
 ## View height of the widest regular step.
 var overview_zoom: float:
 	get:
@@ -57,8 +68,13 @@ var zoom_min: float = 12.0
 var zoom_max: float = 260.0
 var _wheel_accum := 0.0
 var _scale_floor := 1
-## The extra-wide step sits one below the smallest regular pixel scale.
-var _zoom_step := 4
+## The zoom steps, widest first (_update_zoom_range): their view heights and
+## pixel scales; _zoom_step indexes them (higher: closer).
+var _step_zoom := PackedFloat32Array()
+var _step_scale := PackedInt32Array()
+var _zoom_step := -1
+## The view height the steps were laid out for.
+var _range_h := 0.0
 var _far_zoom_blend := 0.0
 @export var pitch_min_deg: float = 15.0
 @export var pitch_max_deg: float = 85.0
@@ -141,9 +157,11 @@ func regular_zoom_fraction(zoom: float) -> float:
 	return clampf(inverse_lerp(zoom_min, overview_zoom, zoom), 0.0, 1.0)
 
 
+## Clouds and wind only past the widest whole-pixel step, full at the widest.
 func _far_zoom_target() -> float:
-	var fade_start := zoom_for_scale(mini(_scale_floor + 1, scale_max))
-	return smoothstep(fade_start, zoom_max, _zoom)
+	if zoom_max <= overview_zoom:
+		return 0.0
+	return smoothstep(overview_zoom, zoom_max, _zoom)
 
 
 ## Nearest integer pixel scale for a view height.
@@ -153,22 +171,73 @@ func scale_for_zoom(zoom: float) -> int:
 
 
 func _update_zoom_range() -> void:
-	# Widest regular step: the smallest pixel scale whose view still fits
+	# Widest whole-pixel step: the smallest pixel scale whose view still fits
 	# max_view_height (depends on the window height).
-	var at_extra_step := _zoom_step < _scale_floor
 	var h := get_viewport().get_visible_rect().size.y
+	var keep := _target_zoom * (h / _range_h if _range_h > 0.0 else 1.0)
+	var had_steps := not _step_zoom.is_empty()
+	_range_h = h
 	var s_min := scale_min
 	if max_view_height < INF:
 		s_min = maxi(s_min, ceili(TEXEL * h / max_view_height))
 	_scale_floor = mini(s_min, scale_max)
-	zoom_min = zoom_for_scale(scale_max)
-	zoom_max = overview_zoom * FAR_ZOOM_MULTIPLIER
-	_zoom_step = _scale_floor - 1 if at_extra_step else clampi(_zoom_step, _scale_floor, scale_max)
-	_target_zoom = _zoom_for_step(_zoom_step)
+	_step_zoom = PackedFloat32Array()
+	_step_scale = PackedInt32Array()
+	var over := zoom_for_scale(_scale_floor)
+	for k in range(FAR_STEPS.size() - 1, -1, -1):
+		var z: float = over * FAR_STEPS[k]
+		if k == 0 or z <= max_view_height:
+			_step_zoom.append(z)
+			_step_scale.append(_scale_floor)
+	for s in range(_scale_floor, scale_max + 1):
+		_step_zoom.append(zoom_for_scale(s))
+		_step_scale.append(s)
+		if s < scale_max:
+			# On to s + 1 in n steps of the same ratio, at s + 1's pixel scale.
+			var ratio := float(s + 1) / float(s)
+			var n := ceili(log(ratio) / log(STEP_RATIO_MAX))
+			for j in range(n - 1, 0, -1):
+				_step_zoom.append(zoom_for_scale(s + 1) * pow(ratio, float(j) / n))
+				_step_scale.append(s + 1)
+	zoom_min = _step_zoom[_step_zoom.size() - 1]
+	zoom_max = _step_zoom[0]
+	_zoom_step = _nearest_step(keep) if had_steps else _step_for(keep)
+	_target_zoom = _step_zoom[_zoom_step]
 
 
-func _zoom_for_step(step: int) -> float:
-	return zoom_max if step < _scale_floor else zoom_for_scale(step)
+## The step whose view height is nearest `zoom` (by ratio).
+func _nearest_step(zoom: float, from := 0, to := -1) -> int:
+	if to < 0:
+		to = _step_zoom.size() - 1
+	var best := from
+	var best_d := INF
+	for i in range(from, to + 1):
+		var d := absf(log(_step_zoom[i] / maxf(zoom, 0.01)))
+		if d < best_d:
+			best_d = d
+			best = i
+	return best
+
+
+## The step for a view height a level asks for (set_view): a step's own
+## height is that step; wider than the widest whole-pixel step, the nearest
+## wide one; else the whole-pixel step it rounds to (as levels chose their
+## views when there were only those).
+func _step_for(zoom: float) -> int:
+	for i in _step_zoom.size():
+		if absf(_step_zoom[i] - zoom) < 0.01:
+			return i
+	var whole := -1
+	for i in _step_zoom.size():
+		if absf(_step_zoom[i] - overview_zoom) < 0.01:
+			whole = i
+	if zoom > overview_zoom:
+		return _nearest_step(zoom, 0, whole)
+	var s := scale_for_zoom(zoom)
+	for i in _step_zoom.size():
+		if _step_scale[i] == s and absf(_step_zoom[i] - zoom_for_scale(s)) < 0.01:
+			return i
+	return _nearest_step(zoom)
 
 
 ## Called by Main when the map size changes.
@@ -181,11 +250,10 @@ func set_view(pos: Vector3, yaw: float, zoom: float, snap := true) -> void:
 	following = false
 	_target_pos = Vector3(pos.x, 0.0, pos.z)
 	_target_yaw = yaw
-	var extra_wide := zoom > (overview_zoom + zoom_max) * 0.5
-	_zoom_step = _scale_floor - 1 if extra_wide else scale_for_zoom(zoom)
-	_target_zoom = _zoom_for_step(_zoom_step)
+	_zoom_step = _step_for(zoom)
+	_target_zoom = _step_zoom[_zoom_step]
 	_target_tilt = 0.0
-	_home = {"pos": _target_pos, "yaw": yaw, "scale": pixel_scale, "extra_wide": extra_wide}
+	_home = {"pos": _target_pos, "yaw": yaw, "zoom": _target_zoom}
 	if snap:
 		position = _target_pos
 		_yaw = _target_yaw
@@ -237,8 +305,7 @@ func reset_view() -> void:
 		return
 	_target_pos = _home.pos
 	_target_yaw = _home.yaw
-	var step: int = _scale_floor - 1 if _home.extra_wide else maxi(_home.scale, _scale_floor)
-	_set_zoom_step(step, get_viewport().get_visible_rect().size * 0.5)
+	_set_zoom_step(_step_for(_home.zoom), get_viewport().get_visible_rect().size * 0.5)
 	_target_tilt = 0.0
 
 
@@ -328,12 +395,12 @@ func _pad_zoom(screen_pos: Vector2, amount: float) -> void:
 
 ## Switch zoom steps, keeping the ground point under the cursor in place.
 func _set_zoom_step(step: int, screen_pos: Vector2) -> void:
-	step = clampi(step, _scale_floor - 1, scale_max)
+	step = clampi(step, 0, _step_zoom.size() - 1)
 	if step == _zoom_step:
 		return
 	_zoom_step = step
 	var old_zoom := _target_zoom
-	_target_zoom = _zoom_for_step(step)
+	_target_zoom = _step_zoom[step]
 	if following:
 		return # Zoom around the character while locked.
 	var hit: Variant = _ground_point(screen_pos)

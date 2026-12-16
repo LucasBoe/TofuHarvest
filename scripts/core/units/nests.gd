@@ -212,6 +212,20 @@ func add(pos: Vector2, cells := PackedInt32Array()) -> Nest:
 	return n
 
 
+## Takes `n` off the map at once - no burst, no sound (a story wants no
+## nest there): its swamp feeds no monsters from now on. Its monsters go
+## with it (Monsters.nest_destroyed, the caller's: Land wires the signal
+## only for a nest poked to pieces).
+func remove(n: Nest) -> void:
+	if n == null or not n.alive:
+		return
+	n.alive = false
+	n.health = 0.0
+	if n.wobble:
+		n.wobble.kill()
+	n.node.visible = false
+
+
 ## The standing nest nearest to `p` (null if none).
 func nearest(p: Vector2) -> Nest:
 	var best: Nest = null

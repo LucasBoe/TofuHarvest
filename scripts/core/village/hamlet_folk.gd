@@ -1,8 +1,12 @@
 class_name HamletFolk
 extends Node3D
-## The neighbouring hamlet's folk (Village.hamlet_ids). Not the clan's
-## people - they just live there, pottering about between the well and
-## their huts. One of them stands by the well and wants a word: a "!" floats
+## The neighbouring hamlet's folk (Village.hamlet_ids) - a town, Jon's
+## village. Not the clan's people - they live there: most have work (their
+## post: in the fields, at the woodcamp, the reedcamp, the carpenter's, the
+## gatherer's), worked at as the villagers do (Villagers.work_frame_at, the
+## strokes' bits and the axe's chop: Villagers.work_hit_at), a break in the
+## town between bouts; at night they stay in the town. The rest potter about
+## between the well and the huts. One of them stands by the well and wants a word: a "!" floats
 ## over their head (from afar too, once the hamlet has been seen). When the
 ## player walks up, a speech bubble opens over them (SpeechBubble) with what
 ## they say; once it is said, the player's answers pop up in a bubble of their
@@ -38,8 +42,10 @@ const MARK_FAST := 4.0
 const MARK_LIT := 0.35
 const MARK_FILL := UIPalette.GOLD
 const MARK_FLASH := Color("fff6c8")
-## How many live there; the first is the one by the well.
+## How many live there: COUNT, and one more for each hut, up to COUNT_MAX;
+## the first is the one by the well.
 const COUNT := 3
+const COUNT_MAX := 12
 ## Their looks, [tunic, hair]: brighter than the clan's browns. (The talker,
 ## RECRUIT_NAME, is drawn as the village's specialists are instead,
 ## _specialist; the first look is theirs only if that sheet is missing.)
@@ -47,7 +53,26 @@ const LOOKS := [
 	[Color("4a90b0"), Color("d9823b")],
 	[Color("c0573e"), Color("3a2a20")],
 	[Color("d0a040"), Color("e8dcc0")],
+	[Color("5e9a5a"), Color("5a3a24")],
+	[Color("b06a9a"), Color("2c2018")],
+	[Color("3f7f86"), Color("c9a35a")],
+	[Color("c98a3a"), Color("7a4a2a")],
+	[Color("7a6ab0"), Color("b8b0a0")],
+	[Color("a8a04a"), Color("402c1c")],
+	[Color("4f6fa8"), Color("8a5a30")],
 ]
+## Work: what is done at each of the town's work places, and by how many
+## (Villagers.WORK kinds; the farm's in its fields, each field its own).
+const POSTS := {
+	"farm": ["hoe", 2], "woodcamp": ["axe", 2], "reedcamp": ["sickle", 2],
+	"carpenter": ["axe", 1], "gatherers": ["pick", 1],
+}
+## At their post this long (s, range), then a break: this many spots in the
+## town (range), then back - by day; at night they stay in the town.
+const WORK_TIME := Vector2(40.0, 90.0)
+const BREAK_STOPS := Vector2i(1, 1)
+## Where they stand round their work place (m, range from it).
+const POST_OFF := Vector2(1.3, 1.9)
 ## The sheet's (Villagers.SHEET) skin, and its hair and tunic browns
 ## the new colours are matched to (darker browns get darker colours).
 const SKIN := "f7be73"
@@ -147,6 +172,18 @@ class Folk:
 	var path_i := 0
 	var wait := 0.0
 	var anim := 0.0
+	## Their work: where (INF: none), what with (Villagers.WORK kinds),
+	## where the strokes land; seconds of it left (> 0: at it), into it, the
+	## frame of its row last shown.
+	var post := Vector2.INF
+	var tool := ""
+	var face := Vector2.ZERO
+	var work := 0.0
+	var work_t := 0.0
+	var beat := -1
+	## On the way to the post; town spots left to see on a break.
+	var to_post := false
+	var stops := 0
 
 var _map: Land
 var _lord: PlayerRider
@@ -168,6 +205,8 @@ var _answers := PackedStringArray()
 var _said := false
 var _next := ""
 var _beat := 0.0
+## The clock at the last talk frame while paused (_talk: real seconds).
+var _beat_tick := 0
 var _mark_base: Texture2D
 var _mark_lit: Texture2D
 var _mark_beat := 0.0
@@ -289,32 +328,100 @@ func build() -> void:
 		return
 	_rng.seed = _map.settings.world_seed + 77
 	var paths := _map.player_paths
-	# Spots to stand about: around the well and in the hamlet's cells.
-	for i in 10:
-		var c := _map.generator.cells[vl.hamlet_ids[i % vl.hamlet_ids.size()]].centroid
+	# Spots to stand about: round the well and in the town's cells.
+	var town: PackedInt32Array = vl.hamlet_walled if not vl.hamlet_walled.is_empty() else vl.hamlet_ids
+	for i in maxi(10, town.size() * 3):
+		var c := _map.generator.cells[town[i % town.size()]].centroid
 		var p := c + Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(1.8, 4.5)
 		_spots.append(paths.walkable_position(p))
+	var posts := _posts(vl)
+	var huts := 0
+	for hb in vl.hamlet_buildings:
+		if hb.def_id == "hut":
+			huts += 1
+	var count := clampi(COUNT + huts, COUNT, COUNT_MAX)
 	var src := Villagers.rgba(load(Villagers.SHEET))
 	var recruit := Villagers.CRAFT_SHEET % RECRUIT_CRAFT
 	if not ResourceLoader.exists(recruit):
 		recruit = Villagers.SPECIALIST_SHEET
-	for i in COUNT:
+	var vg := _map.villagers()
+	var night := _map.is_night()
+	for i in count:
 		var f := Folk.new()
 		var look: Array = LOOKS[i % LOOKS.size()]
-		if i == 0 and recruiting and ResourceLoader.exists(recruit):
+		var talker := i == 0 and recruiting
+		if talker and ResourceLoader.exists(recruit):
 			# The talker, a master of their craft: a specialist to look at, in
 			# the craft's hat - in undyed cloth, not of the clan (yet).
 			f.sprite = _sprite(_specialist(Villagers.rgba(load(recruit)), Villagers.OUTSIDER_TUNIC))
 			f.sprite.modulate = Villagers.SPEC_LIGHT # (as the village's specialists)
-		else:
+		elif talker or vg == null:
 			f.sprite = _sprite(_dressed(src, look[0], look[1]))
+		else:
+			# The villagers' whole sheet in their colours: they work as they do.
+			f.sprite = _sprite(vg.folk_sheet(look[0], look[1]), vg.sheet_rows())
 		add_child(f.sprite)
-		# The talker by the well, on the camera side; the others somewhere about.
-		f.pos = paths.walkable_position(vl.hamlet_center + Vector2(0.3, 1.5)) if i == 0 and recruiting \
-			else _spots[_rng.randi() % _spots.size()]
+		if not talker and vg != null and not posts.is_empty():
+			var post: Array = posts.pop_front()
+			f.post = post[0]
+			f.face = post[1]
+			f.tool = post[2]
+		# The talker by the well, on the camera side; those with work at it
+		# (by day, a while in already), the others somewhere about.
+		if talker:
+			f.pos = paths.walkable_position(vl.hamlet_center + Vector2(0.3, 1.5))
+		elif f.post != Vector2.INF and not night:
+			f.pos = f.post
+			f.work = _rng.randf_range(WORK_TIME.x * 0.25, WORK_TIME.y)
+			f.work_t = _rng.randf() * 2.0
+		else:
+			f.pos = _spots[_rng.randi() % _spots.size()]
 		f.wait = _rng.randf_range(0.5, 4.0)
 		_folk.append(f)
 		_place(f)
+
+
+## The town's work places' posts (POSTS), shuffled: [where (walkable), where
+## the strokes land, the tool] each.
+func _posts(vl: Village) -> Array:
+	var out: Array = []
+	var paths := _map.player_paths
+	var gen := _map.generator
+	for hb in vl.hamlet_buildings:
+		if not POSTS.has(hb.def_id):
+			continue
+		var at := Vector2(hb.node.position.x, hb.node.position.z)
+		var tool: String = POSTS[hb.def_id][0]
+		var n: int = POSTS[hb.def_id][1]
+		if hb.def_id == "farm" and not vl.hamlet_fields.is_empty():
+			# In the fields: hoeing along the rows.
+			for id in vl.hamlet_fields:
+				var c := gen.cells[id].centroid
+				for k in n:
+					var p := paths.walkable_position(c + Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(0.6, 2.6))
+					out.append([p, p + Vector2.from_angle(_rng.randf() * TAU) * 0.6, tool])
+			continue
+		# Round the work place: out from the town's middle (the woods, the
+		# water), a little either way.
+		var out_dir := (at - vl.hamlet_center).normalized() if at.distance_to(vl.hamlet_center) > 0.5 else Vector2.DOWN
+		if hb.def_id == "reedcamp":
+			var wd: Vector2 = vl._wet_dir(gen.cells[hb.cell_id])
+			if wd != Vector2.ZERO:
+				out_dir = wd
+		for k in n:
+			var d := out_dir.rotated(_rng.randf_range(-0.9, 0.9))
+			var p := paths.walkable_position(at + d * _rng.randf_range(POST_OFF.x, POST_OFF.y))
+			out.append([p, p + d * 0.6, tool])
+	for i in range(out.size() - 1, 0, -1): # (shuffled, on the hamlet's dice)
+		var j := _rng.randi_range(0, i)
+		var t: Variant = out[i]
+		out[i] = out[j]
+		out[j] = t
+	return out
+
+
+func _exit_tree() -> void:
+	LevelTalk.hold_speed(self, false)
 
 
 func _process(delta: float) -> void:
@@ -335,16 +442,55 @@ func _process(delta: float) -> void:
 			_talk(delta)
 
 
-## Stands a while, then walks to another spot.
+## Works a bout at their post (if they have one, by day), then a break in
+## the town and back; else stands a while, then walks to another spot.
 func _wander(f: Folk, delta: float) -> void:
 	if _walk(f, SPEED, delta):
 		return
+	if f.to_post:
+		f.to_post = false
+		f.work = _rng.randf_range(WORK_TIME.x, WORK_TIME.y)
+		f.work_t = 0.0
+		f.beat = -1
+	if f.work > 0.0:
+		f.work -= delta
+		if _map.is_night():
+			f.work = minf(f.work, 0.5) # (home at nightfall)
+		_work(f, delta)
+		if f.work <= 0.0:
+			f.sprite.frame = 0
+			f.stops = _rng.randi_range(BREAK_STOPS.x, BREAK_STOPS.y)
+			f.wait = _rng.randf_range(1.0, 3.0)
+		return
 	f.sprite.frame = 0
 	f.wait -= delta
-	if f.wait <= 0.0:
-		f.wait = _rng.randf_range(3.0, 8.0)
-		f.path = _map.player_paths.path(f.pos, _spots[_rng.randi() % _spots.size()])
-		f.path_i = 0
+	if f.wait > 0.0:
+		return
+	f.wait = _rng.randf_range(3.0, 8.0)
+	f.path_i = 0
+	if f.post != Vector2.INF and f.stops <= 0 and not _map.is_night():
+		f.path = _map.player_paths.path(f.pos, f.post)
+		f.to_post = not f.path.is_empty() or f.pos.distance_to(f.post) < 0.5
+		return
+	f.stops -= 1
+	f.path = _map.player_paths.path(f.pos, _spots[_rng.randi() % _spots.size()])
+
+
+## A bout of work at the post: the tool's strokes (as the villagers'),
+## turned to where they land; each landing throws its bits.
+func _work(f: Folk, delta: float) -> void:
+	var vg := _map.villagers()
+	f.work_t += delta
+	var w: Array = vg.work_frame_at(f.tool, f.work_t)
+	if int(w[0]) < 0:
+		f.sprite.frame = 0
+		return
+	f.sprite.frame = int(w[0])
+	_face(f, f.face - f.pos)
+	if int(w[1]) != f.beat:
+		f.beat = int(w[1])
+		if f.beat == Villagers.work_hit_frame(f.tool):
+			vg.work_hit_at(f.tool, f.pos, f.face)
 
 
 ## Walks f on along its path at `speed` (slower on rough ground; at most
@@ -578,9 +724,17 @@ func _talk(delta: float) -> void:
 	# Turns: the talker's line typed out, then the lord's answers; once he
 	# said one (and a beat passed), the talker goes on (or the talk ends). A
 	# line without answers ends the talk a beat after it is typed.
+	# The beats count real seconds (paused or at 8x the talk goes on as at 1x).
+	var real := delta / Engine.time_scale if Engine.time_scale > 0.0 else 0.0
+	if Engine.time_scale <= 0.0:
+		var now := Time.get_ticks_usec()
+		real = clampf((now - _beat_tick) / 1e6, 0.0, 0.1) if _beat_tick > 0 else 0.0
+		_beat_tick = now
+	else:
+		_beat_tick = 0
 	if _said:
 		if not _reply.typing():
-			_beat -= delta
+			_beat -= real
 			if _beat <= 0.0:
 				_said = false
 				if _next == "":
@@ -589,7 +743,7 @@ func _talk(delta: float) -> void:
 				_open(_next)
 	elif _answers.is_empty():
 		if not _bubble.typing():
-			_beat -= delta
+			_beat -= real
 			if _beat <= 0.0:
 				_end_talk()
 				return
@@ -640,6 +794,8 @@ func _open(id: String) -> void:
 		_answers.append(a[0])
 	_bubble.say((d[0] as String).format({"want": _want_words()}), PackedStringArray())
 	_bubble.visible = true
+	if not _auto:
+		LevelTalk.hold_speed(self, true) # (a talk: the game at 1x till it ends)
 	if _reply.visible:
 		_reply.close() # (laid out once it has closed)
 	elif not _answers.is_empty():
@@ -664,6 +820,7 @@ func _close() -> void:
 	if _bubble:
 		_bubble.close()
 		_reply.close()
+	LevelTalk.hold_speed(self, false)
 	_said = false
 	if _rig:
 		_rig.unframe()
@@ -715,10 +872,11 @@ func _cmd_recruit(args: PackedStringArray) -> String:
 		_lord.map_position().distance_to(t.pos), t.pos.distance_to(Vector2(fp.x, fp.z))]
 
 
-func _sprite(tex: Texture2D) -> Sprite3D:
+func _sprite(tex: Texture2D, rows := 1) -> Sprite3D:
 	var s := Sprite3D.new()
 	s.texture = tex
 	s.hframes = FRAMES
+	s.vframes = rows
 	s.pixel_size = CameraController.SPRITE_PIXEL
 	s.centered = false
 	s.offset = Vector2(-tex.get_width() / float(FRAMES) * 0.5, 0)
@@ -777,4 +935,4 @@ static func _specialist(src: Image, tunic: Color) -> ImageTexture:
 ## Pixels from `f`'s feet to the top of their frame (the talker, drawn as a
 ## specialist, stands taller than the others).
 static func _tall(f: Folk) -> float:
-	return float(f.sprite.texture.get_height())
+	return float(f.sprite.texture.get_height()) / f.sprite.vframes

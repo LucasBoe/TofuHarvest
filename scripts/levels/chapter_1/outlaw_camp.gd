@@ -2,7 +2,7 @@ class_name OutlawCamp
 extends Node
 ## Chapter I (RoadHome): the outlaws' camp - an old watch fort fallen to
 ## ruin across the eastern river, past the smiths, in the swamp among the
-## nests (docs/chapter_1_review/second_half_options.md, "The story
+## nests (docs/chapter_1_second_half.md, "The story
 ## (decided)"). They keep its fires burning all night to hold the beasts
 ## off, and its smoke trail shows from far off, day and night: the scout and
 ## the lord find it by that. The war band marches there - by night more

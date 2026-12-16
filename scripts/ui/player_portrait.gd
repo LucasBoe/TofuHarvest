@@ -5,6 +5,7 @@ extends VBoxContainer
 ## and to its left one card for the spearmen selected - with more than one,
 ## cards stacked behind it to the left and their count left of those.
 ## Spearmen selected without the lord sit at the right edge on their own.
+## Under each card its health bars: the lord's, one per spearman selected.
 ## Under the lord's, while he is selected and carries something: his horse's
 ## pack, a slot per item he can carry (PlayerRider.CARRY_MAX), filled with what
 ## he carries. Clicking an item puts it back into a storage (pack_item_clicked:
@@ -91,6 +92,26 @@ class Card extends Control:
 		set(value):
 			badge = value
 			queue_redraw()
+	## Health bars under the front card, one per entry: its filled pixels
+	## (0 .. the art's width - 2) - the lord's, or each selected spearman's,
+	## weakest first (PlayerPortrait._refresh_health).
+	var bars := PackedInt32Array():
+		set(value):
+			if value != bars:
+				bars = value
+				queue_redraw()
+	## Room kept under the art for this many bars (every card the same, so
+	## the portraits stay level side by side).
+	var bar_rows := 0:
+		set(value):
+			if value != bar_rows:
+				bar_rows = value
+				_resize()
+	## The bars: this far under the art (clear of the padlock's overhang),
+	## each BAR_ROW rows (its fill, then the ink between), at most MAX_BARS.
+	const BAR_GAP := 3
+	const BAR_ROW := 3
+	const MAX_BARS := 6
 
 	## Left-clicked.
 	signal clicked
@@ -102,8 +123,17 @@ class Card extends Control:
 
 	func _resize() -> void:
 		var s := art.get_size() if art else Vector2.ZERO
-		custom_minimum_size = s + Vector2(STEP * behind, 0)
+		var under := BAR_GAP + 1 + BAR_ROW * bar_rows if bar_rows > 0 else 0
+		custom_minimum_size = s + Vector2(STEP * behind, under)
 		queue_redraw()
+
+	## Filled pixels of a bar for a share of health (0..1): one at least
+	## while any is left.
+	func bar_px(share: float) -> int:
+		var full := int(art.get_width()) - 2 if art else 0
+		if share <= 0.0 or full <= 0:
+			return 0
+		return clampi(ceili(share * full), 1, full)
 
 	func _draw() -> void:
 		if art == null:
@@ -114,6 +144,20 @@ class Card extends Control:
 		var front := Vector2(behind * STEP, 0)
 		draw_rect(Rect2(front, s), FRONT)
 		draw_texture_rect(art, Rect2(front, s), false)
+		if not bars.is_empty():
+			# As the bars over heads (Villagers.health_bar_texture): an ink
+			# rim, green - gold at half, red at a quarter - over the slot.
+			var full := int(s.x) - 2
+			var top := front + Vector2(0, s.y + BAR_GAP)
+			draw_rect(Rect2(top, Vector2(s.x, 1 + BAR_ROW * bars.size())), UIPalette.INK)
+			for k in bars.size():
+				var at := top + Vector2(1, 1 + BAR_ROW * k)
+				var n := clampi(bars[k], 0, full)
+				var f := float(n) / maxf(full, 1.0)
+				draw_rect(Rect2(at, Vector2(full, 2)), UIPalette.SLOT)
+				if n > 0:
+					var col := UIPalette.HP if f > 0.5 else (UIPalette.GOLD if f > 0.25 else UIPalette.XP)
+					draw_rect(Rect2(at, Vector2(n, 2)), col)
 		if badge:
 			draw_texture(badge, front + Vector2(-3, s.y - badge.get_height() + 2))
 
@@ -139,7 +183,10 @@ func _ready() -> void:
 	_men_count = Label.new()
 	_men_count.name = "Count"
 	_men_count.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_men_count.size_flags_vertical = Control.SIZE_SHRINK_END
+	# Level with the card's art's foot (the health bars hang under it).
+	_men_count.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	_men_count.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	_men_count.custom_minimum_size.y = SPEARMAN.get_height()
 	_men_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_men.add_child(_men_count)
 	# A fixed width, whole pixels, so the count's text never shifts the cards.
@@ -190,6 +237,10 @@ func _refresh() -> void:
 	_pack.visible = lord and show_pack and player.carried() > 0
 	var n := spearmen.selection().size() if spearmen else 0
 	_men.visible = n > 0
+	# The first one's own face (Harl, Odo: Spearmen.portrait), else the spearmen's.
+	var face := spearmen.portrait(spearmen.selection()[0]) if n > 0 else null
+	if (face if face else SPEARMAN) != _men_card.art:
+		_men_card.art = face if face else SPEARMAN
 	_men_card.behind = n - 1
 	_men_count.visible = n > 1
 	_men_count.text = "x%d" % n
@@ -226,6 +277,8 @@ func _process(delta: float) -> void:
 		_hint_for(HINT_TIME)
 	_free = free
 	_pressed = false
+	if visible:
+		_refresh_health()
 	if _hint_left > 0.0:
 		_hint_left -= delta
 		if _hint_left <= 0.0 or locked or FollowLesson.learned():
@@ -255,6 +308,32 @@ func _hint_for(secs: float) -> void:
 		_hint.modulate.a = 0.0
 		create_tween().tween_property(_hint, "modulate:a", 1.0, 0.2)
 	_place.call_deferred()
+
+
+## The health bars under the cards: the lord's, and each selected
+## spearman's (weakest first, the first Card.MAX_BARS). Both cards keep room
+## for as many as either shows.
+func _refresh_health() -> void:
+	var lord := PackedInt32Array()
+	if _lord.visible and player:
+		lord.append(_lord.bar_px(player.health / PlayerRider.MAX_HEALTH))
+	var men := PackedInt32Array()
+	if _men.visible and spearmen:
+		var shares: Array[float] = []
+		for i: int in spearmen.selection():
+			var m := spearmen.man(i)
+			if m:
+				shares.append(m.health / m.max_health)
+		shares.sort()
+		for f: float in shares.slice(0, Card.MAX_BARS):
+			men.append(_men_card.bar_px(f))
+	_lord.bars = lord
+	_men_card.bars = men
+	var rows := maxi(lord.size(), men.size())
+	if rows != _lord.bar_rows:
+		_lord.bar_rows = rows
+		_men_card.bar_rows = rows
+		_place.call_deferred()
 
 
 ## His card clicked: what Space does - the camera back on him, following.

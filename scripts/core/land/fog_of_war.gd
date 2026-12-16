@@ -16,6 +16,9 @@ extends Node
 ## eat up a sight line, at DENSE_HI it is used up after FOREST_SIGHT units -
 ## one sees into a forest's edge, not through it. Lone trees, bushes and
 ## swamp snags don't block. A felled tree (tree_removed) thins it again.
+## Forest nobody can walk through (`walls`: WalkPaths' blocked forest) is a
+## wall to sight as well, however few trees stand in it: one sees WALL_SIGHT
+## units into it, not through - what one can't walk to, one can't see.
 ##
 ## Line of sight: a source's circle is walked outward in order of distance,
 ## each texel from its parent (the texel one step back toward the center), so
@@ -38,6 +41,8 @@ const DENSE_HI := 0.13
 const FOREST_SIGHT := 5.0
 ## Box blur radius of the tree density (texels).
 const BLUR := 3
+## Sight into forest nobody walks through (walls): this far, at most.
+const WALL_SIGHT := 3.0
 ## Line-of-sight work per frame (a few sources each).
 const BUDGET_USEC := 2500
 ## Texture uploads at most this often (s, real time); the shade blends over it.
@@ -68,6 +73,11 @@ var _h := 0
 ## texel of sight line.
 var _trees := PackedFloat32Array()
 var _opacity := PackedFloat32Array()
+## Where nobody walks for the forest (set by Land before build:
+## walls(p: Vector2) -> bool; unset: the trees alone block), and per texel
+## whether it is such a wall (1).
+var walls: Callable
+var _wall := PackedByteArray()
 ## Texels first seen this frame, and all ever seen: the box round them
 ## (texel coords; lo.x > hi.x: none).
 var _grew_lo := Vector2i(1 << 30, 1 << 30)
@@ -124,6 +134,9 @@ func build(gen: LandGenerator, trees: PackedVector2Array) -> void:
 	_bytes.resize(_w * _h * 2)
 	_cache.clear()
 	_dirty.clear()
+	_wall = PackedByteArray()
+	_wall.resize(_w * _h)
+	_sample_walls(0, 0, _w - 1, _h - 1)
 	set_trees(trees)
 	_image = Image.create_from_data(_w, _h, false, Image.FORMAT_RG8, _bytes)
 	tex_prev = ImageTexture.create_from_image(_image)
@@ -161,6 +174,48 @@ func tree_removed(pos: Vector2) -> void:
 		var c: Array = _cache[k]
 		if Vector2(c[0] - x, c[1] - z).length() <= c[2] + BLUR + 1:
 			_dirty[k] = true
+
+
+## The forest in `area` (map space) was cut back or opened up (a camp, an
+## outpost laid in it): its walls looked at again, sight there anew.
+func refresh_walls(area: Rect2) -> void:
+	if _w == 0 or not walls.is_valid():
+		return
+	var lo := ((area.position - origin) / CELL).floor()
+	var hi := ((area.end - origin) / CELL).floor()
+	var x0 := maxi(int(lo.x), 0)
+	var z0 := maxi(int(lo.y), 0)
+	var x1 := mini(int(hi.x), _w - 1)
+	var z1 := mini(int(hi.y), _h - 1)
+	if x0 > x1 or z0 > z1:
+		return
+	_sample_walls(x0, z0, x1, z1)
+	_update_opacity(x0, z0, x1, z1)
+	var mid := Vector2((x0 + x1) * 0.5, (z0 + z1) * 0.5)
+	var half := Vector2(x1 - x0, z1 - z0).length() * 0.5
+	for k: Variant in _cache:
+		var c: Array = _cache[k]
+		if Vector2(c[0], c[1]).distance_to(mid) <= c[2] + half + 1:
+			_dirty[k] = true
+
+
+## Texels (x0, z0)-(x1, z1) (inclusive): walls or not (walls()).
+func _sample_walls(x0: int, z0: int, x1: int, z1: int) -> void:
+	if not walls.is_valid():
+		return
+	for z in range(z0, z1 + 1):
+		for x in range(x0, x1 + 1):
+			var p := origin + (Vector2(x, z) + Vector2(0.5, 0.5)) * CELL
+			_wall[z * _w + x] = 1 if bool(walls.call(p)) else 0
+
+
+## A texel's opacity: its trees' (a BLUR box `trees_in_box` round it), or a
+## wall's if it is one.
+func _opacity_at(i: int, trees_in_box: float) -> float:
+	var o := _opacity_of(trees_in_box)
+	if not _wall.is_empty() and _wall[i] == 1:
+		o = maxf(o, CELL / WALL_SIGHT)
+	return o
 
 
 ## Is `p` (map position) in sight right now? (Off: always.)
@@ -345,7 +400,7 @@ func _rebuild_opacity() -> void:
 				sum += rows[(z + BLUR) * _w + x]
 			if z - BLUR - 1 >= 0:
 				sum -= rows[(z - BLUR - 1) * _w + x]
-			_opacity[z * _w + x] = _opacity_of(sum)
+			_opacity[z * _w + x] = _opacity_at(z * _w + x, sum)
 
 
 ## Opacity of the texels in the box (x0, z0)-(x1, z1), anew.
@@ -356,7 +411,7 @@ func _update_opacity(x0: int, z0: int, x1: int, z1: int) -> void:
 			for bz in range(maxi(z - BLUR, 0), mini(z + BLUR, _h - 1) + 1):
 				for bx in range(maxi(x - BLUR, 0), mini(x + BLUR, _w - 1) + 1):
 					sum += _trees[bz * _w + bx]
-			_opacity[z * _w + x] = _opacity_of(sum)
+			_opacity[z * _w + x] = _opacity_at(z * _w + x, sum)
 
 
 ## The circle of radius `r` (texels): offsets sorted by distance, each with

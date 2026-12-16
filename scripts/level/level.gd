@@ -28,6 +28,8 @@ extends Node3D
 ##   _build_pause_menu()     the Esc menu (master volume; add settings)
 ##   _make_controls()        a PlayerControls (or a subclass)
 ##   _frame_start()          the opening view
+##   (compass)               bottom right on the UI layer (Compass); north
+##                           is up at the opening 30-degree turn
 ##   _level_ready()          the level's own setup
 ##   _dev_args()             command-line checks (`args`: shots, perf, ...)
 ##
@@ -88,6 +90,8 @@ var controls: PlayerControls
 var in_cutscene := false
 var audio: LevelAudio
 var pause_menu: PauseMenu
+## The HUD's compass, turning with the camera (Compass).
+var compass: Compass
 ## Layer for overlays drawn in screen pixels, over the world: speech bubbles
 ## (world pixels), the selection box.
 var hud: CanvasLayer
@@ -163,6 +167,7 @@ func _ready() -> void:
 	_add_vignette()
 	set_pixel_cursor()
 	_frame_start()
+	compass = Compass.add_to(self)
 	if xray:
 		# Once everything has moved this frame (the camera, the player).
 		RenderingServer.frame_pre_draw.connect(_update_xray)

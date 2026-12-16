@@ -139,6 +139,8 @@ func _spec() -> Array:
 		if int(site.get("trees", 0)) > 0:
 			var t := int(site.trees)
 			out.append(["note", "%d %s to fell before building starts" % [t, "tree" if t == 1 else "trees"]])
+		elif site.get("kept", false):
+			pass # (a story's own crew builds it: no carpenter is waited for)
 		elif map.villagers().carpenter_count() == 0:
 			out.append(["note", "No carpenter: helpers bring the materials, but nobody builds. A wanderer may come by."])
 		elif lying > 0:
@@ -195,8 +197,8 @@ func _spec() -> Array:
 		if not info.crew.is_empty():
 			out.append(["names", info.crew])
 		if stopped:
-			out.append(["note", "Stopped - its crew went back to helping." if info.crew.is_empty() \
-				else "Stopped - its crew go back to helping once their loads are in."])
+			out.append(["note", "Stopped - its crew took open places elsewhere, or went helping." if info.crew.is_empty() \
+				else "Stopped - its crew move on once their loads are in."])
 		elif farm:
 			out.append(["note", "One farmer per field."])
 		var open := int(info.max_workers) - int(info.workers)
@@ -207,7 +209,7 @@ func _spec() -> Array:
 			if stopped:
 				out.append(["action", "", "Resume work", "Hire its crew again from the helpers.", true, "resume"])
 			else:
-				out.append(["action", "", "Stop work", "Its crew goes back to helping (building, carrying).", true, "stop"])
+				out.append(["action", "", "Stop work", "Its crew takes open places at other workplaces first, the rest help (building, carrying).", true, "stop"])
 	if _building.def_id == "farm":
 		# Fields: the farm ploughs them next to it, one after another.
 		var fi := map.villagers().farm_info(_building)
@@ -314,6 +316,8 @@ func _dig_spec(out: Array) -> void:
 func _forge_spec(out: Array, seats: Dictionary) -> void:
 	var fi := map.villagers().forge_info(_building)
 	out.append(["row", "Tools in store", "%d / %d" % [fi.tools, fi.cap], "tools"])
+	if int(fi.get("ready", 0)) > 0:
+		out.append(["note", "%d made, by the anvil: carried to the store %d at a time." % [int(fi.ready), Villagers.CARRY_LOAD]])
 	if bool(fi.making) or float(fi.progress) > 0.0:
 		out.append(["note", "Making a tool."])
 		out.append(["bar", int(round(float(fi.progress) * 100.0)), 100])

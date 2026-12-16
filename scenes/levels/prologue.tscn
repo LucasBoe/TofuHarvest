@@ -1,4 +1,4 @@
-[gd_scene load_steps=51 format=4 uid="uid://cacxgn255j1yv"]
+[gd_scene load_steps=53 format=4 uid="uid://cacxgn255j1yv"]
 
 [ext_resource type="Script" uid="uid://blbyfndg8nmpg" path="res://scripts/levels/prologue/prologue.gd" id="1_level"]
 [ext_resource type="Script" uid="uid://d3gjhho7b7yiv" path="res://scripts/level/props/paved_floor.gd" id="2_floor"]
@@ -49,6 +49,8 @@
 [ext_resource type="Script" path="res://scripts/levels/prologue/mood/light_shaft.gd" id="70_light_shaft"]
 [ext_resource type="Script" path="res://scripts/level/props/castle_tower.gd" id="71_tower"]
 [ext_resource type="AudioStream" uid="uid://dfsv1smmd1s02" path="res://audio/music/st_anthonys_fire.mp3" id="72_music"]
+[ext_resource type="Texture2D" uid="uid://ca4hhrvrbhbeq" path="res://sprites/characters/harl_spritesheet.png" id="73_harl"]
+[ext_resource type="Texture2D" uid="uid://bv282n4pka6ld" path="res://sprites/characters/odo_spritesheet.png" id="74_odo"]
 
 [sub_resource type="Environment" id="Env"]
 background_mode = 1
@@ -2622,6 +2624,41 @@ display_name = "Palace guard"
 flip = true
 metadata/bubble = Color(0.145098, 0.133333, 0.121569, 1)
 metadata/lines = PackedStringArray("The ~Emperor~ is expecting you, my lord.", "Through the library and up the bridge. He\'s on the ~terrace~.")
+
+[node name="Men" type="Node3D" parent="Flow"]
+
+[node name="Harl" type="Node3D" parent="Flow/Men"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 46.6, 13, 0.6)
+script = ExtResource("9_figure")
+art = ExtResource("73_harl")
+cell = Vector2i(12, 13)
+rows = PackedStringArray("walk")
+walk_loop = true
+display_name = "Harl"
+solid = false
+flip = true
+speed = 1.8
+metadata/bubble = Color(0.352941, 0.14902, 0.12549, 1)
+metadata/voice = 0.9
+metadata/lines = PackedStringArray("Stay close, my lord.")
+
+[node name="Odo" type="Node3D" parent="Flow/Men"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 46, 13, 3.8)
+script = ExtResource("9_figure")
+art = ExtResource("74_odo")
+cell = Vector2i(12, 13)
+rows = PackedStringArray("walk")
+walk_loop = true
+display_name = "Odo"
+solid = false
+flip = true
+speed = 1.8
+metadata/bubble = Color(0.121569, 0.290196, 0.25098, 1)
+metadata/voice = 1.12
+metadata/lines = PackedStringArray("Say the word, my lord.")
+
+[node name="Door" type="Marker3D" parent="Flow/Men"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.95, 11.48, -21.7)
 
 [node name="Emperor" type="Node3D" parent="Flow"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 16.88, -68.3)

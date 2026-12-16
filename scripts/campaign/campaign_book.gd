@@ -46,6 +46,11 @@ const PAGE_DARK := Color("b39b6d")
 const PAGE_EDGE := Color("94784e")
 const INK_RED := Color("6e2418")
 const INK_FADED := Color("a08a62")
+## A finished chapter's entry (Campaign.entry): its ink, how far it sits in
+## from the row's left, the room under it.
+const INK_BROWN := Color("4e3b26")
+const ENTRY_INDENT := 8
+const ENTRY_PAD := 8
 
 var _book: Control
 var _black: ColorRect
@@ -83,8 +88,9 @@ func _ready() -> void:
 	var heading := _label(Rect2i(PAGE.position.x, 22, PAGE.size.x, 36), INK_RED, HEADLINE, 32)
 	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	heading.text = "Chronicle"
+	var y := LIST.position.y
 	for i in Campaign.count():
-		_row(i)
+		y = _row(i, y)
 	_sandbox_row()
 
 	var quit := Button.new()
@@ -134,11 +140,29 @@ func _leave(go: Callable) -> void:
 	go.call()
 
 
-## Chapter `i`'s row: its full name, and at the right Begin / Play again or
-## the padlock (its tooltip says what to finish first); a faint line under.
-func _row(i: int) -> void:
+## Chapter `i`'s row at `y`: its full name, and at the right Begin / Play
+## again or the padlock (its tooltip says what to finish first); finished,
+## its entry under it in brown ink (Campaign.entry: how it went); a faint
+## line under. Where the next row goes.
+func _row(i: int, y: int) -> int:
 	var open := Campaign.unlocked(i)
-	var y := LIST.position.y + i * ROW
+	var bottom := y + ROW
+	var text := Campaign.entry(i) if Campaign.finished(i) else ""
+	if text != "":
+		var w := LIST.size.x - ENTRY_INDENT
+		var e := Label.new()
+		e.position = Vector2(LIST.position.x + ENTRY_INDENT, y + ROW - 4)
+		e.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		e.text = text
+		e.mouse_filter = MOUSE_FILTER_IGNORE
+		e.add_theme_color_override("font_color", INK_BROWN)
+		e.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0))
+		_book.add_child(e)
+		e.size = Vector2(w, 0)
+		# (Its lines as the label sets them, the theme's spacing included.)
+		var h := e.get_line_count() * (e.get_line_height() + e.get_theme_constant("line_spacing"))
+		e.size = Vector2(w, h)
+		bottom = y + ROW - 4 + h + ENTRY_PAD
 	var title := _label(Rect2i(LIST.position.x, y + 7, LIST.size.x - 110, 18),
 			INK_RED if open else INK_FADED, HEADLINE, 16)
 	title.text = Campaign.full_name(i)
@@ -152,10 +176,11 @@ func _row(i: int) -> void:
 		_book.add_child(lock)
 	var line := ColorRect.new()
 	line.color = PAGE_SHADE
-	line.position = Vector2(LIST.position.x, y + ROW - 1)
+	line.position = Vector2(LIST.position.x, bottom - 1)
 	line.size = Vector2(LIST.size.x, 1)
 	line.mouse_filter = MOUSE_FILTER_IGNORE
 	_book.add_child(line)
+	return bottom
 
 
 ## The sandbox's row at the page's foot (under its rule: _book_image): its

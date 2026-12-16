@@ -20,8 +20,8 @@ extends Node3D
 ## is speared or gone; within PROVOKE it turns on him (Monsters.provoke)
 ## and dives - he stabs it as it comes. Then back to his charge.
 ##
-## He sleeps whenever he can: standing at his spot REST_AFTER seconds (and
-## a bit of his own), with nothing to go for, he lies down there (_asleep) -
+## He sleeps when he can: standing at his spot REST_AFTER seconds (and a
+## bit of his own), with nothing to go for, he lies down there (_asleep) -
 ## his spear laid before him, his torch planted at his head (still burning,
 ## still keeping the monsters off). Up the moment his charge moves on, he is
 ## sent somewhere, a monster dives near or one hits him.
@@ -59,6 +59,9 @@ extends Node3D
 
 ## A hit that took health, including a lethal hit.
 signal damaged(pos: Vector2)
+## A spared man (Spearman.spared: a story's own) took a hit that would have
+## killed him: he stands at 0 health, the story takes it from there.
+signal felled(index: int)
 
 signal selected_changed(index: int)
 ## Spearman `index` finished the work he was given (work(); `tag`: its).
@@ -72,6 +75,12 @@ signal struck(kind: String, at: Vector2)
 ## in the clan's colour (Villagers.CLAN_TUNIC, drawn so) and mail - the
 ## villagers' rows (Villagers.SHEET: walk, bend, stab).
 const SHEET := "res://sprites/characters/spearman_spritesheet.png"
+## A man of his own (dress(): the lord's own men, Harl and Odo - in the
+## lord's navy, no mail, each his head and build): his body, drawn in
+## SHEET's cells with the hands where SHEET has them (and <look>_sleep.png
+## beside it); his face.
+const LOOK := "res://sprites/characters/%s_spritesheet.png"
+const LOOK_PORTRAIT := "res://sprites/characters/portraits/%s.png"
 const SPEAR := "res://sprites/weapons/spear_spritesheet.png"
 ## Body frame size (SHEET's), frames per row, and the rows used.
 const CELL := Vector2i(Villagers.SPEC_W, Villagers.SPEC_H)
@@ -123,8 +132,13 @@ const BODY_PX := 6.5
 ## Health: between a villager's (10) and the player's (40); per second out in
 ## the cold / in the fire's warmth (heated cells).
 const MAX_HEALTH := 20.0
+## A story's spared man's (Harl and Odo: their fall is the lord's - the
+## user, 2026-12-15, after they kept going down first at the camp).
+const SPARED_HEALTH := 30.0
 const REGEN := 0.04
 const REGEN_WARM := 0.5
+## Hungry (Villagers.hungry) his health sinks to this share at the lowest.
+const HUNGER_FLOOR := 0.25
 ## The health bar's bottom above his feet (pixels; clear of the spear tip).
 const BAR_LIFT_PX := 14.0
 ## The torch stick in the back hand: its color and length (pixels).
@@ -149,8 +163,21 @@ const BUILD_FPS := 11.0
 const LOAD_PX := 14.0
 ## At rest: seconds standing at his spot before he lies down to sleep, plus
 ## up to REST_SPREAD of his own (not all at once).
-const REST_AFTER := 3.0
-const REST_SPREAD := 1.5
+const REST_AFTER := 30.0
+const REST_SPREAD := 10.0
+## Badly hurt - below this share of his health - he no longer runs at
+## monsters or outlaws on his own: he keeps by his charge and only fights
+## back one right at him (within START). Sent at one, he still goes.
+const WOUNDED := 0.35
+## A story's spared man (Harl, Odo: their fall is the lord's) is badly hurt
+## sooner - at this share - and then pulls back out of the fight, even sent
+## at one: away from any outlaw fighting within FALL_BACK of him, at a run
+## (faster than theirs), until none is (the user, 2026-12-15) - and holds
+## there, not back to his charge in the thick of it, while one still fights
+## within HOLD_BACK.
+const SPARED_WOUNDED := 0.5
+const FALL_BACK := 7.0
+const HOLD_BACK := 14.0
 ## Outlaws: one fighting within FOE_REACT he goes for; a thrust that lands
 ## takes FOE_DAMAGE, then FOE_COOLDOWN s before the next. His man down or
 ## run off (sent at him: attack), the next of the band within FOLLOW_ON.
@@ -196,6 +223,9 @@ var _men: Array[Spearman] = []
 var _sheet: Texture2D
 var _sheet_torch: Texture2D
 var _tips: Array[Vector2i] = []
+## The looks of men dressed in their own (dress()): look -> [sheet, torch
+## sheet, tips], each built once like the one above.
+var _looks := {}
 ## Sheet layout: frame size, pixel rows below the feet, and the thrust angle
 ## (degrees above level) of each stab row (sheet rows 1..).
 var _fw := 0
@@ -248,6 +278,9 @@ class Spearman:
 	var struck := false
 	var cooldown := 0.0
 	var health := MAX_HEALTH
+	## His full health (MAX_HEALTH; a spared man's SPARED_HEALTH: set by the
+	## story, RoadHome._meet_companions).
+	var max_health := MAX_HEALTH
 	var bar: Sprite3D
 	var flame: CPUParticles3D
 	var light: OmniLight3D
@@ -268,6 +301,12 @@ class Spearman:
 	## (call_over: send_back's).
 	var slot := 0
 	var called_from: Object
+	## A story's own man (Chapter I: Harl and Odo): never dies - at 0 health
+	## he is felled instead (the signal), and the story decides what then.
+	var spared := false
+	## His own look (dress(): LOOK's body, LOOK_PORTRAIT's face) - "": the
+	## spearmen's.
+	var look := ""
 	## Showing the thrust: seconds to the next one; the dummy he shows it at
 	## (map position).
 	var demo_wait := 0.0
@@ -614,7 +653,7 @@ func _think(s: Spearman, delta: float, cam: Camera3D) -> void:
 		s.charge = s.before
 		s.before = null
 		s.goal = Vector2.INF
-	if s.state == St.STAB:
+	if s.state == St.STAB and not (s.spared and _wounded(s) and s.prey is Outlaws.Outlaw):
 		_stab(s, delta, cam)
 		return
 	if s.state == St.POKE:
@@ -623,11 +662,27 @@ func _think(s: Spearman, delta: float, cam: Camera3D) -> void:
 	if s.state == St.DRILL:
 		_drill(s, delta, cam)
 		return
-	# A monster diving close by - else an outlaw fighting: go for it.
+	if s.state == St.STAB:
+		_stand(s) # (his thrust broken off: badly hurt, out of the fight)
+	if _pulls_back(s):
+		_fall_back(s, delta) # (Harl, Odo badly hurt: out of the fight)
+		return
+	if s.spared and outlaws and _wounded(s) and outlaws.fighter_near(s.pos, HOLD_BACK) != null \
+			and not (s.prey is Monsters.Monster or (monsters and _diver_near(s, START) != null)):
+		# Clear of it: he waits there till the fighting is over (a beast
+		# diving right at him he still spears).
+		s.prey = null
+		s.hunted = false
+		if s.state != St.GUARD:
+			_stand(s)
+		return
+	# A monster diving close by - else an outlaw fighting: go for it
+	# (badly hurt: only one right at him).
 	if s.cooldown <= 0.0 and s.state != St.CHASE:
-		var m: Object = _diver_near(s) if monsters else null
+		var hurt_bad := _wounded(s)
+		var m: Object = _diver_near(s, START if hurt_bad else REACT) if monsters else null
 		if m == null and outlaws:
-			m = outlaws.fighter_near(s.pos, FOE_REACT)
+			m = outlaws.fighter_near(s.pos, START if hurt_bad else FOE_REACT)
 		if m != null:
 			s.prey = m
 			s.state = St.CHASE
@@ -636,7 +691,7 @@ func _think(s: Spearman, delta: float, cam: Camera3D) -> void:
 		_do_task(s, delta)
 		return
 	if s.state == St.CHASE:
-		if not _still_after(s):
+		if not _still_after(s) or _falls_back(s):
 			# His man down or run off (sent at him): the next of the band.
 			var next: Object = outlaws.next_near(s.prey, s.pos, FOLLOW_ON) \
 				if s.hunted and outlaws and s.prey is Outlaws.Outlaw else null
@@ -867,10 +922,10 @@ func _follow(s: Spearman, speed: float, delta: float, limit := INF) -> bool:
 	return s.path_i >= s.path.size() or s.stuck_t > STUCK
 
 
-## The nearest monster diving within REACT of him (null if none).
-func _diver_near(s: Spearman) -> Object:
+## The nearest monster diving within `reach` of him (null if none).
+func _diver_near(s: Spearman, reach := REACT) -> Object:
 	var best: Object = null
-	var best_d := REACT
+	var best_d := reach
 	for m in monsters.diving():
 		var d := s.pos.distance_to(_ground(monsters.body_position(m)))
 		if d < best_d:
@@ -881,6 +936,49 @@ func _diver_near(s: Spearman) -> Object:
 
 func _diving(m: Object) -> bool:
 	return m is Monsters.Monster and monsters.alive(m) and monsters.diving().has(m)
+
+
+## Badly hurt (WOUNDED share of his health or less).
+func _wounded(s: Spearman) -> bool:
+	return s.health <= s.max_health * (SPARED_WOUNDED if s.spared else WOUNDED)
+
+
+## Out of the fight (Outlaws leave him be: not among their foes): a spared
+## man badly hurt (SPARED_WOUNDED) - pulling back or holding back.
+func out_of_fight(s: Spearman) -> bool:
+	return s.spared and _wounded(s)
+
+
+## A spared man badly hurt with an outlaw fighting near (SPARED_WOUNDED):
+## he pulls back (_fall_back).
+func _pulls_back(s: Spearman) -> bool:
+	return s.spared and outlaws != null and _wounded(s) and not (s.prey is Monsters.Monster) \
+		and outlaws.fighter_near(s.pos, FALL_BACK) != null
+
+
+## Out of the fight: his prey let go (sent or not), away from the nearest
+## outlaw fighting, at a run.
+func _fall_back(s: Spearman, delta: float) -> void:
+	s.prey = null
+	s.hunted = false
+	var o := outlaws.fighter_near(s.pos, FALL_BACK)
+	var away := s.pos - o.pos
+	if away.length() < 0.01:
+		away = Vector2.RIGHT
+	var to := s.pos + away.normalized() * FALL_BACK
+	to = paths.walkable_position(to) if paths else to
+	if to.distance_to(s.goal) > REPLAN or s.path_i >= s.path.size():
+		_set_out(s, to)
+	s.state = St.WALK
+	_follow(s, RUN, delta)
+
+
+## Gone after his prey on his own and badly hurt now: he lets it go unless
+## it is right at him (WOUNDED).
+func _falls_back(s: Spearman) -> bool:
+	if s.hunted or not _wounded(s) or not _prey_alive(s.prey):
+		return false
+	return s.pos.distance_to(_ground(_prey_body(s.prey))) > START
 
 
 ## Whether he keeps after his prey: a monster still diving (or hunted, alive);
@@ -1195,7 +1293,7 @@ func people() -> Dictionary:
 ## Villagers.torch_points).
 func torch_points() -> Array:
 	var out := []
-	if night <= Villagers.TORCH_ON:
+	if not _torch_on():
 		return out
 	var k := clampf((night - Villagers.TORCH_ON) / 0.5, 0.0, 1.0) * 0.75
 	for s in _men:
@@ -1212,6 +1310,10 @@ func hurt(target: Object, amount: float) -> void:
 	s.rest_t = 0.0 # (woken: up on his feet)
 	damaged.emit(s.pos)
 	if s.health <= 0.0:
+		if s.spared:
+			s.health = 0.0
+			felled.emit(_men.find(s))
+			return
 		_die(s)
 
 
@@ -1231,31 +1333,44 @@ func _die(s: Spearman) -> void:
 
 
 func _heal(s: Spearman, delta: float) -> void:
-	if s.health < MAX_HEALTH:
+	if villagers and villagers.hungry:
+		# Hungry (Villagers.HUNGER_PER_DAY): no healing, weaker by the hour -
+		# but never starved to death (HUNGER_FLOOR).
+		if s.health > s.max_health * HUNGER_FLOOR:
+			s.health = maxf(s.health - villagers.hunger_step, s.max_health * HUNGER_FLOOR)
+		return
+	if s.health < s.max_health:
 		var warm := gen.cells[gen.cell_at(s.pos)].heat != FireHeat.Level.COLD
-		s.health = minf(MAX_HEALTH, s.health + delta * (REGEN_WARM if warm else REGEN))
+		s.health = minf(s.max_health, s.health + delta * (REGEN_WARM if warm else REGEN))
 
 
 func _update_bar(s: Spearman, cam: Camera3D) -> void:
-	s.bar.visible = cam != null and s.health < MAX_HEALTH
+	s.bar.visible = cam != null and s.health < s.max_health
 	if not s.bar.visible:
 		return
-	s.bar.texture = Villagers.health_bar_texture(s.health, MAX_HEALTH)
+	s.bar.texture = Villagers.health_bar_texture(s.health, s.max_health)
 	var lift := _lie_h + 2.0 if _asleep(s) else BAR_LIFT_PX
 	s.bar.position = s.sprite.position + cam.global_basis.y * lift * CameraController.SPRITE_PIXEL
+
+
+## Torches burn: dark enough, and the village has wood to spare for them
+## (Villagers.torches_lit: builds first).
+func _torch_on() -> bool:
+	return night > Villagers.TORCH_ON and (villagers == null or villagers.torches_lit)
 
 
 ## At night: the torch sheet, and flame + light at the stick's tip (in
 ## billboard space, following the sprite's pixels and its flip).
 func _update_torch(s: Spearman, cam: Camera3D) -> void:
-	var lit := night > Villagers.TORCH_ON
-	s.sprite.texture = _sheet_torch if lit else _sheet
+	var lit := _torch_on()
+	var own: Array = _looks.get(s.look, [_sheet, _sheet_torch, _tips])
+	s.sprite.texture = own[1] if lit else own[0]
 	s.flame.emitting = lit
 	s.flame.visible = lit
 	s.light.visible = lit
 	if not lit or cam == null:
 		return
-	var tip: Vector2i = _tips[s.sprite.frame]
+	var tip: Vector2i = own[2][s.sprite.frame]
 	var px := CameraController.SPRITE_PIXEL
 	var x := tip.x + 0.5 - _fw * 0.5
 	if s.sprite.flip_h:
@@ -1379,6 +1494,8 @@ func describe(index: int) -> Dictionary:
 		text = "Asleep at his post - up the moment he is needed."
 	elif is_camp(s.charge):
 		text = "At the training camp. Every dummy has its trainer."
+	elif _wounded(s):
+		text = "Badly hurt: keeping close to %s, out of the fight." % _charge_name(s.charge)
 	else:
 		text = "Keeping close to %s." % _charge_name(s.charge)
 	var job := "Spearman · right-click to assign (Shift: all)"
@@ -1411,12 +1528,56 @@ func _new_name() -> String:
 # Sprites
 # ---------------------------------------------------------------------------
 
+## Man `index` in a look of his own (LOOK % look: a story's named man), from
+## now on - his sheets built once for all who wear it.
+func dress(index: int, look: String) -> void:
+	if index < 0 or index >= _men.size() or not ResourceLoader.exists(LOOK % look):
+		return
+	if not _looks.has(look):
+		var keep := [_sheet, _sheet_torch, _tips]
+		_tips = []
+		_make_sheet(LOOK % look)
+		_looks[look] = [_sheet, _sheet_torch, _tips]
+		_sheet = keep[0]
+		_sheet_torch = keep[1]
+		_tips = keep[2]
+	var s := _men[index]
+	s.look = look
+	s.sprite.texture = _looks[look][0]
+
+
+## Man `index`'s face (24 x 24): his look's (LOOK_PORTRAIT), else null - the
+## spearmen's own then.
+func portrait(index: int) -> Texture2D:
+	if index < 0 or index >= _men.size() or _men[index].look == "":
+		return null
+	var path := LOOK_PORTRAIT % _men[index].look
+	return load(path) as Texture2D if ResourceLoader.exists(path) else null
+
+
+## A spearman's walk (`body`: SHEET or a LOOK, row ROW_WALK) with his spear
+## upright in his front hand, as he carries it, on SHEET's cells - not
+## outlined: a figure's art on a hand-built level (LevelFigure, cell CELL).
+static func carrying(body: Texture2D) -> Texture2D:
+	var npc := Villagers.rgba(body)
+	var art := Villagers.rgba(load(SPEAR))
+	var pose := _spear_pose(art.get_region(Rect2i(0, 0, SPEAR_PX, SPEAR_PX)))
+	var img := Image.create_empty(FRAMES * CELL.x, CELL.y, false, Image.FORMAT_RGBA8)
+	for f in FRAMES:
+		var o := Vector2i(f * CELL.x, 0)
+		img.blend_rect(pose.img, Rect2i(0, 0, SPEAR_PX, SPEAR_PX), o + WALK_HAND[f] - pose.grip)
+		img.blend_rect(npc, Rect2i(f * CELL.x, ROW_WALK * CELL.y, CELL.x, CELL.y), o)
+	return ImageTexture.create_from_image(img)
+
+
 ## Builds the sheet: row 0 walking (spear upright), then one stab row per
 ## aim (wind-up with the lowering spear, the thrust at that aim). Each frame
 ## is a body frame with the spear held at the hand (behind the figure), on a
 ## canvas that fits every frame (figure centered), outlined like the villagers.
-func _make_sheet() -> void:
-	var npc := Villagers.rgba(load(SHEET))
+## (`sheet`: another body drawn in SHEET's cells, hands where its are - a
+## look's, dress().)
+func _make_sheet(sheet := SHEET) -> void:
+	var npc := Villagers.rgba(load(sheet))
 	var art := Villagers.rgba(load(SPEAR))
 	var stab_row := ROW_STAB if npc.get_height() >= (ROW_STAB + 1) * CELL.y else ROW_WALK
 	var poses: Array[Dictionary] = []
@@ -1430,6 +1591,9 @@ func _make_sheet() -> void:
 		if absf(poses[i].angle) > 1.0:
 			aims.append(_mirrored(poses[i]))
 	_aims = PackedFloat32Array()
+	# (A look's own body - a taller head - has its arms looked for where
+	# the spearmen's are: _arms' `ref`.)
+	var ref: Image = Villagers.rgba(load(SHEET)) if sheet != SHEET else null
 	# Sheet cells: [source row, source frame, hand, spear pose].
 	var rows: Array = []
 	var walk: Array = []
@@ -1485,12 +1649,12 @@ func _make_sheet() -> void:
 				im.blend_rect(npc, Rect2i(c[1] * CELL.x, c[0] * CELL.y, CELL.x, CELL.y), o)
 			# Torch: a stick held up in the back hand (as the villagers do:
 			# behind the middle of the widest row, the arms).
-			var arms := _arms(npc, c[0], c[1])
+			var arms := _arms(npc, c[0], c[1], ref)
 			var at := o + Vector2i(arms.x - 3, arms.y)
 			for dy in STICK_PX:
 				torch.set_pixel(at.x, at.y - dy, STICK)
 			_tips.append(at - Vector2i(f * _fw, r * _fh) - Vector2i(0, STICK_PX))
-	_lay_row(npc, poses, img, torch)
+	_lay_row(npc, poses, img, torch, sheet)
 	_sheet = ImageTexture.create_from_image(Villagers.outlined(img, _fw, _fh))
 	_sheet_torch = ImageTexture.create_from_image(Villagers.outlined(torch, _fw, _fh))
 
@@ -1500,8 +1664,8 @@ func _make_sheet() -> void:
 ## feet's line, centered across - else walk frame Villagers.SLEEP_FRAME
 ## turned on its side; his spear (its flattest pose) laid on the ground
 ## before him; in `torch` the stick planted upright at his head.
-func _lay_row(npc: Image, poses: Array[Dictionary], img: Image, torch: Image) -> void:
-	var lie: Image = Villagers.sleep_art(SHEET)
+func _lay_row(npc: Image, poses: Array[Dictionary], img: Image, torch: Image, sheet := SHEET) -> void:
+	var lie: Image = Villagers.sleep_art(sheet)
 	var low := 0
 	if lie == null:
 		lie = Image.create_empty(CELL.y, CELL.x, false, Image.FORMAT_RGBA8)
@@ -1538,11 +1702,16 @@ func _lay_row(npc: Image, poses: Array[Dictionary], img: Image, torch: Image) ->
 
 ## The arms in a body frame: (middle x, y) of its widest row of pixels
 ## among the top Villagers.SPEC_ARMS rows of the figure (the shoulders, not
-## a hand swung low).
-static func _arms(npc: Image, row: int, frame: int) -> Vector2i:
+## a hand swung low). With `ref` (SHEET's art: `npc` a look's, a taller
+## head or not) those rows start where ref's figure does.
+static func _arms(npc: Image, row: int, frame: int, ref: Image = null) -> Vector2i:
 	var best := Vector2i(CELL.x / 2, 7)
 	var widest := 0
 	var top := -1
+	if ref:
+		for y in CELL.y:
+			if top < 0 and not FigureSheet._empty(ref, Rect2i(frame * CELL.x, row * CELL.y + y, CELL.x, 1)):
+				top = y
 	for y in CELL.y:
 		if top >= 0 and y >= top + Villagers.SPEC_ARMS:
 			break

@@ -26,11 +26,13 @@ extends Node3D
 ## LORD_TAKES of it: mounted, mailed) and villagers.
 ##
 ## Hurt (hurt(): a spearman's thrust, the lord's blow) they lose health (an
-## enemy-coloured bar while hurt); one by one, badly hurt (below his own
-## share of FLEE_AT), a man runs off (fled) and is gone. At none left he falls
-## (fell) and lies there. The leader never runs and is never killed: beaten
-## down he lies on the ground, taken alive (leader_down) - and the band
-## breaks (broken): every man left runs off (sleepers get up first).
+## enemy-coloured bar while hurt); none runs off, however hurt: at none left
+## he falls (fell) and lies there. The leader is never killed: beaten down
+## he lies on the ground, taken alive (leader_down) - and the band breaks
+## (broken): every man left yields (yielded: down on his knees where he
+## stands, his weapon down; sleepers get up first) and is out of the fight.
+## Once no armed enemy is within YIELD_LEAVE of him, he slips away (gone).
+## (Running off - _flee, FLEE - is left for a story's own use.)
 ##
 ## The lord's own attack on them (lord_attack: a right click on one with him
 ## selected - MapControls) rides him at the man and strikes from the saddle
@@ -49,8 +51,10 @@ signal fell(outlaw: Outlaw, pos: Vector2)
 signal fled(outlaw: Outlaw, pos: Vector2)
 ## The band's leader is beaten down: he lies there, taken alive.
 signal leader_down(band: Band, pos: Vector2)
-## The band broke (its leader down): every man left runs off.
+## The band broke (its leader down): every man left yields.
 signal broken(band: Band)
+## One of them yielded (his band broke): on his knees, out of the fight.
+signal yielded(outlaw: Outlaw, pos: Vector2)
 ## The band was roused (someone saw the enemy, or a sleeper was struck).
 signal alarmed(band: Band)
 ## A hit that took health (the hit sound).
@@ -120,6 +124,9 @@ const SENTRY_SHARE := 0.25
 const FLEE_AT := Vector2(0.15, 0.35)
 const FLEE_DIST := 22.0
 const FLEE_TIME := 6.0
+## Yielded: gone once no armed enemy (the lord, a spearman) is this near
+## (map units) - the lord's men moved on.
+const YIELD_LEAVE := 40.0
 ## Too close to another of them: pushed apart (map units; per second).
 const ROOM := 0.5
 const PUSH := 1.2
@@ -145,8 +152,8 @@ const WAKE_AT := 0.26
 ## GUARD: at (or on the way to) his guard spot. SLEEP: lying at his sleep
 ## spot. RISE: getting up. FIGHT: going for an enemy. STRIKE: a blow under
 ## way. FLEE: running off. DOWN: on the ground (fallen; the leader taken).
-## GONE: ran off, out of sight.
-enum St { GUARD, SLEEP, RISE, FIGHT, STRIKE, FLEE, DOWN, GONE }
+## GONE: ran off, out of sight. YIELD: on his knees, his band broken.
+enum St { GUARD, SLEEP, RISE, FIGHT, STRIKE, FLEE, DOWN, GONE, YIELD }
 
 
 class Band:
@@ -347,7 +354,7 @@ func asleep(band: Band = null) -> bool:
 	var up := 0
 	var down := 0
 	for o in _all:
-		if band != null and o.band != band or o.state in [St.DOWN, St.GONE, St.FLEE]:
+		if band != null and o.band != band or o.state in [St.DOWN, St.GONE, St.FLEE, St.YIELD]:
 			continue
 		if o.state == St.SLEEP:
 			down += 1
@@ -362,11 +369,11 @@ func sleeping(band: Band = null) -> int:
 		return (band == null or o.band == band) and o.state == St.SLEEP).size()
 
 
-## Men of the band (null: all) still in it: not fallen, not run off (the
-## leader taken counts as out).
+## Men of the band (null: all) still in it: not fallen, not run off, not
+## yielded (the leader taken counts as out).
 func standing(band: Band = null) -> int:
 	return _all.filter(func(o: Outlaw) -> bool:
-		return (band == null or o.band == band) and o.state not in [St.DOWN, St.GONE, St.FLEE]).size()
+		return (band == null or o.band == band) and o.state not in [St.DOWN, St.GONE, St.FLEE, St.YIELD]).size()
 
 
 ## Men of the band (null: all) fallen (dead), run off.
@@ -440,9 +447,10 @@ func people() -> Dictionary:
 # For the spearmen, the lord and the clicks
 # ---------------------------------------------------------------------------
 
-## Whether `o` can be gone for: one of them, not down, not running off.
+## Whether `o` can be gone for: one of them, not down, not running off, not
+## yielded.
 func targetable(o: Object) -> bool:
-	return o is Outlaw and _all.has(o) and (o as Outlaw).state not in [St.DOWN, St.GONE, St.FLEE]
+	return o is Outlaw and _all.has(o) and (o as Outlaw).state not in [St.DOWN, St.GONE, St.FLEE, St.YIELD]
 
 
 ## Whether `o` is fighting (going for someone, striking).
@@ -515,8 +523,6 @@ func hurt(o: Object, amount: float, from := Vector2.INF, by: Object = null) -> v
 			_take(x)
 		else:
 			_fall(x)
-	elif not x.leader and x.health <= x.flee_at:
-		_flee(x)
 
 
 ## The outlaw under screen point `p` (one that can be gone for), or null.
@@ -641,6 +647,8 @@ func _foes() -> Array:
 	if spearmen:
 		var men := spearmen.people()
 		for s: Object in men:
+			if spearmen.out_of_fight(s):
+				continue # (Harl, Odo badly hurt, pulling back: let be)
 			out.append([s, men[s], true, lit])
 	if player and player.sprite() and player.health > 0.0:
 		out.append([player, player.map_position(), true, true])
@@ -695,6 +703,8 @@ func _think(o: Outlaw, delta: float, foes: Array) -> void:
 				o.bar.visible = false
 				if _sel == o:
 					select(-1)
+		St.YIELD:
+			_kneel(o, foes)
 		St.SLEEP:
 			_sleep(o, delta, foes)
 		St.RISE:
@@ -703,7 +713,7 @@ func _think(o: Outlaw, delta: float, foes: Array) -> void:
 				o.state = St.GUARD
 				o.goal = Vector2.INF
 				if o.band.broken:
-					_flee(o)
+					_yield(o)
 		St.GUARD:
 			_guard(o, delta, foes)
 		St.FIGHT:
@@ -738,7 +748,7 @@ func _sleep(o: Outlaw, delta: float, foes: Array) -> void:
 ## bedtime (not a sentry) to his sleep spot and down - else to his guard spot.
 func _guard(o: Outlaw, delta: float, foes: Array) -> void:
 	if o.band.broken:
-		_flee(o)
+		_yield(o)
 		return
 	if not o.band.alarm and _sees(o, foes):
 		_rouse(o.band)
@@ -815,7 +825,7 @@ func _foe_pos(t: Object, foes: Array) -> Vector2:
 ## close; no one left in reach: back on guard.
 func _fight(o: Outlaw, delta: float, foes: Array) -> void:
 	if o.band.broken:
-		_flee(o)
+		_yield(o)
 		return
 	o.retarget -= delta
 	var at := _foe_pos(o.target, foes) if o.target != null else Vector2.INF
@@ -952,7 +962,47 @@ func _break(b: Band) -> void:
 	b.alarm = true
 	broken.emit(b)
 	for o in b.men:
-		_flee(o)
+		_yield(o)
+
+
+## His band broken: he yields - down on his knees where he stands, facing
+## the nearest armed enemy, out of the fight (asleep: up first, quickly).
+func _yield(o: Outlaw) -> void:
+	if o.state in [St.FLEE, St.GONE, St.DOWN, St.YIELD]:
+		return
+	if o.state in [St.SLEEP, St.RISE]:
+		if o.state == St.SLEEP and o.wake_t < 0.0:
+			o.wake_t = _rng.randf_range(WAKE_HIT.x, WAKE_HIT.y)
+		return
+	if lord_target == o:
+		lord_stop()
+	o.state = St.YIELD
+	o.target = null
+	o.moving = false
+	o.path = PackedVector2Array()
+	o.path_i = 0
+	o.goal = Vector2.INF
+	var near: Variant = null
+	var best := INF
+	for f: Array in _foes():
+		if f[2] and o.pos.distance_to(f[1]) < best:
+			best = o.pos.distance_to(f[1])
+			near = f[1]
+	if near != null:
+		_face(o, (near as Vector2) - o.pos)
+	yielded.emit(o, o.pos)
+
+
+## On his knees: once no armed enemy is within YIELD_LEAVE, he slips away.
+func _kneel(o: Outlaw, foes: Array) -> void:
+	for f: Array in foes:
+		if f[2] and o.pos.distance_to(f[1]) < YIELD_LEAVE:
+			return
+	o.state = St.GONE
+	o.sprite.visible = false
+	o.bar.visible = false
+	if _sel == o:
+		select(-1)
 
 
 func _set_out(o: Outlaw, to: Vector2) -> void:
@@ -1034,6 +1084,9 @@ func _animate(o: Outlaw, _delta: float, cam: Camera3D) -> void:
 		float(_all.find(o)) * 0.37, cam)
 	if lying:
 		o.sprite.frame = lie_row * Villagers.FRAMES + (1 if o.state == St.DOWN else 0)
+	elif o.state == St.YIELD:
+		# On his knees, head bowed (the put-down row bent deepest).
+		o.sprite.frame = Villagers.ROW_PUT * Villagers.FRAMES + Villagers.FRAMES - 1
 	elif o.state == St.RISE:
 		# Getting up: bent, then up (the put-down row, played back).
 		var k := clampi(int((1.0 - o.rise_t / RISE_TIME) * Villagers.FRAMES), 0, Villagers.FRAMES - 1)
@@ -1048,7 +1101,7 @@ func _animate(o: Outlaw, _delta: float, cam: Camera3D) -> void:
 
 func _update_bar(o: Outlaw, cam: Camera3D) -> void:
 	o.bar.visible = cam != null and o.sprite.visible and o.health < o.max_health \
-		and o.state not in [St.DOWN, St.GONE]
+		and o.state not in [St.DOWN, St.GONE, St.YIELD]
 	if not o.bar.visible:
 		return
 	o.bar.texture = Villagers.health_bar_texture(o.health, o.max_health, true)
@@ -1151,6 +1204,8 @@ func describe(index: int) -> Dictionary:
 			text = "Fighting with his %s!" % o.kind
 		St.FLEE:
 			text = "Running off!"
+		St.YIELD:
+			text = "Yielded. His %s on the ground." % o.kind
 		St.DOWN:
 			text = "Beaten down. Taken alive." if o.taken else "Fallen."
 		_:

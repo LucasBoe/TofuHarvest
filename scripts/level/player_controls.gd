@@ -230,7 +230,8 @@ func _left_drag_end(_from: Vector2, _to: Vector2, _shift: bool) -> void:
 
 
 ## Left click: selection only - the player is selected (a miss beside him
-## too). The player stays selected, as in Chapter I.
+## too). A click on nothing (no one under it) lets go of him, as in
+## Chapter I.
 func _left_click(pos: Vector2, _shift: bool) -> void:
 	var u := _unit_at(pos)
 	if u == null and UnitPicking.is_near(pos, player.sprite(), rig.camera, PLAYER_NEAR_PX):
@@ -238,6 +239,8 @@ func _left_click(pos: Vector2, _shift: bool) -> void:
 	if u == player:
 		select_player()
 		sound.emit("plop_high")
+	elif u == null and player.selected:
+		player.selected = false
 
 
 ## Right click: the selected player rides there (to a figure: beside it,

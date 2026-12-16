@@ -81,6 +81,9 @@ var _piles: Array[Pile] = []
 var _incoming := {}
 ## Icon stacks, reused on every refresh (extra ones hidden).
 var _sprites: Array[Sprite3D] = []
+## The loose piles' stacks as last drawn: [sprite index, Pile, resource]
+## (pile_stack_at: the lord picks them up).
+var _pile_stacks: Array = []
 ## Units lying at building sites (site_unit): an icon each, freed by
 ## Construction once worked in.
 var _site_sprites: Array[Sprite3D] = []
@@ -357,6 +360,32 @@ func item_sprite(res: String) -> Sprite3D:
 	return s
 
 
+## The loose pile's stack under screen point `screen` (window pixels, seen
+## through `cam`; within `slack` px of its icons): [Pile, resource, where
+## the stack stands (world)] - [] if none, or none of it is free (haulers
+## have it all promised). The lord picks it up (StorageVisit.pick_up).
+func pile_stack_at(screen: Vector2, cam: Camera3D, slack := 4.0) -> Array:
+	if _dirty:
+		_refresh()
+		_dirty = false
+	var sprites := []
+	for e: Array in _pile_stacks:
+		sprites.append(_sprites[int(e[0])])
+	var i := UnitPicking.nearest(screen, sprites, cam, slack)
+	if i < 0:
+		return []
+	var pile: Pile = _pile_stacks[i][1]
+	var res: String = _pile_stacks[i][2]
+	if not _piles.has(pile) or pile.available(res) <= 0:
+		return []
+	return [pile, res, (sprites[i] as Sprite3D).global_position]
+
+
+## Whether `pile` still lies (a loose pile, not picked up or hauled away).
+func has_pile(pile: Pile) -> bool:
+	return _piles.has(pile)
+
+
 ## Where a villager coming from `from` stands to reach into a pile.
 static func approach(pile: Pile, from: Vector2) -> Vector2:
 	var away := from - pile.pos
@@ -494,7 +523,7 @@ func drop_loose(res: String, n: int, at: Vector2) -> void:
 ## How a place reads in a villager's story.
 func place_name(place: Variant) -> String:
 	if place is PlacedBuilding:
-		return "the food storage" if place.def_id == "food_storage" else "the storage"
+		return "the pantry" if place.def_id == "food_storage" else "the storage"
 	if place is Pile:
 		var hall := _hall()
 		if hall and (place as Pile).pos.distance_to(door(hall)) < 6.0:
@@ -588,6 +617,7 @@ func _refresh() -> void:
 			_place_stack(used, r, n, xf * slots[k])
 			used += 1
 			k += 1
+	_pile_stacks.clear()
 	for pile in _piles:
 		# Every material in stacks of up to MAX_STACK icons, gathered around
 		# the pile's spot: the biggest share in the middle.
@@ -600,6 +630,7 @@ func _refresh() -> void:
 		for j in stacks.size():
 			var p := pile.pos + _pile_offset(j, pile.pos)
 			_place_stack(used, stacks[j][0], stacks[j][1], Vector3(p.x, gen.surface_at(p), p.y))
+			_pile_stacks.append([used, pile, stacks[j][0]])
 			used += 1
 	for i in range(used, _sprites.size()):
 		_sprites[i].visible = false

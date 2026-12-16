@@ -29,6 +29,9 @@ signal closed
 ## Smallest ring radius; it grows so the buttons never overlap.
 const MIN_RADIUS := 31.0
 const BUTTON := 26.0
+## Cancelling the plans here (option ""): a smaller button of its own in
+## the ring's middle, apart from the buildings round it.
+const CANCEL_BUTTON := 18.0
 const BUTTON_GAP := 4.0
 ## Backdrop band around the buttons.
 const DISC_PAD := 5.0
@@ -149,6 +152,21 @@ const FIRE := [
 	".kmmkmmkmmk.",
 	"..kk.kk.kk..",
 ]
+## Palisade: three sharpened stakes, lashed (PALISADE_OFF: crossed out).
+const PALISADE := [
+	"..kk....kk..",
+	".kwwk..kwwk.",
+	".kwwkkkkwwk.",
+	".kwwkwwkwwk.",
+	".kwwkwwkwwk.",
+	".krrkrrkrrk.",
+	".kwwkwwkwwk.",
+	".kwwkwwkwwk.",
+	".kwwkwwkwwk.",
+	".krrkrrkrrk.",
+	".kwwkwwkwwk.",
+	"kkkkkkkkkkkk",
+]
 const PIXEL_COLORS := {
 	"k": Color("120c10"), "r": Color("c9a45a"), "R": Color("e6cf9c"),
 	"w": Color("8a6a44"), "d": Color("3a2418"), "x": Color("d24a40"),
@@ -174,6 +192,11 @@ var _cell_title := ""
 var _all_locked := ""
 ## Ring radius for the current number of buttons.
 var _radius := MIN_RADIUS
+## The info panel as last shown (_show_info's arguments) and the stock its
+## cost row was checked against: shown again once the stock changes while
+## the ring is open.
+var _info_args: Array = []
+var _info_stock := ""
 
 ## Buildings a story wants now (e.g. a quest's list): their buttons get a
 ## pulsing gold frame (_glows) - set before the ring opens.
@@ -241,7 +264,10 @@ func open(point: Vector3, options: Array, title := "") -> void:
 	_buttons.clear()
 	_glows.clear()
 	_forget_fresh()
-	var shown := options.filter(func(o: Dictionary) -> bool: return o.ok or o.get("needs_people", false))
+	# (Locked but shown: a craft's building only its master is missing for,
+	# and one only too far from a carpenter's workshop - Zones' `far`.)
+	var shown := options.filter(func(o: Dictionary) -> bool:
+		return o.id != "" and (o.ok or o.get("needs_people", false) or o.get("far", false)))
 	var n := shown.size()
 	_radius = ceilf(maxf(MIN_RADIUS, n * (BUTTON + BUTTON_GAP) / TAU))
 	for i in n:
@@ -252,6 +278,16 @@ func open(point: Vector3, options: Array, title := "") -> void:
 		var a := -PI * 0.5 + TAU * i / maxf(n, 1)
 		b.set_meta("offset", Vector2(cos(a), sin(a)) * _radius - Vector2(BUTTON, BUTTON) * 0.5)
 		_buttons.append(b)
+	# Cancelling the plans here: in the middle, on its own.
+	for o: Dictionary in options:
+		if o.id == "":
+			var x := _make_button(o)
+			x.custom_minimum_size = Vector2(CANCEL_BUTTON, CANCEL_BUTTON)
+			x.size = x.custom_minimum_size
+			x.set_meta("offset", -x.size * 0.5)
+			x.set_meta("cancel", true)
+			add_child(x)
+			_buttons.append(x)
 	_disc_tex = _disc_texture(int(_disc_radius()), int(_inner_radius()))
 	_disc.visible = n > 0
 	_disc.queue_redraw()
@@ -269,11 +305,14 @@ func open(point: Vector3, options: Array, title := "") -> void:
 ## many fit when the cell has fewer slots than usual (e.g. a river).
 ## `building` (Buildings.PLACEABLE id) adds its cost row.
 func _show_info(name_text := "", reason := "", ok := true, slots := 0, max_slots := 0, building := "") -> void:
+	_info_args = [name_text, reason, ok, slots, max_slots, building]
+	_info_stock = _stock_key(building)
 	_show_cost(building)
+	var buildings := _buttons.filter(func(b: Button) -> bool: return not b.get_meta("cancel", false))
 	if name_text == "":
 		_title.text = _cell_title if _cell_title != "" else "Build here"
-		_detail.text = "Choose a building" if _buttons.any(func(b: Button) -> bool: return not b.disabled) \
-			else ("Nothing can be built yet" if not _buttons.is_empty() else "Nothing can be built here")
+		_detail.text = "Choose a building" if buildings.any(func(b: Button) -> bool: return not b.disabled) \
+			else ("Nothing can be built yet" if not buildings.is_empty() else "Nothing can be built here")
 		_detail.theme_type_variation = "DimLabel"
 		_detail.remove_theme_color_override("font_color")
 		if _all_locked != "":
@@ -289,6 +328,20 @@ func _show_info(name_text := "", reason := "", ok := true, slots := 0, max_slots
 			_detail.text += "\n" + short
 		_detail.theme_type_variation = ""
 		_detail.add_theme_color_override("font_color", UIPalette.HP if ok else UIPalette.XP)
+		if building == "":
+			_detail.text = "Removes the plans in this cell"
+			_detail.add_theme_color_override("font_color", UIPalette.XP)
+
+
+## The stock `building`'s cost row is checked against, as a key ("" for
+## none): it changed once the key does.
+func _stock_key(building: String) -> String:
+	if economy == null or building == "":
+		return ""
+	var key := ""
+	for r: String in Buildings.PLACEABLE.get(building, {}).get("cost", {}):
+		key += "%s%d," % [r, economy.amount(r)]
+	return key
 
 
 ## Fills the cost row (amount + icon per resource); hidden for no building.
@@ -380,7 +433,7 @@ func _make_button(o: Dictionary) -> Button:
 	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	# Locked: the theme's locked style plus a faded icon (still recognizable).
 	b.add_theme_color_override("icon_disabled_color", Color(1.0, 0.95, 0.9, 0.7))
-	var name_text := "Cancel plan" if t == "" else Buildings.building_name(t)
+	var name_text := "Cancel plan" if t == "" else Zones.option_name(t)
 	b.mouse_entered.connect(func() -> void:
 		_show_info(name_text, o.reason, o.ok, o.get("slots", 0), o.get("max_slots", 0), t)
 		hovered.emit(t if o.ok else ""))
@@ -416,6 +469,10 @@ func _process(_delta: float) -> void:
 		var k := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.001 * GLOW_PULSE)
 		for g in _glows:
 			g.modulate.a = lerpf(0.35, 1.0, k)
+		# The stock changed meanwhile (goods came in, a site took some): the
+		# cost row again.
+		if _info_args.size() == 6 and _stock_key(_info_args[5]) != _info_stock:
+			callv("_show_info", _info_args)
 	if not _news_queue.is_empty() and not (_news_tween and _news_tween.is_running()) and not _settlement_away():
 		_show_news(_news_queue.pop_front())
 
@@ -570,12 +627,30 @@ func _icon(t: String) -> Texture2D:
 		var path: String = ICON_DIR % ICONS[t]
 		if ResourceLoader.exists(path):
 			return load(path)
-	var key := "cross" if t == "" else (t if t in ["storage", "training_camp", "carpenter", "campfire", "boatyard"] else "hut")
+	var key := "cross" if t == "" else (t if t in ["storage", "training_camp", "carpenter", "campfire", "boatyard",
+		Zones.PALISADE, Zones.PALISADE_OFF] else "hut")
 	if not _drawn.has(key):
 		# The boatyard: the boat its queue builds (ProductionQueue).
-		_drawn[key] = ProductionQueue.boat_icon() if key == "boatyard" else _draw_icon({"cross": CROSS,
-			"storage": STORE, "hut": HUT, "training_camp": SPEARS, "carpenter": HAMMER, "campfire": FIRE}[key])
+		if key == "boatyard":
+			_drawn[key] = ProductionQueue.boat_icon()
+		elif key == Zones.PALISADE_OFF:
+			_drawn[key] = _draw_icon(_overlay(PALISADE, CROSS))
+		else:
+			_drawn[key] = _draw_icon({"cross": CROSS, "storage": STORE, "hut": HUT, "training_camp": SPEARS,
+				"carpenter": HAMMER, "campfire": FIRE, Zones.PALISADE: PALISADE}[key])
 	return _drawn[key]
+
+
+## Icon rows `top` drawn over `under` (its blank pixels let `under` through).
+static func _overlay(under: Array, top: Array) -> Array:
+	var out: Array = []
+	for y in under.size():
+		var row := ""
+		for x in String(under[y]).length():
+			var ch := String(top[y])[x]
+			row += String(under[y])[x] if ch == "." else ch
+		out.append(row)
+	return out
 
 
 ## The training camp's crossed spears (also the spearman queue's icon).

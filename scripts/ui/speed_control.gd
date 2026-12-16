@@ -32,6 +32,17 @@ func _ready() -> void:
 
 
 func show_speed(s: float) -> void:
+	_shown = s
 	var i := SPEEDS.find(s)
 	if i >= 0:
 		_buttons[i].set_pressed_no_signal(true)
+
+
+## The speed as last shown: a change from elsewhere (a talk holds the game
+## at 1x: LevelTalk.hold_speed) shows too.
+var _shown := -1.0
+
+
+func _process(_delta: float) -> void:
+	if Engine.time_scale != _shown:
+		show_speed(Engine.time_scale)

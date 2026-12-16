@@ -47,7 +47,7 @@ const DEFS := {
 	"woodcamp": {"name": "Woodcamp", "mesh": "gen://woodcamp", "roof": [], "props": []},
 	"fishers": {"name": "Fishers Hut", "mesh": "gen://fishers", "roof": [], "props": []},
 	"reedcamp": {"name": "Reedcamp", "mesh": "gen://reedcamp", "roof": [], "props": []},
-	"food_storage": {"name": "Food Storage", "mesh": "gen://food_storage", "roof": [], "props": []},
+	"food_storage": {"name": "Pantry", "mesh": "gen://food_storage", "roof": [], "props": []},
 	"storage": {"name": "Storage", "mesh": "gen://storage", "roof": [], "props": []},
 	"training_camp": {"name": "Training Camp", "mesh": "gen://training_camp", "roof": [], "props": []},
 	"carpenter": {"name": "Carpenter", "mesh": "gen://carpenter", "roof": [], "props": []},

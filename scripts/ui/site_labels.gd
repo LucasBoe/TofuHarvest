@@ -131,8 +131,8 @@ func _make(b: PlacedBuilding) -> Tag:
 func _status(info: Dictionary) -> String:
 	if int(info.get("trees", 0)) > 0:
 		return "Clearing trees"
-	if int(info.get("taken", 0)) > 0:
-		return "Being built"
+	if int(info.get("taken", 0)) > 0 or info.get("kept", false):
+		return "Being built" # (kept: a story's own crew builds it - no carpenter waited for)
 	var built := int(info.get("built", 0))
 	var delivered := int(info.get("delivered", 0))
 	if delivered > built:
@@ -155,7 +155,8 @@ func _status(info: Dictionary) -> String:
 				return "Waiting for %s" % r
 	if delivered + todo.size() < int(info.get("total", 0)):
 		return "Materials on the way"
-	return "Waiting for helpers" if not todo.is_empty() else "Waiting"
+	# (Helpers and idle carpenters alike carry: all of them busy, or night.)
+	return "Waiting for free hands" if not todo.is_empty() else "Waiting"
 
 
 static var _bars := {}

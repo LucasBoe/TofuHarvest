@@ -375,6 +375,17 @@ func alive(s: Site) -> bool:
 	return _sites.has(s)
 
 
+## Units of `res` the sites still need from the stock (on their lists, not
+## fetched yet) - not a kept site's: a story's own crew gathers for it.
+## (Villagers.promised: builds first, no fire burns them.)
+func needed(res: String) -> int:
+	var n := 0
+	for s in _sites:
+		if not s.kept:
+			n += s.todo.count(res)
+	return n
+
+
 ## Is there a unit some site needs that is in stock? (Idle helpers check.)
 func has_task(economy: Economy, fell := true) -> bool:
 	for s in _sites:
@@ -506,13 +517,15 @@ func cell_progress(cell_id: int) -> float:
 
 
 ## Site of this building: {delivered, built, total, todo, trees, taken (units
-## a carpenter is working in now)}, or {} if it is finished (the building
-## details panel, the site tags).
+## a carpenter is working in now), kept (a story's own crew builds it, not
+## the carpenters: keep)}, or {} if it is finished (the building details
+## panel, the site tags).
 func site_info(b: PlacedBuilding) -> Dictionary:
 	for s in _sites:
 		if s.building == b:
 			return {"delivered": s.delivered, "built": s.built, "total": s.total,
-				"todo": s.todo.duplicate(), "trees": s.fell.size() + s.felling, "taken": s.taken.size()}
+				"todo": s.todo.duplicate(), "trees": s.fell.size() + s.felling, "taken": s.taken.size(),
+				"kept": s.kept}
 	return {}
 
 

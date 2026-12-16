@@ -1754,6 +1754,7 @@ static func item(key: String) -> ArrayMesh:
 		"stake": _i_stake(b)
 		"leader_bed": _i_leader_bed(b)
 		"spike": _i_spike(b)
+		"grave": _i_grave(b)
 		_: _i_barrel(b)
 	var m := b.commit(material())
 	_cache[ck] = [m, null]
@@ -2063,6 +2064,46 @@ static func _i_stake(b: _B) -> void:
 	b.tint = Color.WHITE
 	b.meta["captive"] = Vector2(0.0, 0.16)
 	b.footprint = Vector2(0.2, 0.2)
+
+
+## A grave by the road (Chapter I: the dead at the wagon): a long low mound
+## of dug earth, stones along its edge, at its head a little cairn with a
+## stake in it and a rag tied round. Rough, by hand. Long along z (the
+## head at -z).
+static func _i_grave(b: _B) -> void:
+	var r := b.rng
+	var save := b.xf
+	# The mound: earth heaped long (stretched along z).
+	b.xf = save * Transform3D(Basis.from_scale(Vector3(1.0, 1.0, 2.0)), Vector3.ZERO)
+	b.tint = Color(0.8, 0.7, 0.6)
+	b.frustum(Vector3(0, -0.02, 0), 0.23, 0.15, 0.07, 9, Mat.SOIL)
+	b.prism(Vector3(0.01, 0.05, 0.01), 0.15, 0.022, 9, Mat.SOIL)
+	b.xf = save
+	b.tint = Color.WHITE
+	for i in 8:
+		var a := TAU * i / 8.0 + r.randf_range(-0.2, 0.2)
+		b.box(Vector3(cos(a) * 0.25, -0.01, sin(a) * 0.47), Vector3(0.07, 0.045, 0.06) * r.randf_range(0.75, 1.2), Mat.STONE)
+	# The head: a few stones heaped, a stake driven in among them.
+	var head := Vector3(r.randf_range(-0.02, 0.02), -0.01, -0.52)
+	for i in 5:
+		var a := TAU * i / 5.0 + r.randf_range(-0.3, 0.3)
+		b.box(head + Vector3(cos(a) * 0.07, 0.0, sin(a) * 0.06), Vector3(0.08, 0.06, 0.07) * r.randf_range(0.8, 1.2), Mat.STONE)
+	b.box(head + Vector3(0.01, 0.055, 0.0), Vector3(0.07, 0.05, 0.06), Mat.STONE)
+	var top := head + Vector3(r.randf_range(-0.03, 0.03), 0.5, r.randf_range(-0.03, 0.0))
+	b.beam(head + Vector3(0, -0.04, 0), top, 0.019, 5, Mat.TIMBER, Mat.LOG_END)
+	b.tint = Color(0.72, 0.6, 0.46)
+	var knot := head.lerp(top, 0.78)
+	var prev := Vector3.ZERO
+	for i in 6:
+		var a := TAU * i / 5.0
+		var p := knot + Vector3(cos(a) * 0.026, i * 0.004, sin(a) * 0.026)
+		if i > 0:
+			b.beam(prev, p, 0.007, 3, Mat.CLOTH)
+		prev = p
+	b.beam(prev, prev + Vector3(0.03, -0.14, 0.02), 0.012, 3, Mat.CLOTH)
+	b.beam(prev, prev + Vector3(-0.01, -0.1, 0.04), 0.009, 3, Mat.CLOTH)
+	b.tint = Color.WHITE
+	b.footprint = Vector2(0.5, 1.1)
 
 
 ## A spike at a village's edge (Chapter I, the judgment): a crooked pole

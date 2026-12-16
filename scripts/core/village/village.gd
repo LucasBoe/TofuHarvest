@@ -73,6 +73,21 @@ var _slot_test := Vector2i(-1, -1)
 var hamlet_ids := PackedInt32Array()
 var hamlet_center := Vector2.ZERO
 var hamlet_buildings: Array[PlacedBuilding] = []
+## The hamlet grown into a town (Jon's village, the reed folk's): of
+## hamlet_ids, the cells inside its palisade (the well's first), its farm's
+## cell (-1: none), its fields and its other work outside the wall
+## (woodcamp, reedcamp).
+var hamlet_walled := PackedInt32Array()
+var hamlet_farm := -1
+var hamlet_fields := PackedInt32Array()
+var hamlet_out := PackedInt32Array()
+## Footpaths that lead out through a palisade (pairs of points: from, to):
+## it leaves a gate where one crosses it (Palisades). The town's, out to
+## its work.
+var gate_ways := PackedVector2Array()
+## Footpaths between the town's work outside (pairs): to one that doesn't
+## touch the town, from the farm or field it does.
+var _hamlet_trails := PackedVector2Array()
 ## Other folks' places laid out once the map is made (add_outpost - a
 ## story's, e.g. Chapter I's smiths): each {cell, center, buildings
 ## (Array[PlacedBuilding], the centerpiece first), fires (Array[ForgeFire])}.
@@ -178,8 +193,23 @@ const RUIN_FADE_AFTER := 240.0
 const RUIN_FADE_LAG := 30.0
 const RUIN_FADE := 240.0
 const RUIN_SINK := 0.08
-## The hamlet's cells and what stands in them (the well in the first one).
-const HAMLET := [["hut", "hut", "gatherers"], ["hut", "hut"]]
+## The hamlet, a town (Jon's village, the reed folk's): its cells inside
+## the palisade and what stands in each, the well's cell first (the well in
+## its middle) - as many as find room round it, growing away from the old
+## road in so the well's cell stays its front. Outside the wall: a farm with
+## up to HAMLET_FIELDS fields by it, a woodcamp in the woods by the town and
+## a reedcamp in a bog or at the water by it, where there are such cells.
+const HAMLET := [
+	["hut", "hut", "food_storage"],
+	["hut", "hut", "storage"],
+	["carpenter", "hut", "hut"],
+	["hut", "gatherers", "hut"],
+]
+const HAMLET_FIELDS := 2
+## Trampled yards by the town's work outside (share of the cell size).
+const HAMLET_OUT_YARD := 0.2
+## A field joins the farm (or a field) along at least this much border (m).
+const FIELD_TOUCH := 2.5
 const WELL := "res://meshes/buildings/well_1x1.glb"
 ## A smithy hamlet (add_outpost) the outlaws raided: the forge by its
 ## yard, one hut still standing, two huts and the wood store burned down,
@@ -237,6 +267,12 @@ func plan(p_gen: LandGenerator) -> void:
 	_scans.clear()
 	_waiting.clear()
 	hamlet_ids = PackedInt32Array()
+	hamlet_walled = PackedInt32Array()
+	hamlet_farm = -1
+	hamlet_fields = PackedInt32Array()
+	hamlet_out = PackedInt32Array()
+	gate_ways = PackedVector2Array()
+	_hamlet_trails = PackedVector2Array()
 	outposts.clear()
 	camps.clear()
 	road_edges = PackedInt32Array()
@@ -328,13 +364,25 @@ func plan(p_gen: LandGenerator) -> void:
 				gen.trodden.append(hc)
 				gen.trodden.append(cc)
 	if not hamlet_ids.is_empty():
-		for id in hamlet_ids:
+		for id in hamlet_walled:
 			var cc := gen.cells[id].centroid
-			var r := gen.settings.cell_size * (0.42 if id == hamlet_ids[0] else 0.3)
+			var r := gen.settings.cell_size * (0.42 if id == hamlet_walled[0] else 0.3)
 			gen.trodden_yards.append(Vector3(cc.x, cc.y, r))
-			if id != hamlet_ids[0]:
+			if id != hamlet_walled[0]:
 				gen.trodden.append(hamlet_center)
 				gen.trodden.append(cc)
+		# Out to its work: the footpaths (through gates), a yard by each,
+		# and from the barn into the fields.
+		gen.trodden.append_array(gate_ways)
+		gen.trodden.append_array(_hamlet_trails)
+		for id in hamlet_out:
+			var cc := gen.cells[id].centroid
+			gen.trodden_yards.append(Vector3(cc.x, cc.y, gen.settings.cell_size * HAMLET_OUT_YARD))
+		if hamlet_farm >= 0:
+			var fc := gen.cells[hamlet_farm].centroid
+			for id in hamlet_fields:
+				gen.trodden.append(fc)
+				gen.trodden.append(gen.cells[id].centroid.lerp(fc, 0.35))
 		_plan_road(taken)
 	if gen.settings.road_in_sweep > 0.0:
 		_plan_road_in(taken)
@@ -453,12 +501,25 @@ func _plan_hamlet(taken: Dictionary) -> void:
 		return
 	var ids: Array[int] = [best]
 	taken[best] = true
-	var second := _pick_adjacent(ids, taken, func(c: Cell) -> float:
-		if c.has_river or not _suitable(c, true):
-			return -1.0
-		return 1.0 if c.terrain == Cell.Terrain.MEADOW or c.terrain == Cell.Terrain.FLOWERS else 0.6)
-	if second >= 0:
-		ids.append(second)
+	var front := gen.cells[best].centroid
+	var away := (front - center).normalized()
+	# The town round the well's cell: flat, dry cells touching it (the more
+	# of it the better), away from the old road in.
+	while ids.size() < HAMLET.size():
+		var next := _pick_adjacent(ids, taken, func(c: Cell) -> float:
+			if c.has_river or c.rim or not _suitable(c, true):
+				return -1.0
+			var touch := 0
+			for nb in c.neighbors:
+				if ids.has(nb):
+					touch += 1
+			var s := 1.0 if c.terrain == Cell.Terrain.MEADOW or c.terrain == Cell.Terrain.FLOWERS else 0.6
+			s += 0.4 * (touch - 1) + 0.5 * (c.centroid - front).normalized().dot(away)
+			return maxf(s, 0.05))
+		if next < 0:
+			break
+		ids.append(next)
+		taken[next] = true
 	for i in ids.size():
 		var c := gen.cells[ids[i]]
 		c.cell_type = Buildings.CellType.SETTLEMENT
@@ -468,7 +529,144 @@ func _plan_hamlet(taken: Dictionary) -> void:
 		cells[c.id] = true
 		taken[c.id] = true
 		hamlet_ids.append(c.id)
-	hamlet_center = gen.cells[best].centroid
+		hamlet_walled.append(c.id)
+	hamlet_center = front
+	_plan_hamlet_work(ids, taken)
+
+
+## The town's work outside its wall (HAMLET): a farm on a meadow by it with
+## fields next to the farm, a woodcamp in the woods by it, a reedcamp in a
+## bog or at the water by it - each where there is such a cell - and the
+## footpaths out to them, from the town cell they touch (gate_ways).
+func _plan_hamlet_work(town: Array[int], taken: Dictionary) -> void:
+	var open := func(c: Cell) -> bool:
+		return c.playable and not c.rim and not c.has_river and c.land_share >= 0.95
+	var meadow := [Cell.Terrain.MEADOW, Cell.Terrain.FLOWERS, Cell.Terrain.FIELD]
+	var around := town.duplicate()
+	# The farm: the meadow by the town with the most room for fields round
+	# it (sharing a good stretch of border), its fields there. Where the
+	# town has no meadow by it, open woods cleared for them (worth less).
+	var worth := func(o: Cell) -> float:
+		if not open.call(o) or wet_share(o) >= 0.03:
+			return 0.0
+		return 1.0 if o.terrain in meadow else (0.4 if o.terrain == Cell.Terrain.LUSH_FOREST else 0.0)
+	var farm := -1
+	var farm_s := 0.0
+	for t in town:
+		for nb in gen.cells[t].neighbors:
+			var c := gen.cells[nb]
+			if taken.has(nb) or float(worth.call(c)) <= 0.0 or not _suitable(c, true):
+				continue
+			var room := 0.0
+			for o in c.neighbors:
+				if not taken.has(o) and _shared_len(c, o) >= FIELD_TOUCH:
+					room += float(worth.call(gen.cells[o]))
+			if room <= 0.0:
+				continue # (a farm without a field to it)
+			var sc := float(worth.call(c)) * 2.0 + minf(room, HAMLET_FIELDS) - c.centroid.distance_to(hamlet_center) * 0.001
+			if sc > farm_s:
+				farm_s = sc
+				farm = nb
+	if farm >= 0:
+		var c := gen.cells[farm]
+		c.cell_type = Buildings.CellType.AGRICULTURE
+		c.buildings.append("farm")
+		c.terrain = Cell.Terrain.MEADOW
+		_take_hamlet_cell(farm, taken, true)
+		hamlet_farm = farm
+		around.append(farm)
+		var near: Array[int] = [farm]
+		for i in HAMLET_FIELDS:
+			var f := -1
+			var f_s := 0.0
+			for n in near:
+				for o in gen.cells[n].neighbors:
+					var w: float = worth.call(gen.cells[o])
+					if taken.has(o) or w <= 0.0:
+						continue
+					var touch := _shared_len(gen.cells[o], n)
+					if touch >= FIELD_TOUCH and touch * w > f_s:
+						f_s = touch * w
+						f = o
+			if f < 0:
+				break
+			var fc := gen.cells[f]
+			fc.cell_type = Buildings.CellType.FIELDS
+			fc.terrain = Cell.Terrain.FIELD
+			fc.field_grow = 1.0
+			_take_hamlet_cell(f, taken, true)
+			hamlet_fields.append(f)
+			near.append(f)
+			around.append(f)
+	# The woodcamp: in the woods (its trees stand: not the village's cells).
+	var wood := _pick_adjacent(around, taken, func(c: Cell) -> float:
+		if not open.call(c) or not c.terrain in [Cell.Terrain.FOREST, Cell.Terrain.LUSH_FOREST]:
+			return -1.0
+		return 1.0 if c.terrain == Cell.Terrain.FOREST else 0.7)
+	if wood >= 0:
+		var c := gen.cells[wood]
+		c.cell_type = Buildings.CellType.WOODLAND
+		c.buildings.append("woodcamp")
+		c.terrain = Cell.Terrain.FOREST
+		_take_hamlet_cell(wood, taken, false)
+	# The reedcamp: in a bog, else at the water.
+	var reed := _pick_adjacent(around, taken, func(c: Cell) -> float:
+		if not c.playable or c.rim or c.has_river or c.land_share < 0.6:
+			return -1.0
+		if c.terrain == Cell.Terrain.SWAMP:
+			return 1.0
+		var w := wet_share(c)
+		return 0.8 if w >= 0.03 and w <= 0.55 else -1.0)
+	if reed >= 0:
+		var c := gen.cells[reed]
+		c.cell_type = Buildings.CellType.SHORE
+		c.buildings.append("reedcamp")
+		_take_hamlet_cell(reed, taken, true)
+	# The footpaths out: from the town cell each touches (a gate between),
+	# else from the farm or field it touches.
+	for id in hamlet_out:
+		if hamlet_fields.has(id):
+			continue
+		var to := gen.cells[id].centroid
+		var from := -1
+		var best_d := INF
+		for pass_ in 2: # (a town cell first: the way out of the town)
+			for t in (hamlet_walled if pass_ == 0 else PackedInt32Array(around)):
+				var d := gen.cells[t].centroid.distance_to(to)
+				if t != id and gen.cells[id].neighbors.has(t) and d < best_d:
+					best_d = d
+					from = t
+			if from >= 0:
+				break
+		if from < 0:
+			continue
+		var at := hamlet_center if from == hamlet_walled[0] else gen.cells[from].centroid
+		if hamlet_walled.has(from):
+			gate_ways.append(at)
+			gate_ways.append(to)
+		else:
+			_hamlet_trails.append(at)
+			_hamlet_trails.append(to)
+
+
+## How long a stretch of border cell `c` shares with cell `nb` (m).
+static func _shared_len(c: Cell, nb: int) -> float:
+	var n := c.outline.size()
+	var l := 0.0
+	for k in n:
+		if c.outline_labels[k] == nb:
+			l += c.outline[k].distance_to(c.outline[(k + 1) % n])
+	return l
+
+
+## A cell of the town's work outside its wall: the hamlet's (no orders
+## there), taken; `clear`: the village's ground too (no trees on it).
+func _take_hamlet_cell(id: int, taken: Dictionary, clear: bool) -> void:
+	taken[id] = true
+	hamlet_ids.append(id)
+	hamlet_out.append(id)
+	if clear:
+		cells[id] = true
 
 
 ## The old road from the village to the hamlet (built on the road graph, so
@@ -1029,19 +1227,24 @@ func build(p_gen: LandGenerator) -> void:
 	var placed: Array = [] # [Vector2 pos, float radius]
 	for id in plan_ids:
 		_build_cell(id, rng, placed, sc, buildings)
-	# The hamlet: a well in the middle, then its huts around it.
+	# The hamlet: a well in the middle, then its buildings around it (on its
+	# own dice: the town can change without moving the ruins').
 	hamlet_buildings.clear()
 	if not hamlet_ids.is_empty():
+		var town_rng := RandomNumberGenerator.new()
+		town_rng.seed = s.world_seed + 4343
 		_place(WELL, hamlet_center, deg_to_rad(20.0), sc, placed, 0.75 * sc)
 		_contact_shadow(_last_node)
 		deco_footprints.append(_circle(hamlet_center, 0.6 * sc))
 		for id in hamlet_ids:
-			_build_cell(id, rng, placed, sc, hamlet_buildings)
+			if not gen.cells[id].buildings.is_empty():
+				_build_cell(id, town_rng, placed, sc, hamlet_buildings)
 		# Not the clan's, but solid: walkers and grass keep off them.
 		for hb in hamlet_buildings:
 			var grown := Geometry2D.offset_polygon(hb.footprint, 0.3)
 			if not grown.is_empty():
 				deco_footprints.append(grown[0])
+		_fence_hamlet_fields()
 	if ruined:
 		_build_ruins(rng)
 
@@ -2880,6 +3083,9 @@ const FENCE_ASIDE := 0.17
 ## of its ripe fields that touch), each an Array of FencePiece in order round
 ## it.
 var fences: Dictionary = {}
+## The palisades round whole cells (set by Land): their standing stakes
+## block walkers (WalkPaths); they tell walkers of changes by fence_moved.
+var palisades: Palisades
 
 
 ## All the stretches of the farm's fence.
@@ -2978,8 +3184,27 @@ func fence_in(area: Rect2) -> Array[FencePiece]:
 	return out
 
 
-## Lays the farm's fence anew round its ripe fields (one turned ripe).
-func _lay_fence(farm: PlacedBuilding) -> void:
+## The town's farm (hamlet_farm): its fields its own, the fence round them
+## standing from the start.
+func _fence_hamlet_fields() -> void:
+	var farm: PlacedBuilding = null
+	for hb in hamlet_buildings:
+		if hb.def_id == "farm":
+			farm = hb
+	if farm == null or hamlet_fields.is_empty():
+		return # (no room for the barn: the fields lie open)
+	farm_fields[farm] = hamlet_fields.duplicate()
+	for id in hamlet_fields:
+		field_farm[id] = farm
+	_lay_fence(farm, true)
+	for p in fence_of(farm):
+		p.done = 1.0
+		p.open = false # (an old farm's fence is whole: only its gates)
+
+
+## Lays the farm's fence anew round its ripe fields (one turned ripe);
+## `quiet`: no one told (the map still being made).
+func _lay_fence(farm: PlacedBuilding, quiet := false) -> void:
 	var old := fence_of(farm)
 	var standing: Array[FencePiece] = []
 	for p in old:
@@ -3003,6 +3228,8 @@ func _lay_fence(farm: PlacedBuilding) -> void:
 		if not kept.has(p):
 			p.gone = true
 	fences[farm] = loops
+	if quiet:
+		return
 	var all: Array = old.duplicate()
 	all.append_array(fence_of(farm))
 	fence_laid.emit(farm)

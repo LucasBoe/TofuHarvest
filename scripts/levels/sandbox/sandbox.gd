@@ -32,6 +32,11 @@ func story_on() -> bool:
 	return false
 
 
+## Palisades round whole cells (a prototype) are tried out here only.
+func palisades_on() -> bool:
+	return true
+
+
 ## No story beats here (the console's `beat` says so).
 func dev_beats() -> PackedStringArray:
 	return PackedStringArray()

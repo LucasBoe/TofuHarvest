@@ -12,7 +12,8 @@ Everything said and shown in the prologue, in order.
 **Where it lives**
 - **Story lines, prompts and hints, objectives, title cards and the artifact's name (`RELIC`):** [scripts/levels/prologue/prologue_flow.gd](../scripts/levels/prologue/prologue_flow.gd).
 - **Courtier lines:** each courtier's `lines` metadata under `Flow/Courtiers` in [scenes/levels/prologue.tscn](../scenes/levels/prologue.tscn), editable in the Godot editor.
-- **Speech bubble tints:** each speaker's `bubble` metadata (a Color) in [scenes/levels/prologue.tscn](../scenes/levels/prologue.tscn), taken from their clothes and kept as dark as the old bubble so the text reads: Barrek moss green, the Emperor purple, the servant brown, the lady wine red, the scholar blue, the guard iron grey. Their "?" and "!" bubbles use it too. The player's stays night blue.
+- **Harl and Odo** (the lord's own men, the same two as in Chapter I): under `Flow/Men` in the scene. Where they keep watch in the garden is where the scene puts them. Their lines when clicked are their `lines` metadata, and `Flow/Men/Door` marks where they wait at the library's door. Odo's call after a good throw (`CHEER`) is in prologue_flow.gd.
+- **Speech bubble tints:** each speaker's `bubble` metadata (a Color) in [scenes/levels/prologue.tscn](../scenes/levels/prologue.tscn), taken from their clothes and kept as dark as the old bubble so the text reads: Barrek moss green, the Emperor purple, the servant brown, the lady wine red, the scholar blue, the guard iron grey. Harl and Odo keep their Chapter I tints, Harl dark red and Odo dark teal. Their "?" and "!" bubbles use it too. The player's stays night blue.
 - **Barrek's way through the palace:** the markers under `Flow/Route` (R1–R8), in order. Move them in the editor to change his route.
 - **Keep this file in step** when you change the lines.
 
@@ -32,6 +33,8 @@ Everything said and shown in the prologue, in order.
 
 *[The player stands by the pond.]*
 
+*[Harl and Odo, the lord's own men, keep watch a few steps off at the edge of the glade, spears in hand. They wear his colours (navy and magenta, no mail): Harl is lean and tall in a hood with a grey beard, Odo broad and bare-headed with red hair and beard. The palace's other soldiers wear grey mail.]*
+
 *[Input prompts appear where they apply and only while they make sense: a short line on a soft dark band over the thing it is about, with a little point aimed at it (or beside the mouse cursor), with pictures of the mouse (the button to press lit gold) and of keys. They hide in cutscenes and talks. Only the camera hint, which is about the whole view, sits at the bottom of the screen. Below, (LMB) (RMB) (MMB) stand for the mouse and [W] for a key. The objective sits top left, in the header face, after a gold diamond.]*
 
 *[Mouse buttons, throughout: the left button only selects; the right button does everything else (walk, talk, skip a stone, follow, attack). The pixel cursor shows what a right click would do under it: a speech bubble over someone with something to say, a little figure with a chevron over anyone else (follow), a sword over a foe, a thrown stone over the pond's water, a boot over ground he would walk to; else the plain arrow (over the player himself, and while he isn't selected). Buttons and the "back to you" pin show a pixel hand. In cutscenes the cursor is hidden while no one is talking; it comes back for every talk (its bubbles are clicked) and in the pause menu.]*
@@ -41,6 +44,8 @@ Everything said and shown in the prologue, in order.
 **After each throw**, a line in the middle of the screen:
 - "3 skips!" (from the second throw on, with "(best 5)" added), or
 - "Plop. It sank."
+
+**Odo** *(shouts, once, at the first throw of 3 skips or more):* Ha! Nice one, my lord.
 
 *[Barrek comes in through the garden gate: after 22 s at the latest, about 6 s after a throw, or at once if the player walks away from the pond.]*
 
@@ -61,6 +66,8 @@ Everything said and shown in the prologue, in order.
 ### Movement tutorial
 
 *[Barrek walks ahead to the rune circle in the courtyard.]*
+
+*[Harl and Odo keep their posts until the player walks off, then fall in behind him. From there to the library they walk at his heels, in his footsteps.]*
 
 **Objective:** "Meet Barrek in the courtyard"
 
@@ -88,6 +95,8 @@ Everything said and shown in the prologue, in order.
 
 *[Once the player follows Barrek and is in the rotunda, it is a cutscene until the fight: the bars slide in, the controls rest, and the player walks behind Barrek through the library and over the bridge to the terrace. In every cutscene the camera can still be panned, and Space brings it back onto the player.]*
 
+*[As the cutscene begins, Harl and Odo stop following. They take their places on either side of the library's door and stay there without a word.]*
+
 *[Throughout the prologue: whenever the camera has lost the player for half a second, a round pin with his portrait sits on the edge of the screen, its tip pointing at him, with the key [SPACE] and the words "back to you". Clicking it works like Space. Once he has used it twice, only the pin and the key show.]*
 
 *[In the library the light grows ominous, from the rotunda to the gallery.]*
@@ -111,6 +120,10 @@ Each says their lines when right-clicked (the player rides up to them first), an
 **Palace guard:**
 - The ~Emperor~ is expecting you, my lord.
 - Through the library and up the bridge. He's on the ~terrace~.
+
+**The lord's men** (right-clicked, from the garden to the library; only while the cursor is on them do they show "(RMB) Talk"):
+- **Harl:** Stay close, my lord.
+- **Odo:** Say the word, my lord.
 
 ---
 

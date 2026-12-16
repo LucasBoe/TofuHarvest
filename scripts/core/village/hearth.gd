@@ -2,10 +2,10 @@ class_name Hearth
 extends Node
 ## The village's big fire burns wood. One wood lasts BURN_DAY game hours by
 ## day and BURN_NIGHT at deep night (blended by `night`), taken from the
-## store (activity "Fire"): from the storage or pile nearest the fire
-## (Storage, so the stock's count and the goods lying about stay in step),
-## else from the count alone (no Storage). With no wood left it sinks to
-## embers (CentralFire.low) until wood comes in again, and `starved` says so.
+## store (`burn`: Villagers.burn_wood - out of the storage or pile nearest
+## the fire, and only wood no building site needs: builds first; without
+## it straight off Economy, activity "Fire"). With none left it sinks to embers
+## (CentralFire.low) until wood comes in again, and `starved` says so.
 ## Only while `active` (Chapter I: once the village is his).
 ##   hearth.update(day_night.time_of_day, day_night.night, delta)
 
@@ -19,7 +19,8 @@ const MAX_STEP := 3.0
 const FADE := 0.35
 
 var economy: Economy
-var storage: Storage
+## (at: Vector2) -> bool: one wood for the fire at `at` (Villagers.burn_wood).
+var burn: Callable
 var fire: CentralFire
 var active := true
 var starving := false
@@ -34,7 +35,7 @@ func update(time_of_day: float, night: float, delta: float) -> void:
 	if active and economy and hours <= MAX_STEP:
 		_due += hours / lerpf(BURN_DAY, BURN_NIGHT, clampf(night, 0.0, 1.0))
 		while _due >= 1.0:
-			if _burn():
+			if _burn_one():
 				_due -= 1.0
 				_starve(false)
 			else:
@@ -47,16 +48,12 @@ func update(time_of_day: float, night: float, delta: float) -> void:
 		fire.low = move_toward(fire.low, 1.0 if starving else 0.0, FADE * delta)
 
 
-## One wood into the fire: from the storage or pile nearest it. False if
-## there is none.
-func _burn() -> bool:
-	if storage == null:
-		return economy.take("wood", 1, false, "Fire")
-	var at := Vector2.ZERO
-	if fire and is_instance_valid(fire):
-		at = Vector2(fire.global_position.x, fire.global_position.z)
-	var src := storage.source("wood", at, at)
-	return not src.is_empty() and storage.withdraw(src[1], "wood", 1, false, "Fire")
+func _burn_one() -> bool:
+	if burn.is_valid():
+		var at := Vector2(fire.global_position.x, fire.global_position.z) \
+			if fire and is_instance_valid(fire) and fire.is_inside_tree() else Vector2.ZERO
+		return bool(burn.call(at))
+	return economy.take("wood", 1, false, "Fire")
 
 
 func _starve(on: bool) -> void:

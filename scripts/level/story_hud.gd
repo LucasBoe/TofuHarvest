@@ -17,6 +17,11 @@ extends CanvasLayer
 ##                       Every goal shows on screen. One with tasks folds: a
 ##                       click on its line hides its tasks (a fold mark and
 ##                       "done/all" beside it), another shows them again.
+##                       A task ticked plays a soft tick, its line glows.
+##   goal_done(key)      a quest's goal reached: its line flashes gold, its
+##                       diamond turns to a tick, a chime - then it slides
+##                       out. (A goal taken away ("") with every task ticked
+##                       goes the same way; else it just goes.)
 ##   hint(text, owner)   a how-to line at the bottom ("" takes the owner's
 ##                       away), on a soft dark band; [LMB] [RMB] [MMB]
 ##                       [WHEEL] [KEY:W] [SEP] in it show the mouse / a key
@@ -57,6 +62,14 @@ const GOAL_GAP := 5.0
 const FOLD_GAP := 4.0
 const COUNT_GAP := 3.0
 const HOVER := Color(1.25, 1.2, 1.1)
+## A goal reached (goal_done): its line's flash, how long it stays up
+## (ticked, gold) before it slides out, and the slide.
+const DONE_FLASH := Color(2.0, 1.75, 1.1)
+const DONE_HOLD := 1.1
+const DONE_OUT := 0.4
+## Its chime and a task's tick (synthesized: _chime_stream, _tick_stream).
+const CHIME_DB := -11.0
+const TICK_DB := -15.0
 
 var _objective: Label
 ## The story's goal, as last set (objective()), and the urgent one under it
@@ -112,6 +125,8 @@ var _bar_bottom: ColorRect
 var _cinema := false
 ## Where the bars are going (in: true), as last asked.
 var _bars_on := false
+var _chime: AudioStreamPlayer
+var _tick: AudioStreamPlayer
 
 
 func _init() -> void:
@@ -251,15 +266,15 @@ func urgent(text: String) -> void:
 ## text for a key changes it in its place (sliding in again), "" takes it
 ## away; `lines` are its tasks, as tasks().
 func goal(key: String, text: String, lines: Array = []) -> void:
-	var i := -1
-	for k in _side.size():
-		if _side[k].key == key:
-			i = k
+	var i := _side_index(key)
 	if text == "":
 		if i >= 0:
-			(_side[i].row as Control).queue_free()
-			_side.remove_at(i)
-			_show_goal()
+			if _all_ticked(_side[i].lines):
+				_finish(_side[i])
+			else:
+				(_side[i].row as Control).queue_free()
+				_side.remove_at(i)
+				_show_goal()
 		return
 	var g: Dictionary = _side[i] if i >= 0 else _goal_row(key)
 	if i < 0:
@@ -271,17 +286,87 @@ func goal(key: String, text: String, lines: Array = []) -> void:
 		create_tween().tween_method(func(v: float) -> void: g.in = v, 0.0, 1.0, 0.45) \
 			.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	if lines != g.lines:
+		var flips := _ticked(g.lines, lines) if i >= 0 else []
 		g.lines = lines.duplicate(true)
-		_fill_tasks(g.tasks, g.lines)
+		_fill_tasks(g.tasks, g.lines, flips)
 	_show_goal()
 
 
-## A quest's goal as last set (goal(); "" none).
+## Quest `key`'s goal reached (see the header): it flashes, is ticked, a
+## chime, and it slides out. Nothing if it isn't up.
+func goal_done(key: String) -> void:
+	var i := _side_index(key)
+	if i >= 0:
+		_finish(_side[i])
+
+
+## The index of quest `key`'s goal in the stack (not one on its way out);
+## -1 none.
+func _side_index(key: String) -> int:
+	for k in _side.size():
+		if _side[k].key == key and not _side[k].leaving:
+			return k
+	return -1
+
+
+## Tasks that are all ticked (and some).
+static func _all_ticked(lines: Array) -> bool:
+	if lines.is_empty():
+		return false
+	for l: Array in lines:
+		if not l[1]:
+			return false
+	return true
+
+
+## The tasks (by place) ticked from `before` to `after`.
+static func _ticked(before: Array, after: Array) -> Array:
+	var out := []
+	for k in mini(before.size(), after.size()):
+		if not bool(before[k][1]) and bool(after[k][1]):
+			out.append(k)
+	return out
+
+
+## A goal reached: gold words, the diamond a tick, every task ticked, a
+## flash and the chime; it holds DONE_HOLD s, then slides out and goes.
+## (Real time: the game's speed doesn't hurry it or hold it.)
+func _finish(g: Dictionary) -> void:
+	g.leaving = true
+	var label: Label = g.label
+	label.add_theme_color_override("font_color", UIPalette.GOLD)
+	(g.mark as TextureRect).texture = HudGlyphs.tick_box(true)
+	var lines: Array = []
+	for l: Array in g.lines:
+		lines.append([l[0], true])
+	g.lines = lines
+	_fill_tasks(g.tasks, lines)
+	_play(_chime)
+	var row: Control = g.row
+	var t := create_tween().set_ignore_time_scale(true)
+	t.tween_property(label, "modulate", DONE_FLASH, 0.06)
+	t.tween_property(label, "modulate", Color.WHITE, 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	t.tween_interval(maxf(DONE_HOLD - 0.56, 0.0))
+	t.tween_method(func(v: float) -> void: g.in = v, 1.0, 0.0, DONE_OUT) \
+		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	t.tween_callback(func() -> void:
+		_side.erase(g)
+		if is_instance_valid(row):
+			row.queue_free()
+		_show_goal())
+	_show_goal()
+
+
+func _play(p: AudioStreamPlayer) -> void:
+	if p and p.is_inside_tree():
+		p.pitch_scale = randf_range(0.98, 1.02)
+		p.play()
+
+
+## A quest's goal as last set (goal(); "" none - or on its way out).
 func goal_text(key: String) -> String:
-	for g in _side:
-		if g.key == key:
-			return g.text
-	return ""
+	var i := _side_index(key)
+	return _side[i].text if i >= 0 else ""
 
 
 ## A quest goal's row, as the story's: a gold diamond, the words, a rule
@@ -308,7 +393,7 @@ func _goal_row(key: String) -> Dictionary:
 	box.visible = false
 	row.add_child(box)
 	return {"key": key, "text": "", "lines": [], "row": row, "label": label, "mark": mark, "rule": rule,
-		"tasks": box, "in": 1.0, "fold": _fold_parts(row, label, func() -> String: return key)}
+		"tasks": box, "in": 1.0, "leaving": false, "fold": _fold_parts(row, label, func() -> String: return key)}
 
 
 ## A goal's fold (on `parent`, beside `label`): a click area over its line
@@ -450,18 +535,23 @@ func _show_hint() -> void:
 func tasks(lines: Array) -> void:
 	if lines == _task_lines:
 		return
+	var flips := _ticked(_task_lines, lines)
 	_task_lines = lines.duplicate(true)
-	_fill_tasks(_tasks, lines)
+	_fill_tasks(_tasks, lines, flips)
 	_tasks.visible = not lines.is_empty() and _goal != "" and not folded("story:" + _goal)
 	_layout()
 
 
 ## `box`'s task rows: a ticked box and a line each ([text, done]; done ones
-## ticked and dimmed).
-func _fill_tasks(into: VBoxContainer, lines: Array) -> void:
+## ticked and dimmed). `ticked`: rows just ticked (by place) - they glow
+## gold a moment, and a soft tick plays.
+func _fill_tasks(into: VBoxContainer, lines: Array, ticked: Array = []) -> void:
 	for c in into.get_children():
 		c.queue_free()
-	for l: Array in lines:
+	if not ticked.is_empty():
+		_play(_tick)
+	for n in lines.size():
+		var l: Array = lines[n]
 		var row := HBoxContainer.new()
 		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row.add_theme_constant_override("separation", 4)
@@ -476,6 +566,10 @@ func _fill_tasks(into: VBoxContainer, lines: Array) -> void:
 			t.add_theme_color_override("font_color", UIPalette.TEXT_DIM)
 		row.add_child(t)
 		into.add_child(row)
+		if ticked.has(n):
+			row.modulate = DONE_FLASH
+			create_tween().set_ignore_time_scale(true).tween_property(row, "modulate", Color.WHITE, 0.7) \
+				.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
 
 ## The objective as last set ("" none): the story's, whatever stands in for
@@ -591,6 +685,8 @@ func fade(black: bool, secs := FADE_TIME) -> void:
 ## they are.
 ## On a Level: the bars follow its cutscenes (Level.cutscene).
 func _ready() -> void:
+	_chime = _player(_chime_stream(), CHIME_DB)
+	_tick = _player(_tick_stream(), TICK_DB)
 	var lvl := get_parent() as Level
 	if lvl == null:
 		return
@@ -715,3 +811,64 @@ func edge_room() -> Rect2:
 
 func _viewport_size() -> Vector2:
 	return get_viewport().get_visible_rect().size if is_inside_tree() else Vector2(960, 540)
+
+
+func _player(stream: AudioStream, db: float) -> AudioStreamPlayer:
+	var p := AudioStreamPlayer.new()
+	p.stream = stream
+	p.volume_db = db
+	add_child(p)
+	return p
+
+
+## A goal reached: two soft bell strokes a fifth apart (G5, then D6), each
+## a few inharmonic partials dying away.
+static func _chime_stream() -> AudioStreamWAV:
+	if _chime_cache == null:
+		_chime_cache = _synth(1.3, func(t: float) -> float:
+			return _bell(t, 784.0) * 0.55 + _bell(t - 0.12, 1174.7) * 0.6)
+	return _chime_cache
+
+
+## A task ticked: a short wooden tock.
+static func _tick_stream() -> AudioStreamWAV:
+	if _tick_cache == null:
+		_tick_cache = _synth(0.09, func(t: float) -> float:
+			return (sin(TAU * 1850.0 * t) * exp(-t / 0.012) * 0.5
+				+ sin(TAU * 720.0 * t) * exp(-t / 0.022) * 0.5) * minf(t / 0.0015, 1.0))
+	return _tick_cache
+
+
+static var _chime_cache: AudioStreamWAV
+static var _tick_cache: AudioStreamWAV
+
+
+## One bell stroke at `f` Hz, `t` s after it is struck (0 before).
+static func _bell(t: float, f: float) -> float:
+	if t < 0.0:
+		return 0.0
+	var attack := minf(t / 0.004, 1.0)
+	var v := sin(TAU * f * t) * exp(-t / 0.42)
+	v += sin(TAU * f * 2.0 * t) * exp(-t / 0.2) * 0.3
+	v += sin(TAU * f * 2.76 * t) * exp(-t / 0.12) * 0.18
+	v += sin(TAU * f * 5.4 * t) * exp(-t / 0.05) * 0.1
+	return v * attack
+
+
+## A mono 16-bit sound `secs` long from `wave` (t -> -1..1), at 44.1 kHz.
+static func _synth(secs: float, wave: Callable) -> AudioStreamWAV:
+	var rate := 44100
+	var n := int(secs * rate)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for i in n:
+		var t := float(i) / rate
+		# The last 20 ms fade to nothing (no click at the end).
+		var tail := clampf((secs - t) / 0.02, 0.0, 1.0)
+		data.encode_s16(i * 2, int(clampf(float(wave.call(t)) * tail, -1.0, 1.0) * 32000.0))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = rate
+	w.stereo = false
+	w.data = data
+	return w

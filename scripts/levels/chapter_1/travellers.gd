@@ -74,11 +74,19 @@ const FIRE_TOOL := "spade"
 const WORK_PAUSE := 4.5
 const PUMP_RATE := 0.75
 
+## Led (`led`: the wagon's party): while the fight is on they come after
+## the lord once he is LEAD_OFF from the wagon (he leads them off); sent
+## somewhere and standing there, they come after him again once he is
+## ORDER_LEASH off and riding on.
+const LEAD_OFF := 12.0
+const ORDER_LEASH := 16.0
+
 enum Mode { HUDDLE, FOLLOW, HOME, FLEE }
 ## A direct order (the player's, while they follow: RoadHome.story_command):
 ## NONE - the group's way (mode); GO - to `order_at`, and stand there; FIRE -
-## to beside `fire` and beat it out.
-enum Order { NONE, GO, FIRE }
+## to beside `fire` and beat it out; LORD - after the lord, whatever the
+## group does (huddled at the wagon: he leads them off).
+enum Order { NONE, GO, FIRE, LORD }
 
 class Traveller:
 	var name := ""
@@ -123,6 +131,10 @@ var level: Level
 var protect := true
 ## Once set they walk to the home fire and join the village.
 var home_open := false
+## The wagon's party (RoadHome): the player can order them in the fight
+## too, and they come after him on their own (LEAD_OFF, ORDER_LEASH). Off
+## for a story's figures it leads itself (a guide, a captive).
+var led := false
 var mode := Mode.HUDDLE
 ## Standing about, they look at the lord (else at the nearest monster).
 var face_lord := false
@@ -233,6 +245,11 @@ func follow() -> void:
 	mode = Mode.FOLLOW
 	for i in people_list.size():
 		var t := people_list[i]
+		if t.order == Order.LORD or led:
+			# The group's way now (led: whatever he told them in the fight -
+			# "come with us" means now).
+			t.order = Order.NONE
+			t.fire = null
 		t.path = PackedVector2Array()
 		t.path_i = 0
 		t.goal = Vector2.INF
@@ -240,12 +257,13 @@ func follow() -> void:
 
 
 ## Their figures, each in its place in people_list - null for one who
-## can't be ordered now (only while they follow, before they join): the
-## player picks them (MapControls.story_units).
+## can't be ordered now (only while they follow, before they join; led,
+## in the fight too): the player picks them (MapControls.story_units).
 func figures() -> Array:
 	var out := []
+	var open := mode == Mode.FOLLOW or (led and mode == Mode.HUDDLE and not protect)
 	for t in people_list:
-		var free := t.alive and not t.gone and mode == Mode.FOLLOW and not home_open
+		var free := t.alive and not t.gone and open and not home_open
 		out.append(t.sprite if free else null)
 	return out
 
@@ -266,9 +284,9 @@ func order_fire(t: Traveller, f: Node3D, stand: Vector2) -> void:
 	_set_out(t, stand)
 
 
-## After the lord again.
+## After the lord again (huddled at the wagon: he leads them off).
 func order_follow(t: Traveller) -> void:
-	t.order = Order.NONE
+	t.order = Order.NONE if mode == Mode.FOLLOW else Order.LORD
 	t.fire = null
 	t.goal = Vector2.INF
 
@@ -354,8 +372,17 @@ func _process(delta: float) -> void:
 			continue
 		t.replan -= delta
 		t.join_wait -= delta
-		if t.order != Order.NONE and mode == Mode.FOLLOW:
-			_obey(t, delta)
+		if led and mode == Mode.HUDDLE and not protect and t.order == Order.NONE \
+				and lord.distance_to(_wagon) > LEAD_OFF:
+			t.order = Order.LORD # (he leads them off: they come along)
+			t.goal = Vector2.INF
+		if t.order != Order.NONE and (mode == Mode.FOLLOW or (led and mode == Mode.HUDDLE)):
+			if led:
+				_lead_on(t, lord)
+			if t.order == Order.LORD:
+				_follow(t, lord, delta)
+			else:
+				_obey(t, delta)
 			_place(t)
 			continue
 		match mode:
@@ -379,6 +406,16 @@ func _process(delta: float) -> void:
 					t.bar.visible = false
 					continue
 		_place(t)
+
+
+## Sent somewhere and standing there, he rode on ORDER_LEASH off: after
+## him again (led only).
+func _lead_on(t: Traveller, lord: Vector2) -> void:
+	if t.order != Order.GO or t.path_i < t.path.size() or not level.player.is_moving():
+		return
+	if t.pos.distance_to(lord) > ORDER_LEASH:
+		t.order = Order.NONE if mode == Mode.FOLLOW else Order.LORD
+		t.goal = Vector2.INF
 
 
 ## After the lord, his way: the walk to him (planned again as he moves

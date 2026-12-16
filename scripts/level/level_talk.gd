@@ -74,6 +74,35 @@ var blocked: Callable
 ## when]); none older than HOLD_MAX s is shown then.
 var _held: Array = []
 const HOLD_MAX := 6.0
+## The clock at the last frame (the shout's hold counts real seconds).
+var _last_tick := 0
+
+## While a conversation is on, a game running faster than 1x runs at 1x
+## (the world at its own pace behind the words); the speed comes back once
+## the last one ends - unless the player picked another meanwhile. Each
+## talk system holds it by its own key (hold_speed): this one, the reed
+## hamlet's (HamletFolk). Pause stays pause.
+static var _speed_holders := {}
+static var _speed_before := 0.0
+
+
+static func hold_speed(holder: Object, on: bool) -> void:
+	var key := holder.get_instance_id()
+	if on:
+		if _speed_holders.is_empty() and Engine.time_scale > 1.0:
+			_speed_before = Engine.time_scale
+			Engine.time_scale = 1.0
+		_speed_holders[key] = true
+	elif _speed_holders.erase(key) and _speed_holders.is_empty():
+		if _speed_before > 0.0 and Engine.time_scale == 1.0:
+			Engine.time_scale = _speed_before
+		_speed_before = 0.0
+
+
+## A timer of `secs` real seconds (the game's speed, even paused, doesn't
+## stretch a talk's beats).
+func _wait(secs: float) -> void:
+	await get_tree().create_timer(secs, true, false, true).timeout
 
 
 ## Places the bubbles once the pixel view has snapped its camera.
@@ -157,7 +186,10 @@ func ask(speaker: Node3D, text: String, answers: PackedStringArray, keep := true
 		i = await _reply.picked
 	if keep and answers[i] != GO_ON:
 		_reply.say(answers[i], PackedStringArray(), false)
-		await get_tree().create_timer(REPLY_BEAT * (0.3 if auto else 1.0)).timeout
+		if auto:
+			await get_tree().create_timer(REPLY_BEAT * 0.3).timeout
+		else:
+			await _wait(REPLY_BEAT)
 	else:
 		_reply.close()
 	return i
@@ -373,7 +405,10 @@ func bark(speaker: Node3D, text: String, secs := BARK_HOLD) -> void:
 func pause(secs: float) -> void:
 	_bubble.close()
 	_reply.close()
-	await get_tree().create_timer(secs * (0.2 if auto else 1.0)).timeout
+	if auto:
+		await get_tree().create_timer(secs * 0.2).timeout
+	else:
+		await _wait(secs)
 
 
 ## Ends the talk: the bubbles close, the camera lets go, controls return
@@ -383,6 +418,7 @@ func end() -> void:
 	if not active:
 		return
 	active = false
+	hold_speed(self, false)
 	_bubble.close()
 	_reply.close()
 	_speaker = null
@@ -428,7 +464,7 @@ func _other() -> bool:
 
 ## The shouts held through a talk: the newest not too old, once it ended.
 func _let_held() -> void:
-	await get_tree().create_timer(0.3).timeout
+	await _wait(0.3)
 	var now := Time.get_ticks_msec() / 1000.0
 	var last: Array = []
 	for h: Array in _held:
@@ -443,6 +479,8 @@ func _begin(speaker: Node3D) -> void:
 	_speaker = speaker
 	if not active:
 		active = true
+		if not auto:
+			hold_speed(self, true)
 		level.controls.enabled = false
 		# He stops where he is.
 		level.player.walk_to(level.player.map_position())
@@ -453,9 +491,17 @@ func _begin(speaker: Node3D) -> void:
 ## The camera frames the talk: the speaker in the middle of the screen, or
 ## lower if the bubble needs the room above them - and high enough, if it
 ## can be, for the lord's under him. (Before the rig moves.)
-func _process(delta: float) -> void:
+func _exit_tree() -> void:
+	hold_speed(self, false)
+
+
+func _process(_delta: float) -> void:
+	# The shout stays up for real seconds (readable at 8x too).
+	var now := Time.get_ticks_usec()
+	var real := clampf((now - _last_tick) / 1e6, 0.0, 0.1) if _last_tick > 0 else 0.0
+	_last_tick = now
 	if _shout.visible and not _shout.closing() and not _shout.typing():
-		_shout_left -= delta
+		_shout_left -= real
 		if _shout_left <= 0.0 or active:
 			_shout.close()
 	if not active or _speaker == null or not is_instance_valid(_speaker):

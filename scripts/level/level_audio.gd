@@ -106,9 +106,14 @@ func register_3d(p: AudioStreamPlayer3D) -> void:
 	_spatial.append(p)
 
 
-func play(n: String) -> void:
+## One of the UI sounds (setup's), `db` louder or (below 0) softer than its
+## usual level.
+func play(n: String, db := 0.0) -> void:
 	if _sfx.has(n):
 		var p: AudioStreamPlayer = _sfx[n]
+		if not p.has_meta("base_db"):
+			p.set_meta("base_db", p.volume_db)
+		p.volume_db = float(p.get_meta("base_db")) + db
 		p.pitch_scale = randf_range(0.95, 1.05)
 		p.play()
 

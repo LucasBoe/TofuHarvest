@@ -6,6 +6,8 @@ extends Node3D
 ## order starts it again at the new spot. Runs in real time (also at 8x).
 ## Shaded by its own light (unshaded, no fog), so it reads by day and night,
 ## with a dark ink rim like the figures' (a slightly bigger back-face hull).
+## Drawn over the fog of war (as SmokePlume: the same render priority, sorted
+## after it), so a ride into land nobody has seen yet still shows its spot.
 ##   var m := WalkMarker.new()
 ##   level.add_child(m)
 ##   m.drop(ground_point)
@@ -30,13 +32,14 @@ const TIP := 0.71
 var color := Color(0.95, 0.55, 0.06)
 const SHADER := """
 shader_type spatial;
-render_mode unshaded, fog_disabled, cull_back;
+render_mode unshaded, fog_disabled, cull_back, depth_draw_always;
 uniform vec3 color : source_color;
 void fragment() {
 	// Its own light from up front left (view space): a lit face, a darker
 	// bevel - the arrow's form, the same by day and night.
 	float l = clamp(dot(NORMAL, normalize(vec3(-0.45, 0.75, 0.5))), 0.0, 1.0);
 	ALBEDO = color * mix(0.45, 1.1, l);
+	ALPHA = 1.0; // (the transparent pass: after the fog of war)
 }
 """
 const RIM_SHADER := """
@@ -51,6 +54,7 @@ void vertex() {
 }
 void fragment() {
 	ALBEDO = ink;
+	ALPHA = 1.0;
 }
 """
 const INK := Color(0.11, 0.07, 0.05)
@@ -77,8 +81,13 @@ func _ready() -> void:
 	rim.shader = rim_sh
 	rim.set_shader_parameter("ink", INK)
 	mat.next_pass = rim
+	mat.render_priority = Material.RENDER_PRIORITY_MAX
+	rim.render_priority = Material.RENDER_PRIORITY_MAX
 	_arrow.material_override = mat
 	_arrow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# After the fog of war's screen pass (and the smoke over it).
+	_arrow.sorting_offset = SmokePlume.OVER_FOG + 10.0
+	_arrow.sorting_use_aabb_center = false
 	add_child(_arrow)
 	visible = false
 

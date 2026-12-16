@@ -14,8 +14,9 @@ signal goods_changed
 
 ## Display order and starting stock. Tools wear out with work (ToolWear);
 ## the smith makes them at the forge from bog ore ("ore", dug at a bog pit).
+## (Raised after the 2026-12-15 playtest: x1.5, food x2.)
 const START := {
-	"reed": 10, "food": 25, "stone": 12, "wood": 40, "turf": 8, "mud": 8, "ore": 0, "tools": 5,
+	"reed": 15, "food": 50, "stone": 18, "wood": 60, "turf": 12, "mud": 12, "ore": 0, "tools": 8,
 }
 
 var stock: Dictionary = {}

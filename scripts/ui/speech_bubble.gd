@@ -299,6 +299,8 @@ var _close: Tween
 ## When the line was all typed out (_time; -1: not yet).
 var _done_at := -1.0
 var _time := 0.0
+## The clock at the last frame (real time: _real_delta).
+var _last_tick := 0
 var _talk: AudioStreamPlayer
 var _talk_last := -1
 var _click: AudioStreamPlayer
@@ -343,6 +345,8 @@ func _sound(p: AudioStreamPlayer) -> void:
 func say(text: String, answers: PackedStringArray, typed := true, cont := false) -> void:
 	go_on = cont and answers.is_empty()
 	var shut := _shut()
+	if shut:
+		_to_front()
 	if typed:
 		_pop_from = OPEN_SCALE if shut else NEXT_SCALE
 		_fading_in = shut
@@ -378,6 +382,8 @@ func say(text: String, answers: PackedStringArray, typed := true, cont := false)
 ## A row lights up under the mouse; clicking it emits `picked` with its index.
 func show_items(rows: Array) -> void:
 	var shut := _shut()
+	if shut:
+		_to_front()
 	_pop_from = OPEN_SCALE if shut else NEXT_SCALE
 	_fading_in = shut
 	_pop = 0.0
@@ -488,7 +494,7 @@ func close() -> void:
 	if _close == null:
 		_pop = 1.0 # (no pop runs on into it)
 		_fading_in = false
-		_close = create_tween().set_parallel()
+		_close = create_tween().set_parallel().set_ignore_time_scale(true)
 		_close.tween_property(self, "scale", Vector2.ONE * CLOSE_SCALE, CLOSE_TIME) \
 			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
 		_close.tween_property(self, "modulate:a", 0.0, CLOSE_TIME) \
@@ -511,6 +517,13 @@ func _closed() -> void:
 	modulate.a = 1.0
 
 
+## Opening: over the other interface on its layer (a panel added later -
+## a building's details, bottom left - would take its clicks).
+func _to_front() -> void:
+	if get_parent() != null:
+		move_to_front()
+
+
 ## Hidden or closing: true (a closing stops - it opens again from there).
 func _shut() -> bool:
 	var shut := not visible or _close != null
@@ -528,9 +541,11 @@ func _finish() -> void:
 	queue_redraw()
 
 
-func _process(delta: float) -> void:
+func _process(scaled_delta: float) -> void:
 	if not visible:
+		_last_tick = 0
 		return
+	var delta := _real_delta(scaled_delta)
 	_time += delta
 	_shown = minf(_shown + delta * TYPE_SPEED, _total + HOP_TIME * TYPE_SPEED)
 	if _done_at < 0.0 and not typing():
@@ -551,6 +566,20 @@ func _process(delta: float) -> void:
 		_pop = minf(_pop + delta / POP_TIME, 1.0)
 		_scale_pop()
 	queue_redraw()
+
+
+## This frame's real time (s): a bubble types, pops and closes at its own
+## pace whatever the game's speed - paused (no engine delta: the clock) or
+## at 8x. (A paused game froze the bubbles, half open and unclickable.)
+func _real_delta(scaled_delta: float) -> float:
+	var now := Time.get_ticks_usec()
+	var dt := 0.016
+	if Engine.time_scale > 0.0:
+		dt = scaled_delta / Engine.time_scale
+	elif _last_tick > 0:
+		dt = (now - _last_tick) / 1e6
+	_last_tick = now
+	return clampf(dt, 0.0, 0.1)
 
 
 ## The next mumble clip, in the speaker's voice.

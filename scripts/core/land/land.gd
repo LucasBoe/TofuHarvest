@@ -52,6 +52,8 @@ var _vision: FogOfWar
 var _grass: Grass
 var _boards: RoadBoards
 var _fences: FieldFences
+## Palisades round whole cells (ordered in the building ring, Zones).
+var _palisades: Palisades
 ## Grass, trees and rocks that construction clears go over a moment, bit by
 ## bit as the work goes on (shared by props and grass).
 var _fader: InstanceFader
@@ -136,6 +138,7 @@ func regenerate() -> void:
 	_field_ease.clear()
 	_fields_seen.clear()
 	_fences.setup(generator, _village)
+	_palisades.setup(generator, _village)
 	_timber.gen = generator
 	_timber.clear()
 	_fell.clear()
@@ -161,6 +164,12 @@ func regenerate() -> void:
 	if _village.hearth_cell >= 0:
 		_village.spawn_pos = player_paths.walkable_position(_village.spawn_pos)
 	_rebuild_roads()
+	# The neighbouring town (Jon's village) stands walled: a palisade round
+	# its cells (not its work outside), up from the start (its line's plants
+	# cleared, walkers told).
+	if not _village.hamlet_walled.is_empty():
+		_palisades.add_cells(Array(_village.hamlet_walled))
+		_palisades.finish_now()
 	_fog.build(generator, overlay, settings, _village.cells)
 	_build_shafts()
 	var t2 := Time.get_ticks_usec()
@@ -225,6 +234,19 @@ func _rebuild_player_paths() -> void:
 func _refresh_paths(area: Rect2) -> void:
 	player_paths.refresh(area)
 	lord_paths.refresh(area)
+	_vision.refresh_walls(area) # (a clearing opened in the forest: sight too)
+
+
+## Forest nobody walks through (WalkPaths' block_forest rule: dark forest,
+## not lush, outside the village's clear spots) - a wall to sight as well
+## (FogOfWar.walls).
+func _forest_wall(p: Vector2) -> bool:
+	if overlay.sample_biome(p).r <= 0.45 or overlay.sample_biome2(p).r >= 0.3:
+		return false
+	for cs: Array in _village.clear_spots:
+		if p.distance_to(cs[0]) < cs[1]:
+			return false
+	return true
 
 
 ## A construction site was laid out (Construction): the builders clear
@@ -237,6 +259,8 @@ func site_started(b: PlacedBuilding) -> void:
 	_props.clear_spots = _village.clear_spots
 	_fell[b] = _props.plan_site(b, area)
 	_grass.plan_site(b, area)
+	if _palisades.touches(b.cell_id):
+		_palisades.relayout() # (the wall goes round the site)
 
 
 ## The trees standing where site `b` clears its ground (Construction
@@ -286,6 +310,8 @@ func site_cancelled(b: PlacedBuilding) -> void:
 	_fader.drop(b)
 	_fell.erase(b)
 	_grass.site_cancelled(b)
+	if _palisades.touches(b.cell_id):
+		_palisades.relayout()
 
 
 ## A construction site became a building (Construction): clear what is
@@ -307,6 +333,8 @@ func building_added(b: PlacedBuilding) -> void:
 	_timber.clear_in(grown[0] if not grown.is_empty() else b.footprint)
 	_grass.clear_building(b, area)
 	_terrain_mat.set_shader_parameter("holes", _village.terrain_holes())
+	if _palisades.touches(b.cell_id):
+		_palisades.relayout()
 	_refresh_paths(area)
 
 
@@ -455,6 +483,41 @@ func _on_stretch_started(p: Village.FencePiece) -> void:
 	var mid := (p.a + p.b) * 0.5
 	_props.clear_where(area, on.call(0.6), mid)
 	_grass.clear_where(area, on.call(0.25), mid)
+
+
+## Palisade stakes start going up: the trees, bushes, rocks and tall grass
+## right on their line go.
+func _on_stakes_started(pts: PackedVector2Array) -> void:
+	if pts.is_empty():
+		return
+	var area := Rect2(pts[0], Vector2.ZERO)
+	for p in pts:
+		area = area.expand(p)
+	area = area.grow(1.2)
+	var on := func(reach: float) -> Callable:
+		return func(q: Vector2) -> bool:
+			for p in pts:
+				if q.distance_squared_to(p) < reach * reach:
+					return true
+			return false
+	var mid := area.get_center()
+	_props.clear_where(area, on.call(Palisades.CLEAR_PROPS), mid)
+	_grass.clear_where(area, on.call(Palisades.CLEAR_GRASS), mid)
+
+
+## The plants grown anew (a road laid): those on the palisades' line go again.
+func _reclear_palisades() -> void:
+	var box := _palisades.prepare_lookup()
+	if box.size == Vector2.ZERO:
+		return
+	var mid := box.get_center()
+	_props.clear_where(box, func(q: Vector2) -> bool: return _palisades.near_wall(q, Palisades.CLEAR_PROPS), mid)
+	_grass.clear_where(box, func(q: Vector2) -> bool: return _palisades.near_wall(q, Palisades.CLEAR_GRASS), mid)
+
+
+## The palisades (Palisades): Zones orders them.
+func palisades() -> Palisades:
+	return _palisades
 
 
 ## Bounding box of a cell (map space), a little grown.
@@ -689,6 +752,7 @@ func _ensure_nodes() -> void:
 	_props.timber = _timber
 	_vision = FogOfWar.new()
 	_vision.name = "FogOfWar"
+	_vision.walls = _forest_wall
 	add_child(_vision)
 	_props.tree_removed.connect(_vision.tree_removed)
 	_props.tree_removed.connect(_on_tree_removed)
@@ -706,6 +770,12 @@ func _ensure_nodes() -> void:
 	_fences.name = "FieldFences"
 	add_child(_fences)
 	_fences.stretch_started.connect(_on_stretch_started)
+
+	_palisades = Palisades.new()
+	_palisades.name = "Palisades"
+	add_child(_palisades)
+	_palisades.stakes_started.connect(_on_stakes_started)
+	_village.palisades = _palisades
 
 	_villagers = Villagers.new()
 	_villagers.name = "Villagers"
@@ -886,6 +956,7 @@ func road_click(remove: bool) -> void:
 		_villagers.rebuild_paths()
 		_rebuild_player_paths()
 		_grass.build(generator, overlay, _village)
+		_reclear_palisades()
 	# Keep drawing from where this segment ended.
 	_road_start = _road_hover
 	_road_preview = PackedInt32Array()
@@ -914,6 +985,7 @@ func build_road(edges: PackedInt32Array, burned := PackedVector2Array()) -> void
 	_villagers.rebuild_paths()
 	_rebuild_player_paths()
 	_grass.build(generator, overlay, _village)
+	_reclear_palisades()
 
 
 ## Other folks' place laid on the made map (Village.add_outpost: `kinds` at
@@ -1051,6 +1123,8 @@ func _rebuild_roads() -> void:
 		_boards.name = "RoadBoards"
 		add_child(_boards)
 	_boards.rebuild(generator)
+	if _palisades:
+		_palisades.relayout() # (a gate where a road now crosses the wall)
 	var img := TerrainBuilder.new(generator).build_road_mask(generator.roads.keys(),
 		overlay.biome_origin, overlay.biome_size)
 	overlay.set_roads(img.get_data(), img.get_width(), TerrainBuilder.ROAD_RANGE,

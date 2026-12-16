@@ -227,7 +227,7 @@ func run() -> void:
 	_put_hint(false)
 	stage = Stage.HOME
 	story.arrow.release("smiths")
-	story.goal("smiths", "")
+	story.hud.goal_done("smiths")
 
 
 ## The trade's goal and its steps, kept up to date while it is wanted.
@@ -271,6 +271,9 @@ func _word() -> void:
 		if guards_near():
 			await guard_line(0, "To Ulf? We ride with you.")
 			await guard_line(1, "We come with you, my lord.")
+			# (Said by him: his escort from now on - off the training camp
+			# or whatever they guarded, the one away coming over too.)
+			story._follow_me(story._men())
 	else:
 		# (Hedda gone: Harl and Odo tell of the smiths - called over for it.)
 		await story.map.spearmen().come_over(story._men(), story.level.player)
@@ -420,11 +423,12 @@ func _at_bridge() -> void:
 	found = true
 	var offered := _offer_bridge()
 	if _guard_near(0) and _guard_near(1):
-		await guard_line(0, "The bridge! Burned down.")
+		# (The smiths' road is his own road home: 2026-12-15.)
+		await guard_line(0, "Our road, my lord. Burned.")
 		await guard_line(1, "The outlaws, my lord.")
 		await guard_line(1, "We can ride round. Up the river.")
 		await guard_line(0, "Round? Are you mad?")
-		await guard_line(0, "Beasts nest up there.")
+		await guard_line(0, "Swamp up there. Nests, surely.")
 		await guard_line(0, "%s could build it anew." % _builder())
 		await guard_line(1, "That takes days.")
 		await guard_line(1, "And the village's wood.")
@@ -432,7 +436,7 @@ func _at_bridge() -> void:
 	elif guards_near():
 		# (One of them along: both ways, in his words.)
 		var k := 0 if _guard_near(0) else 1
-		await guard_line(k, "The bridge! Burned down.")
+		await guard_line(k, "Our road, my lord. Burned.")
 		await guard_line(k, "We could ride round. Up the river.")
 		await guard_line(k, "Past the nests, though.")
 		var who := _builder()
@@ -728,7 +732,7 @@ func _on_site_finished(b: PlacedBuilding) -> void:
 	story.level.spots.invalidate.call_deferred()
 	var near := story.level.player.map_position().distance_to(crossing) < LABEL_NEAR
 	crossing = Vector2.INF
-	story.goal("bridge", "")
+	story.hud.goal_done("bridge")
 	if near and guards_near():
 		story._bark(0, "The bridge stands again!")
 	else:

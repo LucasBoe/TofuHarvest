@@ -1,0 +1,109 @@
+class_name BuildRange
+extends RefCounted
+## Where the village can build: within CELLS cells of a carpenter's
+## workshop, standing or still a site (the user, 2026-12-15: the carpenters
+## define the range - a second workshop widens it). A workshop may also go
+## within it of the village's fire (where the first one goes). Not bound
+## by it: a story's own pegs (Zones.story_spots, extra_spots), wild
+## buildings (the road's campfire) and palisades (a cell's, not a peg's).
+##   BuildRange.allows(zones, building, map_point)
+##   BuildRange.anchors(zones, building)   the points it is measured from
+##   BuildRange.mesh(zones, anchors)       its edge as soft bands on the ground
+
+## The range: this many cells (LandSettings.cell_size) round each workshop.
+const CELLS := 3.0
+## Why a building can't go on a peg out of it (the ring's locked reason).
+const REASON := "Too far from a carpenter's workshop"
+## The edge on the ground (mesh): a circle of SEGMENTS round each anchor,
+## the circles merged; bands stepping inward [inset, alpha factor], each
+## BAND_HALF wide either side, in COLOR at ALPHA.
+const SEGMENTS := 64
+const BAND_STEPS := [[0.2, 1.0], [0.55, 0.5], [1.0, 0.22]]
+const BAND_HALF := 0.16
+const COLOR := Color(1.0, 0.9, 0.62)
+const ALPHA := 0.55
+
+
+static func radius(zones: Zones) -> float:
+	return zones.gen.settings.cell_size * CELLS
+
+
+## Whether `building` may go at map point `p` ("": any building - the
+## workshops' range alone).
+static func allows(zones: Zones, building: String, p: Vector2) -> bool:
+	if not binds(building):
+		return true
+	var r := radius(zones)
+	for a: Vector2 in anchors(zones, building):
+		if a.distance_to(p) <= r:
+			return true
+	return false
+
+
+## Whether the range binds `building` at all (not a wild one, not a
+## palisade).
+static func binds(building: String) -> bool:
+	return not (building != "" and (Buildings.is_wild(building) or Zones.is_palisade(building)))
+
+
+## The points `building`'s range is measured from: every carpenter's
+## workshop, standing or a site - for a workshop also the village's fire.
+static func anchors(zones: Zones, building := "") -> PackedVector2Array:
+	var out := PackedVector2Array()
+	if zones == null or zones.village == null:
+		return out
+	var shops: Array[PlacedBuilding] = []
+	for b: PlacedBuilding in zones.village.buildings:
+		if b.def_id == "carpenter":
+			shops.append(b)
+	if zones.construction:
+		for b: PlacedBuilding in zones.construction.sites():
+			if b.def_id == "carpenter":
+				shops.append(b)
+	for b in shops:
+		if is_instance_valid(b.node):
+			out.append(Vector2(b.node.global_position.x, b.node.global_position.z))
+	if building == "carpenter":
+		out.append(fire(zones))
+	return out
+
+
+## The village's fire (map point).
+static func fire(zones: Zones) -> Vector2:
+	var v := zones.village
+	if v.fire_pos.is_finite():
+		return v.fire_pos
+	return zones.gen.cells[v.hearth_cell].centroid if v.hearth_cell >= 0 else Vector2.ZERO
+
+
+## The range's edge round `points` as soft bands laid on the ground, fading
+## inward (null for none).
+static func mesh(zones: Zones, points: PackedVector2Array) -> ArrayMesh:
+	if points.is_empty():
+		return null
+	var r := radius(zones)
+	var shapes: Array[PackedVector2Array] = []
+	for a: Vector2 in points:
+		var circle := PackedVector2Array()
+		for i in SEGMENTS:
+			circle.append(a + Vector2.from_angle(TAU * i / SEGMENTS) * r)
+		# Merged into every shape it overlaps (they become one).
+		var merged := circle
+		var rest: Array[PackedVector2Array] = []
+		for s in shapes:
+			var m := Geometry2D.merge_polygons(merged, s)
+			var outer := m.filter(func(q: PackedVector2Array) -> bool: return not Geometry2D.is_polygon_clockwise(q))
+			if outer.size() == 1:
+				merged = outer[0]
+			else:
+				rest.append(s)
+		rest.append(merged)
+		shapes = rest
+	var st := GridOverlay._Ribbons.new()
+	for s in shapes:
+		for step: Array in BAND_STEPS:
+			var inset := Geometry2D.offset_polygon(s, -float(step[0]), Geometry2D.JOIN_ROUND)
+			if inset.is_empty():
+				continue
+			st.loop(zones.gen, GridOverlay._ccw(inset[0]), BAND_HALF, Color(COLOR, ALPHA * float(step[1])))
+	return st.commit()

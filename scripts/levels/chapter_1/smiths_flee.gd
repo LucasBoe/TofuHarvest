@@ -1,8 +1,8 @@
 class_name SmithsFlee
 extends Node
 ## Chapter I (RoadHome): the smiths' second raid, their forge and the scout
-## (docs/chapter_1_review/second_half_options.md, "The story (decided)",
-## beats 6 and 7; the lines: docs/chapter_1_review/lines_smiths_flee.md).
+## (docs/chapter_1_second_half.md, "The story (decided)",
+## beats 6 and 7; the lines: docs/chapter_1_transcript.md).
 ##
 ##   1. The night after the first spearmen stand (TrainMen.first_men), the
 ##      smiths walk in to the village's fire from their side, wounded and
@@ -23,7 +23,8 @@ extends Node
 ##      join at the fire.
 ##   3. The forge (goal FORGE_KEY): the morning after they came Ulf asks for
 ##      one. A Bog Pit for mud (the forge takes 10, the village starts with
-##      8), the forge itself (the ring's buttons for both framed in gold:
+##      8; none while the store has the mud: then the pit comes after the
+##      forge, for the ore), the forge itself (the ring's buttons for both framed in gold:
 ##      ZoneRing.highlight); then the pit switched to bog ore (its panel's
 ##      choice: a click lesson the first time, ORE_LESSON) and the first tool
 ##      forged. Ulf shouts as the forge burns and again at the first tool:
@@ -85,9 +86,9 @@ const LABEL_NEAR := 40.0
 const ASK_NEAR := 1.8
 const ASK_WAIT := 25.0
 
-## The folk at the reed hamlet (KIN_KEY): KIN_OFF from its middle, turned
-## KIN_TURN (rad) off the way to the fire (Jon waited on that way), KIN_GAP
-## apart. The lord talks within NEAR, has left beyond FAR. Leading them
+## The folk at the reed hamlet (KIN_KEY): KIN_OFF from its middle (inside
+## its palisade), turned KIN_TURN (rad) off the way to the fire (Jon waited
+## on that way, outside the gate), KIN_GAP apart. The lord talks within NEAR, has left beyond FAR. Leading them
 ## home: past LAG behind him, Harl says so; home within HOME_REACH of the
 ## fire.
 const KIN_KEY := "kin"
@@ -98,7 +99,7 @@ const KIN_LEAD := "Lead them home"
 const KIN_HINT := "A hut has 6 beds: [LMB] a free peg"
 const KIN_REED_HINT := "The hut needs reed: [LMB] a Reedcamp by the water"
 const KIN_WAIT_HINT := "[RMB] Wait for them: they follow on foot"
-const KIN_OFF := 6.0
+const KIN_OFF := 3.5
 const KIN_TURN := -1.2
 const KIN_GAP := 0.9
 const NEAR := 3.2
@@ -113,6 +114,8 @@ const WAY_AGAIN := 6.0
 const FORGE_KEY := "forge"
 const FORGE_GOAL := "A forge for the smiths"
 const PIT_STEP := "A Bog Pit, to dig mud"
+## The pit's step once the forge stands without one (the mud was in store).
+const PIT_ORE_STEP := "A Bog Pit, to dig bog ore"
 const MUD_STEP := "Mud for the forge %d/%d"
 const FORGE_STEP := "The forge"
 const ORE_STEP := "The pit digs bog ore"
@@ -125,8 +128,8 @@ const ORE_LESSON := "bog_ore"
 const FORGE_GAP := 45.0
 ## Tools in the store once the shortage is clearly over (as many as the
 ## village started with; wear keeps the store low, one smith barely ahead
-## of it): Ulf's word.
-const TOOLS_PLENTY := 5
+## of it): Ulf's word. Follows Economy.START (8 since the 2026-12-15 playtest).
+const TOOLS_PLENTY: int = Economy.START[ToolWear.RES]
 const PIT_LIFT := 1.5
 
 ## The scout: SCOUT_DAYS days after they came at the latest. The view over
@@ -157,6 +160,9 @@ var tools_plenty := false
 var forge_done := false
 ## The forge goal's mud was all there with the forge laid (stays met).
 var _mud_met := false
+## The forge goal's Bog Pit came for mud (laid before the forge stood): its
+## step stays first and says so; else it comes after the forge, for ore.
+var _pit_mud := false
 ## The burned bridge's middle (as the story started).
 var _crossing := Vector2.INF
 ## The smiths walking in at night (Travellers), until they join.
@@ -498,7 +504,7 @@ func _kin_quest() -> void:
 		await _tick()
 	_hint(KIN_KEY, "")
 	story.arrow.release(KIN_KEY)
-	story.goal(KIN_KEY, "")
+	story.hud.goal_done(KIN_KEY)
 	kin.home_open = true
 	var waited := 0.0
 	while waited < 60.0 and kin.living().any(func(t: Travellers.Traveller) -> bool: return not t.gone):
@@ -650,7 +656,7 @@ func _forge_quest() -> void:
 	guide.release(ORE_LESSON)
 	_want(FORGE_KEY, [])
 	_hint(FORGE_KEY, "")
-	story.goal(FORGE_KEY, "")
+	story.hud.goal_done(FORGE_KEY)
 	forge_done = true
 
 
@@ -724,13 +730,17 @@ func _forge_state() -> Dictionary:
 	var mud_ok := forge != null or mud >= need
 	var made := tools_made > 0 or vg.tools.count() >= Villagers.TOOL_CAP
 	var wanted: Array = []
-	if pit == null and not pit_site:
+	# The pit is wanted for mud only while the store is short of it (the
+	# user, 2026-12-15: "bog pit should not be required for forge ... if you
+	# have mud enough"); once the forge stands, for the bog ore.
+	var pit_wanted := pit == null and not pit_site and (not mud_ok or forge != null)
+	if pit_wanted:
 		wanted.append("digpit")
 	if forge == null and forge_site == null:
 		wanted.append("forge")
 	var ore_now := forge != null and pit != null and not ore
 	var hint := ""
-	if pit == null and not pit_site:
+	if pit_wanted:
 		hint = PIT_HINT
 	elif not mud_ok and pit != null and not digs_mud:
 		hint = MUD_HINT
@@ -738,17 +748,24 @@ func _forge_state() -> Dictionary:
 		hint = FORGE_HINT
 	elif ore_now:
 		hint = ORE_HINT
+	# The pit's step: first while it is wanted (or came) for mud; with the
+	# mud in store none, until the forge stands - then after it, for ore.
+	if forge == null and (pit != null or pit_site):
+		_pit_mud = true
+	var lines: Array = []
+	if _pit_mud or (forge == null and not mud_ok):
+		lines.append([PIT_STEP, pit != null])
+	lines.append([MUD_STEP % [mud, need], mud_ok])
+	lines.append([FORGE_STEP, forge != null])
+	if not _pit_mud and forge != null:
+		lines.append([PIT_ORE_STEP, pit != null])
+	lines.append([ORE_STEP, ore])
+	lines.append([TOOL_STEP, made])
 	return {
 		"pit": pit, "pit_site": pit_site, "forge": forge, "forge_site": forge_site,
 		"mud": mud, "ore": ore, "ore_now": ore_now, "wanted": wanted, "hint": hint,
 		"done": forge != null and ore and made,
-		"lines": [
-			[PIT_STEP, pit != null],
-			[MUD_STEP % [mud, need], mud_ok],
-			[FORGE_STEP, forge != null],
-			[ORE_STEP, ore],
-			[TOOL_STEP, made],
-		],
+		"lines": lines,
 	}
 
 

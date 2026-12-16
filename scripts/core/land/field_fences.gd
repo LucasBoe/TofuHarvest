@@ -110,7 +110,7 @@ func _relist() -> void:
 				now.append_array(loop)
 	for p: Village.FencePiece in now:
 		if not _shown.has(p):
-			_shown[p] = 0.0
+			_shown[p] = p.done # (0: going up; a fence standing from the start: up)
 	_list = now
 	for p: Village.FencePiece in _shown.keys():
 		if p.gone:

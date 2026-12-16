@@ -104,7 +104,7 @@ func _show() -> void:
 		queued += int(vg.train_orders[b].get("queued", 0))
 	if men >= FIRST:
 		_done = true
-		story.goal(OWNER, "")
+		story.hud.goal_done(OWNER) # (flashes, ticks, chimes, goes)
 		story.hud.hint("", OWNER)
 		story.hud.note(DONE_NOTE)
 		return

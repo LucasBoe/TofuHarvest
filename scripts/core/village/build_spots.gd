@@ -100,6 +100,12 @@ var worst_us := 0
 var _pegs := {}
 var _multi: MultiMeshInstance3D
 var _focus_node: MeshInstance3D
+## The carpenters' range (BuildRange): its edge on the ground, the points
+## it was drawn round (as text), and the points as worked out this frame.
+var _range_node: MeshInstance3D
+var _range_key := ""
+var _range_at := PackedVector2Array()
+var _range_frame := -1
 var _moving := false
 var _last_tick := 0
 var _dirty := true
@@ -131,6 +137,15 @@ func setup(p_zones: Zones) -> void:
 		_focus_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_focus_node.visible = false
 		add_child(_focus_node)
+		var range_mat := GridOverlay._flat_mat(Color.WHITE)
+		range_mat.render_priority = 1
+		_range_node = MeshInstance3D.new()
+		_range_node.name = "BuildRange"
+		_range_node.material_override = range_mat
+		_range_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_range_node.visible = false
+		add_child(_range_node)
+	_range_key = ""
 	_pegs.clear()
 	chosen = NONE
 	_set_focus(NONE)
@@ -214,6 +229,8 @@ func spot_near(p: Vector2, deadline := 0) -> Vector3:
 		var sp := Vector2(s.x, s.y)
 		if explored.is_valid() and not explored.call(sp):
 			continue
+		if not _offered(id, s):
+			continue
 		var d := sp.distance_squared_to(p)
 		if d < best_d:
 			best_d = d
@@ -224,6 +241,56 @@ func spot_near(p: Vector2, deadline := 0) -> Vector3:
 ## The peg node to outline (null: no focus peg).
 func focus_node() -> Node3D:
 	return _focus_node if focus != NONE else null
+
+
+## Whether the usual peg `s` (in cell `id`) is offered now: a story's own
+## and extra pegs always; else only within the carpenters' range
+## (BuildRange: the drawn one, _range_points) and, while a story wants one
+## building (Zones.story_building), only on ground it may stand on.
+func _offered(id: int, s: Vector3) -> bool:
+	if zones.is_story_spot(s) or zones.extra_at(s) != "":
+		return true
+	var b := zones.story_building
+	if not BuildRange.binds(b):
+		return true
+	if b != "" and zones.ground_reason(id, b) != "":
+		return false
+	var r := BuildRange.radius(zones)
+	var p := Vector2(s.x, s.y)
+	for a: Vector2 in _range_points():
+		if a.distance_to(p) <= r:
+			return true
+	return false
+
+
+## The points the range shown (and the pegs offered) is measured from: the
+## story's building's (BuildRange.anchors), else the workshops' - with no
+## workshop yet, the village's fire (only the first one can go there).
+## Worked out once a frame.
+func _range_points() -> PackedVector2Array:
+	var frame := Engine.get_process_frames()
+	if frame != _range_frame:
+		_range_frame = frame
+		var b := zones.story_building
+		_range_at = BuildRange.anchors(zones, b)
+		if _range_at.is_empty() and b == "":
+			_range_at = BuildRange.anchors(zones, "carpenter")
+	return _range_at
+
+
+## The range's edge on the ground (BuildRange.mesh) while building is in
+## hand - the ring open, or every peg up (Alt, a story's order) - redrawn
+## when a workshop comes or goes.
+func _show_range() -> void:
+	var on := zones != null and zones.gen != null and zones.village != null and (chosen != NONE or show_all) \
+			and BuildRange.binds(zones.story_building)
+	if on:
+		var pts := _range_points()
+		var key := str(pts)
+		if key != _range_key:
+			_range_key = key
+			_range_node.mesh = BuildRange.mesh(zones, pts)
+	_range_node.visible = on and _range_node.mesh != null
 
 
 ## Same rules as Zones.options (only the slot types in question are
@@ -319,6 +386,8 @@ func _process(_delta: float) -> void:
 	if _dirty:
 		_retarget(deadline)
 	_animate()
+	if _range_node:
+		_show_range()
 	while _queue_pos < _queue.size() and Time.get_ticks_usec() < deadline:
 		var id := _queue[_queue_pos]
 		if not _ready_in_time(id, deadline):
@@ -361,6 +430,8 @@ func _retarget(deadline: int) -> void:
 			for s: Vector3 in _spots[c.id]:
 				var p := Vector2(s.x, s.y)
 				if explored.is_valid() and not explored.call(p):
+					continue
+				if not _offered(c.id, s):
 					continue
 				var target := 1.0
 				if not show_all:

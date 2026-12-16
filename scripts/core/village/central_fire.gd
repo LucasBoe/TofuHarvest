@@ -14,6 +14,8 @@ var night := 0.0
 ## 0 = burning, 1 = down to embers (Hearth: no wood): less light, small flames.
 var low := 0.0
 var _low_shown := 0.0
+## Its light as it burns out (burn_out): 1 burning, 0 out.
+var _glow := 1.0
 ## The fire's shadows fade in from this `night` value, full at SHADOW_FULL.
 const SHADOW_FROM := 0.15
 const SHADOW_FULL := 0.5
@@ -30,6 +32,14 @@ const BLAZE_CLUMPS := 5
 const BLAZE_CLUMP := 46
 const BLAZE_SHARE := 0.8
 const BLAZE_LOW := 90
+## A burning building is a disaster, a fire pit is home (the user: the fires
+## to put out must not look like the one to keep): its flames redder, their
+## tips going to soot; a thick black column of smoke; a red light.
+const BLAZE_FLAMES := [[0.0, Color(1.0, 0.74, 0.32, 1.0)], [0.18, Color(0.98, 0.42, 0.08, 1.0)],
+	[0.45, Color(0.78, 0.16, 0.04, 0.95)], [0.72, Color(0.3, 0.07, 0.03, 0.8)], [1.0, Color(0.06, 0.05, 0.05, 0.0)]]
+const BLAZE_SMOKE := [[0.0, Color(0.06, 0.05, 0.05, 0.0)], [0.1, Color(0.08, 0.07, 0.07, 0.5)],
+	[0.5, Color(0.14, 0.13, 0.13, 0.32)], [1.0, Color(0.26, 0.25, 0.25, 0.0)]]
+const BLAZE_LIGHT := Color(1.0, 0.4, 0.16)
 
 
 ## `bare`: flames, embers and light only - the stones and logs are a
@@ -53,6 +63,7 @@ func build(gen: LandGenerator, cell_id: int, at: Vector2, size := 1.0, bare := f
 		rng.seed = hash(at)
 		_blaze(k, area, yaw, rng)
 		_add_light(s, size, k)
+		_light.light_color = BLAZE_LIGHT
 		return
 
 	# Stone ring.
@@ -94,6 +105,7 @@ func build(gen: LandGenerator, cell_id: int, at: Vector2, size := 1.0, bare := f
 	bed_mat.emission_energy_multiplier = 1.5
 	bed.mesh.surface_set_material(0, bed_mat)
 	bed.position.y = 0.02
+	bed.name = "Embers"
 	add_child(bed)
 
 	add_child(_flames(k))
@@ -126,7 +138,7 @@ func _process(delta: float) -> void:
 	_t += delta
 	var f := 0.85 + 0.15 * _flicker.get_noise_1d(_t * 10.0) + 0.06 * sin(_t * 23.0)
 	# Barely noticeable by day, the main light source at night.
-	_light.light_energy = lerpf(0.9, 4.0, night) * f * lerpf(1.0, 0.22, low)
+	_light.light_energy = lerpf(0.9, 4.0, night) * f * lerpf(1.0, 0.22, low) * _glow
 	if absf(low - _low_shown) > 0.01 or (low == 0.0 and _low_shown != 0.0):
 		_low_shown = low
 		# (Embers: the flames and sparks shrink and stay low.)
@@ -149,6 +161,31 @@ func _process(delta: float) -> void:
 	_light.position.x = _flicker.get_noise_1d(_t * 6.0 + 50.0) * 0.12
 
 
+## Burns out on its own (a campfire the morning after): down to embers at
+## once; `after` s on the last flames and sparks die, then the embers go
+## dark and the smoke thins out over `secs` s; then it is gone (a bare
+## fire's stones and logs are a building's: they stay, cold).
+func burn_out(after: float, secs: float) -> void:
+	low = 1.0
+	var tw := create_tween()
+	tw.tween_interval(after)
+	tw.tween_callback(func() -> void:
+		for n: String in ["Flames", "Sparks"]:
+			var p := get_node_or_null(n) as CPUParticles3D
+			if p:
+				p.emitting = false)
+	tw.tween_property(self, "_glow", 0.0, secs)
+	var bed := get_node_or_null("Embers") as MeshInstance3D
+	if bed and bed.mesh and bed.mesh.surface_get_material(0) is StandardMaterial3D:
+		tw.parallel().tween_property(bed.mesh.surface_get_material(0), "emission_energy_multiplier", 0.0, secs)
+	tw.tween_callback(func() -> void:
+		var smoke := get_node_or_null("Smoke") as CPUParticles3D
+		if smoke:
+			smoke.emitting = false)
+	tw.tween_interval(5.0) # (the last of the smoke drifts off)
+	tw.tween_callback(queue_free)
+
+
 ## A burning building over `area` (turned `yaw`): clumps of flame where
 ## the beams burn, low flames over the ash between, sparks, a dark column of
 ## smoke - all on a turned holder, the ruin's way.
@@ -162,6 +199,7 @@ func _blaze(k: float, area: Vector2, yaw: float, rng: RandomNumberGenerator) -> 
 	low.name = "LowFlames"
 	low.amount = BLAZE_LOW
 	low.lifetime = 0.7
+	low.color_ramp = _ramp(BLAZE_FLAMES)
 	low.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	low.emission_box_extents = half + Vector3(0.0, 0.05, 0.0)
 	low.position.y = 0.08
@@ -173,19 +211,19 @@ func _blaze(k: float, area: Vector2, yaw: float, rng: RandomNumberGenerator) -> 
 		c.lifetime = rng.randf_range(0.8, 1.15)
 		c.emission_sphere_radius = 0.25 * k
 		c.position = Vector3(rng.randf_range(-half.x, half.x), 0.15 * k, rng.randf_range(-half.z, half.z))
+		c.color_ramp = _ramp(BLAZE_FLAMES)
 		holder.add_child(c)
 	var sp := _sparks(k)
 	sp.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	sp.emission_box_extents = half + Vector3(0.0, 0.2, 0.0)
 	holder.add_child(sp)
 	var sm := _smoke(k * 1.2)
-	sm.amount = 40
+	sm.amount = 44
 	sm.lifetime = 6.5
 	sm.preprocess = 6.5
 	sm.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	sm.emission_box_extents = half * 0.7 + Vector3(0.0, 0.2, 0.0)
-	sm.color_ramp = _ramp([[0.0, Color(0.12, 0.1, 0.09, 0.0)], [0.12, Color(0.16, 0.14, 0.13, 0.5)],
-		[0.6, Color(0.26, 0.25, 0.24, 0.3)], [1.0, Color(0.38, 0.37, 0.37, 0.0)]])
+	sm.color_ramp = _ramp(BLAZE_SMOKE)
 	sm.position.y = 1.6 * k
 	holder.add_child(sm)
 

@@ -14,6 +14,10 @@ extends RefCounted
 const BOOK := "res://scenes/campaign.tscn"
 const SAVE_PATH := "user://campaign.cfg"
 const SECTION := "finished"
+## Each chapter's entry (write_entry): how it went.
+const ENTRIES := "chronicle"
+## The villages that owe the lord (owe).
+const VILLAGES := "villages"
 
 ## In order. title / sub: the chapter's name ("Prologue - The End of an
 ## Age"; no sub: just the title). open: playable from the start, not only
@@ -83,6 +87,40 @@ static func finish(id: StringName) -> void:
 	var cfg := _load()
 	cfg.set_value(SECTION, String(id), true)
 	cfg.save(SAVE_PATH)
+
+
+## Chapter `id`'s entry in the chronicle: a few lines on how the player's
+## way through it went, written as it ends (saved at once; played again,
+## written anew). Later chapters may read it too.
+static func write_entry(id: StringName, text: String) -> void:
+	var cfg := _load()
+	cfg.set_value(ENTRIES, String(id), text)
+	cfg.save(SAVE_PATH)
+
+
+## Chapter `i`'s entry ("": none written).
+static func entry(i: int) -> String:
+	return String(_load().get_value(ENTRIES, String(CHAPTERS[i].id), ""))
+
+
+## A village that owes the lord (meta progression, the user 2026-12-15: the
+## villages he helped, to call on later in the campaign). `data`: what it
+## can send - e.g. {"chapter": "chapter_1", "spears": 6, "folk": 14}. Saved
+## at once; played again, written anew. Not used by any chapter yet.
+static func owe(id: StringName, data: Dictionary) -> void:
+	var cfg := _load()
+	cfg.set_value(VILLAGES, String(id), data)
+	cfg.save(SAVE_PATH)
+
+
+## The villages that owe him: id -> their data (owe).
+static func villages() -> Dictionary:
+	var cfg := _load()
+	var out := {}
+	if cfg.has_section(VILLAGES):
+		for k: String in cfg.get_section_keys(VILLAGES):
+			out[k] = cfg.get_value(VILLAGES, k)
+	return out
 
 
 ## Forgets all progress (dev console: campaign reset).

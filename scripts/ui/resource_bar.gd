@@ -6,10 +6,11 @@ extends PanelContainer
 ## brackets: production minus running consumption averaged over the last day.
 ## The tooltip lists daily production and upkeep by activity, then net.
 ## Anything else in the stock (intermediate goods like planks) is not shown.
-## Beside the population a people strip: per craft (Buildings.CRAFTS) a
-## little figure in the clan's tunic and the craft's hat, its masters and
-## "+n" apprentices - a 0 in red while a workplace of that craft stands
-## without a master; its tooltip names them.
+## Beside the population a people strip: first the helpers (a bare-headed
+## figure: free villagers who fetch what the builders need), then per craft
+## (Buildings.CRAFTS) a little figure in the clan's tunic and the craft's
+## hat, its masters and "+n" apprentices - a 0 in red while a workplace of
+## that craft stands without a master; its tooltip names them.
 
 const ICON_DIR := "res://sprites/icons/icon_%s.png"
 ## Resources whose icon file has a different name.
@@ -120,10 +121,26 @@ var clock: DayNightCycle
 ## Who works where, for the population tooltip: returns rows [place, job
 ## title, [names]] (Villagers.roster; set by Main).
 var roster: Callable
+## What goes on with a good now, for its tooltip: (res) -> [[text, kind
+## ("info", "warn", "bad")], ...] (Villagers.shortage_notes: wood kept for
+## building, torches out, hunger; set by Main). Unset: none.
+var notes: Callable
+## What running out of a good does (the tooltip says it while the good is
+## low or gone; the user, 2026-12-15). Goods not listed: OUT_OTHER.
+const OUT := {
+	"food": "everyone goes hungry and loses health",
+	"wood": "the torches go out, then the fire burns down (wood for building is kept)",
+	"tools": "tool work at half speed",
+	"ore": "the smith makes no tools",
+}
+const OUT_OTHER := "building sites that need it wait"
 ## The specialists for the people strip: returns craft id -> {masters,
 ## apprentices, empty, names} (Villagers.craft_counts; set by Main). Unset:
 ## no strip.
 var crafts: Callable
+## The helpers' names for the people strip (Villagers.helper_names; set by
+## Main). Unset: no helpers figure.
+var helpers: Callable
 ## The people strip once built: {box, shown: the counts it shows, per craft
 ## id: [masters Label, apprentices Label]}.
 var _strip := {}
@@ -209,11 +226,9 @@ func _on_changed(resource: String, amount: int, delta: int) -> void:
 	if e.is_empty():
 		return
 	(e.label as Label).text = str(amount)
-	if resource == ToolWear.RES:
-		# None left: red (tool work goes at half speed, ToolWear); a flash
-		# fades back to it.
-		e.base = UIPalette.XP if amount <= 0 else UIPalette.TEXT
-		(e.label as Label).add_theme_color_override("font_color", e.base)
+	# Low or none left (_level): amber or red at once; a flash fades back
+	# to it.
+	_tint(e, _level(resource, amount, float(e.get("day_use", 0.0))))
 	if delta != 0:
 		_flash(e, delta)
 	else:
@@ -224,8 +239,10 @@ func _on_changed(resource: String, amount: int, delta: int) -> void:
 
 func _on_flowed(resource: String, delta: int, activity: String, construction: bool) -> void:
 	var e: Dictionary = _entries.get(resource, {})
-	if not e.is_empty() and delta != 0:
-		e.flows.append([_days, delta, activity if not activity.is_empty() else "Other", construction])
+	# (Goods put in with no activity named - a dev spawn, a gift - are
+	# neither production nor upkeep: left out of the rates.)
+	if not e.is_empty() and delta != 0 and not activity.is_empty():
+		e.flows.append([_days, delta, activity, construction])
 
 
 ## Per in-game day of each resource: production (deliveries) and running
@@ -279,11 +296,13 @@ func _update_flows() -> void:
 			net_l.text = "(%s)" % _rounded_down(net_f)
 			net_l.visible = absf(net_f) >= WORN_MIN
 			net_l.add_theme_color_override("font_color", UIPalette.HP if net_f > 0.0 else UIPalette.XP)
+		e.day_use = used / span + worn_total
+		var lvl := _level(r, economy.amount(r), float(e.day_use))
+		var tween: Tween = e.get("tween")
+		if tween == null or not tween.is_running():
+			_tint(e, lvl)
 		var tip := "%s: %d" % [r.capitalize(), economy.amount(r)]
 		tip += "\n" + _colored("____________", UIPalette.TEXT_DIM)
-		for producer: String in e.producers:
-			if not producers.has(producer):
-				producers[producer] = 0
 		tip += _activity_lines(producers, span, UIPalette.HP, "+")
 		tip += _activity_lines(consumers, span, UIPalette.XP, "-")
 		var by_most: Array = worn.keys()
@@ -300,11 +319,40 @@ func _update_flows() -> void:
 			tip += "\nNet: " + _colored(_rounded_down(net_f), col)
 		if r == ToolWear.RES:
 			tip += "\n" + _colored("Worn out by work", UIPalette.TEXT_DIM)
-			if economy.amount(r) <= 0:
-				tip += "\n" + _colored("None left: tool work at half speed", UIPalette.XP)
+		# What goes on now (wood kept for building, torches out, hunger),
+		# and while low or gone what running out does.
+		var now: Array = notes.call(r) if notes.is_valid() else []
+		for n: Array in now:
+			tip += "\n" + _colored(String(n[0]), {"info": UIPalette.TEXT_DIM, "warn": UIPalette.GOLD}.get(n[1], UIPalette.XP))
+		if lvl == 2:
+			tip += "\n" + _colored("None left: " + String(OUT.get(r, OUT_OTHER)), UIPalette.XP)
+		elif lvl == 1:
+			tip += "\n" + _colored("Low - at 0: " + String(OUT.get(r, OUT_OTHER)), UIPalette.GOLD)
 		var box: Control = e.box
 		if box.tooltip_text != tip:
 			box.tooltip_text = tip
+
+
+## How short good `r` is: 0 enough, 1 low (under a day's use left - tools:
+## ToolWear.LOW), 2 none left. A good nothing uses up (no use a day, not
+## food or wood) is never short.
+static func _level(r: String, have: int, day_use: float) -> int:
+	if r == ToolWear.RES:
+		return 2 if have <= 0 else (1 if have <= ToolWear.LOW else 0)
+	if day_use < 0.5 and r != "food" and r != "wood":
+		return 0
+	if have <= 0:
+		return 2
+	return 1 if float(have) < maxf(day_use, 1.0) else 0
+
+
+## The amount's colour for shortness `lvl` (_level): as usual, amber, red.
+func _tint(e: Dictionary, lvl: int) -> void:
+	var c: Color = [UIPalette.TEXT, UIPalette.GOLD, UIPalette.XP][lvl]
+	if e.get("base", UIPalette.TEXT) == c and e.has("base"):
+		return
+	e.base = c
+	(e.label as Label).add_theme_color_override("font_color", c)
 
 
 ## A daily rate of something worn bit by bit (Economy.wear_rates), whole
@@ -322,11 +370,15 @@ static func _colored(text: String, color: Color) -> String:
 
 
 ## Compact activity rows; values are daily rates, matching the HUD net.
+## Rows that come to 0 a day are left out (nothing to tell).
 static func _activity_lines(activities: Dictionary, span := 0.0, color := UIPalette.TEXT, sign := "") -> String:
 	var text := ""
 	for activity: String in activities:
 		var units: int = activities[activity]
-		var amount := "%s%d" % [sign if units > 0 else "", roundi(units / span) if span > 0.0 else units]
+		var per := roundi(units / span) if span > 0.0 else units
+		if per == 0:
+			continue
+		var amount := "%s%d" % [sign if units > 0 else "", per]
 		text += "\n%s: %s" % [activity, _colored(amount, color if units > 0 else UIPalette.TEXT_DIM)]
 	return text
 
@@ -361,10 +413,20 @@ func _update_crafts() -> void:
 	if _strip.is_empty():
 		_build_strip()
 	var counts: Dictionary = crafts.call()
+	var helper_names: Array = helpers.call() if helpers.is_valid() else []
+	counts["_helpers"] = helper_names
 	if _strip.shown is Dictionary and counts == _strip.shown:
 		return
 	_strip.shown = counts.duplicate(true)
-	var tip := "Specialists"
+	var tip := ""
+	if _strip.has("_helpers"):
+		var h: Label = _strip["_helpers"]
+		h.text = str(helper_names.size())
+		h.add_theme_color_override("font_color", UIPalette.TEXT if not helper_names.is_empty() else UIPalette.TEXT_DIM)
+		tip += "Helpers: %s" % ("none" if helper_names.is_empty() else "%d (%s)" % [helper_names.size(), ", ".join(helper_names)])
+		tip += "\n" + _colored("Free hands: they clear the sites and fetch what the builders need.", UIPalette.TEXT_DIM)
+		tip += "\n\n"
+	tip += "Specialists"
 	tip += "\n" + _colored("____________", UIPalette.TEXT_DIM)
 	for c: String in Buildings.CRAFTS:
 		var k: Dictionary = counts.get(c, {})
@@ -409,6 +471,21 @@ func _build_strip() -> void:
 	if not pop.is_empty():
 		_row.move_child(box, (pop.box as Control).get_index() + 1)
 	_strip = {"box": box, "shown": null}
+	if helpers.is_valid():
+		var one := HBoxContainer.new()
+		one.add_theme_constant_override("separation", 1)
+		one.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		box.add_child(one)
+		var fig := TextureRect.new()
+		fig.texture = _figure("")
+		fig.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+		fig.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		fig.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		one.add_child(fig)
+		var n := Label.new()
+		n.text = "0"
+		one.add_child(n)
+		_strip["_helpers"] = n
 	for c: String in Buildings.CRAFTS:
 		var one := HBoxContainer.new()
 		one.add_theme_constant_override("separation", 1)

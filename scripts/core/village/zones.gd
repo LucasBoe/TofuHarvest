@@ -11,6 +11,10 @@ extends Node3D
 ## the same, locked, with why ("Needs a smith"); the first time it opens up
 ## on a map the ring says so and pulses it (unlocked, _watch_unlocks).
 ##
+## A palisade (Palisades, a prototype) is ordered from the same ring: on
+## any cell, round the whole of it (PALISADE; one there: PALISADE_OFF pulls
+## it down). It needs a carpenter like any building.
+##
 ## Shown in the world (the cells in reach around the lord are not marked):
 ##   preview:  a band in the building's color while its ring button is
 ##             hovered - around the ground it would stand on when the ring
@@ -47,7 +51,13 @@ const COLORS := {
 	"boatyard": Color("3f9a94"),
 	"quarry": Color("a8a59c"),
 	"forge": Color("b4583c"),
+	"palisade": Color("d8b47a"),
+	"palisade_off": Color("c8584a"),
 }
+## Ring options for a cell's palisade (not buildings): put one round it,
+## pull it down.
+const PALISADE := "palisade"
+const PALISADE_OFF := "palisade_off"
 ## Fallback color (building_color of an unknown id).
 const REACH_COLOR := Color(1.0, 0.94, 0.80)
 ## Why nothing can be ordered while the village has no carpenter (the only
@@ -68,6 +78,8 @@ var villagers: Villagers
 var _locked := {}
 var _announced := {}
 var _looked := false
+## The palisades round whole cells (set by Main; null: none offered).
+var palisades: Palisades
 ## Puts down / removes the construction sites of a plan (set by Main).
 var construction: Construction:
 	set(v):
@@ -237,8 +249,20 @@ func options(id: int) -> Array:
 			reason = "Needs open water at the bank"
 		if reason == "" and free == 0:
 			reason = "All slots taken" if cap > 0 else "No room for buildings"
+		# Out of the carpenters' range (BuildRange - here on the cell's
+		# middle; options_at on the peg): shown greyed, with why.
+		var far := reason == "" and not BuildRange.allows(self, b, c.centroid)
+		if far:
+			reason = BuildRange.REASON
 		out.append({"id": b, "ok": reason == "", "reason": reason,
-			"slots": free, "max_slots": cap, "needs_people": waits})
+			"slots": free, "max_slots": cap, "needs_people": waits, "far": far})
+	if palisades != null:
+		if palisades.has_cell(id):
+			out.append({"id": PALISADE_OFF, "ok": true, "reason": "", "slots": 0, "max_slots": 0})
+		else:
+			var why := people_reason(PALISADE)
+			out.append({"id": PALISADE, "ok": why == "", "reason": why, "slots": 0, "max_slots": 0,
+				"needs_people": false})
 	if construction and construction.has_sites(id):
 		out.append({"id": "", "ok": true, "reason": ""})
 	if story_building != "":
@@ -303,8 +327,15 @@ func options_at(id: int, at: Vector3) -> Array:
 	if story_building != "" and not story_spots.is_empty() and (not story_anywhere or is_story_spot(at)):
 		return _story_options(id, at)
 	var out := options(id)
+	var spot := Vector2(at.x, at.y)
 	for o: Dictionary in out:
-		if (o.ok or o.get("needs_people", false)) and o.id != "" and not village.fits_at(id, o.id, at):
+		# The carpenters' range on the peg itself (options: the cell's middle).
+		if o.get("far", false) or (o.ok and o.id != "" and not is_palisade(o.id)):
+			o.far = not BuildRange.allows(self, o.id, spot)
+			o.ok = not o.far
+			o.reason = BuildRange.REASON if o.far else ""
+		if (o.ok or o.get("needs_people", false)) and o.id != "" and not is_palisade(o.id) \
+				and not village.fits_at(id, o.id, at):
 			o.ok = false
 			o.needs_people = false
 			o.reason = "Does not fit on this spot"
@@ -376,6 +407,14 @@ func _story_options(id: int, at: Vector3) -> Array:
 ## spot peg it was ordered on), else in the next free slot; cancelling
 ## removes the cell's unfinished ones.
 func plan(id: int, building: String, at := Vector3.INF) -> void:
+	if is_palisade(building):
+		if palisades != null:
+			if building == PALISADE:
+				palisades.add_cell(id)
+			else:
+				palisades.remove_cell(id)
+		changed.emit()
+		return
 	if at != Vector3.INF and extra_at(at) != "":
 		# An extra peg: built at its site (the bridge's yard on the bank).
 		at = extra_site(at)
@@ -415,6 +454,18 @@ func preview(id: int, building: String, at := Vector3.INF) -> void:
 		_preview.mesh = null
 		return
 	var col: Color = COLORS[building]
+	if is_palisade(building):
+		# The cell, and the wall's line as it would run with it in (or out).
+		_preview.mesh = _band_mesh([[id, col]], 0.45)
+		if palisades != null:
+			var ids: Array = []
+			var lines := {}
+			for w in palisades.preview_lines(id, building == PALISADE):
+				lines[ids.size()] = _drape(w)
+				ids.append(ids.size())
+			_preview_line.mesh = GridLines._lines_mesh(ids, lines)
+			_preview_line.material_override = _line_mat(col, 6)
+		return
 	var foot := village.site_footprint(id, building, at) if at != Vector3.INF and village else PackedVector2Array()
 	if foot.size() >= 3:
 		_preview.mesh = _footprint_mesh([[foot, col]], 0.7)
@@ -422,6 +473,20 @@ func preview(id: int, building: String, at := Vector3.INF) -> void:
 		_preview_line.material_override = _line_mat(col, 6)
 	else:
 		_preview.mesh = _band_mesh([[id, col]], 0.7)
+
+
+## A palisade option of the ring (PALISADE, PALISADE_OFF), not a building.
+static func is_palisade(id: String) -> bool:
+	return id == PALISADE or id == PALISADE_OFF
+
+
+## What the ring calls an option: a building's name, or the palisade's.
+static func option_name(id: String) -> String:
+	if id == PALISADE:
+		return "Palisade"
+	if id == PALISADE_OFF:
+		return "Pull Down Palisade"
+	return Buildings.building_name(id)
 
 
 static func building_color(building: String) -> Color:
@@ -642,7 +707,11 @@ func _watch_unlocks() -> void:
 			continue
 		var why := people_reason(b)
 		var locked := why != "" and why != NO_BUILDER
-		if _looked and why == "" and bool(_locked.get(b, false)) and not _announced.has(b) and story_building != b:
+		# (Never the carpenter's workshop: the first carpenter is no unlock
+		# - nothing is built without one - and another is no news: a second
+		# carpenter works beside the first. The user, 2026-12-15.)
+		if _looked and why == "" and bool(_locked.get(b, false)) and not _announced.has(b) and story_building != b \
+				and b != "carpenter":
 			_announced[b] = true
 			unlocked.emit(b)
 			if is_inside_tree():

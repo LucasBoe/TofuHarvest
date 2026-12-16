@@ -81,7 +81,8 @@ const FIRE_LESSON := "fire"
 const APPRENTICE_LESSON := "apprentice"
 const FIRE_PROMPT_LIFT := 2.4
 const VOICES := [0.9, 1.12]
-## Harl and Odo's face in their bubbles: the spearmen's hand-drawn one.
+## The spearmen's face in bubbles (Harl and Odo have their own:
+## Spearmen.portrait).
 const SPEARMAN_PORTRAIT := preload("res://sprites/characters/spearman_portrait.png")
 const BUBBLES := [Color("5a2620"), Color("1f4a40")]
 ## Where on the road in (share of its length) the party starts.
@@ -185,6 +186,9 @@ const OUTLAWS_RUN := 16.0
 ## standing KEEPER_OFF from the fire toward the road.
 const KEEPER := {"name": "Hedda", "craft": "", "look": [Color("6a5a48"), Color("dcd6cc")], "voice": 0.95, "bubble": Color("3e4a52")}
 const KEEPER_OFF := 2.4
+## Riding home, she runs out to meet him: the greeting once she is this
+## near him (m).
+const KEEPER_MEET := 3.2
 ## The ruins' fires burn down over this long once the first building stands.
 const FIRES_OUT := 6.0
 ## Putting the ruins' fires out (_douse_fires): FIRE_WORK of work each -
@@ -216,8 +220,10 @@ const WOODCAMP_HINT := "[LMB] A peg by the forest: the woodcamp goes there"
 const REED_SPARE := 4
 const WOOD_SPARE := 6
 const REBUILD_GOAL := "Rebuild the village"
-## The keeper's shout once all of it stands.
-const REBUILT_LINE := "Our village stands again!"
+## The keeper's word once all of it stands: a step, not the end - the
+## outlaws named (2026-12-15 playtest: "stands again" read as the chapter done).
+const REBUILT_LINE := "We have roofs again."
+const OUTLAWS_BACK_LINE := "But the outlaws will be back."
 ## The errand (_errand): the keeper's brother, a carpenter. He waits at the
 ## hamlet's edge, BROTHER_OFF from its well toward the village and
 ## BROTHER_TURN (rad) aside (its own talker stands at the well, quiet
@@ -272,6 +278,17 @@ const WITH_LORD := 12.0
 ## line]: 0 Harl, 1 Odo.
 const BEAST_SEEN := 9.0
 const BEAST_QUIET := 15.0
+## Nests this near the road in (m), before the camp's clearing, are taken
+## off the map as the story starts (_clear_road_nests).
+const ROAD_NESTS := 16.0
+## Sent at a nest with fewer than NEST_SPEARS going at it (the lord counts),
+## Harl and Odo warn him (NEST_WARN; by him only) - the attack goes on all
+## the same. Not again for NEST_WARN_GAP s. [speaker, line]: 0 Harl, 1 Odo.
+const NEST_SPEARS := 5
+const NEST_WARN_GAP := 45.0
+const NEST_WARN := [[0, "Too many, my lord!"], [1, "We need more spears."]]
+## The first nest poked to pieces with them by him (docs/archive/chapter_1_review/barks.md 5.12).
+const NEST_DOWN := [[1, "It's down! All of them!"], [0, "The swamp's gone quiet."]]
 const BEAST_AGAIN_GAP := 30.0
 const BEAST_FIRST := [
 	[1, "What are those things?"],
@@ -364,6 +381,10 @@ var _outlaws: Travellers
 var _nest: Nests.Nest
 var _fighting := false
 var _wagon := Vector2.INF
+## Who died at the wagon (in the order they fell), remembered later: named
+## at the judgment, buried by the road (_bury_wagon_dead), the Chronicle
+## (Assault; docs/chapter_1_choices.md).
+var wagon_lost: Array[String] = []
 ## Phase III: the keeper of the fire, the carpenter the village lost, and
 ## home reached (the clock is the village's again).
 var _keeper: Travellers
@@ -416,6 +437,13 @@ var _crew_at := Vector2.ZERO
 var _helped := false
 var _party_sent := false
 var _dreaming := false
+## Harl (0) or Odo (1) felled - the fall his, not the lord's (-1).
+var _fallen := -1
+## Nests struck at, last look (_watch_nests); the last warning's time; the
+## first nest destroyed spoken of.
+var _nests_at := {}
+var _nest_warned_at := -INF
+var _nest_down_said := false
 ## Hedda thanked him for Jon (a new favour only after: Smiths' word).
 var _thanked := false
 var _rng := RandomNumberGenerator.new()
@@ -530,6 +558,7 @@ func setup(p_level: Chapter1) -> void:
 	_clearing = Vector2(v.road_in_clearing.x, v.road_in_clearing.y)
 	_clearing_r = v.road_in_clearing.z
 	_camp_call = v.road_in_clearing_at - (_clearing_r + CAMP_LEAD) / maxf(v.road_in_length(), 1.0)
+	_clear_road_nests()
 	_meet_companions()
 	map.spearmen().task_done.connect(_on_task_done)
 	# Strokes at a burning fire: its hiss and steam (not a hammer).
@@ -573,25 +602,49 @@ func setup(p_level: Chapter1) -> void:
 	_run.call_deferred(String(level.args.get("beat", "journey")))
 
 
+## No nest by the road in before the camp's clearing (within ROAD_NESTS
+## of it): the first beasts Harl and Odo see are the pack round the camp
+## that night (BEAST_FIRST: their wonder comes before any fight).
+func _clear_road_nests() -> void:
+	var v := map.village()
+	for n in map.nests().list():
+		var on := v.road_in_progress(n.pos)
+		if n.alive and on.x < v.road_in_clearing_at and on.y < ROAD_NESTS:
+			map.nests().remove(n)
+			map.monsters().nest_destroyed(n)
+
+
 ## Harl and Odo: the first two spearmen, named, voiced, speakers for talks.
+## The lord's own men, not the village's: no bed, not counted in its
+## population. They must live, as he must: felled, they fall as he does
+## (_companion_fell).
 func _meet_companions() -> void:
 	var sp := map.spearmen()
+	sp.felled.connect(_companion_fell)
 	for i in mini(COMPANIONS.size(), sp.count()):
 		var s := sp.man(i)
 		s.name = COMPANIONS[i]
+		s.spared = true
+		s.max_health = Spearmen.SPARED_HEALTH
+		s.health = s.max_health
+		map.villagers().unhouse_guard(s)
 		var v := Voice.new()
 		v.name = "Voice" + COMPANIONS[i]
 		v.man = s
 		v.process_priority = -10 # (in place before the talk frames it)
 		v.set_meta("voice", VOICES[i])
 		v.set_meta("bubble", BUBBLES[i])
-		v.set_meta("portrait", SPEARMAN_PORTRAIT)
+		# The lord's own men: their own looks and faces (Spearmen.dress).
+		sp.dress(i, COMPANIONS[i].to_lower())
+		v.set_meta("portrait", sp.portrait(i) if sp.portrait(i) else SPEARMAN_PORTRAIT)
 		level.add_child(v)
 		_voices.append(v)
 
 
 func _run(from: String) -> void:
 	_watch_beasts()
+	_watch_nests()
+	map.nests().destroyed.connect(_on_nest_destroyed)
 	var i := maxi(BEATS.find(from), 0)
 	for b: String in BEATS.slice(i):
 		beat = b
@@ -949,7 +1002,7 @@ func _pack_comes() -> void:
 	await talk.say(_voices[1], "What are they? Wolves?")
 	await talk.say(_voices[0], "No wolf has eyes like that.")
 	# (He grew up in this land; they never saw one. "Stingers": a stand-in
-	# until the beasts' name is picked - barks.md 9.1.)
+	# until the beasts' name is picked - docs/archive/chapter_1_review/barks.md 9.1.)
 	await talk.say(level.player, "Stingers. Stay in the light.")
 	talk.end()
 	_warned = true
@@ -977,9 +1030,26 @@ func _rest() -> void:
 	await get_tree().create_timer(2.4).timeout
 	_dusking = false
 	_set_day(MORNING)
+	_camp_burns_out()
 	await get_tree().create_timer(0.6).timeout
 	await hud.fade(false, 1.6)
 	level.cutscene(false)
+
+
+## The morning after: the campfire is down to embers and burns out
+## (CentralFire.burn_out: the flames gone CAMP_OUT_AFTER s on, the embers
+## and smoke over CAMP_OUT s more) - no light for the camp from here on.
+const CAMP_OUT_AFTER := 10.0
+const CAMP_OUT := 8.0
+
+
+func _camp_burns_out() -> void:
+	if _fire == null or not is_instance_valid(_fire):
+		return
+	var f := _fire
+	_fire = null
+	f.night = level.day_night.night
+	f.burn_out(CAMP_OUT_AFTER, CAMP_OUT)
 
 
 # ---------------------------------------------------------------------------
@@ -1014,6 +1084,8 @@ func _travellers() -> void:
 	prompts.remove("wagon")
 	_party.protect = false
 	_party.bars = true
+	# (They take his orders from now on: led off from the wagon, or sent.)
+	_command_party(true)
 	if _nest:
 		await _fight()
 	_fighting = false
@@ -1033,6 +1105,7 @@ func _join_party() -> void:
 	_party.name = "Travellers"
 	map.add_child(_party)
 	_party.setup(level, me, me + Vector2.UP, Travellers.PEOPLE, false)
+	_party.led = true
 	_party.died.connect(func(person: String, _pos: Vector2) -> void: hud.note("%s is dead." % person))
 	_party.damaged.connect(func(pos: Vector2) -> void: level.audio.hit_at(pos))
 	_party.follow()
@@ -1051,6 +1124,7 @@ func _stage_wagon() -> void:
 	_party.name = "Travellers"
 	map.add_child(_party)
 	_party.setup(level, _wagon, v.road_in_wagon_nest)
+	_party.led = true
 	_party.died.connect(func(person: String, _pos: Vector2) -> void: hud.note("%s is dead." % person))
 	_party.damaged.connect(func(pos: Vector2) -> void: level.audio.hit_at(pos))
 	# The outlaws at the spilled load, and their arrows in the nest.
@@ -1123,6 +1197,8 @@ func _calm_nest() -> void:
 ## The fight is over: the survivors thank him and ask to come along, and
 ## follow him from here on foot. Nobody left: Harl says so.
 func _rescued() -> void:
+	wagon_lost.assign(_party.dead().map(func(t: Travellers.Traveller) -> String: return t.name))
+	_bury_wagon_dead()
 	var alive := _party.living()
 	if alive.is_empty():
 		await _say(0, "Too late for them, my lord.")
@@ -1168,11 +1244,19 @@ func _homecoming() -> void:
 		await _ride_home(fire)
 	var keeper: Voice = _keeper.people_list[0].voice
 	await get_tree().create_timer(AFTER_FIRES).timeout
+	# He sent nobody to the fires (and had someone to send): she grumbles.
+	if not _helped and not _party_sent and not level.args.has("fires-out") \
+			and (not _men().is_empty() or (_party != null and not _party.living().is_empty())):
+		await talk.say(keeper, "You just watched?")
 	await talk.say(keeper, "Outlaws came in the night.")
 	await talk.say(keeper, "They robbed us and set the roofs alight.")
 	await _say(0, "The same dogs as at the wagon.")
 	var lost := _lost_carpenter if _lost_carpenter != "" else "Our carpenter"
 	await talk.say(keeper, "%s died, and three others. Nobody can build now." % lost)
+	# Where they went: over the river - his own road home (the reason he
+	# stays: the outlaws sit on it; the user, 2026-12-15).
+	await talk.say(keeper, "They went over the river.")
+	await _say(0, "Over our road, my lord.")
 	var bram: Travellers.Traveller = _party.by_name("Bram") if _party else null
 	if bram and bram.alive:
 		talk.end()
@@ -1181,8 +1265,18 @@ func _homecoming() -> void:
 		await talk.say(bram.voice, "Give me wood. I'll rebuild.")
 	else:
 		await talk.say(keeper, "Maybe a carpenter will come by.")
-	# He stays - until they are safe (the chapter's end: riding on).
-	await talk.ask(keeper, "Will you stay, my lord?", ["Until you are safe."])
+	# Harl and Odo take sides (both by him only): round the outlaws and on
+	# home, or stay. Staying is the chapter, not a pick - they only argue.
+	if _with_lord(0) and _with_lord(1):
+		await talk.say(_voices[0], "We could go round them.")
+		await talk.say(_voices[1], "And leave these folk to it?")
+	# Only now, after the fires, she asks him to lead (a stranger's village:
+	# the reason to take his orders). He stays - until they are safe (the
+	# chapter's end: riding on). His word, said: no one-answer pick.
+	await talk.say(keeper, "Our headman is dead.")
+	await talk.say(keeper, "Please, lead us!")
+	await talk.say(keeper, "Will you stay, my lord?")
+	await talk.say(level.player, "We stay. Until you are safe.")
 	talk.end()
 	# The newcomers and the keeper join the village at the fire.
 	_keeper.home_open = true
@@ -1213,11 +1307,29 @@ func _ride_home(fire: Vector2) -> void:
 	arrow.route = _road_ahead
 	var smoke := false
 	var lag := false
+	# The keeper: her name over her from the smoke on (the arrow to her);
+	# once he is in the village (IN_VILLAGE) she runs out to meet him - the
+	# greeting wherever they meet (KEEPER_MEET), or at the fire.
+	var hedda: Travellers.Traveller = _keeper.people_list[0]
+	var coming := false
+	var chase := 0.0
 	while level.player.map_position().distance_to(fire) > HOME_REACH:
+		var me := level.player.map_position()
+		if hedda.alive and hedda.pos.distance_to(me) <= KEEPER_MEET:
+			break
 		if not smoke and _ride > SMOKE_SEEN:
 			smoke = true
 			_bark(1, "Smoke! A village burns!")
 			hud.objective("Ride to the village")
+			prompts.put("keeper", KEEPER.name, hedda.voice, FIGURE_LIFT)
+			arrow.route = func() -> PackedVector3Array: return _path3(level.player.map_position(), hedda.pos)
+		if not coming and me.distance_to(fire) < IN_VILLAGE:
+			coming = true
+			hedda.speed = Travellers.RUN_SPEED
+		chase -= get_process_delta_time()
+		if coming and chase <= 0.0:
+			chase = 0.5 # (after him as he moves)
+			_keeper._set_out(hedda, me + (hedda.pos - me).normalized() * (KEEPER_MEET * 0.6))
 		if _lagging():
 			if not lag:
 				lag = true
@@ -1228,6 +1340,7 @@ func _ride_home(fire: Vector2) -> void:
 		await get_tree().process_frame
 	hud.hint("")
 	arrow.route = Callable()
+	prompts.remove("keeper")
 	hud.objective("")
 	_home = true
 	# Home: felled from here on, he comes to at its fire - carried there
@@ -1238,11 +1351,13 @@ func _ride_home(fire: Vector2) -> void:
 	level.world_input.close_ring()
 	var keeper: Voice = _keeper.people_list[0].voice
 	await talk.say(keeper, "A lord! Thank the gods!")
-	await talk.say(keeper, "Our headman is dead.")
-	await talk.say(keeper, "Please, lead us!")
+	# (No ask to lead yet: he earns it at the fires - asked after them.)
 	if not _ruin_fires().is_empty():
 		await talk.say(keeper, "Help us with the fires!")
 	talk.end()
+	# (Back to her place by the fire: the talk of what happened is there.)
+	hedda.speed = Travellers.SPEED
+	_keeper._set_out(hedda, fire + (hedda.pos - fire).normalized() * KEEPER_OFF)
 	# Home: the village is his to command again (show_settlement), the
 	# clock runs. The fires first - his people at one already; only then
 	# the talk of what happened, who is lost and who can build, then the
@@ -1299,6 +1414,7 @@ func _douse_fires() -> void:
 	wi.story_target = Callable()
 	wi.story_order = Callable()
 	hud.hint("")
+	hud.objective("") # (done: not on screen through the talk after)
 	_crew_fire = null
 	_crew() # (lets them go: back to their work)
 	if _party:
@@ -1722,19 +1838,27 @@ func _rebuild_workshop() -> void:
 		var started: PlacedBuilding = await c.site_started
 		if started.def_id == "carpenter":
 			b = started
-	z.story_building = ""
-	z.story_spots = PackedVector3Array()
-	z.story_anywhere = false
+	# Then the woodcamp (any peg its ground allows), both built together:
+	# until it is laid out too the ring offers only it (nothing else first).
+	var woodcamp_laid := func() -> bool:
+		return _has_building("woodcamp") or c.sites().any(func(x: PlacedBuilding) -> bool: return x.def_id == "woodcamp")
+	z.story_building = "" if woodcamp_laid.call() else "woodcamp"
+	z.story_spots = _woodcamp_fallback(b) if z.story_building != "" else PackedVector3Array()
+	z.story_anywhere = not z.story_spots.is_empty()
 	level.spots.invalidate()
 	wi.all_spots = false
 	prompts.remove("workshop")
 	hud.hint("")
 	_workshop = b
-	# Then the woodcamp (any peg its ground allows), both built together.
 	while true:
 		var ws := map.village().buildings.has(b)
 		var wc := _has_building("woodcamp")
-		var wc_laid := wc or c.sites().any(func(x: PlacedBuilding) -> bool: return x.def_id == "woodcamp")
+		var wc_laid: bool = woodcamp_laid.call()
+		if wc_laid and z.story_building == "woodcamp":
+			z.story_building = "" # (both laid out: the ring offers all again)
+			z.story_spots = PackedVector3Array()
+			z.story_anywhere = false
+			level.spots.invalidate()
 		hud.tasks([[STEP1_WORKSHOP, ws], [STEP1_WOODCAMP, wc]])
 		wi.zone_ring.highlight = PackedStringArray([] if wc_laid else ["woodcamp"])
 		var want := "" if wc_laid else WOODCAMP_HINT
@@ -1746,6 +1870,32 @@ func _rebuild_workshop() -> void:
 	wi.zone_ring.highlight = PackedStringArray()
 	hud.hint("")
 	hud.tasks([])
+
+
+## The woodcamp's pegs when the forest is out of the new workshop's range
+## (BuildRange - it was put on the far side): the WOODCAMP_FALLBACK pegs
+## nearest it on ground a woodcamp takes, as the story's own (not bound by
+## the range). Empty when one in range will do.
+const WOODCAMP_FALLBACK := 3
+
+
+func _woodcamp_fallback(shop: PlacedBuilding) -> PackedVector3Array:
+	var z := level.zones
+	if shop == null or not is_instance_valid(shop.node):
+		return PackedVector3Array()
+	var at := Vector2(shop.node.global_position.x, shop.node.global_position.z)
+	var r := BuildRange.radius(z)
+	var found: Array[Vector3] = []
+	for c in map.generator.cells:
+		if not c.playable or c.rim or c.centroid.distance_to(at) > r * 3.0 or z.ground_reason(c.id, "woodcamp") != "":
+			continue
+		for s: Vector3 in level.spots.free_spots(c.id):
+			if Vector2(s.x, s.y).distance_to(at) <= r:
+				return PackedVector3Array() # (one in range)
+			found.append(s)
+	found.sort_custom(func(a: Vector3, b: Vector3) -> bool:
+		return Vector2(a.x, a.y).distance_to(at) < Vector2(b.x, b.y).distance_to(at))
+	return PackedVector3Array(found.slice(0, WOODCAMP_FALLBACK))
 
 
 ## Whether a `id` stands in the village.
@@ -1888,11 +2038,17 @@ func _errand() -> void:
 	# Said to him in the village (she waits for him there), not shouted.
 	var keeper := await _meet(KEEPER.name, keeper_voice())
 	if keeper:
-		await talk.say(keeper, "Look, my lord.")
 		await talk.say(keeper, REBUILT_LINE)
+		await talk.say(keeper, OUTLAWS_BACK_LINE)
 		_let_go(KEEPER.name)
 	else:
 		await _say(0, REBUILT_LINE)
+		await _say(0, OUTLAWS_BACK_LINE)
+	# The promise (the homecoming's "Until you are safe."), kept in mind:
+	# the chapter ends once they are (Assault's riding on pays it off).
+	if _companion(0):
+		await _say(0, "Then we stay, my lord?")
+		await talk.say(level.player, "Till they're safe.")
 	talk.end()
 
 
@@ -1972,7 +2128,7 @@ func _fetch_brother() -> void:
 		await get_tree().process_frame
 	hud.hint("", "jon")
 	arrow.release("jon")
-	goal("jon", "")
+	hud.goal_done("jon")
 	_brother.home_open = true
 	while jon.alive and not jon.gone:
 		await get_tree().process_frame
@@ -2010,6 +2166,7 @@ func _brother_home() -> void:
 	if _brother == null:
 		_thanked = true
 		return
+	_jon_to_workshop()
 	await get_tree().create_timer(AFTER_FIRES).timeout
 	var keeper := await _meet(KEEPER.name, keeper_voice())
 	if keeper:
@@ -2022,6 +2179,31 @@ func _brother_home() -> void:
 	var jon := _figure_voice("Jon", _brother.people_list[0].voice)
 	if jon:
 		talk.bark(jon, "Still so much to do.", BARK_HOLD + 1.0)
+
+
+## Jon works beside the workshop's carpenter, not in a workshop of his own
+## (the user, 2026-12-15): once he is one of the village and a workshop
+## stands, it is his workplace too - he waits and sets out from there
+## (Villagers._settle: a master beside another of the craft). Given up if he
+## dies on the way.
+func _jon_to_workshop() -> void:
+	var vg := map.villagers()
+	while true:
+		var i := _villager(BROTHER.name)
+		var shop: PlacedBuilding = null
+		for b: PlacedBuilding in map.village().buildings:
+			if b.def_id == "carpenter" and is_instance_valid(b.node) and (shop == null or b == _workshop):
+				shop = b
+		if i >= 0 and shop != null:
+			var w := vg.worker(i)
+			if w.seat == null and w.workplace != shop:
+				w.workplace = shop
+				vg._settle(w)
+			return
+		if i < 0 and (_brother == null or not is_instance_valid(_brother) \
+				or not (_brother.people_list[0] as Travellers.Traveller).alive):
+			return
+		await get_tree().create_timer(0.5).timeout
 
 
 ## Speaker `voice` moved onto villager `person`'s figure (they joined: the
@@ -2085,6 +2267,73 @@ func _meet(person: String, voice: Voice, errand := false) -> Voice:
 ## The keeper's voice (for _comes_up), null if she is gone.
 func keeper_voice() -> Voice:
 	return _keeper.people_list[0].voice if _keeper and not _keeper.people_list.is_empty() else null
+
+
+## Traveller `person`'s speaker (one saved at the wagon) on their village
+## figure (null: not one of them, or not of the village).
+func traveller_voice(person: String) -> Voice:
+	var t: Travellers.Traveller = _party.by_name(person) if _party else null
+	return _figure_voice(person, t.voice) if t and t.alive else null
+
+
+## The first of the travellers saved at the wagon still one of the village
+## ("": none).
+func wagon_survivor() -> String:
+	if _party == null:
+		return ""
+	for t in _party.living():
+		if _villager(t.name) >= 0:
+			return t.name
+	return ""
+
+
+## The dead at the wagon are buried once the lord has ridden GRAVE_AWAY on:
+## a grave each, side by side off the road beside where they lay (on the
+## camera's side if it can be), GRAVE_GAP apart; the bodies gone.
+const GRAVE_AWAY := 45.0
+const GRAVE_GAP := 0.95
+const GRAVE_OFF := [2.2, 2.8, 3.4, 4.2, 5.2]
+
+
+func _bury_wagon_dead() -> void:
+	var dead: Array[Travellers.Traveller] = []
+	if _party:
+		dead = _party.dead()
+	if dead.is_empty():
+		return
+	while is_inside_tree() and level.player.map_position().distance_to(_wagon) < GRAVE_AWAY:
+		await get_tree().create_timer(0.5).timeout
+	if not is_inside_tree():
+		return
+	var v := map.village()
+	var gen := map.generator
+	var along: Vector2 = (v.road_in_at(v.road_in_wagon_at)[1] as Vector2).normalized()
+	var yaw := deg_to_rad(Village.ROAD_IN_VIEW_YAW)
+	var side := along.orthogonal()
+	if side.dot(Vector2(sin(yaw), cos(yaw))) < 0.0:
+		side = -side
+	var mid := Vector2.ZERO
+	for t in dead:
+		mid += t.pos / dead.size()
+	# Off the road: the nearest open ground beside it, this side or the other.
+	var at := map.player_paths.walkable_position(mid + side * float(GRAVE_OFF[0]))
+	var found := false
+	for s: float in [1.0, -1.0]:
+		for off: float in GRAVE_OFF:
+			var q := mid + side * s * off
+			if gen.road_distance(q) >= 1.3 and not gen.is_water(q, 0.5) \
+					and map.player_paths.walkable_position(q).distance_to(q) < 0.3:
+				at = q
+				found = true
+				break
+		if found:
+			break
+	var grave_yaw := atan2(side.x, side.y)
+	for k in dead.size():
+		var p := map.player_paths.walkable_position(at + along * (k - (dead.size() - 1) * 0.5) * GRAVE_GAP)
+		v.place_item("grave", p, grave_yaw + _rng.randf_range(-0.25, 0.25)).name = "Grave" + dead[k].name
+		if dead[k].sprite:
+			dead[k].sprite.visible = false
 
 
 ## A quest's goal beside the story's own (`key` names it; "" takes it
@@ -2213,7 +2462,7 @@ func _apprentice() -> void:
 	guide.release(APPRENTICE_LESSON)
 	prompts.remove("workshop")
 	hud.hint("", "apprentice")
-	goal("apprentice", "")
+	hud.goal_done("apprentice")
 	if by == "Bram" and _figure_voice(by, bram.voice):
 		const GOOD := "Good. When Jon goes, we're still two."
 		talk.bark(bram.voice, GOOD, BARK_HOLD + BARK_PER_CHAR * GOOD.length())
@@ -2379,6 +2628,19 @@ func _lost_in_fire() -> void:
 # A bad dream
 # ---------------------------------------------------------------------------
 
+## Harl or Odo felled (Spearmen.felled: they can't die): it is the lord's
+## fall - the bad dream on the way, carried home once home (_fell, and
+## Assault's) - only the words change (_fallen).
+func _companion_fell(index: int) -> void:
+	if _dreaming:
+		return
+	for k in _voices.size():
+		if map.spearmen().index_of(_man(k)) == index:
+			_fallen = k
+			level.player.hurt(level.player.health + 1.0) # (PlayerRider.fell)
+			return
+
+
 ## He fell on the way: to black, and the chapter again from his last
 ## morning by the camp's fire (he wakes from a bad dream: _wake) - or,
 ## before there was a camp, from the start of the road. Once home, he
@@ -2421,13 +2683,22 @@ func _fell_home() -> void:
 		if s:
 			map.spearmen().put(map.spearmen().index_of(s), me + Vector2.from_angle(0.8 + k * 2.2) * WAKE_OFF)
 	_follow_me(_men())
+	# The one felled (_fallen) up again, weak; the fire heals him.
+	var who := _fallen
+	_fallen = -1
+	if who >= 0 and _man(who):
+		_man(who).health = maxf(_man(who).health, _man(who).max_health * 0.5)
 	await get_tree().create_timer(0.6).timeout
 	await hud.fade(false, 1.6)
 	level.cutscene(false)
 	_dreaming = false
 	await talk.take_floor()
-	await _say(0, "You fell, my lord.")
-	await _say(1, "We carried you home.")
+	if who >= 0:
+		await _say(who, "They had me, my lord.")
+		await _say(1 - who, "We carried him home.")
+	else:
+		await _say(0, "You fell, my lord.")
+		await _say(1, "We carried you home.")
 	talk.end()
 
 
@@ -2447,6 +2718,7 @@ func _wake(dream: bool) -> void:
 	if slot is Vector3:
 		_camp_slot = slot
 		_pitch_camp(slot)
+		_camp_burns_out() # (morning: it burns out as on the morning he had)
 		var road: Array = map.village().road_in_at(map.village().road_in_clearing_at)
 		var toward := ((road[0] as Vector2) - _camp).normalized()
 		me = map.player_paths.walkable_position(_camp + toward * WAKE_OFF)
@@ -2565,6 +2837,62 @@ func _watch_beasts() -> void:
 		var v := _voices[who] if who < _voices.size() else null
 		if v and v.sprite():
 			talk.bark(v, String(line[1]), BARK_HOLD + BARK_PER_CHAR * String(line[1]).length())
+
+
+## Nests struck at (NEST_WARN): each one newly gone for by too few, a
+## warning - runs for the whole chapter. (Not the wagon's in its fight: it
+## has its own.)
+func _watch_nests() -> void:
+	while is_inside_tree():
+		await get_tree().create_timer(0.25).timeout
+		if level == null or _voices.is_empty():
+			continue
+		var at := _nest_strikers()
+		for n: Nests.Nest in at:
+			if _nests_at.has(n) or not n.alive or int(at[n]) >= NEST_SPEARS:
+				continue
+			if (_fighting and n == _nest) or talk.busy() or level.in_cutscene \
+					or _now() - _nest_warned_at < NEST_WARN_GAP:
+				continue
+			if _companion(0) == null:
+				continue # (nobody by him to say it)
+			_nest_warned_at = _now()
+			_barks(NEST_WARN)
+		_nests_at = at
+
+
+## The nests being struck at -> how many go at each: the spearmen sent at
+## it, the lord riding at it (LordStrike).
+func _nest_strikers() -> Dictionary:
+	var out := {}
+	var sp := map.spearmen()
+	for i in sp.count():
+		var c: Variant = sp.man(i).charge
+		if c is Nests.Nest:
+			out[c] = int(out.get(c, 0)) + 1
+	var wi := level.world_input as MapControls
+	if wi and wi.lord and wi.lord.target is Nests.Nest:
+		out[wi.lord.target] = int(out.get(wi.lord.target, 0)) + 1
+	return out
+
+
+## A nest poked to pieces: the first one with Harl or Odo by him, their word.
+func _on_nest_destroyed(_n: Nests.Nest) -> void:
+	if _nest_down_said or _companion(0) == null:
+		return
+	_nest_down_said = true
+	await get_tree().create_timer(0.8).timeout # (the burst first)
+	_barks(NEST_DOWN)
+
+
+## Shouts in turn ([speaker, line] each: _bark), each held long enough to
+## read before the next; a talk coming up ends them.
+func _barks(lines: Array) -> void:
+	for l: Array in lines:
+		if talk.busy():
+			return
+		_bark(int(l[0]), String(l[1]))
+		await get_tree().create_timer(BARK_HOLD + BARK_PER_CHAR * String(l[1]).length()).timeout
 
 
 ## Companion k says it (a talk line), if one of them is left to.

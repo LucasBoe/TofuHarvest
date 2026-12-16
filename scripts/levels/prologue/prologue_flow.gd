@@ -54,6 +54,19 @@ const FRIEND_AFTER_STONES := 6.0
 ## Where Barrek stops beside the player when he finds him still at the
 ## pond's stage (PondSpot): on the glade's side, across the view from him.
 const STAGE_SIDE := Vector2(1.5, -0.6)
+## The lord's own men, Harl and Odo (the scene's Flow/Men, LevelFigures):
+## on watch in the garden, then at his heels (LevelEscort) until the
+## library, where they stay at its door (Flow/Men/Door, this far to each
+## side across the view). Odo calls out once at a throw of CHEER_AT skips
+## or more, if the lord is within CHEER_NEAR. (Their lines when clicked:
+## each one's `lines` metadata in the scene, as the courtiers'.)
+const DOOR_SIDE := 0.9
+## After Barrek's talk they keep their posts until the lord walks off from
+## them this far (m; LevelEscort.stir).
+const MEN_STIR := 2.5
+const CHEER_AT := 3
+const CHEER_NEAR := 12.0
+const CHEER := "Ha! Nice one, my lord."
 ## Clicked people talk once the player is this close; farther, he rides up.
 const TALK_NEAR := 2.6
 ## Barrek greets the player in the courtyard once he is this close.
@@ -150,6 +163,10 @@ var _assassin_b: LevelFigure
 var _stones: StoneSkipping
 var _drinks: DrinksTable
 var _courtiers: Array[LevelFigure] = []
+## Harl and Odo (DOOR_SIDE), and who keeps them at the player's heels.
+var _men: Array[LevelFigure] = []
+var _escort: LevelEscort
+var _cheered := false
 ## Who says what when clicked (outside the story's own talks).
 var _barks := {}
 var _talked_to := {}
@@ -202,6 +219,24 @@ func setup(p_level: Level) -> void:
 	_emperor.set_meta("voice_clip", preload("res://audio/emperor_talk.wav"))
 	for c in _courtiers:
 		_barks[c] = Array(c.get_meta("lines", PackedStringArray(["..."])))
+	# The lord's men: their faces, their spears in hand (the scene's art is
+	# the body alone), their lines when clicked; at his heels later.
+	var men := _n.get_node_or_null("Men")
+	if men:
+		for m in men.get_children():
+			if m is LevelFigure:
+				_men.append(m)
+	for m in _men:
+		var face := "res://sprites/characters/portraits/%s.png" % String(m.name).to_lower()
+		if ResourceLoader.exists(face):
+			m.set_meta("portrait", load(face))
+		m.art = Spearmen.carrying(m.art)
+		_barks[m] = Array(m.get_meta("lines", PackedStringArray(["..."])))
+	_escort = LevelEscort.new()
+	_escort.name = "Escort"
+	_escort.men = _men
+	_escort.stir = MEN_STIR
+	level.add_child(_escort)
 	talk = LevelTalk.add_to(level)
 	talk.auto = level.args.has("autotalk")
 	hud = StoryHud.new()
@@ -220,7 +255,7 @@ func setup(p_level: Level) -> void:
 	level.controls.cursor_hook = _cursor_at
 	_stones.skipped.connect(_on_skipped)
 	if level.args.has("nostory"):
-		_units([_friend] + _courtiers)
+		_units([_friend] + _courtiers + _men)
 		level.cutscene(false)
 		return
 	# The Emperor stands at the parapet, watching the city burn.
@@ -313,7 +348,16 @@ func _skip_to(b: String) -> void:
 			_friend.place(_flat(last), last.y)
 			_lead_done = true
 			_set_ominous(1.0)
-	_units([_friend] + _courtiers)
+	# His men: at his heels in the palace, at the library's door after.
+	for k in _men.size():
+		if b == "palace":
+			_men[k].place(_flat(a) + Vector2(0.8, 1.0) * (k + 1), a.y)
+		else:
+			var d := _door_spot(k)
+			_men[k].place(_flat(d), d.y)
+	if b == "palace":
+		_escort.lead = p
+	_units([_friend] + _courtiers + _men)
 	level.cutscene(false)
 	_taught_walking = true
 	if b != "palace":
@@ -331,7 +375,7 @@ func _garden() -> void:
 	var entry := (_n.get_node("FriendEntry") as Node3D).global_position
 	_friend.place(_flat(entry), entry.y)
 	_friend.visible = false
-	_units([])
+	_units(_men) # (his men on watch by the glade: a word with them)
 	# The title card, as a cutscene; then he is free (and selected: a right
 	# click on the water skips a stone at once).
 	level.cutscene(true)
@@ -358,8 +402,10 @@ func _garden() -> void:
 	_friend.visible = true
 	await _friend_comes(spot)
 	await _garden_talk()
-	# He goes ahead to the courtyard and waits on its rune circle.
-	_units([_friend] + _courtiers)
+	# He goes ahead to the courtyard and waits on its rune circle; the
+	# lord's men fall in behind him.
+	_units([_friend] + _courtiers + _men)
+	_escort.lead = p
 	_talk_prompts(null)
 	_friend.speed = LEAD_SPEED
 	_friend.walk_to(_flat(_friend_home), _friend_home.y)
@@ -405,6 +451,8 @@ func _in_view(n: Node3D) -> bool:
 func _talk_prompts(offer: Node) -> void:
 	for c in _courtiers:
 		prompts.put("talk_" + c.name, "[RMB] Talk", c, FIGURE_LIFT, c != offer)
+	for m in _men:
+		prompts.put("talk_" + m.name, "[RMB] Talk", m, FIGURE_LIFT, true)
 
 
 ## Barrek waits on the courtyard's circle, and the player is with him.
@@ -525,6 +573,11 @@ func _library() -> void:
 	hud.hint("")
 	prompts.remove_all()
 	level.rig.follow(p)
+	# His men stay behind, at the library's door (not a word).
+	_escort.lead = null
+	for k in _men.size():
+		var d := _door_spot(k)
+		_men[k].walk_to(_flat(d), d.y)
 	if not _leading and not _lead_done:
 		_lead(_next_route_index()) # (a dev start here)
 	p.follow(_friend)
@@ -1290,6 +1343,30 @@ func _on_skipped(count: int) -> void:
 		hud.note("Plop. It sank.")
 	else:
 		hud.note("%d skip%s!%s" % [count, "" if count == 1 else "s", "  (best %d)" % _best if _throws > 1 else ""])
+	# Odo, on watch nearby, calls out once at a good one.
+	var odo := _man("Odo")
+	if count >= CHEER_AT and not _cheered and odo \
+			and odo.map_position().distance_to(level.player.map_position()) < CHEER_NEAR:
+		_cheered = true
+		talk.bark(odo, CHEER)
+
+
+## One of the lord's men by name (null if the scene has none).
+func _man(who: String) -> LevelFigure:
+	for m in _men:
+		if String(m.name) == who:
+			return m
+	return null
+
+
+## Where man `k` waits at the library's door (Flow/Men/Door): to one side
+## of it or the other, across the view.
+func _door_spot(k: int) -> Vector3:
+	var door := (_n.get_node("Men/Door") as Node3D).global_position
+	var across := level.rig.global_basis.x
+	across.y = 0.0
+	across = across.normalized() if across.length() > 0.01 else Vector3.RIGHT
+	return door + across * DOOR_SIDE * (-1.0 if k % 2 == 0 else 1.0)
 
 
 ## The figures the player can hover and click.

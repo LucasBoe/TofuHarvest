@@ -13,6 +13,9 @@ extends Node
 ## its deck (a full one: set down by its door, for the haulers); elsewhere
 ## he first rides to the nearest storage for it (Storage.storage_for: one
 ## with room, else any that takes it), and puts it back once he is there.
+## Picking up (pick_up: a right click on a loose pile's stack, no list -
+## the user, 2026-12-15): he rides to the pile and takes as much of that
+## good onto the horse as the pack has room for.
 ## Handing over (hand_over: a payment, e.g. the hamlet's mason paid in his
 ## talk): items fly off the horse to someone, one after another, and are
 ## gone - out of the village for good.
@@ -53,6 +56,12 @@ var _pending: Array[String] = []
 ## Items put back and still in the air, per storage (they count against its
 ## room).
 var _landing := {}
+## The loose pile he rides to, to pick up (pick_up): [Pile, resource, where
+## the stack stands (world)] - empty: none; and for how long (s).
+var _pick: Array = []
+var _pick_t := 0.0
+## Gives up on a pile he stopped short of after this long (s): blocked.
+const PICK_GIVE_UP := 0.6
 
 
 ## `render_cam`: the low-res image's camera; `ui`: the UI layer the bubble
@@ -87,6 +96,7 @@ func visit(b: PlacedBuilding) -> void:
 
 ## No more looking (he was sent elsewhere): the bubble closes.
 func end() -> void:
+	_pick = []
 	_target = null
 	_shown = {}
 	_pending.clear()
@@ -94,7 +104,9 @@ func end() -> void:
 		_bubble.close()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if not _pick.is_empty():
+		_pick_step(delta)
 	if _target == null:
 		return
 	if not is_instance_valid(_target.node) or not _storage.storages().has(_target):
@@ -117,6 +129,66 @@ func _process(_delta: float) -> void:
 	while not _pending.is_empty():
 		_put(_pending.pop_front())
 	_place()
+
+
+## Rides the lord to a loose pile's stack (Storage.pile_stack_at: [Pile,
+## resource, its position]) to pick that good up: once there, as much of it
+## as the pack has room for flies onto the horse.
+func pick_up(stack: Array) -> void:
+	end()
+	if stack.size() < 3:
+		return
+	_pick = stack
+	_pick_t = 0.0
+	_lord.walk_to(Storage.approach(stack[0], _lord.map_position()))
+
+
+## On the way to the pile (pick_up): there, the goods go up; it gone (picked
+## up or hauled away meanwhile) or he stopped short of it, no more.
+func _pick_step(delta: float) -> void:
+	_pick_t += delta
+	var pile: Storage.Pile = _pick[0]
+	if not _storage.has_pile(pile):
+		_pick = []
+		return
+	var d := _lord.map_position().distance_to(pile.pos)
+	var stopped := not _lord.is_moving()
+	if d >= NEAR and not (stopped and d < STOPPED_NEAR):
+		if stopped and _pick_t > PICK_GIVE_UP:
+			_pick = []
+		return
+	var res: String = _pick[1]
+	var from: Vector3 = _pick[2]
+	_pick = []
+	var n := mini(pile.available(res), PlayerRider.CARRY_MAX - _lord.carried() - _flying)
+	for k in maxi(n, 0):
+		if not _storage.withdraw(pile, res, 1, false, ACTIVITY):
+			break
+		_fly_on(res, from, k * HAND_GAP)
+
+
+## One item of `res` (out of the stock already) from `from` (world) onto the
+## horse's back in an arc, after `delay` s; packed when it lands.
+func _fly_on(res: String, from: Vector3, delay: float) -> void:
+	var flyer := _storage.item_sprite(res)
+	flyer.global_position = from
+	flyer.visible = false
+	_flying += 1
+	var tw := create_tween()
+	tw.tween_interval(delay)
+	tw.tween_callback(func() -> void:
+		if is_instance_valid(flyer):
+			flyer.visible = true)
+	tw.tween_method(func(k: float) -> void:
+		if is_instance_valid(flyer):
+			flyer.global_position = from.lerp(_lord.back_position(), k * k * (3.0 - 2.0 * k)) \
+				+ Vector3.UP * sin(k * PI) * FLY_ARC,
+		0.0, 1.0, FLY_TIME)
+	tw.tween_callback(func() -> void:
+		_flying -= 1
+		if is_instance_valid(flyer):
+			flyer.queue_free()
+			_lord.carry(res, 1))
 
 
 ## The storage whose list is open (null: none).

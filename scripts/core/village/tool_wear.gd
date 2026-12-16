@@ -9,14 +9,14 @@ extends RefCounted
 ##   only learn the motions. Only the strokes count (Villagers._tool_work),
 ##   not the walking and carrying.
 ## - The stock is all the tools the village has. A tool lasts WORK_LIFE
-##   seconds of strokes (about three in-game days of one worker's steady
+##   seconds of strokes (about six in-game days of one worker's steady
 ##   work); worn ones are replaced from the stock unseen, the way food and
 ##   torch wood are used up (Villagers._upkeep): whole units, out of the
 ##   storage or pile nearest the work.
 ## - None left: the tool jobs go at SLOW of their speed (twice the strokes
 ##   for a load, a unit, a tree), a red-ringed tools icon over each of them
 ##   while they work (mark), the count red in the resource bar.
-## - Starting stock: Economy.START (5).
+## - Starting stock: Economy.START (8).
 ## - Wear by job (rates, Economy.wear_rates): the resource bar's tooltip
 ##   lists each job's share per day ("Woodcamp -0.8, Farm -0.4") - the whole
 ##   tools taken (as Economy.WORN) are too few a day to tell who wore them.
@@ -38,11 +38,12 @@ signal ran_out
 signal restocked(count: int)
 
 const RES := "tools"
-## Seconds of strokes one tool lasts: three in-game days of an average
+## Seconds of strokes one tool lasts: six in-game days of an average
 ## worker's strokes (measured in the sandbox: a woodcutter strikes ~58 s a
 ## day, a farmer ~23 s - more walking; a carpenter ~2 s per unit hammered
-## in). A woodcamp and a farm (four at work) wear about 1.2 tools a day.
-const WORK_LIFE := 3.0 * 45.0
+## in). A woodcamp and a farm (four at work) wear about 0.6 tools a day
+## (doubled from three days after the 2026-12-15 playtest).
+const WORK_LIFE := 6.0 * 45.0
 ## The stock is low at this many or fewer.
 const LOW := 2
 ## Work speed of the tool jobs while there are no tools.

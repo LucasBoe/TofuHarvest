@@ -40,6 +40,10 @@ extends Level
 ##   --village[=yaw] --zoom=n  frame the village
 ##   --monsters             swamp monsters out now (use with --time=0), view the first
 ##   --nofow                no fog of war (the whole map and every monster shown)
+##   --palisade[=n]         dev (Sandbox only): a palisade round the hearth cell
+##                          and n-1 cells by it (default 3), standing at once;
+##     --palisade-rise      going up as in play instead
+##     --palisade-road      a road between the first two cells and on out
 ##   --sandbox              no story (RoadHome): start in the village as it is
 ##                          (--shot and --perf too, unless --beat is given)
 ##   --beat=<name>          the story from that beat (RoadHome.BEATS)
@@ -249,7 +253,12 @@ func _level_ready() -> void:
 	map.add_child(hamlet_folk)
 	hamlet_folk.setup(map, player, hearts, pixel_view.render_camera(), rig, ui)
 	_build_zones()
-	spots.focus_changed.connect(func() -> void: outline.call(null))
+	spots.focus_changed.connect(func() -> void:
+		outline.call(null)
+		# A building peg comes up under the cursor: a soft pop (not the one
+		# the ring stands open on).
+		if spots.focus != BuildSpots.NONE and spots.chosen == BuildSpots.NONE:
+			audio.play("plop_high", -9.0))
 	# Looking into a storage: its bubble on the HUD.
 	storage_visit = StorageVisit.new()
 	storage_visit.name = "StorageVisit"
@@ -361,6 +370,7 @@ func _trainers() -> void:
 		var sp := map.spearmen()
 		return 1.0 if sp.count() == 0 or sp.trains_at(camp) else 0.0
 	RecruitComplaints.add_to(self)
+	ShortageBarks.add_to(self) # (torches out, hunger: said in a bark)
 
 
 ## Dev (--outlaws, --warband): a band this far off the lord.
@@ -440,6 +450,8 @@ func _dev_args() -> void:
 	if args.has("fire"):
 		var fp := map.fire_position()
 		rig.set_view(Vector3(fp.x, 0.0, fp.z), deg_to_rad(float(args.fire) if args.fire != "" else 30.0), float(args.get("zoom", "22.5")))
+	if args.has("palisade") and palisades_on():
+		_dev_palisade(int(args.palisade) if args.palisade != "" else 3)
 	if args.has("village"):
 		var vc := map.village_center()
 		rig.set_view(Vector3(vc.x, 0.0, vc.y), deg_to_rad(float(args.village) if args.village != "" else START_YAW), float(args.get("zoom", str(START_ZOOM))))
@@ -716,6 +728,48 @@ func _build_pause_menu() -> void:
 		func(on: bool) -> void: env.fog_enabled = on)
 
 
+## Palisades (Palisades, a prototype) can be ordered here: not in Chapter I
+## (Sandbox: yes).
+func palisades_on() -> bool:
+	return false
+
+
+## Dev (--palisade=n): a palisade round the hearth cell and the n-1 cells
+## by it that can take one, standing at once (--palisade-rise: going up).
+func _dev_palisade(n: int) -> void:
+	var vl := map.village()
+	var ids: Array = [vl.hearth_cell]
+	for nb in map.cells[vl.hearth_cell].neighbors:
+		if ids.size() >= n:
+			break
+		if zones.orderable(nb):
+			ids.append(nb)
+	for id: int in ids:
+		map.palisades().add_cell(id)
+	if args.has("palisade-road") and ids.size() >= 2:
+		# A road along the border between the first two cells (inside the
+		# wall), then on out along the border of the second.
+		var gen := map.generator
+		var shared: Array[int] = []
+		for i in gen.road_nodes.size():
+			var q := gen.road_nodes[i]
+			if Array(map.cells[ids[0]].outline).any(func(o: Vector2) -> bool: return o.distance_to(q) < 0.01) \
+					and Array(map.cells[ids[1]].outline).any(func(o: Vector2) -> bool: return o.distance_to(q) < 0.01):
+				shared.append(i)
+		if shared.size() >= 2:
+			var c0: Vector2 = map.cells[ids[0]].centroid
+			var c1: Vector2 = map.cells[ids[1]].centroid
+			var far := gen.nearest_road_node(c1 + (c1 - c0).normalized() * 16.0, 8.0)
+			var edges := gen.road_path(shared[0], shared[1])
+			edges.append_array(gen.road_path(shared[1], far))
+			map.build_road(edges)
+			print("PALISADE road edges %s" % [edges])
+	if not args.has("palisade-rise"):
+		map.palisades().finish_now()
+	print("PALISADE cells %s" % [ids])
+	map.palisades().debug_print()
+
+
 ## Opening view: the village in the middle with the cells around it, a
 ## three-quarter turn (as --village).
 func _frame_village() -> void:
@@ -737,6 +791,8 @@ func _build_hud() -> void:
 	bar.add_right(speed_control)
 	bar.roster = map.villagers().roster
 	bar.crafts = map.villagers().craft_counts # the people strip (refreshed with the population)
+	bar.helpers = map.villagers().helper_names
+	bar.notes = map.villagers().shortage_notes # (wood kept for building, torches out, hunger)
 	var portrait := PlayerPortrait.new()
 	portrait.name = "PlayerPortrait"
 	portrait.player = player
@@ -758,6 +814,7 @@ func _build_zones() -> void:
 	map.add_child(zones)
 	zones.setup(map.generator, map.grid_overlay(), map.village())
 	zones.villagers = map.villagers() # who could build (carpenters, crafts' masters); kept across maps
+	zones.palisades = map.palisades() if palisades_on() else null # (the ring offers them)
 	# Construction: plans put sites down, the free villagers build them.
 	construction = Construction.new()
 	construction.name = "Construction"
@@ -852,7 +909,7 @@ func _process(delta: float) -> void:
 			hearth = Hearth.new()
 			hearth.name = "Hearth"
 			hearth.economy = map.economy
-			hearth.storage = storage
+			hearth.burn = map.villagers().burn_wood # (builds first; from a storage)
 			hearth.fire = map.central_fire()
 			add_child(hearth)
 		hearth.active = _settlement_shown

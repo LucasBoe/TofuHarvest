@@ -14,9 +14,17 @@ extends Control
 ## comes back once it goes. `route =` is the owner "story"'s.
 ##   arrow.push("jon", func() -> PackedVector3Array: ...)
 ##   arrow.release("jon")
+## A way to a bare spot (open ground, nothing labelled there: the way out
+## at Chapter I's end) can ask for its end to be marked: once all of it is
+## in view, the arrow hangs over its end, pointing down, until the player is
+## there (push(owner, way, true)).
 
 ## Kept this far inside the view band (px).
 const INSET := 22.0
+## Over a marked end (mark_end): its tip this far over the spot (px); gone
+## once the player is this near it (m).
+const END_LIFT := 4.0
+const END_NEAR := 5.0
 ## Its shape (pointing +x, px), the outline round it, colors.
 const HEAD := [Vector2(11, 0), Vector2(-6, -10), Vector2(-2, 0), Vector2(-6, 10)]
 const OUTLINE := 2.0
@@ -42,7 +50,7 @@ var route: Callable:
 		else:
 			release("story")
 
-## The ways by owner, in the order they came ([owner, Callable]).
+## The ways by owner, in the order they came ([owner, Callable, mark_end]).
 var _routes: Array = []
 
 var _at := Vector2.ZERO
@@ -63,13 +71,15 @@ static func add_to(p_level: Level, layer: CanvasLayer, p_band := Callable()) -> 
 
 
 ## `owner`'s way (the newest owner's shows); an owner that sets it again
-## keeps its place.
-func push(owner: String, way: Callable) -> void:
+## keeps its place. `mark_end`: with all of it in view, the arrow points
+## down at its end.
+func push(owner: String, way: Callable, mark_end := false) -> void:
 	for r: Array in _routes:
 		if r[0] == owner:
 			r[1] = way
+			r[2] = mark_end
 			return
-	_routes.append([owner, way])
+	_routes.append([owner, way, mark_end])
 
 
 ## `owner`'s way taken away (the one under it shows again).
@@ -94,7 +104,10 @@ func _process(delta: float) -> void:
 	var b: Rect2 = band.call() if band.is_valid() else Rect2(Vector2.ZERO, view)
 	var found := false
 	if is_instance_valid(level) and level.controls.enabled and b.size.y > INSET * 3.0 and route.is_valid():
-		found = _find(route.call(), b.grow(-INSET))
+		var pts: PackedVector3Array = route.call()
+		found = _find(pts, b.grow(-INSET))
+		if not found and not pts.is_empty() and bool(_routes[_routes.size() - 1][2]):
+			found = _over_end(pts[pts.size() - 1], b.grow(-INSET))
 	_alpha = move_toward(_alpha, 1.0 if found else 0.0, delta * FADE_RATE)
 	visible = _alpha > 0.0
 	modulate.a = _alpha
@@ -119,6 +132,19 @@ func _find(pts: PackedVector3Array, inner: Rect2) -> bool:
 		_aim = (s - from).normalized()
 		return true
 	return false
+
+
+## The way's end `w` in `inner` and the player not there yet: the arrow over
+## it, pointing down.
+func _over_end(w: Vector3, inner: Rect2) -> bool:
+	var s := _screen(w)
+	if not inner.has_point(s) or level.player == null:
+		return false
+	if level.player.map_position().distance_to(Vector2(w.x, w.z)) < END_NEAR:
+		return false
+	_aim = Vector2.DOWN
+	_at = s - Vector2(0.0, HEAD[0].x + END_LIFT + BOB)
+	return true
 
 
 ## Screen point of world point w (as WorldPrompts: the unsnapped camera).

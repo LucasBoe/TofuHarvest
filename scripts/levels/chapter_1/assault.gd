@@ -1,15 +1,15 @@
 class_name Assault
 extends Node
 ## Chapter I (RoadHome): the attack on the outlaws' camp and the chapter's
-## end (docs/chapter_1_review/second_half_options.md, "The story
-## (decided)"; the lines: docs/chapter_1_review/lines_assault.md).
+## end (docs/chapter_1_second_half.md, "The story
+## (decided)"; the lines: docs/chapter_1_transcript.md).
 ##
 ##   The march. Once the camp is known (SmithsFlee.camp_known) the band is
 ##     at the ruin in the swamp (Outlaws.spawn_band on the OutlawCamp's
 ##     places: by night most of them asleep, by day all awake) and a captive
 ##     stands tied at its stake. The goal (StoryHud.goal OWNER): a war band
-##     of BAND spearmen (Harl and Odo aside), march on the camp, take their
-##     captain alive. With the band ready, in the village, Harl and Odo have
+##     of BAND spearmen (Harl and Odo aside), march on the camp, beat their
+##     captain. With the band ready, in the village, Harl and Odo have
 ##     their word (called over from the training camp and sent back): Odo is
 ##     for the night (they sleep), Harl for the day (fewer beasts, we see
 ##     what we strike). No choice is asked: when to go is the player's. Wido
@@ -35,13 +35,24 @@ extends Node
 ##   The judgment. In the village the captain is led to the fire, the folk
 ##     gather, Hedda and Ulf come up; the lord leaves it to them - their
 ##     first act as the village's leaders. To black: his head on a spike at
-##     the village's edge, by the road in, there for the rest of the game.
-##   Riding on. Hedda and Ulf lead the village together ("Grim times
-##     ahead"); the captive will show the way to his valley. The spearmen
-##     stay; Harl, Odo and the captive follow the lord out of the valley,
-##     north through the reed folk's hamlet (the goal, the arrow there and
-##     on to the way out past it). There: the end card, Chapter I finished
-##     (Campaign.finish), the Chronicle.
+##     the village's edge, by the road in, there for the rest of the game;
+##     the light comes back on it (the view rests there, then back).
+##   Riding on. The village owes him ("Send word, and we come."); Hedda
+##     and Ulf lead it together ("Grim times ahead"); the captive's valley
+##     lies off his road (the choice comes in an interlude). The spearmen
+##     stay - the village asks for them, they are its own - and see him
+##     off in a line by his way out (_see_off); Harl, Odo and the captive
+##     follow the lord on along his own road home: over the river, past the
+##     outlaws' burned camp (the goal, the arrow there and on to the way out
+##     past it).
+##     There: the end card, Chapter I finished (Campaign.finish, its entry
+##     in the Chronicle: _chronicle), the Chronicle.
+##   What is remembered (docs/chapter_1_choices.md): how many of the war
+##     band came (Harl's doubt at the camp, Odo's "Four was enough"), the
+##     fallen (the judgment), none lost (Ulf at the farewell), a fall at
+##     the camp (the captain: "You came back."; Harl riding out), the dead
+##     at the wagon (named at the judgment), the smiths' folk never fetched
+##     (Gerd at the farewell); all of it in the Chronicle's entry.
 ##   Harl and Odo speak only while with the lord (RoadHome._companion): sent
 ##     home, the men's lines go to another spearman by him, or Wido, or are
 ##     left out (the captain's and the captive's lines take note: "Alone?").
@@ -60,19 +71,22 @@ extends Node
 
 const OWNER := "assault"
 ## Spearmen in the war band (Harl and Odo aside); men in the outlaws' band
-## (their captain among them).
+## (their captain among them; 8 was too many - the lord kept falling, the
+## user, 2026-12-15).
 const BAND := 6
-const OUTLAWS := 8
+const OUTLAWS := 5
 const GOAL := "Strike the outlaws' camp"
 const BAND_STEP := "A war band: spearmen %d/%d"
 const MARCH_STEP := "March on the camp"
-const CAPTAIN_STEP := "Take their captain alive"
+## (Not "alive": he is always taken, so it said nothing - the user,
+## 2026-12-15, docs/chapter_1_choices.md.)
+const CAPTAIN_STEP := "Beat their captain"
 const HOME_GOAL := "Back to the village"
 const FREE_STEP := "Free the captive at the stake"
 const LEAD_STEP := "Bring their captain to the village"
 const RIDE_GOAL := "Ride on"
 const WITH_STEP := "%s with you"
-const OUT_STEP := "Ride north, past the reed folk"
+const OUT_STEP := "Over the river, past their camp"
 const OUT_STEP_ANY := "Ride out of the valley"
 const FOLLOW_HINT := "[LMB] Drag round your men [SEP] [RMB] Yourself: they follow you"
 const MARCH_HINT := "[RMB] Ride to the camp: the arrow shows the way"
@@ -138,13 +152,39 @@ const CROWD := 8
 ## far off the road.
 const SPIKE_AT := [18.0, 20.0, 16.0, 22.0, 24.0, 14.0, 26.0]
 const SPIKE_SIDE := 2.4
-## Riding on: north through the reed folk's hamlet (passed within
-## HAMLET_PASS of its middle) to the edge of the valley past it - the open
+## As the light comes back the view rests on the spike SPIKE_LOOK s (it
+## SPIKE_LOW below the middle of the screen), then goes back to the lord.
+const SPIKE_LOOK := 3.5
+const SPIKE_LOW := 0.08
+## Riding on, the war band sees him off: up to SEE_OFF_MAX of them in a
+## line SEE_OFF_GAP apart, SEE_OFF_SIDE beside his way out SEE_OFF_AT
+## (walked) from the fire. He rides by within SEE_OFF_NEAR: they call out;
+## SEE_OFF_GONE past them, they go to their post (_men_stay).
+const SEE_OFF_AT := 22.0
+const SEE_OFF_GAP := 1.5
+const SEE_OFF_SIDE := 2.2
+const SEE_OFF_MAX := 10
+const SEE_OFF_NEAR := 9.0
+const SEE_OFF_GONE := 22.0
+## Riding on after a fall at the camp: Harl's word this long out of the
+## village.
+const LUCKY_AFTER := 7.0
+## Who came here with the lord, not of the village born: a spearman of
+## theirs who stays says it is his home now, not that his mother is here.
+const NOT_BORN_HERE := ["Bram", "Ilse", "Tobin", "Marit", "Jon", "Ulf", "Wido", "Gerd", "Alma", "Rike", "Lenz"]
+## Words for counts in lines ("Four men?").
+const COUNT_WORDS := ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"]
+const ORDINALS := ["first", "second", "third", "fourth", "fifth"]
+## A spearman fallen this near the camp counts as fallen in the attack.
+const FALLEN_NEAR := 70.0
+## Riding on: his own road home (the user, 2026-12-15: the outlaws sat on
+## it) - over the river, past the outlaws' burned camp (passed within
+## CAMP_PASS of its middle), to the edge of the valley past it: the open
 ## ground farthest from the fire within OUT_FAN of straight on (fire to
-## hamlet), at least OUT_PAST beyond the hamlet. No hamlet: toward the rim,
-## not back the way he came (OUT_OFF_ROAD_IN from the road in's start), at
+## camp), at least OUT_PAST beyond the camp. No camp: toward the rim, not
+## back the way he came (OUT_OFF_ROAD_IN from the road in's start), at
 ## least OUT_MIN out. There within EXIT_NEAR the chapter ends.
-const HAMLET_PASS := 14.0
+const CAMP_PASS := 18.0
 const OUT_FAN := 60.0
 const OUT_PAST := 20.0
 const OUT_OFF_ROAD_IN := 70.0
@@ -188,11 +228,19 @@ var _route_at := PackedFloat32Array()
 ## He has stopped short of the camp and said so (the men's word on how it
 ## lies waits for it).
 var _guide_said := false
-## Riding on: where the valley is left; the hamlet passed on the way.
+## Riding on: where the valley is left; the burned camp passed on the way.
 var _exit := Vector2.INF
 var _passed := false
 ## Generic speakers for spearmen who are not Harl or Odo (by man).
 var _voices := {}
+## What the chapter remembers of the attack (docs/chapter_1_choices.md):
+## the war band's men by the lord as he came up to the camp the last time
+## (-1: never), whether they slept then (by night), and the band's men
+## fallen in the attack - the men watched (last seen where) to count them.
+var marched := -1
+var by_night := false
+var men_lost := 0
+var _band_seen := {}
 ## Done: the chapter's end reached (for probes).
 var ended := false
 var _rng := RandomNumberGenerator.new()
@@ -223,7 +271,7 @@ func run() -> void:
 	if dev not in ["judge", "ride"]:
 		_spawn()
 		if dev == "camp":
-			_dev_at_camp()
+			await _dev_at_camp()
 		await _march()
 		await _after_fight()
 	if dev != "ride":
@@ -259,6 +307,7 @@ func _march() -> void:
 			var near := level.player.map_position().distance_to(camp.site) < LABEL_NEAR
 			return Vector3(camp.site.x, map.generator.surface_at(camp.site) + 2.4, camp.site.y) if near and not _taken else null, 0.0)
 	while not _taken:
+		_watch_band()
 		var men := _band_men()
 		var d := level.player.map_position().distance_to(camp.site)
 		# (Wido leading him: once he has stopped and said so; felled: once
@@ -274,10 +323,27 @@ func _march() -> void:
 			continue
 		_hint(men, d)
 		await get_tree().create_timer(EVERY).timeout
+	_watch_band()
 	_show_goal(_band_men())
 	story.arrow.release(OWNER)
 	story.prompts.remove("camp")
 	story.hud.hint("", OWNER)
+
+
+## The war band's men (Harl and Odo aside) watched while the attack is on:
+## one gone from the spearmen (dead) last seen within FALLEN_NEAR of the
+## camp fell in it (men_lost).
+func _watch_band() -> void:
+	var sp := map.spearmen()
+	for s: Spearmen.Spearman in _band_seen.keys():
+		if sp.index_of(s) < 0:
+			if (_band_seen[s] as Vector2).distance_to(camp.site) < FALLEN_NEAR:
+				men_lost += 1
+			_band_seen.erase(s)
+	var companions := story._men()
+	for i in sp.count():
+		if not companions.has(i):
+			_band_seen[sp.man(i)] = sp.man(i).pos
 
 
 func _show_goal(men: int) -> void:
@@ -414,12 +480,42 @@ func _way_ahead(to: Vector2) -> PackedVector3Array:
 	return _way.slice(best)
 
 
-## Coming up to the camp: how it lies (asleep or awake).
+## Coming up to the camp: how it lies (asleep or awake). Fewer of the war
+## band with him than it asked for (BAND): first Harl's doubt ("Four men?
+## Gods help us."). Who came and the hour are remembered (marched,
+## by_night: the judgment, the Chronicle).
 func _arrival_bark() -> void:
-	if level.outlaws.asleep(band):
+	marched = _by_lord()
+	by_night = level.outlaws.asleep(band)
+	if marched < BAND and _speaker(0) != null:
+		var doubt := "Just us? Gods help us." if marched == 0 else \
+			"%s %s? Gods help us." % [_count_word(marched), "man" if marched == 1 else "men"]
+		_bark(0, doubt)
+		await get_tree().create_timer(_hold(doubt) + 0.3).timeout
+		if _taken:
+			return
+	if by_night:
 		_bark(1, "They're asleep. Quiet now.")
 	else:
 		_bark(0, "They're awake. Stay close.")
+
+
+## The war band's men (Harl and Odo aside) by the lord: following him, or
+## within CARRIED of him.
+func _by_lord() -> int:
+	var sp := map.spearmen()
+	var companions := story._men()
+	var me := level.player.map_position()
+	var n := 0
+	for i in sp.count():
+		if not companions.has(i) and (sp.man(i).charge == level.player or sp.man(i).pos.distance_to(me) < CARRIED * 0.5):
+			n += 1
+	return n
+
+
+## "Four" for 4 (as a word up to ten).
+static func _count_word(n: int) -> String:
+	return COUNT_WORDS[n] if n >= 0 and n < COUNT_WORDS.size() else str(n)
 
 
 func _on_alarmed(b: Outlaws.Band) -> void:
@@ -688,6 +784,9 @@ func _after_fight() -> void:
 		await get_tree().create_timer(EVERY).timeout
 		waited += EVERY
 	await get_tree().create_timer(AFTER).timeout
+	# Fewer than the band asked for, and it was enough: Odo says so.
+	if marched >= 0 and marched < BAND:
+		_bark(1, "Just us. And it was enough." if marched == 0 else "%s was enough." % _count_word(marched))
 	story.goal(OWNER, HOME_GOAL, [[FREE_STEP, false], [LEAD_STEP, false]])
 	var leader := band.leader
 	# Ride up to him (he lies where he was beaten).
@@ -784,7 +883,7 @@ func _lead_home() -> void:
 ## spike at the village's edge.
 func _judgment() -> void:
 	await story.talk.take_floor()
-	story.goal(OWNER, "")
+	story.hud.goal_done(OWNER)
 	var fp := map.fire_position()
 	var fire := Vector2(fp.x, fp.z)
 	var cap := captain.people_list[0]
@@ -798,12 +897,20 @@ func _judgment() -> void:
 	await _line(hedda, null, "Their captain.")
 	await _line(ulf, hedda, "He took our iron. Twice." if ulf else "He took the smiths' iron.")
 	await _line(hedda, ulf, "He burned our homes.")
+	# What else is laid at his door: the dead at the wagon (named by one of
+	# the travellers), the war band's fallen.
+	var mourner := await _wagon_dead()
+	if men_lost > 0:
+		await _line(hedda, ulf, "%s of ours died for this." % _count_word(men_lost))
 	# The lord says nothing: he leaves it to them.
 	await _line(hedda, ulf, "What's to be done, my lord?")
 	await story.talk.pause(1.2)
 	await _line(ulf, hedda, "He leaves it to us.")
 	await _line(ulf, hedda, "His head.")
 	await _line(hedda, ulf, "On a spike. For all to see.")
+	# Felled at his camp once, the lord came again.
+	if falls > 0:
+		await story.talk.say(cap.voice, "You came back. Stubborn.")
 	await story.talk.say(cap.voice, "Get it over with.")
 	story.talk.end()
 	# The floor kept through the black (no other word cuts in).
@@ -818,11 +925,58 @@ func _judgment() -> void:
 		map.villagers().story_release(i)
 	story._let_go(RoadHome.KEEPER.name)
 	story._let_go(SMITH)
+	if mourner != "":
+		story._let_go(mourner)
 	_exit = _way_out() # (worked out in the dark: a moment's work)
-	await get_tree().create_timer(1.4).timeout
-	await story.hud.fade(false, 1.8)
+	# The light comes back on the spike (the view eases over in the dark),
+	# rests there, then goes back to the lord - the user, 2026-12-15: "I
+	# never even saw it proper!"
+	var rig := level.rig
+	var at := Vector2(spike.global_position.x, spike.global_position.z) if is_instance_valid(spike) else Vector2.INF
+	var t := 0.0
+	var dark := 1.4
+	var faded := false
+	rig.unframe()
+	while at.is_finite() and t < dark + SPIKE_LOOK * (0.3 if story.talk.auto else 1.0):
+		# (A cutscene: nothing lets go of it - a mouse resting at the
+		# screen's edge would.)
+		if rig.panned_off():
+			rig.unframe()
+		rig.frame(at, SPIKE_LOW)
+		if t >= dark and not faded:
+			faded = true
+			story.hud.fade(false, 1.8) # (not awaited: the view stays on it meanwhile)
+		await get_tree().process_frame
+		t += get_process_delta_time()
+	rig.unframe()
+	if faded:
+		await get_tree().create_timer(maxf(0.0, dark + 1.8 - t)).timeout
+	else:
+		await get_tree().create_timer(maxf(0.0, dark - t)).timeout
+		await story.hud.fade(false, 1.8)
 	level.cutscene(false)
 	story.talk.end()
+
+
+## One of the travellers saved at the wagon names those who died there
+## (RoadHome.wagon_lost), come up to the lord: "For Marit. And Tobin." None
+## of them left in the village: Harl says it. Who came up ("": nobody).
+func _wagon_dead() -> String:
+	var lost: Array[String] = story.wagon_lost
+	if lost.is_empty():
+		return ""
+	var who := story.wagon_survivor()
+	var v: RoadHome.Voice = null
+	if who != "":
+		v = await story._comes_up(who, story.traveller_voice(who))
+	if v == null:
+		await story._say(0, "And the travellers at the wagon.")
+		return ""
+	var line := "For %s." % lost[0]
+	for k in range(1, lost.size()):
+		line += " %s%s." % ["And " if k == lost.size() - 1 else "", lost[k]]
+	await story.talk.say(v, line)
+	return who
 
 
 ## The village's folk gather round `dock` to see (CROWD at most, Hedda and
@@ -914,45 +1068,83 @@ func _ride_on() -> void:
 	var sp := map.spearmen()
 	for i in story._men():
 		sp.call_over(i, level.player)
+	# One of the war band comes too: he has his say on staying.
+	var stayer := _stayer()
+	if stayer:
+		sp.call_over(sp.index_of(stayer), level.player)
 	var hedda := await story._comes_up(RoadHome.KEEPER.name, story.keeper_voice())
 	var ulf := await _smith()
 	var neskon := captive.people_list[0]
 	await _line(hedda, ulf, "So you ride on.")
+	# The promise kept (the homecoming's "Will you stay?" - "Until you are
+	# safe."; the user, 2026-12-15: riding on must not go without saying).
+	await story.talk.say(level.player, "You are safe now.")
+	await _line(hedda, ulf, "You kept your word.")
+	# The war band all came home.
+	if marched > 0 and men_lost == 0 and ulf:
+		await story.talk.say(ulf, "Not one of ours lost.")
+	# The village owes him (the user, 2026-12-15: meta progression - the
+	# villages he helped; the Chronicle keeps it: _chronicle).
+	await _line(hedda, ulf, "We owe you, my lord.")
+	await _line(ulf, hedda, "Send word, and we come.")
 	await _line(ulf, hedda, "We'll lead them. Hedda and I." if ulf and hedda else "We'll lead them.")
 	await _line(hedda, ulf, "People must group up.")
 	await _line(ulf, hedda, "Grim times ahead.")
-	var v := map.village()
-	var hamlet := not v.hamlet_ids.is_empty()
-	await story.talk.say(neskon.voice, "My valley is past the hills.")
-	if hamlet:
-		await _line(hedda, ulf, "North, then. Past the reed folk.")
-	await story.talk.say(neskon.voice, "I'll show you the way.")
-	if story._companion(0):
+	# The smiths' folk who ran to the reed folk, never fetched.
+	var gerd := await _kin_left()
+	# His valley: a detour off the lord's road - the choice (his valley or
+	# the straight road to Aremol) comes in an interlude, not here.
+	await story.talk.say(neskon.voice, "My valley lies off your road.")
+	# The way out: on along his own road, past the outlaws' burned camp.
+	var by_camp := camp != null and camp.site.is_finite()
+	# The spearmen stay - why, and that it hurts (the user, 2026-12-15:
+	# "random: neither emotional nor explained"): the village asks for them
+	# (the captain's warning), they are its own, Harl and Odo let them go.
+	if hedda or ulf:
+		await _line(hedda, ulf, "His army's coming. Leave us the spears.")
+		await story._say(0, "She's right, my lord." if hedda else "He's right, my lord.")
+		await story.talk.say(level.player, "They stay.") # (his word: granted, not taken for granted)
+	elif story._companion(0):
 		await story._say(0, "The men stay. To guard the village.")
+	var sv := _man_voice(stayer, 2) if stayer and sp.index_of(stayer) >= 0 and \
+		stayer.pos.distance_to(level.player.map_position()) < SPEAK_NEAR else null
+	if sv:
+		await story.talk.say(sv, "This is my home now, my lord." if NOT_BORN_HERE.has(stayer.name) else "My mother's here, my lord.")
+	if story._companion(0):
+		await story._say(0, "They belong here. Not with us.")
 		await story._say(1, "Just us again, then.")
-	else:
-		await _line(ulf, hedda, "Your spearmen stay with us.")
 	story.talk.end()
 	story._let_go(RoadHome.KEEPER.name)
 	story._let_go(SMITH)
-	_men_stay()
+	if gerd != "":
+		story._let_go(gerd)
 	story._follow_me(story._men())
 	if not _exit.is_finite():
 		_exit = _way_out()
-	# The arrow: to the reed folk's hamlet first, on to the way out once by it.
-	_passed = not hamlet
-	story.arrow.push(OWNER, func() -> PackedVector3Array: return _way_ahead(_exit if _passed else v.hamlet_center))
+	var pass_at := camp.site if by_camp else _exit
+	_see_off(pass_at) # (goes on beside the ride out)
+	# The arrow: over the river to the burned camp first (by the bridge or
+	# round: the paths choose), on to the way out once by it (the way out is
+	# bare ground: in view, the arrow points down at it).
+	_passed = not by_camp
+	story.arrow.push(OWNER, func() -> PackedVector3Array: return _way_ahead(_exit if _passed else pass_at), true)
 	var lag := false
+	# Out of the village LUCKY_AFTER s, after a fall at the camp: Harl's word.
+	var out_for := 0.0
+	var lucky := falls == 0
 	while level.player.map_position().distance_to(_exit) > EXIT_NEAR:
-		if not _passed and level.player.map_position().distance_to(v.hamlet_center) < HAMLET_PASS:
+		if not story.in_village():
+			out_for += EVERY
+		if not lucky and out_for > LUCKY_AFTER and not story.talk.busy():
+			lucky = true
+			story._bark(0, "Second time lucky, my lord." if falls == 1 else "Third time lucky, my lord." if falls == 2 else "Lucky at last, my lord.")
+		if not _passed and level.player.map_position().distance_to(pass_at) < CAMP_PASS:
 			_passed = true
-			if neskon.alive and not neskon.gone:
-				story.talk.bark(neskon.voice, "Now over the hills.", _hold("Now over the hills."))
 		var names: Array = []
 		for i in story._men():
 			names.append(map.spearmen().man(i).name)
 		names.append(CAPTIVE.name)
-		story.goal(OWNER, RIDE_GOAL, [[WITH_STEP % RoadHome._and(names), _with_him()], [OUT_STEP if hamlet else OUT_STEP_ANY, false]])
+		story.goal(OWNER, RIDE_GOAL, [[WITH_STEP % RoadHome._and(names), _with_him()], [OUT_STEP if by_camp else OUT_STEP_ANY, _passed and by_camp]])
 		var far := neskon.pos.distance_to(level.player.map_position()) > RoadHome.LAG
 		if far and not lag:
 			lag = true
@@ -1000,18 +1192,130 @@ func _men_stay() -> void:
 			sp.assign(i, post)
 
 
-## Where he leaves the valley: north through the reed folk's hamlet, to
-## the open ground past it farthest from the fire (within OUT_FAN of
-## straight on, at least OUT_PAST beyond it, walkable to). No hamlet:
-## _way_out_any.
+## The war band's man who has his say on staying: one born in the village
+## if there is one (NOT_BORN_HERE aside), the nearest to the lord (null: no
+## man of the band).
+func _stayer() -> Spearmen.Spearman:
+	var sp := map.spearmen()
+	var companions := story._men()
+	var me := level.player.map_position()
+	var best: Spearmen.Spearman = null
+	var best_d := INF
+	for i in sp.count():
+		if companions.has(i):
+			continue
+		var s := sp.man(i)
+		var d := s.pos.distance_to(me) + (1000.0 if NOT_BORN_HERE.has(s.name) else 0.0)
+		if d < best_d:
+			best_d = d
+			best = s
+	return best
+
+
+## Riding on with the smiths' folk who ran to the reed folk still there
+## (SmithsFlee: no bridge, never fetched home): Gerd comes up and says so,
+## Hedda (or Ulf) answers. Who came up ("": nobody).
+func _kin_left() -> String:
+	var fl := story.flee
+	if fl == null or fl.fled.is_empty() or fl.kin_home:
+		return ""
+	var g := String(SmithsFlee.GERD.name)
+	var v := fl._villager_voice(g)
+	if v == null:
+		return ""
+	v = await story._comes_up(g, v)
+	if v == null:
+		return ""
+	await story.talk.say(v, "%s's still up there, my lord." % fl.fled[0])
+	var hedda := story._figure_voice(RoadHome.KEEPER.name, story.keeper_voice())
+	var ulf: RoadHome.Voice = null
+	if story._villager(SMITH) >= 0 and story.smiths and story.smiths.master():
+		ulf = story._figure_voice(SMITH, story.smiths.master().voice)
+	if hedda or ulf:
+		await _line(hedda, ulf, "We'll fetch them.")
+	return g
+
+
+## The war band sees him off (riding on): up to SEE_OFF_MAX of them in a
+## line beside his way out of the village (SEE_OFF_AT along it, on the
+## camera's side); as he rides by, two of them call out; once he is on past
+## them, they go to their post (_men_stay). No way out: straight there.
+## `to`: the first point of his way out (the burned camp, else the exit).
+func _see_off(to: Vector2) -> void:
+	var sp := map.spearmen()
+	var companions := story._men()
+	var men: Array[Spearmen.Spearman] = []
+	for i in sp.count():
+		if not companions.has(i) and men.size() < SEE_OFF_MAX:
+			men.append(sp.man(i))
+	var fp := map.fire_position()
+	var fire := Vector2(fp.x, fp.z)
+	var way := map.player_paths.path(fire, to) if to.is_finite() else PackedVector2Array()
+	if men.is_empty() or way.size() < 2:
+		_men_stay()
+		return
+	way.insert(0, fire)
+	var acc := PackedFloat32Array([0.0])
+	for k in range(1, way.size()):
+		acc.append(acc[k - 1] + way[k - 1].distance_to(way[k]))
+	var d := minf(SEE_OFF_AT, acc[acc.size() - 1] * 0.5)
+	var at := _at_walked(way, acc, d)
+	var dir := _at_walked(way, acc, d + 1.0) - at
+	dir = dir.normalized() if dir.length() > 0.01 else (to - fire).normalized()
+	var yaw := deg_to_rad(Chapter1.START_YAW)
+	var side := dir.orthogonal()
+	if side.dot(Vector2(sin(yaw), cos(yaw))) < 0.0:
+		side = -side
+	# Each man guards a mark of his own (Spearmen.assign), set so that his
+	# spot round it (slot 0) falls in the line.
+	var off := Vector2.from_angle(0.6) * Spearmen.GUARD_DIST
+	var marks: Array[Node3D] = []
+	for k in men.size():
+		var want := map.player_paths.walkable_position(at + dir * (k - (men.size() - 1) * 0.5) * SEE_OFF_GAP + side * SEE_OFF_SIDE)
+		var m := Node3D.new()
+		m.name = "SeeOff%d" % k
+		map.add_child(m)
+		m.position = Vector3(want.x - off.x, 0.0, want.y - off.y)
+		marks.append(m)
+		sp.assign(sp.index_of(men[k]), m)
+	var called := false
+	while is_inside_tree() and not ended:
+		var me := level.player.map_position()
+		if not called and me.distance_to(at) < SEE_OFF_NEAR:
+			called = true
+			await _see_off_calls(men, me)
+			continue
+		if me.distance_to(at) > SEE_OFF_GONE and me.distance_to(fire) > at.distance_to(fire):
+			break
+		await get_tree().create_timer(EVERY).timeout
+	_men_stay()
+	for m in marks:
+		m.queue_free()
+
+
+## The two of the line nearest the lord call out as he rides by.
+func _see_off_calls(men: Array[Spearmen.Spearman], me: Vector2) -> void:
+	var sp := map.spearmen()
+	var near := men.filter(func(s: Spearmen.Spearman) -> bool: return sp.index_of(s) >= 0)
+	near.sort_custom(func(a: Spearmen.Spearman, b: Spearmen.Spearman) -> bool: return a.pos.distance_to(me) < b.pos.distance_to(me))
+	var lines := ["Safe road, my lord.", "We'll hold it."]
+	for k in mini(near.size(), lines.size()):
+		var text: String = lines[k]
+		story.talk.bark(_man_voice(near[k], k), text, _hold(text))
+		await get_tree().create_timer(_hold(text) * 0.7).timeout
+
+
+## Where he leaves the valley: on along his road home, past the outlaws'
+## burned camp, to the open ground past it farthest from the fire (within
+## OUT_FAN of straight on, at least OUT_PAST beyond it, walkable to). No
+## camp: _way_out_any.
 func _way_out() -> Vector2:
-	var v := map.village()
-	if v.hamlet_ids.is_empty():
+	if camp == null or not camp.site.is_finite():
 		return _way_out_any()
 	var paths := map.player_paths
 	var fp := map.fire_position()
 	var fire := Vector2(fp.x, fp.z)
-	var h := v.hamlet_center
+	var h := paths.walkable_position(camp.site)
 	var on := (h - fire).angle()
 	var best := Vector2.INF
 	var best_d := -INF
@@ -1046,7 +1350,7 @@ func _open_to(from: Vector2, a: float, r0: float) -> Vector2:
 	return last
 
 
-## No hamlet: the farthest open ground toward the rim, not back down the
+## No camp: the farthest open ground toward the rim, not back down the
 ## road in - the nearest such way out (walked), at least OUT_MIN from the
 ## fire.
 func _way_out_any() -> Vector2:
@@ -1079,15 +1383,65 @@ func _way_out_any() -> Vector2:
 	return best
 
 
-## The end: to black, the card, Chapter I finished, the Chronicle.
+## The end: to black, the card, Chapter I finished (its entry written in
+## the Chronicle: _chronicle), the Chronicle.
 func _end() -> void:
 	story.goal(OWNER, "")
 	level.cutscene(true)
 	await story.hud.fade(true, 2.0)
 	await story.hud.card("End of Chapter I", "The Road Home", 4.0, false)
 	ended = true
+	# The village owes him: kept for later chapters (meta progression).
+	Campaign.owe(&"chapter_1_village", _owed())
+	Campaign.write_entry(&"chapter_1", _chronicle())
 	Campaign.finish(&"chapter_1")
 	Campaign.open_book()
+
+
+## The chapter's entry in the Chronicle: how it went, in a chronicler's few
+## lines - the wagon, the bridge, the smiths' folk, the camp (by day or
+## night, with how many, at which try, the fallen), the spike
+## (docs/chapter_1_choices.md).
+func _chronicle() -> String:
+	var out: Array[String] = []
+	var lost: Array[String] = story.wagon_lost
+	var saved := Travellers.PEOPLE.size() - lost.size()
+	if lost.is_empty():
+		out.append("All four travellers at the wagon saved.")
+	elif saved <= 0:
+		out.append("The four travellers at the wagon lost to the beasts.")
+	else:
+		out.append("%s of four travellers saved at the wagon; %s buried by the road." % [_count_word(saved), RoadHome._and(lost)])
+	var sm := story.smiths
+	if sm and sm.found:
+		out.append("The burned bridge rebuilt." if sm.crossing == Vector2.INF else "The burned bridge left as it lay.")
+	var fl := story.flee
+	if fl and not fl.fled.is_empty():
+		out.append(("%s brought home from the reed folk." if fl.kin_home else "%s left with the reed folk.") % RoadHome._and(fl.fled))
+	var line := "The outlaws' camp taken by %s" % ("night" if by_night else "day")
+	if marched == 0:
+		line += ", with none of the village's spearmen"
+	elif marched > 0 and marched < BAND:
+		line += ", with only %s %s" % [_count_word(marched).to_lower(), "spearman" if marched == 1 else "spearmen"]
+	if falls > 0:
+		line += ", at the %s try" % (ORDINALS[falls] if falls < ORDINALS.size() else "last")
+	line += "; not a man lost." if men_lost == 0 else "; %s fell." % _count_word(men_lost).to_lower()
+	out.append(line)
+	out.append("Their captain's head set on a spike by the road.")
+	var owed := _owed()
+	out.append("The village owes him: %s %s, %d folk." % [_count_word(owed.spears).to_lower(),
+		"spearman" if owed.spears == 1 else "spearmen", owed.folk])
+	return " ".join(out)
+
+
+## What the village could send him later (Campaign.owe): the spearmen who
+## stayed (all but Harl and Odo) and its folk.
+func _owed() -> Dictionary:
+	return {
+		"chapter": "chapter_1",
+		"spears": maxi(0, map.spearmen().count() - story._men().size()),
+		"folk": map.villagers().villager_count(),
+	}
 
 
 # ---------------------------------------------------------------------------
@@ -1199,17 +1553,23 @@ func _speaker(k: int) -> Node3D:
 			best = s
 	if best == null:
 		return null
-	if not _voices.has(best) or not is_instance_valid(_voices[best]):
+	return _man_voice(best, k)
+
+
+## A speaker on spearman `s` (not Harl or Odo), made the first time (its
+## bubble tinted by `k`).
+func _man_voice(s: Spearmen.Spearman, k: int) -> RoadHome.Voice:
+	if not _voices.has(s) or not is_instance_valid(_voices[s]):
 		var v := RoadHome.Voice.new()
-		v.name = "Voice" + best.name
-		v.man = best
+		v.name = "Voice" + s.name
+		v.man = s
 		v.process_priority = -10
 		v.set_meta("voice", 1.0)
 		v.set_meta("bubble", RoadHome.BUBBLES[k % RoadHome.BUBBLES.size()])
 		v.set_meta("portrait", RoadHome.SPEARMAN_PORTRAIT)
 		level.add_child(v)
-		_voices[best] = v
-	return _voices[best]
+		_voices[s] = v
+	return _voices[s]
 
 
 ## One of the men by the lord says it (a talk line), if one is near.
@@ -1294,21 +1654,43 @@ func _dev_start(stage: String) -> void:
 			_exit = _way_out()
 
 
-## (--assault=camp) The lord and his men outside the camp's gap nearest the
-## village, ready to go in.
+## (--assault=camp) The lord and his men where the march ends - Wido's
+## lookout on the way there from the village (_lookout) - ready to go in.
+## (Not outside the gap nearest the village: that one may not be reached
+## from outside - the way in can be round the ruin, and the lord, planning
+## on the land he has seen, rode a long way round before he found it.)
+## No way there: outside the gap nearest the village, as before.
 func _dev_at_camp() -> void:
 	var fp := map.fire_position()
 	var fire := Vector2(fp.x, fp.z)
-	var k := 0
-	for i in camp.gaps.size():
-		if camp.gaps[i].distance_to(fire) < camp.gaps[k].distance_to(fire):
-			k = i
 	var paths := map.player_paths
-	var at := paths.walkable_position(camp.gaps[k] + camp.gap_out[k] * 24.0)
+	var at := Vector2.INF
+	var way := paths.path(fire, camp.site)
+	if way.size() >= 2 and way[way.size() - 1].distance_to(camp.site) <= 5.0:
+		way.insert(0, fire)
+		var acc := PackedFloat32Array([0.0])
+		for j in range(1, way.size()):
+			acc.append(acc[j - 1] + way[j - 1].distance_to(way[j]))
+		var total := acc[acc.size() - 1]
+		var to := total - _lookout(way, acc)
+		# Ridden up the last stretch, a frame a step, so he has seen it (the
+		# lord plans on the land he has seen).
+		var d := maxf(to - 60.0, 0.0)
+		while d < to:
+			level.player.teleport(_at_walked(way, acc, d))
+			await get_tree().process_frame
+			d += 2.0
+		at = _at_walked(way, acc, to)
+	if not at.is_finite():
+		var k := 0
+		for i in camp.gaps.size():
+			if camp.gaps[i].distance_to(fire) < camp.gaps[k].distance_to(fire):
+				k = i
+		at = paths.walkable_position(camp.gaps[k] + camp.gap_out[k] * 24.0)
 	level.player.teleport(at)
 	_argued = true
 	var sp := map.spearmen()
 	for i in sp.count():
-		sp.put(i, at + Vector2.from_angle(i * 2.39996) * (1.6 + 0.35 * i))
+		sp.put(i, paths.walkable_position(at + Vector2.from_angle(i * 2.39996) * (1.6 + 0.35 * i)))
 		sp.assign(i, level.player)
 	print("ASSAULT dev camp: lord at %s, camp at %s (%.0f m), %d spearmen" % [at, camp.site, at.distance_to(camp.site), sp.count()])

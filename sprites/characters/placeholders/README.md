@@ -65,3 +65,16 @@ drawn from the slightly raised view of the Emperor's sheet.
 `player_on_foot.png`: draw the trail where the blade has just been, around
 him and behind his body. Pixels over his body would cover him. The hit burst
 is `../../fx/hit_burst.png` (see the README there).
+
+## Harl and Odo
+
+The lord's own men have their own sheets beside the spearmen's:
+`../harl_spritesheet.png` and `../odo_spritesheet.png`, with
+`../harl_sleep.png` and `../odo_sleep.png`. They are drawn in the
+spearman sheet's 12 × 13 cells with the same rows (walk, bend, stab), and
+the hands stay exactly where the spearman's are, because the game puts the
+spear and the torch in those hands (`Spearmen.dress`). Chapter I uses every
+row. The prologue uses only the walk, with the spear added
+(`Spearmen.carrying`), so their figures under `Flow/Men` show the body
+alone in the editor. Their portraits are `../portraits/harl.png` and
+`../portraits/odo.png`. They are not in portraits.aseprite yet.

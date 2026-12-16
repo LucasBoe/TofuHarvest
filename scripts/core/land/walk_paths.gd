@@ -226,6 +226,17 @@ func _stamp(r: Rect2i) -> void:
 				var q := a.lerp(bb, float(i) / n)
 				if area.has_point(q) and not (gen.burned_at(q) and gen.is_water(q, 0.09)):
 					_mark_road(q, half, r)
+	# Palisades: no way through but by the gates. (Last: a road under the
+	# wall doesn't open it.)
+	if village.palisades != null:
+		var wall := village.palisades.blocking_in(Rect2(_world(r.position), Vector2(r.size) * _step).grow(_step * 3.0))
+		var wr := _step * 0.8
+		for i in range(0, wall.size(), 2):
+			var a := wall[i]
+			var bb := wall[i + 1]
+			var k := maxi(1, ceili(a.distance_to(bb) / (_step * 0.5)))
+			for j in k + 1:
+				_mark_wall(a.lerp(bb, float(j) / k), wr, r)
 
 
 ## The land in `area` (map space) became known: its points not known till
@@ -483,6 +494,17 @@ func _mark_fence(p: Vector2, reach: float, r: Rect2i) -> void:
 			var q := c + Vector2i(dx, dy)
 			if r.has_point(q) and not _grid.is_point_solid(q) and _world(q).distance_to(p) <= reach:
 				_grid.set_point_weight_scale(q, maxf(_grid.get_point_weight_scale(q), GROUND_COST * FENCE_COST))
+
+
+## Grid points within `reach` of p on a palisade: blocked.
+func _mark_wall(p: Vector2, reach: float, r: Rect2i) -> void:
+	var n := ceili(reach / _step)
+	var c := _cell(p)
+	for dy in range(-n, n + 1):
+		for dx in range(-n, n + 1):
+			var q := c + Vector2i(dx, dy)
+			if r.has_point(q) and _world(q).distance_to(p) <= reach:
+				_grid.set_point_solid(q)
 
 
 func _mark_road(p: Vector2, half: float, r: Rect2i) -> void:

@@ -4,7 +4,8 @@ extends PlayerControls
 ## map (PlayerControls), plus the settlement's units, buildings and orders:
 ##
 ##   Left click (no drag) on the ground: open the building ring on any
-##      eligible cell (the player and spearmen stay selected)
+##      eligible cell (the player and spearmen stay selected); where no
+##      ring opens, the click lets go of everyone
 ##   Hover: free building spots near the cursor show   Alt: show them all
 ##      (on the outlined peg the cursor is a mallet: a left click builds)
 ##   Road tool (B, chapter_1.gd): click to start, click to build, Shift+click
@@ -114,7 +115,7 @@ func setup_world(p_map: Land, p_zones: Zones, p_spots: BuildSpots, p_zone_ring: 
 	zone_ring.hovered.connect(func(b: String) -> void: zones.preview(ring_cell, b, ring_spot))
 	zone_ring.picked.connect(func(b: String) -> void:
 		zones.plan(ring_cell, b, ring_spot)
-		if b != "":
+		if b != "" and not Zones.is_palisade(b):
 			spots.consume(ring_spot) # the site's flag grows out of it
 		sound.emit("builder_placing"))
 	zone_ring.closed.connect(func() -> void:
@@ -165,6 +166,8 @@ func _cursor_at(pos: Vector2) -> StringName:
 	var talker := hamlet_folk.talker_sprite() if hamlet_folk else null
 	if talker and UnitPicking.nearest(pos, [talker], rig.camera, PICK_SLACK) >= 0:
 		return &"talk"
+	if village_ours and not storage.pile_stack_at(pos, rig.camera).is_empty():
+		return &"hand" # (pick a loose pile up: StorageVisit.pick_up)
 	var b := pick_building(pos)
 	if b and storage.storages().has(b):
 		return &"look"
@@ -264,8 +267,8 @@ func _left_drag_end(_from: Vector2, _to: Vector2, shift: bool) -> void:
 ## Left click (released close to where it was pressed): the player, a
 ## spearman or a villager is selected (Shift+click: the player or a spearman
 ## joins or leaves the selection), else a building. On the ground the
-## building ring opens (else the cell is selected) - the player and the
-## spearmen stay selected.
+## building ring opens - the player and the spearmen stay selected - else
+## the cell is selected and everyone let go of.
 func _left_click(pos: Vector2, shift: bool) -> void:
 	var sp := map.spearmen()
 	# Units first: they stand in front of buildings and ground - but right
@@ -281,8 +284,12 @@ func _left_click(pos: Vector2, shift: bool) -> void:
 		map.villagers().select_worker(-1)
 		story_selected.clear()
 		map.set_selected(_pick(pos))
-		if not settle or not _zone_click(pos): # (the ring plops itself)
+		if not (settle and _zone_click(pos)): # (the ring plops itself)
 			sound.emit("plop_high")
+			# A click on nothing lets go of the lord and the spearmen too -
+			# not one that opened the ring (orders may follow the build).
+			player.selected = false
+			map.spearmen().select(-1)
 		return
 	sound.emit("plop_high")
 	match u.get("kind", ""):
@@ -381,12 +388,20 @@ func _story_click(pos: Vector2) -> bool:
 
 
 ## The player rides to the spot - onto a storage, to its door to look in
-## (its bubble opens there); onto a fallen villager, to carry them home.
+## (its bubble opens there); onto a loose pile, to pack its good; onto a
+## fallen villager, to carry them home.
 func ride_click(screen_pos: Vector2) -> void:
 	var fallen := _carry_index(pick_unit(screen_pos))
 	if fallen >= 0 and map.villagers().carry_home(fallen, player):
 		storage_visit.end()
 		show_walk(map.villagers().worker(fallen).sprite.global_position)
+		return
+	# A loose pile's stack: he rides over and packs that good (no list).
+	var stack := storage.pile_stack_at(screen_pos, rig.camera) if village_ours else []
+	if not stack.is_empty():
+		_let_go_lord_attack()
+		storage_visit.pick_up(stack)
+		show_walk(stack[2])
 		return
 	var b := pick_building(screen_pos)
 	if b and storage.storages().has(b):
