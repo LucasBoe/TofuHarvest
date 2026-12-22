@@ -281,14 +281,18 @@ func spec(out: Array, station: PlacedBuilding) -> void:
 		out.append(["action", ", ".join(price), "New ox", "An ox and a cart, paid from the stores here."
 			if can_buy(c) else "Not enough in the stores here.", can_buy(c), "ox:new"])
 	else:
-		out.append(["note", status(c) + "."])
-		var what := load_text(c)
-		if what != "":
-			out.append(["note", "On the cart: " + what + "."])
+		out.append(["status", status(c) + "."])
+		if not c.goods.is_empty():
+			out.append(["cost", "On the cart", c.goods.duplicate()])
 		if c.health < OX_HEALTH * 0.95 and c.ox:
 			out.append(["row", "The ox is hurt", "", ""])
 			out.append(["bar", ceili(c.health), int(OX_HEALTH)])
-	out.append(["action", "", "Trips", "Which goods go where.", true, "ox:trips"])
+	# The trips: each place served and the goods taken there; Edit pops the
+	# planner out beside the panel.
+	out.append(["row", "Trips", "", "", "", "", ["Edit", "Which goods go where.", true, "ox:trips", false]])
+	for t in places(c):
+		if serves(c, t.id):
+			out.append(["trip", t.title, (c.trips[t.id] as Dictionary).keys()])
 
 
 ## What the cart is doing, for the station's panel.

@@ -34,6 +34,14 @@ static var _rings := {}
 var source: Callable
 ## Right click: take the last object off the queue (set by the owner).
 var remove_last: Callable
+## Left click: queue one more (set by the owner; unset: the queue is only
+## shown). The card is then the button: empty, it still shows (`idle`),
+## dimmed while one more can't be had (`enabled`).
+var add_one: Callable
+var idle := false
+var enabled := true
+## The owner's tooltip, the queue's count after it.
+var tip := ""
 
 var _count := 0
 var _progress := 0.0
@@ -67,19 +75,28 @@ func _process(delta: float) -> void:
 	var step := delta / ANIM
 	_advance = maxf(_advance - step, 0.0)
 	_appear = minf(_appear + step, 1.0)
-	tooltip_text = "" if _count == 0 else "%d in production queue\nRight-click: take the last one off" % _count
+	var line := "" if _count == 0 else "%d queued - right-click: one less" % _count
+	tooltip_text = tip + ("\n" if tip != "" and line != "" else "") + line
+	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if add_one.is_valid() and enabled else Control.CURSOR_ARROW
 	queue_redraw()
 
 
 func _gui_input(event: InputEvent) -> void:
 	var mb := event as InputEventMouseButton
-	if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT and _count > 0 and remove_last.is_valid():
+	if mb == null or not mb.pressed:
+		return
+	if mb.button_index == MOUSE_BUTTON_RIGHT and _count > 0 and remove_last.is_valid():
 		remove_last.call()
+		accept_event()
+	elif mb.button_index == MOUSE_BUTTON_LEFT and add_one.is_valid() and enabled:
+		add_one.call()
 		accept_event()
 
 
 func _draw() -> void:
 	if _count <= 0:
+		if idle: # (the card as a button: nothing queued yet)
+			_card(Rect2(Vector2(0, size.y - card.y), card), true, 1.0 if enabled else 0.45, false)
 		return
 	var visible_n := mini(_count, max_behind + 1)
 	# The front card's corner: bottom-left of the footprint (cards behind sit
@@ -98,7 +115,7 @@ func _draw() -> void:
 		_badge(str(_count))
 
 
-func _card(r: Rect2, active: bool, alpha: float) -> void:
+func _card(r: Rect2, active: bool, alpha: float, ring := true) -> void:
 	var fill := UIPalette.SLOT if active else UIPalette.BG_LIGHT
 	var rim := UIPalette.FRAME if active else UIPalette.FRAME_DARK
 	draw_rect(r, Color(fill, alpha))
@@ -107,8 +124,10 @@ func _card(r: Rect2, active: bool, alpha: float) -> void:
 		return # pending: just the card edge peeking out
 	var c := r.get_center()
 	if icon:
-		var isz := Vector2(icon.get_size()) * floorf(minf(r.size.x, r.size.y) * 0.5 / icon.get_size().x)
+		var isz := Vector2(icon.get_size()) * maxf(floorf(minf(r.size.x, r.size.y) * 0.5 / icon.get_size().x), 1.0)
 		draw_texture_rect(icon, Rect2((c - isz * 0.5).round(), isz), false, Color(1, 1, 1, alpha))
+	if not ring:
+		return
 	# The ring pixel by pixel (a drawn arc would be smoother than the pixels),
 	# gold clockwise from the top as far as the progress.
 	var done := clampf(_progress, 0.0, 1.0)

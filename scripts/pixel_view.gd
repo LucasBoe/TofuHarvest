@@ -78,6 +78,11 @@ var _guide_sprites: Array = []
 ## What a story has to look at under the cursor (set_look_outlines), in the
 ## hovered look.
 var _look_meshes: Array = []
+## What a panel row under the cursor stands for (set_link_outlines: the
+## farm's fields, a villager named there), in the hovered look.
+var _link_meshes: Array = []
+var _link_sprites: Array = []
+var _top_mats := {}
 ## Sprite texture -> the same texture with every opaque pixel white.
 var _white_textures := {}
 
@@ -217,6 +222,28 @@ func set_look_outlines(meshes: Array) -> void:
 		_look_meshes = meshes
 		_build_mesh_outlines()
 
+## Outlines for what a panel row under the cursor stands for (BuildingDetails:
+## hover "Fields", a name), in the hovered look; [] [] takes them away.
+func set_link_outlines(meshes: Array, sprites: Array) -> void:
+	if meshes != _link_meshes:
+		_link_meshes = meshes
+		_build_mesh_outlines()
+	if sprites != _link_sprites:
+		_link_sprites = sprites
+		set_sprite_outlines(_own_sprites)
+
+
+## `mat` drawn over everything in the mask (no depth test): a flat shape
+## on the ground (a farm's field hovered in its panel) shows whole, its
+## outline not cut by the bumps of the ground it lies on.
+func _on_top(mat: StandardMaterial3D) -> StandardMaterial3D:
+	if not _top_mats.has(mat):
+		var m: StandardMaterial3D = mat.duplicate()
+		m.no_depth_test = true
+		m.render_priority = 1
+		_top_mats[mat] = m
+	return _top_mats[mat]
+
 
 func _build_mesh_outlines() -> void:
 	for c in _mask_root.get_children():
@@ -227,6 +254,9 @@ func _build_mesh_outlines() -> void:
 	for n: Variant in _guide_meshes:
 		if is_instance_valid(n):
 			targets.append([n, true])
+	for n: Variant in _link_meshes:
+		if is_instance_valid(n):
+			targets.append([n, false])
 	for n: Variant in _look_meshes:
 		if is_instance_valid(n):
 			targets.append([n, false])
@@ -246,7 +276,7 @@ func _build_mesh_outlines() -> void:
 				continue
 			var copy := MeshInstance3D.new()
 			copy.mesh = mi.mesh
-			copy.material_override = mat
+			copy.material_override = _on_top(mat) if mi.has_meta("outline_on_top") else mat
 			copy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			_mask_root.add_child(copy)
 			copy.global_transform = mi.global_transform
@@ -263,12 +293,15 @@ func _build_mesh_outlines() -> void:
 func set_sprite_outlines(targets: Array) -> void:
 	_own_sprites = targets
 	_sprite_targets = targets
-	if not _guide_sprites.is_empty():
+	if not _guide_sprites.is_empty() or not _link_sprites.is_empty():
 		_sprite_targets = targets.duplicate()
 		for sp: Variant in _guide_sprites:
 			if is_instance_valid(sp):
 				_sprite_targets.append([sp, true])
-	if not targets.is_empty() and _occluder_root.get_child_count() == 0:
+		for sp: Variant in _link_sprites:
+			if is_instance_valid(sp) and not targets.any(func(t: Array) -> bool: return t[0] == sp):
+				_sprite_targets.append([sp, false])
+	if not _sprite_targets.is_empty() and _occluder_root.get_child_count() == 0:
 		_rebuild_occluders()
 	_update_outline_mode()
 

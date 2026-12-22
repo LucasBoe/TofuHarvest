@@ -115,6 +115,10 @@ class TooltipEntry extends HBoxContainer:
 		return panel
 
 
+## The villager count clicked (`at`: where it is on screen) - the
+## workplaces list opens below it (WorkplacesPanel).
+signal population_pressed(at: Rect2)
+
 var economy: Economy
 ## The game clock the rates go by (set by Main; without it they stand still).
 var clock: DayNightCycle
@@ -459,6 +463,14 @@ func set_population(count: int, beds: int, spearmen := 0, archers := 0, shields 
 		var sep := VSeparator.new()
 		_row.add_child(sep)
 		_entries["population"] = _add_entry("population", "villagers")
+		var box: Control = _entries["population"].box
+		box.mouse_filter = Control.MOUSE_FILTER_STOP
+		box.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		box.gui_input.connect(func(ev: InputEvent) -> void:
+			var mb := ev as InputEventMouseButton
+			if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+				box.accept_event()
+				population_pressed.emit(box.get_global_rect()))
 		_entries["population"].count = count
 	var e: Dictionary = _entries["population"]
 	var label: Label = e.label

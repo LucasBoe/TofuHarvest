@@ -331,6 +331,8 @@ func _level_ready() -> void:
 	details.map = map
 	details.construction = construction
 	details.storage = storage
+	details.rig = rig
+	details.pixel_view = pixel_view
 	ui.add_child(details)
 	details.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	details.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -750,11 +752,14 @@ func _dev_args() -> void:
 		var vc := map.village_center()
 		for bid in String(args.build).split(","):
 			# The nearest cell that offers it - and where it fits after all
-			# (zones.plan finds no spot in some: on to the next).
-			var cells: Array = map.cells.filter(func(c: Cell) -> bool:
-				return zones.options(c.id).any(func(o: Dictionary) -> bool: return o.ok and o.id == bid))
+			# (zones.plan finds no spot in some: on to the next). Nearest
+			# first, each asked only when its turn comes (options is slow).
+			var cells: Array = map.cells.duplicate()
 			cells.sort_custom(func(p: Cell, q: Cell) -> bool: return p.centroid.distance_to(vc) < q.centroid.distance_to(vc))
 			for c: Cell in cells:
+				if not zones.options(c.id).any(func(o: Dictionary) -> bool: return o.ok and o.id == bid):
+					continue
+				print("BUILD %s: cell %d" % [bid, c.id])
 				var had := construction.has_sites(c.id)
 				zones.plan(c.id, bid)
 				if not had and not construction.has_sites(c.id):
@@ -793,6 +798,8 @@ func _dev_args() -> void:
 				rig.set_view(Vector3(bp.x, 0.0, bp.z), deg_to_rad(START_YAW), float(args.get("zoom", "12")))
 				print("TRAIN queued %s at %s" % [args.train, b.display_name()])
 				break
+	if args.has("uishots"):
+		_ui_prep()
 	if args.has("sim"):
 		# Dev: run the settlement at 8x for N game seconds, print the stock.
 		day_night.paused = false
@@ -884,9 +891,179 @@ func _dev_args() -> void:
 	if args.has("settings"):
 		pause_menu.open() # dev: shoot the Esc menu's settings page
 		pause_menu._show_settings(true)
+	if args.has("uishots"):
+		await _ui_shots(String(args.uishots))
+		get_tree().quit()
+		return
 	if args.has("shot"):
 		await take_shot(String(args.shot), int(args.get("frames", "30")))
 		get_tree().quit()
+
+
+## Dev (--uishots, before --sim): fills the village for the panels' shots
+## (_ui_shots): more hands, plenty of the raw goods (no arms: they are made
+## and waited for), one more hut planned (a site), an apprentice asked for
+## at every craft's building, the workshop on bows, the forge on
+## battle-axes, the pit on bog ore, men of every arm and boats of both
+## kinds queued. (Masters of every craft: --crafts=boatwright,mason,smith;
+## --build=carpenter,... first: the rest stand only in its range.)
+func _ui_prep() -> void:
+	var v := map.villagers()
+	var sc := map.village_center()
+	for i in 16:
+		v.dev_spawn(map.player_paths.walkable_position(dev_spread(sc, i, 16)))
+	for res: String in ["wood", "reed", "mud", "stone", "ore", "food"]:
+		storage.deposit(res, 40, sc, null, true)
+	# A site: one more hut, in the nearest of a few cells that take it.
+	var cells: Array = map.cells.duplicate()
+	cells.sort_custom(func(p: Cell, q: Cell) -> bool: return p.centroid.distance_to(sc) < q.centroid.distance_to(sc))
+	for c: Cell in cells.slice(0, 12):
+		if not zones.options(c.id).any(func(o: Dictionary) -> bool: return o.ok and o.id == "hut"):
+			continue
+		zones.plan(c.id, "hut")
+		if construction.has_sites(c.id):
+			print("UIPREP site in cell %d" % c.id)
+			break
+	print("UIPREP buildings %s" % ", ".join(map.village().buildings.map(func(b: PlacedBuilding) -> String: return b.def_id)))
+	for b in map.village().buildings:
+		if not is_instance_valid(b.node):
+			continue
+		v.queue_apprentice(b)
+		match b.def_id:
+			"carpenter":
+				v.set_bench(b, "bows")
+			"forge":
+				v.set_forge(b, "battle_axes")
+			"digpit":
+				v.set_dig(b, "ore")
+			"training_camp":
+				for arm: String in ["spear", "shield", "axe", "bow"]:
+					v.queue_training(b, 2, arm)
+			"boatyard":
+				v.queue_boat(b, 2)
+				v.queue_boat(b, 1, &"big")
+
+
+## Dev (--uishots=<dir>): the building panel of each kind of building in
+## turn (the first of each, in every settlement), cut out of the window at
+## 3x as <dir>/<id>.png - with the ox carriers' trips beside theirs - then
+## the site under construction (_ui_prep), a damaged and a badly damaged
+## hut. Prints each panel's size (a panel taller than the view is cut off
+## at its top).
+func _ui_shots(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	var details := ui.get_node("BuildingDetails") as BuildingDetails
+	var seen := {}
+	var hut: PlacedBuilding = null
+	var site: PlacedBuilding = null
+	for t in map.settlements:
+		if site == null and not t.construction.sites().is_empty():
+			site = t.construction.sites()[0]
+		for b in t.buildings():
+			if not is_instance_valid(b.node) or not t.construction.site_info(b).is_empty():
+				continue
+			if seen.has(b.def_id):
+				continue
+			seen[b.def_id] = true
+			if b.def_id == "hut":
+				hut = b
+			await _ui_shot(details, b, dir.path_join(b.def_id + ".png"))
+	if site != null:
+		await _ui_shot(details, site, dir.path_join("site.png"))
+	# Damaged, then badly (as the console's wreck).
+	if hut != null:
+		map.damage.on = true
+		for blows: Array in [[15, "damaged"], [30, "broken"]]:
+			for i in int(blows[0]):
+				map.damage.strike(hut, 1.0, Vector2(hut.node.global_position.x, hut.node.global_position.z) + Vector2(3, 0))
+			await _ui_shot(details, hut, dir.path_join(String(blows[1]) + ".png"))
+	# The foldouts open: each with a list once more.
+	BuildingDetails._open = {"crew": true, "residents": true}
+	var opened := {}
+	for t in map.settlements:
+		for b in t.buildings():
+			if opened.has(b.def_id) or not is_instance_valid(b.node) or not t.construction.site_info(b).is_empty() \
+					or map.damage.hurt(b) > 0.0:
+				continue
+			var info := t.villagers.building_info(b)
+			if (info.crew as Array).is_empty() and (info.people as Array).is_empty():
+				continue
+			opened[b.def_id] = true
+			await _ui_shot(details, b, dir.path_join(b.def_id + "_open.png"))
+	BuildingDetails._open = {}
+	# What a hovered row stands for, outlined in the world: a farm's fields,
+	# the carpenter's master.
+	for t in map.settlements:
+		for b in t.buildings():
+			if b.def_id in ["farm", "carpenter"] and is_instance_valid(b.node) and not opened.has("link:" + b.def_id):
+				var seats := t.villagers.seat_info(b)
+				if b.def_id == "carpenter" and (seats.get("master", []) as Array).is_empty():
+					continue
+				opened["link:" + b.def_id] = true
+				map.set_selected_building(b)
+				var at := (b.node as Node3D).global_position
+				rig.set_view(Vector3(at.x, 0.0, at.z), deg_to_rad(START_YAW), START_ZOOM * 0.4)
+				for i in 12:
+					await get_tree().process_frame
+				if b.def_id == "farm":
+					details._link_to("fields")
+				else:
+					details._link_person(seats.master[0])
+				for i in 4:
+					await get_tree().process_frame
+				await RenderingServer.frame_post_draw
+				get_viewport().get_texture().get_image().save_png(dir.path_join("link_%s.png" % b.def_id))
+				print("UISHOT link ", b.def_id)
+				details._unlink()
+				map.set_selected_building(null)
+	# The workplaces list, opened from the villager count.
+	var pop: Control = resource_bar._entries.get("population", {}).get("box")
+	if pop:
+		workplaces.toggle(pop.get_global_rect())
+		for i in 6:
+			await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		var img := get_viewport().get_texture().get_image()
+		var cut := Rect2i(workplaces.get_global_rect().merge(pop.get_global_rect()).grow(3.0)).intersection(Rect2i(Vector2i.ZERO, img.get_size()))
+		var part := img.get_region(cut)
+		part.resize(cut.size.x * 3, cut.size.y * 3, Image.INTERPOLATE_NEAREST)
+		part.save_png(dir.path_join("workplaces.png"))
+		print("UISHOT workplaces %dx%d" % [roundi(workplaces.size.x), roundi(workplaces.size.y)])
+		workplaces.toggle(Rect2())
+	print("UISHOTS done")
+
+
+## Selects `b`, waits `frames`, saves its panel (and the trips beside it,
+## if open) from the window at 3x to `path`.
+func _ui_shot(details: BuildingDetails, b: PlacedBuilding, path: String, frames := 12) -> void:
+	map.set_selected_building(b)
+	# (the building in the middle of the view, for the whole-frame shot)
+	if is_instance_valid(b.node):
+		var at := (b.node as Node3D).global_position
+		rig.set_view(Vector3(at.x, 0.0, at.z), deg_to_rad(START_YAW), START_ZOOM * 0.55)
+	for i in frames:
+		await get_tree().process_frame
+	# (the whole frame without the panel, still selected)
+	details.modulate.a = 0.0
+	for i in 2:
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(path.get_basename() + "_full.png")
+	details.modulate.a = 1.0
+	for i in 2:
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	var r := details.get_global_rect()
+	if details.trips and details.trips.visible:
+		r = r.merge(details.trips.get_global_rect())
+	var cut := Rect2i(r.grow(3.0)).intersection(Rect2i(Vector2i.ZERO, img.get_size()))
+	var part := img.get_region(cut)
+	part.resize(cut.size.x * 3, cut.size.y * 3, Image.INTERPOLATE_NEAREST)
+	part.save_png(path)
+	print("UISHOT %s %s panel %dx%d%s" % [path, b.def_id, roundi(r.size.x), roundi(r.size.y),
+		" (cut off at the top)" if r.position.y < 0.0 else ""])
+	map.set_selected_building(null)
 
 
 ## Dev (--boattest[=men]): the first cargo (else war) boat gets its captain,
@@ -1538,6 +1715,11 @@ func _build_hud() -> void:
 	speed_control.name = "SpeedControl"
 	speed_control.set_speed = set_game_speed
 	bar.add_right(speed_control)
+	workplaces = WorkplacesPanel.new()
+	workplaces.name = "WorkplacesPanel"
+	workplaces.map = map
+	ui.add_child(workplaces)
+	bar.population_pressed.connect(workplaces.toggle)
 	var portrait := PlayerPortrait.new()
 	portrait.name = "PlayerPortrait"
 	portrait.player = player
@@ -1559,6 +1741,8 @@ const TOP_BAR_BY_VIEW := true
 ## Another one takes the bar over once it is this much closer (share).
 const TOWN_SWAP := 0.9
 var resource_bar: ResourceBar
+## Every workplace in one list, from the villager count in the top bar.
+var workplaces: WorkplacesPanel
 var shown_town: Settlement
 
 
@@ -1572,6 +1756,8 @@ func _each_town(what: Callable) -> void:
 
 func _show_town(t: Settlement) -> void:
 	shown_town = t
+	if workplaces:
+		workplaces.town = t
 	var v := t.villagers
 	resource_bar.show_economy(t.economy, t.title if map.settlements.size() > 1 else "")
 	resource_bar.roster = v.roster

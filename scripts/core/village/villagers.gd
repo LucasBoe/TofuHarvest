@@ -478,12 +478,11 @@ const KITS := {
 const SHOOT_FRONT := 1.15
 const SHOOT_SIDE := 0.5
 ## Arms: a carpenter's workshop the lord switched over to one of them
-## (set_bench) makes those instead of building - the wood one takes, the
-## seconds of work, how many the store holds before the carpenter rests,
-## and what one is called.
+## (set_bench) makes those instead of building, until switched back: the
+## wood one takes, the seconds of work and what one is called.
 const BENCH := {
-	"bows": {"wood": 3, "work": 14.0, "cap": 10, "one": "a bow"},
-	"shields": {"wood": 4, "work": 18.0, "cap": 10, "one": "a shield"},
+	"bows": {"wood": 3, "work": 14.0, "one": "a bow"},
+	"shields": {"wood": 4, "work": 18.0, "one": "a shield"},
 }
 ## Upkeep per person (villager or spearman) and in-game day: food, eaten
 ## all day long; wood for the torches, burnt at this rate while they burn
@@ -1804,11 +1803,47 @@ func _on_field_changed(id: int) -> void:
 func farm_info(b: PlacedBuilding) -> Dictionary:
 	var rising := village.rising_field(b)
 	# (Counted in slots: a whole field is Village.FIELD_SLOTS of them.)
-	return {"fields": village.farm_slots(b), "ripe": village.ripe_fields(b).size(),
+	# (ploughed: the slots of its ripe fields - the one being ploughed counts
+	# once it is done, so the panel never says 9 / 9 while ploughing.)
+	var ploughed := 0
+	for id in village.ripe_fields(b):
+		ploughed += village.field_size(id)
+	return {"fields": village.farm_slots(b), "ploughed": ploughed, "ripe": village.ripe_fields(b).size(),
 		"max": Village.FARM_SLOTS, "ploughing": float(village.field_work[rising]) if rising >= 0 else -1.0,
 		"room": village.field_room(b), "fence": village.fence_count(b),
 		"next": maxi(_field_due(b) - int(_farm_harvests.get(b, FIELD_HARVESTS)), 0),
 		"fresh": _fresh_left(b)}
+
+
+## How well a camp gathers where it stands, for its panel: [1..3, words].
+## Gatherers by the mushrooms in reach (forage_note), woodcutters by the
+## trees round their camp (fewer: longer walks for each load), fishers and
+## reedcutters by how near the water is (the bank they work from).
+func camp_yield(b: PlacedBuilding) -> Array:
+	if b == null or not is_instance_valid(b.node) or gen == null:
+		return []
+	var at := Vector2(b.node.global_position.x, b.node.global_position.z)
+	var cs := gen.settings.cell_size
+	match b.def_id:
+		"gatherers":
+			if not prop_finder.is_valid():
+				return []
+			var n := (prop_finder.call("mushroom", at, cs * FORAGE_REACH) as Array).size()
+			return [3, "woods nearby"] if n >= FORAGE_WOODS else [2, "a few mushrooms"] if n >= FORAGE_SOME else [1, "open ground"]
+		"woodcamp":
+			if not prop_finder.is_valid():
+				return []
+			var n := (prop_finder.call("tree", at, cs * 1.1) as Array).size()
+			return [3, "thick woods"] if n >= 12 else [2, "some trees"] if n >= 4 else [1, "few trees"]
+		"fishers", "reedcamp":
+			# (Their bank: as Job.FISHER's spots - within 0.9 cells, else 1.4.)
+			for r: Array in [[cs * 0.9, 3, "water close"], [cs * 1.4, 2, "water a walk away"]]:
+				for k in 24:
+					for f: float in [0.35, 0.65, 1.0]:
+						if _at_water(at + Vector2.from_angle(TAU * k / 24.0) * float(r[0]) * f):
+							return [r[1], r[2]]
+			return [1, "no water near"]
+	return []
 
 
 ## Fresh-soil harvests left on the farm's ripe fields (FRESH_HARVESTS each).
@@ -2864,16 +2899,41 @@ func queue_boat(b: PlacedBuilding, n := 1, kind: StringName = BOAT_KIND) -> void
 		order.got = {}
 		order.delivered = 0
 	elif order.queued == 0 and was > 0:
-		var door := _door(b)
-		for res: String in order.got:
-			if int(order.got[res]) > 0:
-				if storage and Buildings.STORED.has(res):
-					storage.deposit(res, int(order.got[res]), door, null, true)
-				else:
-					economy.add(res, int(order.got[res]), true)
+		_boat_refund(b, order)
 		order.need = []
-		order.got = {}
-		order.delivered = 0
+
+
+## Takes the last boat of `kind` off a yard's queue (its card in the panel,
+## right-clicked), wherever it stands in the queue. The one in progress
+## going: what was fetched for it goes back to the store, the next one
+## starts from scratch.
+func unqueue_boat(b: PlacedBuilding, kind: StringName) -> void:
+	var order: Dictionary = boat_orders.get(b, {})
+	var kinds: Array = order.get("kinds", [])
+	var at := kinds.rfind(Boats.kind_of(kind))
+	if at < 0:
+		return
+	if at == kinds.size() - 1:
+		queue_boat(b, -1)
+		return
+	kinds.remove_at(at)
+	order.queued = kinds.size()
+	if at == 0:
+		_boat_refund(b, order)
+		order.need = _boat_units(kinds[0])
+
+
+## What was fetched for the boat in progress goes back to the store.
+func _boat_refund(b: PlacedBuilding, order: Dictionary) -> void:
+	var door := _door(b)
+	for res: String in order.got:
+		if int(order.got[res]) > 0:
+			if storage and Buildings.STORED.has(res):
+				storage.deposit(res, int(order.got[res]), door, null, true)
+			else:
+				economy.add(res, int(order.got[res]), true)
+	order.got = {}
+	order.delivered = 0
 
 
 ## The kind of the boat in progress at a yard's order (BOAT_KIND if none).
@@ -3509,10 +3569,12 @@ const FORGE_WORK := 9.0
 const TOOL_CAP := 10
 ## What a forge can make, the lord's choice (set_forge; battle-axes only
 ## where there are axemen to take them, `archery`): all of it out of ore and
-## wood, so what is in the forge serves the next good too.
+## wood, so what is in the forge serves the next good too. `cap`: the store
+## holds that many, then the smith rests; 0: no end (the user, 2026-12-22:
+## battle-axes are made until the forge is switched back to tools).
 const FORGE_GOODS := {
 	"tools": {"cost": TOOL_COST, "work": FORGE_WORK, "cap": TOOL_CAP, "one": "a tool", "many": "tools"},
-	"battle_axes": {"cost": {"ore": 2, "wood": 2}, "work": 14.0, "cap": 10, "one": "a battle-axe", "many": "battle-axes"},
+	"battle_axes": {"cost": {"ore": 2, "wood": 2}, "work": 14.0, "cap": 0, "one": "a battle-axe", "many": "battle-axes"},
 }
 ## The smith at the bellows before the anvil (no apprentice working them):
 ## seconds of it; bends over the lever a second (each one flares the coals).
@@ -3565,9 +3627,11 @@ func _forge_good(b: PlacedBuilding) -> Dictionary:
 	return FORGE_GOODS[_forge_item(b)]
 
 
-## The store (and what lies ready at forge `b`) holds enough of its good.
+## The store (and what lies ready at forge `b`) holds enough of its good
+## (never, for a good without a cap).
 func _forge_full(b: PlacedBuilding) -> bool:
-	return economy.amount(_forge_item(b)) + _ready_tools(b) >= int(_forge_good(b).cap)
+	var cap := int(_forge_good(b).cap)
+	return cap > 0 and economy.amount(_forge_item(b)) + _ready_tools(b) >= cap
 
 
 ## Tools made at forge `b` and lying by the anvil until the smith carries
@@ -4122,22 +4186,22 @@ func bowyer_count() -> int:
 
 
 ## A workshop's arms for its panel: {makes: the good asked for, item: the one
-## in hand, stock, cap (of `makes`), made, ready, progress (0..1, the one in
-## hand), making: at it now, waiting: "wood", "full" or ""}.
+## in hand, stock (of `makes`), made, ready, progress (0..1, the one in
+## hand), making: at it now, waiting: "wood" or ""}.
 func bench_info(b: PlacedBuilding) -> Dictionary:
 	var k: Dictionary = benches.get(b, {"makes": "", "item": "bows", "wood": 0, "work": 0.0, "ready": 0, "made": 0})
 	var makes := bench_of(b)
 	var item := _bench_item(k)
 	var good: Dictionary = BENCH[makes if makes != "" else item]
-	var info := {"makes": makes, "item": item, "stock": economy.amount(makes), "cap": int(good.cap), "made": int(k.made),
+	var info := {"makes": makes, "item": item, "stock": economy.amount(makes), "made": int(k.made),
 		"ready": int(k.ready), "progress": clampf(float(k.work) / float(BENCH[item].work), 0.0, 1.0),
 		"making": _workers.any(func(w: Worker) -> bool: return w.workplace == b and w.bow and w.state == St.CRAFT),
 		"waiting": ""}
-	if makes != "" and not info.making and int(k.wood) < int(good.wood):
-		if int(info.stock) + (int(k.ready) if item == makes else 0) >= int(good.cap):
-			info.waiting = "full"
-		elif economy.amount("wood") < int(good.wood):
-			info.waiting = "wood"
+	# (No resting at a full store: he makes them until the workshop is
+	# switched back - the user, 2026-12-22: "He builds until the building is
+	# toggled off.")
+	if makes != "" and not info.making and int(k.wood) < int(good.wood) and economy.amount("wood") < int(good.wood):
+		info.waiting = "wood"
 	return info
 
 
@@ -4153,7 +4217,7 @@ func _bow_task(w: Worker) -> bool:
 	var makes := bench_of(w.seat)
 	var need := int(BENCH[item].wood)
 	var begun := int(k.wood) >= need
-	var more := makes == item and economy.amount(item) + int(k.ready) < int(BENCH[item].cap) \
+	var more := makes == item \
 		and (begun or economy.amount("wood") >= need)
 	if int(k.ready) > 0 and float(k.work) <= 0.0 \
 			and (int(k.ready) >= CARRY_LOAD or not more or economy.amount(item) <= 0):

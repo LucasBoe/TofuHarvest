@@ -1,18 +1,21 @@
 class_name BuildingDetails
 extends PanelContainer
-## Details of the selected building (bottom left): name, the cell type it
-## stands in, its crew and residents by name (click a name to select that
-## villager), and while under construction the build progress and cost. A
-## craft's building (Buildings.CRAFTS) shows its two seats instead of a crew:
-## the master, and the apprentice learning there (or a button to take one
-## on). A boatyard also shows its boats, a training camp the spearmen it
-## trains, each with a button to queue more. A Folk crew's workplace has a
-## button to stop it (its crew back to helping) and start it again. A bog
-## pit has a choice of what it digs (mud or bog ore), a carpenter's workshop
-## of what it does (building, bows or shields); a forge of
-## tools or battle-axes, with those in store and the one in hand.
+## Details of the selected building (bottom left), the basics only (the
+## user, 2026-12-22: "show only the basics within the ui"): its name - click
+## it and the camera centres on the building - with a torch at the right
+## that stops a workplace and starts it again (lit while they work), then
+## rows made of a few shared pieces: a crew or its residents in a foldout
+## (names to click: selects them; hovered, they are outlined in the world),
+## a craft's master and apprentice ("Nils (Master)"), what a camp gathers
+## there (Yield), a choice as icons (a bog pit: "Dig for:"), what goes on
+## now in a line, what blocks it in red (some to click: what fixes it), a
+## building site's goods come of those it needs. A boatyard and a training
+## camp queue their boats and men in rows whose card is the button (click:
+## one more, right-click: one less). Explanations sit in tooltips.
 ## Checked a few times a second while shown; the rows are rebuilt only when
-## their content changed (so the name buttons stay clickable).
+## their content changed (so the buttons stay clickable). While the same
+## building stays selected the panel doesn't shrink (a click doesn't move
+## what is under the mouse).
 
 const ICON_DIR := "res://sprites/icons/icon_%s.png"
 const ICON_FILE := {"reed": "grain"}
@@ -21,10 +24,28 @@ const NAME_COLOR := Color("e8cf9a")
 const NAME_HOVER := Color("ffe9a8")
 
 const ARCHER_TIP := "A free villager fetches a bow, learns here from a veteran archer and joins the archers.\nHits hard from afar, is easily hurt hand to hand, less by other archers."
+## A training camp's arms: [arm, row name, one of them, what fetching takes].
+const ARMS := [
+	["spear", "Spearmen", "spearman", "A free villager fetches wood for a spear, drills here and joins the spearmen.\nReaches farther than the others hand to hand."],
+	["shield", "Shield-bearers", "shield-bearer", "A free villager fetches a shield, drills here under a spearman and joins the shield-bearers.\nVery slow. Arrows do him little harm, and he catches those flying past him at others."],
+	["axe", "Axemen", "axeman", "A free villager fetches a battle-axe, drills here under a spearman and joins the axemen.\nFast. Hits everyone round him, shield-bearers half as hard again."],
+	["bow", "Archers", "archer", ARCHER_TIP],
+]
+
+## Small pixel marks: the foldout's arrow (shut, open), the arrow after a
+## warning that selects what fixes it, the crosshair by a hovered title.
+const FOLD_SHUT := ["#..", "##.", "###", "##.", "#.."]
+const FOLD_OPEN := ["#####", ".###.", "..#.."]
+const GO_TO := ["..#..", "...#.", "#####", "...#.", "..#.."]
+const LOCATE := ["....#....", "..#####..", ".#..#..#.", ".#.....#.", "###.#.###", ".#.....#.", ".#..#..#.", "..#####..", "....#...."]
 
 var map: Land
 var construction: Construction
 var storage: Storage
+## The camera (the title clicked: it centres on the building) and the view
+## (what a hovered row stands for is outlined in the world); unset: neither.
+var rig: CameraController
+var pixel_view: PixelView
 ## The ox carriers' trips, popped out beside this panel (TripPlanner; null:
 ## none on this map).
 var trips: Control
@@ -32,26 +53,35 @@ var trips: Control
 ## left): what doesn't fit wraps, the panel doesn't grow.
 const WIDTH := 185.0
 
+## Foldouts open or shut, by what they list ("residents", "crew"): kept
+## over the session - open one hut's residents and the next opens so too.
+static var _open := {}
+
 var _building: PlacedBuilding
 var _title: Label
-var _subtitle: Label
+var _locate: TextureRect
+var _torch: Button
 var _rows: VBoxContainer
-## Production queues (kept across row rebuilds so the queue animates): boats
-## at a boatyard, spearmen at a training camp. Each {box, add, costs
-## (resource -> Label), cost, tip} (_queue_box).
-var _boats: Dictionary
-## The boat kind the boat queue's button adds (Boats.KINDS), picked in the
-## row of kinds over it (_kind_row: kind -> its toggle button).
-var _boat_kind: StringName = Villagers.BOAT_KIND
-var _kind_row: HBoxContainer
-var _kind_buttons := {}
-var _spearmen: Dictionary
-var _archers: Dictionary
-var _shields: Dictionary
-var _axes: Dictionary
+## The queue rows (kept across row rebuilds so the queues animate): key
+## ("boat:small", "arm:spear") -> {row, queue, name, costs (resource ->
+## Label), cost, tip}.
+var _queues: VBoxContainer
+var _qrows := {}
 var _timer := 0.0
 ## What the rows currently show (rebuilt when this changes).
 var _shown: Array = []
+## The panel's height so far while this building is selected (it doesn't
+## shrink meanwhile).
+var _tall := 0.0
+## Frames left before the height counts (the rows of a newly selected
+## building laid out first).
+var _settle := 0
+## The bench good each workshop made last (its torch lit again: that).
+var _last_arm := {}
+## Field outlines' ground shapes while "Fields" is hovered.
+var _field_marks: Array = []
+var _ghost: StandardMaterial3D
+var _icons := {}
 
 
 ## A level's own rows for a building (_spec's kind; CircleRefuge), and what
@@ -66,53 +96,59 @@ func _ready() -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 2)
 	add_child(box)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 3)
+	box.add_child(head)
 	_title = Label.new()
 	_title.theme_type_variation = "TitleLabel"
 	_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	box.add_child(_title)
-	_subtitle = Label.new()
-	_subtitle.theme_type_variation = "DimLabel"
-	_subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	box.add_child(_subtitle)
+	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_title.mouse_filter = Control.MOUSE_FILTER_STOP
+	_title.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_title.gui_input.connect(_on_title_input)
+	_title.mouse_entered.connect(_show_locate.bind(true))
+	_title.mouse_exited.connect(_show_locate.bind(false))
+	head.add_child(_title)
+	_locate = TextureRect.new()
+	_locate.texture = _pix(LOCATE, UIPalette.GOLD)
+	_locate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_locate.visible = false
+	_title.add_child(_locate)
+	_torch = Button.new()
+	_torch.theme_type_variation = "SlotButton"
+	_torch.custom_minimum_size = Vector2(20, 20)
+	_torch.toggle_mode = true
+	_torch.focus_mode = Control.FOCUS_NONE
+	_torch.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_torch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_torch.pressed.connect(_on_torch)
+	_torch.visible = false
+	head.add_child(_torch)
 	box.add_child(HSeparator.new())
 	_rows = VBoxContainer.new()
 	_rows.add_theme_constant_override("separation", 1)
 	box.add_child(_rows)
-	# The kind of boat to queue, then its queue (the button adds that kind).
-	_kind_row = HBoxContainer.new()
-	_kind_row.add_theme_constant_override("separation", 2)
-	_kind_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	box.add_child(_kind_row)
-	var group := ButtonGroup.new()
+	# The queues: a row per boat kind, per arm - the card is the button.
+	_queues = VBoxContainer.new()
+	_queues.add_theme_constant_override("separation", 2)
+	box.add_child(_queues)
 	for kind: StringName in Boats.KINDS:
 		var spec: Dictionary = Boats.SPECS[kind]
-		var kb := Button.new()
-		kb.text = {&"small": "Small", &"big": "Big"}.get(kind, String(kind))
-		kb.toggle_mode = true
-		kb.button_group = group
-		kb.button_pressed = kind == _boat_kind
-		kb.focus_mode = Control.FOCUS_NONE
-		kb.theme_type_variation = "HudButton"
-		kb.tooltip_text = "%s\n%s" % [spec.name, spec.tip]
-		kb.pressed.connect(func() -> void:
-			_boat_kind = kind
-			_refresh())
-		_kind_row.add_child(kb)
-		_kind_buttons[kind] = kb
-	_kind_row.visible = false
-	_boats = _queue_box(box, ProductionQueue.boat_icon(), "Queue boat", Boats.SPECS[_boat_kind].cost,
-		"The boatwright builds the boats queued here, one after the other.", _boat_state, _queue_boat)
-	_spearmen = _queue_box(box, ZoneRing.spears_icon(), "Train spearman", Villagers.SPEAR_COST,
-		"A free villager fetches wood for a spear, drills here and joins the spearmen.\nReaches farther than the others hand to hand.",
-		_training_state.bind("spear"), _queue_training.bind("spear"))
-	_shields = _queue_box(box, ZoneRing.shield_icon(), "Train shield-bearer", Villagers.SHIELD_COST,
-		"A free villager fetches a shield, drills here under a spearman and joins the shield-bearers.\nVery slow. Arrows do him little harm, and he catches those flying past him at others.",
-		_training_state.bind("shield"), _queue_training.bind("shield"))
-	_axes = _queue_box(box, ZoneRing.axe_icon(), "Train axeman", Villagers.AXE_COST,
-		"A free villager fetches a battle-axe, drills here under a spearman and joins the axemen.\nFast. Hits everyone round him, shield-bearers half as hard again.",
-		_training_state.bind("axe"), _queue_training.bind("axe"))
-	_archers = _queue_box(box, ZoneRing.bow_icon(), "Train archer", Villagers.ARCHER_COST,
-		ARCHER_TIP, _training_state.bind("bow"), _queue_training.bind("bow"))
+		var icon := ProductionQueue.boat_icon() if kind == &"small" else _icon("big_boat")
+		_qrows["boat:" + kind] = _queue_row(icon, String(spec.name).left(1).to_upper() + String(spec.name).substr(1), spec.cost,
+			"%s: %s\nThe boatwright builds the boats queued here, one after the other." % [spec.name, spec.tip],
+			_boat_state.bind(kind), _queue_boat.bind(kind))
+	for a: Array in ARMS:
+		var icon: Texture2D = {"spear": ZoneRing.spears_icon(), "shield": ZoneRing.shield_icon(),
+			"axe": ZoneRing.axe_icon(), "bow": ZoneRing.bow_icon()}[a[0]]
+		_qrows["arm:" + a[0]] = _queue_row(icon, a[1], _arm_cost(a[0]), a[3],
+			_training_state.bind(a[0]), _queue_training.bind(a[0]))
+	_ghost = StandardMaterial3D.new()
+	_ghost.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_ghost.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_ghost.albedo_color = Color(1, 1, 1, 0)
+	_ghost.no_depth_test = true
 	visible = false
 
 
@@ -122,6 +158,10 @@ func show_building(b: PlacedBuilding) -> void:
 		construction = map.town_of(b).construction
 		storage = map.town_of(b).storage
 	_shown = []
+	_tall = 0.0
+	_settle = 3
+	custom_minimum_size.y = 0.0
+	_unlink()
 	visible = b != null
 	_refresh()
 
@@ -129,6 +169,12 @@ func show_building(b: PlacedBuilding) -> void:
 func _process(delta: float) -> void:
 	if not visible:
 		return
+	# Steady: grown, it keeps its height while the building stays selected.
+	if _settle > 0:
+		_settle -= 1
+	elif size.y > _tall + 0.5:
+		_tall = size.y
+		custom_minimum_size.y = _tall
 	_timer -= delta
 	if _timer <= 0.0:
 		_refresh()
@@ -142,26 +188,17 @@ func _refresh() -> void:
 		show_building(null)
 		return
 	_title.text = _building.display_name()
-	var cell: Cell = map.cells[_building.cell_id]
-	_subtitle.text = Buildings.TYPE_NAMES.get(cell.cell_type, "")
 	var built := (construction == null or construction.site_info(_building).is_empty()) and not map.damage.broken(_building)
+	_update_torch(built)
+	var v := map.folk_at(_building)
 	var yard := built and _building.def_id == "boatyard"
-	_kind_row.visible = yard
-	if yard:
-		var spec: Dictionary = Boats.SPECS[_boat_kind]
-		_boats.cost = spec.cost
-		_boats.tip = "%s: %s\nThe boatwright builds the boats queued here, one after the other." % [spec.name, spec.tip]
-		(_boats.add as Button).text = "Queue " + String(spec.name).to_lower()
-		for r: String in _boats.costs:
-			(_boats.costs[r] as Label).text = str(int(spec.cost.get(r, 0)))
-	_update_queue_box(_boats, yard,
-		map.folk_at(_building).boat_shortfall(_building, 1, _boat_kind) if _building.def_id == "boatyard" else {})
-	_update_queue_box(_spearmen, built and _building.def_id == "training_camp",
-		map.folk_at(_building).training_shortfall(_building) if _building.def_id == "training_camp" else {})
-	var archery := built and _building.def_id == "training_camp" and map.folk_at(_building).archery
-	_update_queue_box(_shields, archery, map.folk_at(_building).training_shortfall(_building, 1, "shield") if archery else {})
-	_update_queue_box(_axes, archery, map.folk_at(_building).training_shortfall(_building, 1, "axe") if archery else {})
-	_update_queue_box(_archers, archery, map.folk_at(_building).training_shortfall(_building, 1, "bow") if archery else {})
+	for kind: StringName in Boats.KINDS:
+		_update_queue("boat:" + kind, yard, v.boat_shortfall(_building, 1, kind) if yard else {})
+	var camp := built and _building.def_id == "training_camp"
+	for a: Array in ARMS:
+		var shown: bool = camp and (a[0] == "spear" or v.archery)
+		_update_queue("arm:" + a[0], shown, v.training_shortfall(_building, 1, a[0]) if shown else {},
+			_arm_tip(a[0]) if shown else "")
 	var spec := _spec()
 	if more.is_valid():
 		spec.append_array(more.call(_building))
@@ -173,55 +210,49 @@ func _refresh() -> void:
 
 ## Builds the rows from their spec (_spec).
 func _show_rows(spec: Array) -> void:
+	_unlink()
 	for c in _rows.get_children():
 		_rows.remove_child(c)
 		c.queue_free()
 	for r: Array in spec:
 		match r[0]:
-			"row": _add_row(r[1], r[2], r[3])
+			"row": _add_row(r)
 			"bar": _add_bar(r[1], r[2])
 			"names": _add_names(r[1])
+			"fold": _add_fold(r[1], r[2], r[3], r[4])
+			"seat": _add_seat(r[1], r[2], r[3])
 			"note": _add_note(r[1])
-			"person": _add_person(r[1], r[2], r[3])
-			"warn": _add_warning(r[1])
+			"status": _add_note(r[1], UIPalette.TEXT)
+			"person": _add_seat(r[2], String(r[1]).trim_suffix(":"), r[3])
+			"warn": _add_warning(r[1], r[2] if r.size() > 2 else "", r.size() > 3 and bool(r[3]))
 			"action": _add_action(r[1], r[2], r[3], r[4], r[5])
 			"choice": _add_choice(r[1], r[2])
+			"pick": _add_pick(r[1], r[2])
+			"yield": _add_yield(r[1], r[2])
+			"needs": _add_needs(r[1], r[2], r[3], r[4] if r.size() > 4 else [])
+			"cost": _add_cost(r[1], r[2])
+			"grid": _add_grid(r[1])
+			"trip": _add_trip(r[1], r[2])
 
 
-## The rows to show, as plain data: ["row", label, value, icon],
-## ["bar", value, max], ["names", [[villager index or spearman, name], ...]], ["note", text],
-## ["person", label, [villager index, name], after], ["warn", text],
+## The rows to show, as plain data:
+## ["row", label, value, icon, tip, link, button, alert] (_add_row; all
+## after value may be left off), ["fold", list, label, value, people],
+## ["seat", [who, name], role, tip], ["status", text], ["note", text],
+## ["warn", text, go, hidden], ["pick", label, [[icon, what, picked,
+## enabled, tip], ...]], ["yield", 1..3, words], ["needs", label, have,
+## need, button], ["cost", label, goods], ["grid", [[resource, n], ...]],
+## ["trip", place, [resource, ...]], ["bar", value, max],
 ## ["action", label, button text, tooltip, enabled, what] (_add_action),
-## ["choice", label, [[text, what, picked, enabled, tooltip], ...]] (_add_choice).
+## ["names", people], ["choice", label, opts] (a level's own rows).
+## A person is [villager index or Spearmen.Spearman, name]; a button
+## [text, tip, enabled, what, pressed].
 func _spec() -> Array:
 	var out: Array = []
+	var v := map.folk_at(_building)
 	var site: Dictionary = construction.site_info(_building) if construction else {}
 	if not site.is_empty():
-		# Built (by the carpenters) of the cost; what the helpers brought and
-		# still lies there; who builds it.
-		out.append(["row", "Being mended" if site.get("mends", false) else "Under construction", "%d / %d" % [site.built, site.total], ""])
-		out.append(["bar", int(site.built), maxi(int(site.total), 1)])
-		var lying := int(site.delivered) - int(site.built)
-		if int(site.get("trees", 0)) > 0:
-			var t := int(site.trees)
-			out.append(["note", "%d %s to fell before building starts" % [t, "tree" if t == 1 else "trees"]])
-		elif site.get("kept", false) or site.get("mends", false):
-			pass # (a story's own crew builds it, or the helpers mend a breach: no carpenter is waited for)
-		elif map.folk_at(_building).carpenter_count() == 0:
-			out.append(["note", "The carpenter is making arms: nobody builds. Switch a workshop back to building."] \
-				if map.folk_at(_building).bowyer_count() > 0 else ["note", "No carpenter left: helpers bring the materials, but nobody builds."])
-		elif lying > 0:
-			out.append(["note", "%d brought, waiting for a carpenter" % lying])
-		# Put it first: ahead of the older sites (the user, 2026-12-21: "Put a
-		# site first"); a palisade's breach ahead of the other mends.
-		_first_spec(out, site.get("mends", false))
-		var info := map.folk_at(_building).building_info(_building)
-		if int(info.max_workers) > 0:
-			out.append(["row", info.job + "s", "%d / %d" % [info.workers, info.max_workers], ""])
-			out.append(["names", info.crew])
-		var cost: Dictionary = Buildings.PLACEABLE.get(_building.def_id, {}).get("cost", {})
-		for r: String in cost:
-			out.append(["row", r.capitalize(), str(cost[r]), r])
+		_site_spec(out, site)
 		return out
 	if _building.def_id == "fire":
 		out.append(["row", "Keeps the village warm", "", ""])
@@ -231,189 +262,218 @@ func _spec() -> Array:
 	if map.damage.hurt(_building) > 0.0 and _harm_spec(out):
 		return out
 	if Buildings.is_storage(_building.def_id):
-		var held: Dictionary = storage.contents(_building) if storage else {}
-		out.append(["row", "Food" if _building.def_id == "food_storage" else "Building materials", "%d / %d" % [storage.stored(_building), Storage.CAPACITY] if storage else "", ""])
-		for r: String in held:
-			out.append(["row", r.capitalize(), str(held[r]), r])
-		if held.is_empty():
-			out.append(["note", "Empty - food is brought here." if _building.def_id == "food_storage" else "Empty - wood, reed and mud are brought here."])
-		elif storage and storage.room(_building) <= 0 and not map.damage.broken(_building):
-			out.append(["note", "Full - more is left lying loose."])
+		_storage_spec(out)
 		return out
 	if _building.def_id == "training_camp":
-		# Spearmen: queued here; free villagers train and join them.
-		var ti := map.folk_at(_building).training_info(_building)
-		if int(ti.queued) > 0 or int(ti.trained) > 0:
-			_trainer_row(out, "spear")
-		out.append(["row", "Spearmen trained", str(ti.trained), ""])
-		var recruits: Array = ti.recruits
-		if not recruits.is_empty():
-			out.append(["row", "Recruits", str(recruits.size()), ""])
-			out.append(["names", recruits])
-		match String(ti.waiting):
-			"wood":
-				out.append(["note", "Waiting for wood for a spear."])
-			"villager":
-				out.append(["note", "Waiting for a free villager - everyone has a job."])
-			"trainer":
-				out.append(["note", "Waiting for a veteran spearman at the camp."])
-		if int(ti.queued) == 0:
-			out.append(["note", "Queue spearmen: a free villager trains here, then guards the camp."])
-		if map.folk_at(_building).archery:
-			_arm_spec(out, "shield", "Shield-bearer")
-			_arm_spec(out, "axe", "Axeman")
-			_archer_spec(out)
+		_training_spec(out)
 		return out
-	var info := map.folk_at(_building).building_info(_building)
+	var info := v.building_info(_building)
 	# A craft's building: its master and apprentice seats instead of a crew.
-	var seats := map.folk_at(_building).seat_info(_building)
+	var seats := v.seat_info(_building)
 	if not seats.is_empty():
 		_seat_spec(out, seats)
-	elif info.job != "":
+	elif info.job != "" and _building.def_id != "clan_hall":
 		var farm := _building.def_id == "farm" # (one farmer per field, even none)
-		var stopped: bool = info.get("stopped", false)
 		var count := "%d / %d" % [info.workers, info.max_workers] if info.max_workers > 0 or farm else str(info.workers)
-		out.append(["row", info.job + "s", "Stopped" if stopped else count, ""])
-		if not info.crew.is_empty():
-			out.append(["names", info.crew])
-		if stopped:
-			out.append(["note", "Stopped - its crew took open places elsewhere, or went helping." if info.crew.is_empty() \
-				else "Stopped - its crew move on once their loads are in."])
-		elif farm:
-			out.append(["note", "One farmer per field."])
-		if _building.def_id == "gatherers":
-			var at := Vector2(_building.node.global_position.x, _building.node.global_position.z)
-			var forage := Villagers.forage_note(map.find_props, at, map.generator.settings.cell_size)
-			if forage != "":
-				out.append(["note", forage + "."])
-		var open := int(info.max_workers) - int(info.workers)
-		if open > 0:
-			out.append(["note", "%d %s open - newcomers will take %s" % [open, "place" if open == 1 else "places", "it" if open == 1 else "them"]])
-		# Stop it (its crew back to helping) or start it again.
-		if info.get("can_stop", false):
-			if stopped:
-				out.append(["action", "", "Resume work", "Hire its crew again from the helpers.", true, "resume"])
-			else:
-				out.append(["action", "", "Stop work", "Its crew takes open places at other workplaces first, the rest help (building, carrying).", true, "stop"])
+		out.append(["fold", "crew", _plural(info.job), count, info.crew])
+		var y := v.camp_yield(_building)
+		if not y.is_empty():
+			out.append(["yield", y[0], y[1]])
 	if _building.def_id == "farm":
-		# Fields: the farm ploughs them next to it, one after another.
-		var fi := map.folk_at(_building).farm_info(_building)
-		out.append(["row", "Field slots", "%d / %d" % [fi.fields, fi.max], "food"]) # (a whole field: 3)
-		if float(fi.ploughing) >= 0.0:
-			out.append(["note", "Ploughing a new field."])
-			out.append(["bar", int(round(float(fi.ploughing) * 100.0)), 100])
-		elif int(fi.fields) >= int(fi.max):
-			out.append(["note", "All its fields are ploughed."])
-		elif not fi.room:
-			out.append(["note", "No open meadow next to the farm for another field."])
-		else:
-			var n := int(fi.next)
-			out.append(["note", "A new field after %d more %s." % [n, "harvest" if n == 1 else "harvests"]])
-		if int(fi.ripe) == 0 and float(fi.ploughing) < 0.0:
-			out.append(["note", "No field yet, so no farmers."])
-		if int(fi.fresh) > 0:
-			out.append(["note", "Fresh soil: double crops for %d more %s." % [fi.fresh, "harvest" if int(fi.fresh) == 1 else "harvests"]])
-		# The fence round the ripe fields, put up stretch by stretch.
-		var fence: Vector2i = fi.fence
-		if fence.y > 0:
-			out.append(["row", "Fence", "%d / %d" % [fence.x, fence.y], ""])
-			if fence.x < fence.y:
-				out.append(["note", "A farmer walks the fields' edge, putting up a fence."])
+		_farm_spec(out)
 	if _building.def_id == "boatyard":
-		# Boats: queued here, the boatwright builds them.
-		var bi := map.folk_at(_building).boat_info(_building)
-		var fleet: Dictionary = bi.fleet
+		var bi := v.boat_info(_building)
 		var afloat := 0
-		for k: StringName in fleet:
-			afloat += int(fleet[k])
+		for k: StringName in bi.fleet:
+			afloat += int(bi.fleet[k])
 		out.append(["row", "Boats on the water", str(afloat), ""])
-		if afloat > 0:
-			var parts: Array = []
-			for k: StringName in Boats.KINDS:
-				if int(fleet.get(k, 0)) > 0:
-					parts.append("%d %s" % [fleet[k], String(Boats.SPECS[k].name).to_lower()])
-			out.append(["note", "Moored here: " + ", ".join(parts) + "."])
 		if int(bi.queued) > 0:
-			var next: StringName = (bi.kinds as Array)[0]
-			out.append(["note", "Building: %s (%d queued)." % [String(Boats.SPECS[next].name).to_lower(), bi.queued]])
 			if not seats.is_empty() and (seats.master as Array).is_empty() and not seats.get("stand_in", false):
-				out.append(["note", "No boatwright here: the boats wait."])
+				out.append(["warn", "No boatwright here: the boats wait."])
 			elif not bi.crafting and String(bi.waiting) != "":
-				out.append(["note", "Waiting for %s." % bi.waiting])
+				out.append(["status", "Waiting for %s." % bi.waiting])
 	if _building.def_id == "ox_station" and map.ox_carts != null:
 		map.ox_carts.spec(out, _building)
 	if _building.def_id == "digpit":
 		_dig_spec(out)
-	if _building.def_id == "carpenter" and map.folk_at(_building).archery:
+	if _building.def_id == "carpenter" and v.archery:
 		_bow_spec(out)
 	if _building.def_id == "forge":
 		_forge_spec(out, seats)
 	if info.beds > 0:
-		out.append(["row", "Residents", "%d / %d" % [info.residents, info.beds], ""])
-		if not info.people.is_empty() or not info.guards.is_empty():
-			out.append(["names", info.people + info.guards])
+		out.append(["fold", "residents", "Residents", "%d / %d" % [info.residents, info.beds], info.people + info.guards])
 	if info.job == "" and info.beds == 0 and seats.is_empty():
 		out.append(["row", "No workers or beds", "", ""])
 	return out
 
 
-## Beasts have damaged it (BuildingDamage): how badly, what that stops, what
-## mending it takes and what that waits for. True: nothing else goes on here
-## meanwhile (a badly damaged one, but a storage, whose goods can be fetched).
-func _harm_spec(out: Array) -> bool:
-	var bad := map.damage.broken(_building)
-	var store := Buildings.is_storage(_building.def_id)
-	out.append(["warn", "Badly damaged" if bad else "Damaged"])
-	if bad:
-		var stops := "Nobody works here until it is mended."
-		if store:
-			stops = "Takes nothing in until it is mended."
-		elif Villagers.BEDS.has(_building.def_id):
-			stops = "Nobody sleeps here until it is mended."
-		elif _building.def_id == "training_camp":
-			stops = "Nobody trains here until it is mended."
-		out.append(["note", stops])
-	var info := construction.repair_info(_building) if construction else {}
-	var units: int = int(info.total) - int(info.built) if not info.is_empty() else map.damage.units_for(_building)
-	out.append(["row", "To mend it", str(units), str(info.get("stuff", map.damage.material_of(_building.def_id)))])
-	if info.is_empty():
-		out.append(["note", "The helpers see to it by day."])
-	else:
-		out.append(["bar", int(info.built), maxi(int(info.total), 1)])
-		out.append(["note", SiteLabels.status(info, map.town_of(_building)) + "."])
-		_first_spec(out, true)
-	return bad and not store
+## A building site (or a palisade's breach mended): built of the cost, the
+## button putting it first, the goods come of those it needs, what keeps
+## it from going on.
+func _site_spec(out: Array, site: Dictionary) -> void:
+	var v := map.folk_at(_building)
+	var mends: bool = site.get("mends", false)
+	out.append(["row", "Being mended" if mends else "Building", "%d / %d" % [site.built, site.total], "", "", "", _first_button(mends)])
+	var need: Dictionary = {String(site.stuff): int(site.total)} if mends and site.get("stuff", "") != "" \
+		else Buildings.PLACEABLE.get(_building.def_id, {}).get("cost", {})
+	if not need.is_empty():
+		out.append(["needs", "Needs", _have(need, site.todo), need])
+	var lying := int(site.delivered) - int(site.built)
+	if int(site.get("trees", 0)) > 0:
+		var t := int(site.trees)
+		out.append(["status", "%d %s to fell before building starts." % [t, "tree" if t == 1 else "trees"]])
+	elif site.get("kept", false) or mends:
+		pass # (a story's own crew builds it, or the helpers mend a breach: no carpenter is waited for)
+	elif v.carpenter_count() == 0:
+		if v.bowyer_count() > 0:
+			out.append(["warn", "Nobody builds: carpenter makes arms", "go:carpenter"])
+		else:
+			out.append(["warn", "No carpenter left: nobody builds"])
+	elif lying > 0:
+		out.append(["status", "%d brought, waiting for a carpenter." % lying])
+
+
+## Of each good `need` lists, those come already (not in `todo`, the units
+## still to bring).
+static func _have(need: Dictionary, todo: Array) -> Dictionary:
+	var out := {}
+	for r: String in need:
+		out[r] = maxi(int(need[r]) - todo.count(r), 0)
+	return out
 
 
 ## The button putting its site first (Construction.put_first) - a mend too
 ## (the user, 2026-12-22: "I wanna prioritize what is mended as well, not
-## only what's build new") - or, once it is, that it is.
-func _first_spec(out: Array, mends: bool) -> void:
+## only what's build new"): held down once it is. [] if it can't be.
+func _first_button(mends: bool) -> Array:
 	if construction == null or not construction.can_put_first(_building):
-		return
-	if mends:
-		if construction.is_first(_building):
-			out.append(["action", "", "Mended first", "The helpers mend it before any other repair.", false, "first"])
-		else:
-			out.append(["action", "", "Mend first", "The helpers mend it before any other repair, until it is whole.", true, "first"])
-	elif construction.is_first(_building):
-		out.append(["action", "", "Built first", "Its builders work here before any other new building.", false, "first"])
+		return []
+	if construction.is_first(_building):
+		return ["Prioritize", "Mended before any other repair." if mends else "Its builders work here before any other new building.", false, "first", true]
+	return ["Prioritize", "The helpers mend it before any other repair, until it is whole." if mends \
+		else "Its builders work here before any other new building, until it stands.", true, "first", false]
+
+
+## Beasts have damaged it (BuildingDamage): how badly and what that stops,
+## what mending it needs (come of it so far) and what that waits for. True:
+## nothing else goes on here meanwhile (a badly damaged one, but a storage,
+## whose goods can be fetched).
+func _harm_spec(out: Array) -> bool:
+	var bad := map.damage.broken(_building)
+	var store := Buildings.is_storage(_building.def_id)
+	var what := "Damaged"
+	if bad:
+		var stops := "nobody works here"
+		if store:
+			stops = "takes nothing in"
+		elif Villagers.BEDS.has(_building.def_id):
+			stops = "nobody sleeps here"
+		elif _building.def_id == "training_camp":
+			stops = "nobody trains here"
+		what = "Badly damaged: %s." % stops
+	out.append(["warn", what])
+	var info := construction.repair_info(_building) if construction else {}
+	var stuff := str(info.get("stuff", map.damage.material_of(_building.def_id)))
+	if info.is_empty():
+		out.append(["needs", "Needs", {}, {stuff: map.damage.units_for(_building)}])
+		out.append(["status", "The helpers see to it by day."])
 	else:
-		out.append(["action", "", "Build first", "Its builders work here before any other new building, until it stands.", true, "first"])
+		var need := {stuff: int(info.total)}
+		out.append(["needs", "Needs", _have(need, info.todo), need, _first_button(true)])
+		out.append(["status", SiteLabels.status(info, map.town_of(_building)) + "."])
+	return bad and not store
+
+
+## A storage: how full, a tooltip when full or empty, its goods in a grid.
+func _storage_spec(out: Array) -> void:
+	var food := _building.def_id == "food_storage"
+	var held: Dictionary = storage.contents(_building) if storage else {}
+	var full := storage != null and storage.room(_building) <= 0 and not map.damage.broken(_building)
+	var tip := "Full - more is left lying loose." if full and not held.is_empty() else ""
+	if held.is_empty():
+		tip = "Empty - food is brought here." if food else "Empty - wood, reed and mud are brought here."
+	out.append(["row", "Food" if food else "Building materials", "%d / %d" % [storage.stored(_building), Storage.CAPACITY] if storage else "",
+		"", tip, "", [], full])
+	if not held.is_empty():
+		var goods: Array = []
+		for r: String in held:
+			goods.append([r, int(held[r])])
+		out.append(["grid", goods])
+
+
+## A training camp: what keeps an arm from training (no veteran of it
+## here: click it, the nearest is selected), what the queued wait for; the
+## queues themselves are rows of their own (_update_queue).
+func _training_spec(out: Array) -> void:
+	var v := map.folk_at(_building)
+	var sp := map.spearmen()
+	var waits := PackedStringArray()
+	for a: Array in ARMS:
+		var arm: String = a[0]
+		if arm != "spear" and not v.archery:
+			continue
+		var ti := v.training_info(_building, arm)
+		if (int(ti.queued) > 0 or int(ti.trained) > 0) and sp.veterans_at(_building, arm).is_empty() and sp.arm_count(arm, v) > 0:
+			out.append(["warn", "No veteran %s here" % a[2], "go:vet:" + arm])
+		var why := ""
+		match String(ti.waiting):
+			"wood": why = "Waiting for wood for a spear."
+			"shields": why = "Waiting for a shield."
+			"battle_axes": why = "Waiting for a battle-axe: a smith can make them."
+			"bows": why = "Waiting for a bow."
+			"villager": why = "Waiting for a free villager - everyone has a job."
+		if why != "" and not waits.has(why):
+			waits.append(why)
+	for why in waits:
+		out.append(["note", why])
+
+
+## What a training row's name tells on hover: trained, recruits, trainer.
+func _arm_tip(arm: String) -> String:
+	var ti := map.folk_at(_building).training_info(_building, arm)
+	var lines := PackedStringArray(["%d trained" % int(ti.trained)])
+	if not (ti.recruits as Array).is_empty():
+		lines.append("Recruits: " + ", ".join((ti.recruits as Array).map(func(p: Array) -> String: return String(p[1]))))
+	var vets := map.spearmen().veterans_at(_building, arm)
+	if not vets.is_empty():
+		lines.append("Trainer: " + vets[0].name)
+	elif map.spearmen().arm_count(arm, map.folk_at(_building)) == 0:
+		lines.append("Your first %s train without a veteran." % Spearmen.ARM_PLURAL[arm])
+	else:
+		lines.append("Veterans fought on %d nights. Select one and right-click the camp." % Spearmen.VETERAN_NIGHTS)
+	return "\n".join(lines)
+
+
+## A farm: its fields (ploughed of the slots it can have; hovered, they are
+## outlined), what its farmers are at, fresh soil.
+func _farm_spec(out: Array) -> void:
+	var fi := map.folk_at(_building).farm_info(_building)
+	out.append(["row", "Fields", "%d / %d" % [fi.ploughed, fi.max], "fields", "", "fields"])
+	if float(fi.ploughing) >= 0.0:
+		out.append(["status", "Ploughing a new field."])
+	elif int(fi.ripe) == 0:
+		out.append(["status", "No field yet, so no farmers."])
+	elif int(fi.fields) >= int(fi.max):
+		out.append(["status", "All its fields are ploughed."])
+	elif not fi.room:
+		out.append(["status", "No open meadow next to the farm for another field."])
+	else:
+		var n := int(fi.next)
+		out.append(["status", "A new field after %d more %s." % [n, "harvest" if n == 1 else "harvests"]])
+	if int(fi.fresh) > 0:
+		out.append(["note", "Fresh soil: double crops for %d more %s." % [fi.fresh, "harvest" if int(fi.fresh) == 1 else "harvests"]])
 
 
 ## The seats of a craft's building (Villagers.seat_info) as rows: its master
-## - or that there is none, and where one may come from - then its
-## apprentice and how far they are (standing in for a missing master past
-## halfway), one on the way (with a button to call them off), or a button to
-## take one on.
+## - or that there is none - then its apprentice (how far: on hover), one on
+## the way (with a button to call them off), or a button to take one on.
 func _seat_spec(out: Array, seats: Dictionary) -> void:
 	var craft: String = seats.craft
 	var trade := Buildings.craft_name(craft).to_lower()
 	var master: Array = seats.master
 	var apprentice: Array = seats.apprentice
 	if not master.is_empty():
-		out.append(["person", "Master:", [master[0], master[1]], ""])
+		out.append(["seat", [master[0], master[1]], "Master", ""])
 	else:
 		out.append(["warn", "No " + trade])
 		var hint := ""
@@ -424,10 +484,10 @@ func _seat_spec(out: Array, seats: Dictionary) -> void:
 		if hint != "":
 			out.append(["note", hint])
 	if not apprentice.is_empty():
-		out.append(["person", "Apprentice:", [apprentice[0], apprentice[1]],
-			"· %d of %d days" % [floori(float(apprentice[2])), roundi(float(apprentice[3]))]])
+		var tip := "%d of %d days" % [floori(float(apprentice[2])), roundi(float(apprentice[3]))]
 		if seats.get("stand_in", false):
-			out.append(["note", "Standing in: keeps it going alone."])
+			tip += "\nStanding in: keeps it going alone."
+		out.append(["seat", [apprentice[0], apprentice[1]], "Apprentice", tip])
 	elif seats.get("queued", false):
 		out.append(["action", "Apprentice coming", "Cancel", "Call it off: they stay a helper.", true, "cancel"])
 	else:
@@ -435,162 +495,165 @@ func _seat_spec(out: Array, seats: Dictionary) -> void:
 		var tip := "The nearest free helper comes to learn here: %d days, then they are a %s too.\n" % [days, trade] \
 			+ "Past halfway they keep it going alone while the master is away."
 		var held: String = seats.get("held_by", "")
-		if held != "":
-			out.append(["note", "Next apprentice once %s has a %s of their own." % [held, String(seats.get("place", "workshop"))]])
 		if not seats.get("can_queue", false):
 			tip += "\n" + ("No master here to teach." if master.is_empty() \
 				else "%s, taught here, needs a %s of their own first." % [held, String(seats.get("place", "workshop"))] if held != "" \
 				else "Nobody free to learn right now.")
-		out.append(["action", "", "Take an apprentice", tip, bool(seats.get("can_queue", false)), "queue"])
+		out.append(["action", "Apprentice", "Take on", tip, bool(seats.get("can_queue", false)), "queue"])
 
 
-## A training camp's men of `arm` (called `title`): those trained, the
-## recruits and what they wait for - nothing while there are none.
-func _arm_spec(out: Array, arm: String, title: String) -> void:
-	var ti := map.folk_at(_building).training_info(_building, arm)
-	if int(ti.queued) > 0 or int(ti.trained) > 0:
-		_trainer_row(out, arm)
-	if int(ti.trained) > 0:
-		out.append(["row", (title + "s" if arm == "shield" else "Axemen") + " trained", str(ti.trained), ""])
-	if not (ti.recruits as Array).is_empty():
-		out.append(["row", title + " recruits", str((ti.recruits as Array).size()), ""])
-		out.append(["names", ti.recruits])
-	match String(ti.waiting):
-		"shields":
-			out.append(["note", "Waiting for a shield."])
-		"battle_axes":
-			out.append(["note", "Waiting for a battle-axe: a smith can make them."])
-		"villager":
-			out.append(["note", "Waiting for a free villager - everyone has a job."])
-		"trainer":
-			out.append(["note", "Waiting for a veteran %s at the camp." % title.to_lower()])
-
-
-## A training camp's archers: their trainer, those trained, the recruits and
-## what they wait for.
-func _archer_spec(out: Array) -> void:
-	var ti := map.folk_at(_building).training_info(_building, "bow")
-	if int(ti.queued) > 0 or int(ti.trained) > 0:
-		_trainer_row(out, "bow")
-	out.append(["row", "Archers trained", str(ti.trained), ""])
-	if not (ti.recruits as Array).is_empty():
-		out.append(["row", "Archer recruits", str((ti.recruits as Array).size()), ""])
-		out.append(["names", ti.recruits])
-	match String(ti.waiting):
-		"bows":
-			out.append(["note", "Waiting for a bow."])
-		"villager":
-			out.append(["note", "Waiting for a free villager - everyone has a job."])
-		"trainer":
-			out.append(["note", "Waiting for a veteran archer at the camp."])
-	if map.folk_at(_building).economy.amount("bows") == 0 and int(ti.queued) == 0:
-		out.append(["note", "Bows and shields: a carpenter makes them. Battle-axes: a smith."])
-
-
-## Who trains men of `arm` here: a veteran of that arm sent to the camp (a
-## name to click) - else a warning (or that the first of an arm need none).
-func _trainer_row(out: Array, arm: String) -> void:
-	var sp := map.spearmen()
-	var vets := sp.veterans_at(_building, arm)
-	var title: String = {"spear": "spearman", "shield": "shield-bearer", "axe": "axeman", "bow": "archer"}[arm]
-	if not vets.is_empty():
-		out.append(["person", "Trainer:", [vets[0], vets[0].name], ""])
-	elif sp.arm_count(arm, map.folk_at(_building)) == 0:
-		out.append(["note", "Your first %s train without a veteran." % Spearmen.ARM_PLURAL[arm]])
-	else:
-		out.append(["warn", "No veteran %s here" % title])
-		out.append(["note", "Veterans fought on %d nights. Select one and right-click the camp." % Spearmen.VETERAN_NIGHTS])
-
-
-## A carpenter's workshop: building, or switched over to bows or shields -
-## then those in store and the one in hand.
+## A carpenter's workshop where there are arms to make: bows or shields as
+## icons (the torch: whether he makes them, else he builds), what that stops,
+## what he is at.
 func _bow_spec(out: Array) -> void:
 	var v := map.folk_at(_building)
 	var bi := v.bench_info(_building)
-	var opts := [["Build", "bench:", bi.makes == "", true, "The carpenter builds what is ordered."]]
+	var opts: Array = []
 	for item: String in Villagers.BENCH:
-		opts.append([item.capitalize(), "bench:" + item, bi.makes == item, true,
-			"The carpenter makes %s for %s (%d wood each) and builds nothing meanwhile." % [item,
-				"archers" if item == "bows" else "shield-bearers", int(Villagers.BENCH[item].wood)]])
-	out.append(["choice", "Makes", opts])
+		opts.append([item, "bench:" + item, bi.makes == item, true, "%s - %d wood each" % [item.capitalize(), int(Villagers.BENCH[item].wood)]])
+	out.append(["pick", "Makes:", opts])
+	# (The warning's line is kept while he builds: switching him over
+	# doesn't move the icons under the mouse.)
+	out.append(["warn", "Nobody builds meanwhile", "", bi.makes == "" or v.carpenter_count() > 0])
 	if bi.makes == "":
 		return
-	if v.carpenter_count() == 0:
-		out.append(["warn", "Nobody builds meanwhile"])
-	out.append(["row", "%s in store" % String(bi.makes).capitalize(), "%d / %d" % [bi.stock, bi.cap], bi.makes])
-	if int(bi.ready) > 0:
-		out.append(["note", "%d %s made, by the bench." % [int(bi.ready), bi.item]])
 	if bi.making or float(bi.progress) > 0.0:
 		if bi.item != bi.makes:
-			out.append(["note", "Finishing %s first." % Villagers.BENCH[bi.item].one])
-		out.append(["bar", int(round(float(bi.progress) * 100.0)), 100])
-	match String(bi.waiting):
-		"full":
-			out.append(["note", "Enough %s in store: the carpenter rests." % bi.makes])
-		"wood":
-			out.append(["note", "Waiting for wood."])
+			out.append(["status", "Finishing %s first." % Villagers.BENCH[bi.item].one])
+		else:
+			out.append(["status", "Making %s." % Villagers.BENCH[bi.item].one])
+	elif String(bi.waiting) == "wood":
+		out.append(["status", "Waiting for wood."])
 
 
-## A bog pit: what it digs, mud or bog ore (bog ore once a smith is about),
-## and what that is for.
+## A bog pit: what it digs, mud or bog ore (bog ore once a smith is about).
 func _dig_spec(out: Array) -> void:
 	var v := map.folk_at(_building)
 	var dig := v.dig_of(_building)
 	var opts: Array = []
-	for d: Array in [["mud", "Mud", "Dig mud: for building (a forge is mostly mud)."],
-			["ore", "Bog ore", "Dig bog ore: the smith makes tools of it, with wood."]]:
+	for d: Array in [["mud", "mud", "Mud"], ["ore", "bog_ore", "Bog ore"]]:
 		var why := v.dig_reason(d[0])
-		opts.append([d[1], "dig:" + String(d[0]), dig == d[0], why == "", d[2] if why == "" else why + "."])
-	out.append(["choice", "Digs", opts])
-	out.append(["note", "Bog ore for the smith's tools." if dig == "ore" else "Mud for building."])
+		opts.append([d[1], "dig:" + String(d[0]), dig == d[0], why == "", d[2] if why == "" else "%s - %s." % [d[2], why]])
+	out.append(["pick", "Dig for:", opts])
 
 
-## A forge: what it makes (tools or battle-axes, where there are axemen),
-## those in store against what the smith keeps there, the one in hand, what
-## they wait for, what one takes.
+## A forge: what it makes (tools or battle-axes, where there are axemen) as
+## icons, and what the smith is at.
 func _forge_spec(out: Array, seats: Dictionary) -> void:
 	var v := map.folk_at(_building)
 	var fi := v.forge_info(_building)
 	var good: Dictionary = Villagers.FORGE_GOODS[fi.makes]
 	if v.archery:
-		out.append(["choice", "Makes", [
-			["Tools", "forge:tools", fi.makes == "tools", true, "The smith makes tools: work wears them out."],
-			["Battle-axes", "forge:battle_axes", fi.makes == "battle_axes", true,
-				"The smith makes battle-axes for axemen, and no tools meanwhile."]]])
-	var many := String(good.many)
-	many = many.left(1).to_upper() + many.substr(1)
-	out.append(["row", "%s in store" % many, "%d / %d" % [fi.stock, fi.cap], fi.makes])
-	if int(fi.get("ready", 0)) > 0:
-		out.append(["note", "%d made, by the anvil: carried to the store %d at a time." % [int(fi.ready), Villagers.CARRY_LOAD]])
+		var opts: Array = []
+		for g: String in ["tools", "battle_axes"]:
+			var gd: Dictionary = Villagers.FORGE_GOODS[g]
+			var cost := PackedStringArray()
+			for r: String in gd.cost:
+				cost.append("%d %s" % [int(gd.cost[r]), "bog ore" if r == "ore" else r])
+			opts.append([g, "forge:" + g, fi.makes == g, true, "%s - one takes %s" % [String(gd.many).capitalize(), ", ".join(cost)]])
+		out.append(["pick", "Makes:", opts])
 	if bool(fi.making) or float(fi.progress) > 0.0:
-		out.append(["note", "Making %s." % Villagers.FORGE_GOODS[fi.item].one])
-		out.append(["bar", int(round(float(fi.progress) * 100.0)), 100])
+		out.append(["status", "Making %s." % Villagers.FORGE_GOODS[fi.item].one])
 	elif bool(fi.smith) or seats.is_empty() or not (seats.master as Array).is_empty():
 		match String(fi.waiting):
 			"full":
-				out.append(["note", "Enough %s in store: the smith rests." % good.many])
+				out.append(["status", "Enough %s in store: the smith rests." % good.many])
 			"ore":
-				out.append(["note", "Waiting for bog ore: a bog pit can dig it."])
+				out.append(["status", "Waiting for bog ore: a bog pit can dig it."])
 			"wood":
-				out.append(["note", "Waiting for wood."])
-	out.append(["row", "Made here", str(fi.made), ""])
-	var cost := PackedStringArray()
-	for r: String in good.cost:
-		cost.append("%d %s" % [int(good.cost[r]), "bog ore" if r == "ore" else r])
-	var one := String(good.one)
-	out.append(["note", "%s takes %s." % [one.left(1).to_upper() + one.substr(1), " and ".join(cost)]])
+				out.append(["status", "Waiting for wood."])
 
 
-func _add_row(label: String, value: String, icon := "") -> void:
+## "Ox Driver" -> "Ox drivers": a crew's name as a row's label.
+static func _plural(job: String) -> String:
+	return job.left(1) + job.substr(1).to_lower() + "s"
+
+
+# --- the torch ----------------------------------------------------------
+
+## The torch at the title: "" (none here), "on" or "off" - a stoppable
+## workplace (lit: they work), a workshop making arms (lit: he makes them;
+## out: he builds).
+func _torch_state(built: bool) -> String:
+	if not built:
+		return ""
+	var v := map.folk_at(_building)
+	if _building.def_id == "carpenter" and v.archery:
+		var makes := v.bench_of(_building)
+		if makes != "":
+			_last_arm[_building] = makes
+		return "on" if makes != "" else "off"
+	if v.can_stop(_building):
+		return "off" if v.stopped.has(_building) else "on"
+	return ""
+
+
+func _update_torch(built: bool) -> void:
+	var state := _torch_state(built)
+	_torch.visible = state != ""
+	if state == "":
+		return
+	_torch.set_pressed_no_signal(state == "on")
+	_torch.icon = _icon("torch_lit" if state == "on" else "torch_out")
+	if _building.def_id == "carpenter":
+		_torch.tooltip_text = "Back to building" if state == "on" else "Make %s again" % String(_last_arm.get(_building, "bows"))
+	else:
+		_torch.tooltip_text = "Stop work" if state == "on" else "Resume work"
+
+
+func _on_torch() -> void:
+	if _building == null:
+		return
+	var v := map.folk_at(_building)
+	var on := _torch_state(true) == "on"
+	if _building.def_id == "carpenter":
+		v.set_bench(_building, "" if on else String(_last_arm.get(_building, "bows")))
+	else:
+		v.set_stopped(_building, on)
+	_shown = []
+	_refresh()
+
+
+# --- the title ----------------------------------------------------------
+
+## Clicked: the camera eases over to the building.
+func _on_title_input(event: InputEvent) -> void:
+	var mb := event as InputEventMouseButton
+	if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and rig and _building and is_instance_valid(_building.node):
+		var at := (_building.node as Node3D).global_position
+		rig.pan_to(Vector2(at.x, at.z))
+		_title.accept_event()
+
+
+## The crosshair right after the title's text while it is hovered.
+func _show_locate(on: bool) -> void:
+	_locate.visible = on
+	if not on:
+		return
+	var font := _title.get_theme_font("font")
+	var fs := _title.get_theme_font_size("font_size")
+	var w := font.get_string_size(_title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var line := font.get_height(fs)
+	_locate.position = Vector2(minf(w + 3.0, _title.size.x - 9.0), floorf((line - 9.0) * 0.5)).floor()
+
+
+# --- the rows -----------------------------------------------------------
+
+## ["row", label, value, icon, tip (on the value), link (hovered: what it
+## stands for is outlined), button, alert (the value in red)].
+func _add_row(r: Array) -> void:
+	var label: String = r[1]
+	var value: String = r[2] if r.size() > 2 else ""
+	var icon: String = r[3] if r.size() > 3 else ""
+	var tip: String = r[4] if r.size() > 4 else ""
+	var link: String = r[5] if r.size() > 5 else ""
+	var btn: Array = r[6] if r.size() > 6 else []
+	var alert: bool = r.size() > 7 and bool(r[7])
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 3)
 	if icon != "":
-		var path := ICON_DIR % ICON_FILE.get(icon, icon)
-		if ResourceLoader.exists(path):
-			var t := TextureRect.new()
-			t.texture = UIPalette.icon(path)
-			t.stretch_mode = TextureRect.STRETCH_KEEP
-			t.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var t := _icon_rect(icon)
+		if t:
 			row.add_child(t)
 	var l := Label.new()
 	l.text = label
@@ -600,7 +663,18 @@ func _add_row(label: String, value: String, icon := "") -> void:
 		var v := Label.new()
 		v.text = value
 		v.theme_type_variation = "GoldLabel"
+		if alert:
+			v.add_theme_color_override("font_color", UIPalette.XP)
+		if tip != "":
+			v.tooltip_text = tip
+			v.mouse_filter = Control.MOUSE_FILTER_PASS
 		row.add_child(v)
+	if not btn.is_empty():
+		row.add_child(_small_button(btn[0], btn[1], btn[2], btn[3], btn[4]))
+	if link != "":
+		row.mouse_filter = Control.MOUSE_FILTER_PASS
+		row.mouse_entered.connect(_link_to.bind(link))
+		row.mouse_exited.connect(_unlink)
 	_rows.add_child(row)
 
 
@@ -613,21 +687,57 @@ func _add_bar(value: int, max_value: int) -> void:
 	_rows.add_child(bar)
 
 
+## A list folded under its row (arrow, label, count): click the row to open
+## or shut it; open, the names under it (click: selects them).
+func _add_fold(list: String, label: String, value: String, people: Array) -> void:
+	var open: bool = _open.get(list, false)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 3)
+	row.mouse_filter = Control.MOUSE_FILTER_STOP
+	var arrow := TextureRect.new()
+	arrow.texture = _pix(FOLD_OPEN if open else FOLD_SHUT, UIPalette.GOLD if not people.is_empty() else UIPalette.TEXT_DIM)
+	arrow.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	arrow.custom_minimum_size = Vector2(6, 0)
+	arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(arrow)
+	var l := Label.new()
+	l.text = label
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(l)
+	var v := Label.new()
+	v.text = value
+	v.theme_type_variation = "GoldLabel"
+	row.add_child(v)
+	if not people.is_empty():
+		row.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		row.gui_input.connect(func(e: InputEvent) -> void:
+			var mb := e as InputEventMouseButton
+			if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+				_open[list] = not open
+				_shown = []
+				_timer = 0.0
+				row.accept_event())
+	_rows.add_child(row)
+	if open and not people.is_empty():
+		_add_names(people, 9)
+
+
 ## Villager (or spearman) names that wrap like words; clicking one selects
 ## them. Each entry [villager index or Spearmen.Spearman, name].
-func _add_names(people: Array) -> void:
+func _add_names(people: Array, indent := 4) -> void:
 	var flow := HFlowContainer.new()
 	flow.add_theme_constant_override("h_separation", 5)
 	flow.add_theme_constant_override("v_separation", 0)
 	for p: Array in people:
 		flow.add_child(_name_link(p))
 	var pad := MarginContainer.new()
-	pad.add_theme_constant_override("margin_left", 4)
+	pad.add_theme_constant_override("margin_left", indent)
 	pad.add_child(flow)
 	_rows.add_child(pad)
 
 
-## A name to click (selects them): `p` [villager index or Spearmen.Spearman, name].
+## A name to click (selects them; hovered, they are outlined in the
+## world): `p` [villager index or Spearmen.Spearman, name].
 func _name_link(p: Array) -> LinkButton:
 	var b := LinkButton.new()
 	b.text = p[1]
@@ -637,42 +747,65 @@ func _name_link(p: Array) -> LinkButton:
 	b.add_theme_color_override("font_color", NAME_COLOR)
 	b.add_theme_color_override("font_hover_color", NAME_HOVER)
 	b.add_theme_color_override("font_pressed_color", NAME_HOVER)
-	b.tooltip_text = "Select " + String(p[1])
 	var who: Variant = p[0]
 	b.pressed.connect(func() -> void: _select_person(who))
+	b.mouse_entered.connect(_link_person.bind(who))
+	b.mouse_exited.connect(_unlink)
 	return b
 
 
-## A seat taken: "Master: Odo", the name to click; `after` dim behind it
-## ("· 1 of 3 days").
-func _add_person(label: String, p: Array, after: String) -> void:
+## A seat taken: "Nils (Master)", the name to click; `tip` on the role.
+func _add_seat(p: Array, role: String, tip: String) -> void:
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 3)
-	var l := Label.new()
-	l.text = label
-	row.add_child(l)
+	row.add_theme_constant_override("separation", 4)
 	row.add_child(_name_link(p))
-	if after != "":
-		var a := Label.new()
-		a.text = after
-		a.theme_type_variation = "DimLabel"
-		row.add_child(a)
+	var r := Label.new()
+	r.text = "(%s)" % role
+	r.theme_type_variation = "DimLabel"
+	if tip != "":
+		r.tooltip_text = tip
+		r.mouse_filter = Control.MOUSE_FILTER_PASS
+	row.add_child(r)
 	_rows.add_child(row)
 
 
-## Something missing, in red ("No mason").
-func _add_warning(text: String) -> void:
+## Something missing, in red ("No mason"). `go` set: an arrow after it, and
+## a click selects what fixes it (_go). `hidden`: its line kept, empty.
+func _add_warning(text: String, go := "", hidden := false) -> void:
 	var l := Label.new()
 	l.text = text
 	l.add_theme_color_override("font_color", UIPalette.XP)
-	_rows.add_child(l)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if go == "":
+		if hidden:
+			l.modulate.a = 0.0
+		_rows.add_child(l)
+		return
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 3)
+	row.mouse_filter = Control.MOUSE_FILTER_STOP
+	row.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(l)
+	var arrow := TextureRect.new()
+	arrow.texture = _pix(GO_TO, UIPalette.XP)
+	arrow.stretch_mode = TextureRect.STRETCH_KEEP
+	arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(arrow)
+	row.mouse_entered.connect(func() -> void: row.modulate = Color(1.25, 1.25, 1.25))
+	row.mouse_exited.connect(func() -> void: row.modulate = Color.WHITE)
+	row.gui_input.connect(func(e: InputEvent) -> void:
+		var mb := e as InputEventMouseButton
+		if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			row.accept_event()
+			_go.call_deferred(go))
+	_rows.add_child(row)
 
 
 ## A button for the building's seats (`what`: "queue" takes on an apprentice,
-## "cancel" calls off the one coming) or its work ("stop", "resume"), after
-## `label` if any (then a small
-## button at the row's end, else one across it). Disabled, it still tells
-## why in its tooltip.
+## "cancel" calls off the one coming) or a level's own: after `label` a small
+## one at the row's end, else one across it. Disabled, it still tells why in
+## its tooltip.
 func _add_action(label: String, text: String, tip: String, enabled: bool, what: String) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 4)
@@ -681,25 +814,33 @@ func _add_action(label: String, text: String, tip: String, enabled: bool, what: 
 		l.text = label
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(l)
+		row.add_child(_small_button(text, tip, enabled, what, false))
+	else:
+		var b := _small_button(text, tip, enabled, what, false)
+		b.theme_type_variation = ""
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(b)
+	_rows.add_child(row)
+
+
+func _small_button(text: String, tip: String, enabled: bool, what: String, pressed: bool) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.tooltip_text = tip
 	b.disabled = not enabled
 	b.focus_mode = Control.FOCUS_NONE
-	if label != "":
-		b.theme_type_variation = "HudButton"
-		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	else:
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.theme_type_variation = "HudButton"
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	if pressed:
+		b.toggle_mode = true
+		b.button_pressed = true
 	b.pressed.connect(func() -> void: _seat_action(what))
 	b.set_meta("seat_action", what)
-	row.add_child(b)
-	_rows.add_child(row)
+	return b
 
 
-## A choice of buttons after `label` (a bog pit: what it digs), the one
-## picked held down; each [text, what (_seat_action), picked, enabled,
-## tooltip]. Disabled, one still tells why in its tooltip.
+## A choice of text buttons after `label` (a level's own rows); each [text,
+## what (_seat_action), picked, enabled, tooltip].
 func _add_choice(label: String, opts: Array) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 3)
@@ -708,20 +849,395 @@ func _add_choice(label: String, opts: Array) -> void:
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(l)
 	for o: Array in opts:
+		var b := _small_button(o[0], o[4], bool(o[3]), o[1], false)
+		b.toggle_mode = true
+		b.button_pressed = bool(o[2])
+		row.add_child(b)
+	_rows.add_child(row)
+
+
+## A choice as icons after `label` ("Dig for:"), flowing left with room
+## between them; each [icon, what (_seat_action), picked, enabled, tooltip
+## (its name)]. The one picked is held down.
+func _add_pick(label: String, opts: Array) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	var l := Label.new()
+	l.text = label
+	row.add_child(l)
+	for o: Array in opts:
 		var b := Button.new()
-		b.text = o[0]
+		b.theme_type_variation = "SlotButton"
+		b.icon = _icon(o[0])
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.custom_minimum_size = Vector2(20, 20)
 		b.toggle_mode = true
 		b.button_pressed = bool(o[2])
 		b.disabled = not bool(o[3])
 		b.tooltip_text = o[4]
 		b.focus_mode = Control.FOCUS_NONE
-		b.theme_type_variation = "HudButton"
 		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		var what: String = o[1]
 		b.pressed.connect(func() -> void: _seat_action(what))
 		b.set_meta("seat_action", what)
 		row.add_child(b)
 	_rows.add_child(row)
+
+
+## How well a camp gathers there: three pips, `n` lit, and in words.
+func _add_yield(n: int, words: String) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	var l := Label.new()
+	l.text = "Yield"
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(l)
+	var rows: Array = []
+	for y in 4:
+		var s := ""
+		for i in 3:
+			s += ("####" if i < n else "oooo") + ("." if i < 2 else "")
+		rows.append(s)
+	var pips := TextureRect.new()
+	pips.texture = _pix_map(rows, {"#": UIPalette.GOLD, "o": Color("4a3c30")})
+	pips.stretch_mode = TextureRect.STRETCH_KEEP
+	pips.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(pips)
+	var w := Label.new()
+	w.text = words
+	w.theme_type_variation = "DimLabel"
+	row.add_child(w)
+	_rows.add_child(row)
+
+
+## "Needs  4/6 [reed] 2/2 [mud] ...": of each good, come of needed - dim
+## while none came, green once all are there; a button at the end.
+func _add_needs(label: String, have: Dictionary, need: Dictionary, btn: Array) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 1)
+	var l := Label.new()
+	l.text = label
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(l)
+	for r: String in need:
+		var h := int(have.get(r, 0))
+		var n := int(need[r])
+		var v := Label.new()
+		v.text = "%d/%d" % [h, n]
+		v.theme_type_variation = "GoldLabel" if h > 0 else "DimLabel"
+		if h >= n:
+			v.add_theme_color_override("font_color", UIPalette.HP)
+		row.add_child(v)
+		var t := _icon_rect(r)
+		if t:
+			t.tooltip_text = r.capitalize()
+			t.mouse_filter = Control.MOUSE_FILTER_PASS
+			row.add_child(t)
+		var g := Control.new()
+		g.custom_minimum_size.x = 3
+		row.add_child(g)
+	if not btn.is_empty():
+		row.add_child(_small_button(btn[0], btn[1], btn[2], btn[3], btn[4]))
+	_rows.add_child(row)
+
+
+## "On the cart  8 [wood] 4 [food]".
+func _add_cost(label: String, goods: Dictionary) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 1)
+	var l := Label.new()
+	l.text = label
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(l)
+	for r: String in goods:
+		var v := Label.new()
+		v.text = str(goods[r])
+		v.theme_type_variation = "GoldLabel"
+		row.add_child(v)
+		var t := _icon_rect(r)
+		if t:
+			row.add_child(t)
+		var g := Control.new()
+		g.custom_minimum_size.x = 3
+		row.add_child(g)
+	_rows.add_child(row)
+
+
+## A storage's goods: icon and count, evenly spaced in four columns.
+func _add_grid(goods: Array) -> void:
+	var g := GridContainer.new()
+	g.columns = 4
+	g.add_theme_constant_override("h_separation", 4)
+	g.add_theme_constant_override("v_separation", 4)
+	for it: Array in goods:
+		var cell := HBoxContainer.new()
+		cell.add_theme_constant_override("separation", 3)
+		cell.custom_minimum_size = Vector2(40, 14)
+		var t := _icon_rect(it[0])
+		if t:
+			cell.add_child(t)
+		var v := Label.new()
+		v.text = str(it[1])
+		v.theme_type_variation = "GoldLabel"
+		cell.add_child(v)
+		g.add_child(cell)
+	var pad := MarginContainer.new()
+	pad.add_theme_constant_override("margin_top", 2)
+	pad.add_child(g)
+	_rows.add_child(pad)
+
+
+## An ox cart's trip: the place, the goods taken there.
+func _add_trip(place: String, goods: Array) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 2)
+	var l := Label.new()
+	l.text = "  " + place
+	l.theme_type_variation = "DimLabel"
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(l)
+	for r: String in goods:
+		var t := _icon_rect(r)
+		if t:
+			row.add_child(t)
+	_rows.add_child(row)
+
+
+## What is going on, in a line (`color`: TEXT; else dim, a note).
+func _add_note(text: String, color := Color(0, 0, 0, 0)) -> void:
+	var l := Label.new()
+	l.text = text
+	l.theme_type_variation = "DimLabel"
+	if color.a > 0.0:
+		l.add_theme_color_override("font_color", color)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_rows.add_child(l)
+
+
+# --- the queues -----------------------------------------------------------
+
+## A queue row, hidden: the card (click: one more; right-click: one less;
+## the stack and the ring of the one in hand on it), the name, the cost.
+## `state`: Callable -> {count, progress} (ProductionQueue.source);
+## `change`: Callable(n) queuing n more (negative: one less).
+func _queue_row(icon: Texture2D, title: String, cost: Dictionary, tip: String, state: Callable, change: Callable) -> Dictionary:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	var q := ProductionQueue.new()
+	q.icon = icon
+	q.max_behind = 1
+	q.idle = true
+	q.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	q.source = state
+	q.add_one = func() -> void: change.call(1)
+	q.remove_last = func() -> void: change.call(-1)
+	q.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(q)
+	var title_l := Label.new()
+	title_l.text = title
+	title_l.mouse_filter = Control.MOUSE_FILTER_PASS
+	title_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(title_l)
+	var costs := HBoxContainer.new()
+	costs.add_theme_constant_override("separation", 1)
+	costs.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(costs)
+	var labels := {}
+	for r: String in cost:
+		var v := Label.new()
+		v.text = str(cost[r])
+		v.theme_type_variation = "GoldLabel"
+		costs.add_child(v)
+		labels[r] = v
+		var t := _icon_rect(r)
+		if t:
+			costs.add_child(t)
+	_queues.add_child(row)
+	row.visible = false
+	return {"row": row, "queue": q, "name": title_l, "costs": labels, "cost": cost, "tip": tip}
+
+
+## Shows a queue row (`shown`); its card adds one only while the stock can
+## pay for it (`short`: what it lacks, resource -> units; those in red, the
+## row dimmed). `about`: the name's tooltip.
+func _update_queue(key: String, shown: bool, short: Dictionary, about := "") -> void:
+	var q: Dictionary = _qrows[key]
+	(q.row as Control).visible = shown
+	if not shown:
+		return
+	var cost: Dictionary = q.cost
+	var queue: ProductionQueue = q.queue
+	queue.enabled = short.is_empty()
+	var tip := String(q.tip) + "\nCost: " + ", ".join(cost.keys().map(func(r: String) -> String: return "%d %s" % [cost[r], r]))
+	if not short.is_empty():
+		tip += "\nNot enough: " + ", ".join(short.keys().map(func(r: String) -> String: return "%d more %s" % [short[r], r]))
+	queue.tip = tip
+	var title_l: Label = q.name
+	title_l.theme_type_variation = "" if short.is_empty() else "DimLabel"
+	title_l.tooltip_text = about
+	for r: String in q.costs:
+		var l: Label = q.costs[r]
+		if short.has(r):
+			l.add_theme_color_override("font_color", UIPalette.XP) # what's missing, in red
+		else:
+			l.remove_theme_color_override("font_color")
+
+
+static func _arm_cost(arm: String) -> Dictionary:
+	return {"spear": Villagers.SPEAR_COST, "shield": Villagers.SHIELD_COST, "axe": Villagers.AXE_COST, "bow": Villagers.ARCHER_COST}[arm]
+
+
+## What a boat kind's card shows: those of the kind queued, and the progress
+## of the one in hand if it is of the kind.
+func _boat_state(kind: StringName) -> Dictionary:
+	if _building == null or _building.def_id != "boatyard" or not is_instance_valid(_building.node):
+		return {"count": 0, "progress": 0.0}
+	var bi := map.folk_at(_building).boat_info(_building)
+	var kinds: Array = bi.kinds
+	return {"count": kinds.count(kind), "progress": float(bi.progress) if not kinds.is_empty() and kinds[0] == kind else 0.0}
+
+
+func _queue_boat(n: int, kind: StringName) -> void:
+	if _building:
+		if n > 0:
+			map.folk_at(_building).queue_boat(_building, n, kind)
+		else:
+			map.folk_at(_building).unqueue_boat(_building, kind)
+		_refresh()
+
+
+## What the queue of men with `arm` shows: how many queued, how far along the recruit
+## furthest in training is.
+func _training_state(arm := "spear") -> Dictionary:
+	if _building == null or _building.def_id != "training_camp" or not is_instance_valid(_building.node):
+		return {"count": 0, "progress": 0.0}
+	var ti := map.folk_at(_building).training_info(_building, arm)
+	return {"count": int(ti.queued), "progress": float(ti.progress)}
+
+
+func _queue_training(n: int, arm := "spear") -> void:
+	if _building:
+		map.folk_at(_building).queue_training(_building, n, arm)
+		_refresh()
+
+
+# --- links to the world -------------------------------------------------
+
+## A hovered row's thing outlined in the world: "fields" - the farm's.
+func _link_to(link: String) -> void:
+	_unlink()
+	if pixel_view == null or _building == null or link != "fields":
+		return
+	var village := map.folk_at(_building).village
+	for id in village.fields_of(_building):
+		var area := village.field_area(id)
+		var tris := Geometry2D.triangulate_polygon(area)
+		if tris.is_empty():
+			continue
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for k in range(0, tris.size(), 3):
+			# (Both faces: seen from above whichever way it winds.)
+			for i: int in [tris[k], tris[k + 1], tris[k + 2], tris[k + 2], tris[k + 1], tris[k]]:
+				var p := area[i]
+				st.add_vertex(Vector3(p.x, map.generator.height_at(p) + 0.25, p.y))
+		var mi := MeshInstance3D.new()
+		mi.mesh = st.commit()
+		mi.material_override = _ghost
+		mi.set_meta("outline_on_top", true) # (whole, over the bumps - PixelView)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		map.add_child(mi)
+		_field_marks.append(mi)
+	pixel_view.set_link_outlines(_field_marks.duplicate(), [])
+
+
+## A hovered name: that villager (or spearman) outlined in the world.
+func _link_person(who: Variant) -> void:
+	_unlink()
+	if pixel_view == null or _building == null:
+		return
+	var sprite: Sprite3D = null
+	if who is int:
+		var w := map.folk_at(_building).worker(who)
+		sprite = w.sprite if w else null
+	elif who is Spearmen.Spearman:
+		sprite = (who as Spearmen.Spearman).sprite
+	if sprite and sprite.is_visible_in_tree():
+		pixel_view.set_link_outlines([], [sprite])
+
+
+func _unlink() -> void:
+	if pixel_view:
+		pixel_view.set_link_outlines([], [])
+	for mi: Node in _field_marks:
+		if is_instance_valid(mi):
+			mi.queue_free()
+	_field_marks.clear()
+
+
+## A warning clicked: what fixes it is selected - "go:carpenter" the
+## workshop making arms, "go:vet:<arm>" the nearest veteran of that arm.
+func _go(go: String) -> void:
+	if _building == null:
+		return
+	var v := map.folk_at(_building)
+	var at := Vector2(_building.node.global_position.x, _building.node.global_position.z)
+	if go == "go:carpenter":
+		for b in v.village.buildings:
+			if b.def_id == "carpenter" and v.bench_of(b) != "":
+				map.set_selected_building(b)
+				return
+	elif go.begins_with("go:vet:"):
+		var arm := go.trim_prefix("go:vet:")
+		var sp := map.spearmen()
+		var best := -1
+		var near := INF
+		for i in sp.count():
+			var s := sp.man(i)
+			if s and s.veteran and s.arm == arm:
+				var d := at.distance_to(Vector2(s.sprite.global_position.x, s.sprite.global_position.z))
+				if d < near:
+					near = d
+					best = i
+		if best >= 0:
+			_select_person(sp.man(best))
+
+
+# --- helpers ------------------------------------------------------------
+
+## A 12 px icon by name ("wood", "torch_lit", "reed" -> grain), cached.
+func _icon(id: String) -> Texture2D:
+	if not _icons.has(id):
+		_icons[id] = UIPalette.icon(ICON_DIR % ICON_FILE.get(id, id))
+	return _icons[id]
+
+
+func _icon_rect(id: String) -> TextureRect:
+	var tex := _icon(id)
+	if tex == null:
+		return null
+	var t := TextureRect.new()
+	t.texture = tex
+	t.stretch_mode = TextureRect.STRETCH_KEEP
+	t.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return t
+
+
+## A one-colour pixel mark from rows of "#" and ".".
+static func _pix(rows: Array, color: Color) -> Texture2D:
+	return _pix_map(rows, {"#": color})
+
+
+static func _pix_map(rows: Array, colors: Dictionary) -> Texture2D:
+	var w: int = (rows[0] as String).length()
+	var img := Image.create(w, rows.size(), false, Image.FORMAT_RGBA8)
+	for y in rows.size():
+		for x in w:
+			var ch: String = (rows[y] as String)[x]
+			if colors.has(ch):
+				img.set_pixel(x, y, colors[ch])
+	return ImageTexture.create_from_image(img)
 
 
 ## The building shown (null: none, or hidden).
@@ -745,10 +1261,11 @@ func action_rect(what: String) -> Rect2:
 
 
 ## A row button pressed: take on an apprentice ("queue") or call off the
-## one coming ("cancel"); stop a workplace ("stop", its crew back to
-## helping) or start it again ("resume"). The rows show it next frame
-## (rebuilding them now would pull the pressed button out from under its
-## own click).
+## one coming ("cancel"); what a bog pit digs ("dig:"), a forge or a
+## workshop makes ("forge:", "bench:"); put a site first ("first"); the ox
+## cart's trips ("ox:"); a level's own ("more:"). The rows show it next
+## frame (rebuilding them now would pull the pressed button out from under
+## its own click).
 func _seat_action(what: String) -> void:
 	if _building == null:
 		return
@@ -774,7 +1291,9 @@ func _seat_action(what: String) -> void:
 		_timer = 0.0
 		return
 	if what.begins_with("bench:"):
-		map.folk_at(_building).set_bench(_building, what.trim_prefix("bench:"))
+		var item := what.trim_prefix("bench:")
+		_last_arm[_building] = item
+		map.folk_at(_building).set_bench(_building, item)
 		_shown = [] # (the picked one shows at once)
 		_timer = 0.0
 		return
@@ -790,115 +1309,11 @@ func _seat_action(what: String) -> void:
 	_timer = 0.0
 
 
-## A production queue row, added to `box` (hidden): the queue (left; right-
-## click takes the last one off), a button to queue one more and its cost.
-## `state`: Callable -> {count, progress} (ProductionQueue.source);
-## `change`: Callable(n) queuing n more (negative: fewer). Returns {box, add,
-## costs (resource -> Label), cost, tip} for _update_queue_box.
-func _queue_box(box: VBoxContainer, icon: Texture2D, text: String, cost: Dictionary, tip: String,
-		state: Callable, change: Callable) -> Dictionary:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 4)
-	var queue := ProductionQueue.new()
-	queue.icon = icon
-	queue.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	queue.source = state
-	queue.remove_last = func() -> void: change.call(-1)
-	row.add_child(queue)
-	var side := VBoxContainer.new()
-	side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	side.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_child(side)
-	var add := Button.new()
-	add.text = text
-	add.focus_mode = Control.FOCUS_NONE
-	add.pressed.connect(func() -> void: change.call(1))
-	side.add_child(add)
-	var costs := HBoxContainer.new()
-	costs.add_theme_constant_override("separation", 2)
-	costs.alignment = BoxContainer.ALIGNMENT_CENTER
-	side.add_child(costs)
-	var labels := {}
-	for r: String in cost:
-		var v := Label.new()
-		v.text = str(cost[r])
-		v.theme_type_variation = "GoldLabel"
-		costs.add_child(v)
-		labels[r] = v
-		var path := ICON_DIR % ICON_FILE.get(r, r)
-		if ResourceLoader.exists(path):
-			var t := TextureRect.new()
-			t.texture = UIPalette.icon(path)
-			t.stretch_mode = TextureRect.STRETCH_KEEP
-			t.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			costs.add_child(t)
-	box.add_child(row)
-	row.visible = false
-	return {"box": row, "add": add, "costs": labels, "cost": cost, "tip": tip}
-
-
-## Shows a queue row (`shown`); its button only while the stock can pay for
-## one more (`short`: what it lacks, resource -> units; missing costs in red).
-func _update_queue_box(q: Dictionary, shown: bool, short: Dictionary) -> void:
-	(q.box as Control).visible = shown
-	if not shown:
-		return
-	var cost: Dictionary = q.cost
-	var add: Button = q.add
-	add.disabled = not short.is_empty()
-	add.tooltip_text = String(q.tip) + "\nCost: " \
-		+ ", ".join(cost.keys().map(func(r: String) -> String: return "%d %s" % [cost[r], r]))
-	if not short.is_empty():
-		add.tooltip_text += "\nNot enough: " + ", ".join(short.keys().map(func(r: String) -> String: return "%d more %s" % [short[r], r]))
-	for r: String in q.costs:
-		var l: Label = q.costs[r]
-		if short.has(r):
-			l.add_theme_color_override("font_color", UIPalette.XP) # what's missing, in red
-		else:
-			l.remove_theme_color_override("font_color")
-
-
-## What the boat queue shows: boats queued, progress of the front one.
-func _boat_state() -> Dictionary:
-	if _building == null or _building.def_id != "boatyard" or not is_instance_valid(_building.node):
-		return {"count": 0, "progress": 0.0}
-	var bi := map.folk_at(_building).boat_info(_building)
-	return {"count": int(bi.queued), "progress": float(bi.progress)}
-
-
-func _queue_boat(n: int) -> void:
-	if _building:
-		map.folk_at(_building).queue_boat(_building, n, _boat_kind)
-		_refresh()
-
-
-## What the queue of men with `arm` shows: how many queued, how far along the recruit
-## furthest in training is.
-func _training_state(arm := "spear") -> Dictionary:
-	if _building == null or _building.def_id != "training_camp" or not is_instance_valid(_building.node):
-		return {"count": 0, "progress": 0.0}
-	var ti := map.folk_at(_building).training_info(_building, arm)
-	return {"count": int(ti.queued), "progress": float(ti.progress)}
-
-
-func _queue_training(n: int, arm := "spear") -> void:
-	if _building:
-		map.folk_at(_building).queue_training(_building, n, arm)
-		_refresh()
-
-
-func _add_note(text: String) -> void:
-	var l := Label.new()
-	l.text = text
-	l.theme_type_variation = "DimLabel"
-	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_rows.add_child(l)
-
-
 ## Same as clicking them in the world: the building selection clears and
 ## the villager's / spearman's panel takes this corner. `who`: a villager
 ## index or a Spearmen.Spearman.
 func _select_person(who: Variant) -> void:
+	_unlink()
 	map.set_selected_building(null)
 	if who is int:
 		map.folk_at(_building).select_worker(who)

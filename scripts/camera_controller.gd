@@ -264,6 +264,14 @@ func set_view(pos: Vector3, yaw: float, zoom: float, snap := true) -> void:
 		_apply()
 
 
+## Eases over to look at `at` (map space), keeping the turn and the zoom (a
+## panel's title clicked: the camera centres on its building).
+func pan_to(at: Vector2) -> void:
+	following = false
+	_let_go()
+	_target_pos = Vector3(at.x, 0.0, at.y)
+
+
 func follow(target: Node3D) -> void:
 	follow_target = target
 	following = is_instance_valid(target)
