@@ -25,7 +25,7 @@ What the player can do differently today, and what the game says about it.
 |---|---|---|---|---|
 | 1 | The muster | Rides off without Harl and Odo | "Wait for us, my lord!" | — |
 | 2 | The road | Falls: a bad dream | "Bad dream, my lord?" | — |
-| 3 | The wagon | 0–4 of the travellers live | "We lost Marit and Tobin." / "Too late for them." Bram dead: no carpenter, a wanderer comes | — |
+| 3 | The wagon | 0–4 of the travellers live | "We lost Marit and Tobin." / "Too late for them." Bram dead: no carpenter - Hedda sends him for Jon at once, *Fetch Jon* before the workshop *(new, 2026-12-21; was: a wanderer comes)* | — |
 | 4 | The burning village | Fights the fires, or lets them burn down | hints only | — |
 | 5 | Jon | Fetched alone, or with Harl and Odo | Jon's "Alone, out here?" | — |
 | 6 | Hedda's word on tools | The tools ran low first (slow rebuild) | "Our tools are nearly gone." | — |

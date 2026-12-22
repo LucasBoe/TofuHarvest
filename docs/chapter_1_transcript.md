@@ -277,9 +277,8 @@ If Bram lived (once the travellers have caught up):
 
 **Bram:** Give me wood. I'll rebuild. *(new draft)*
 
-If Bram died:
-
-**Hedda:** Maybe a carpenter will come by.
+If Bram died, nothing is said here *(2026-12-21: "Maybe a carpenter will
+come by." cut - no master walks in any more; Hedda asks for Jon below)*.
 
 Then, either way. With both Harl and Odo by him, they take sides
 *(2026-12-15: staying is the chapter, not a pick; they only argue)*:
@@ -297,11 +296,26 @@ Then, either way. With both Harl and Odo by him, they take sides
 **Lord:** We stay. Until you are safe. *(said, not picked: was a choice
 with one answer)*
 
+If Bram died, she goes on at once *(new draft, 2026-12-21: the user picked
+"Fetch Jon")*:
+
+**Hedda:** My brother Jon is a carpenter. *(new draft)*
+**Hedda:** He lives with the reed folk. Up the old road. *(new draft)*
+**Hedda:** Will you bring him home? *(new draft)*
+**Harl:** We'll fetch him. *(new draft; without Harl or Odo, the lord: "I'll
+fetch him.")*
+
 The travellers and Hedda walk to the fire and join the village; Bram joins
 as its carpenter.
 
-*Objective (without a carpenter): Wait for a carpenter.* A wandering one
-comes down the road within a few days.
+If Bram died *(new draft, 2026-12-21)*: the errand comes now, before the
+workshop - *Goal: Fetch Jon, Hedda's brother*, its ride and lead as in *The
+Errand* below, without her walking up and asking again. Jon home, Hedda's
+thanks and Jon's shout as there; then the workshop step, Jon building it.
+Later, once the rebuild is laid out, the errand is not asked again: the
+story goes on to the apprentice (Jon teaches). *(Was: "Wait for a
+carpenter" - a wandering one came down the road; no master walks in from
+the map's edge any more, 2026-12-21.)*
 
 The carpenter's workshop comes first: until it is ordered, the ring offers
 only it, on any peg on solid ground (never in the swamp - it needs firm
@@ -341,7 +355,8 @@ its name ("Hut", "Farm", ...) and under it a bar of how far along it is
 
 ## The Errand: Jon from the Hamlet
 
-Once all of it is laid out, the builders at work (the goal and its ticking
+*(If Bram died, all of this came at the homecoming instead, above.)* Once
+all of it is laid out, the builders at work (the goal and its ticking
 list stay up), Hedda walks up to the lord and stands before him - in the
 village, by day. *(new draft)* Is he away, she stays at her work, a "!" over
 her, *Goal: Hedda wants a word*, until he is back; near dusk she waits for
@@ -701,7 +716,7 @@ go back after: *(new draft)*
 
 **Harl:** We need a training camp.
 
-**Odo:** One of us teaches there.
+**Odo:** I'll teach there.
 
 **Harl:** Each man cuts his own spear.
 
@@ -1114,13 +1129,16 @@ loose." / "Who are you?" drop out.)*
 
 **Neskon:** Neskon. From over the hills.
 
-**Neskon:** Another valley. Burned, like this one.
+**Neskon:** My father sent me for help.
 
-**Neskon:** The beasts came down by the hundred.
+**Neskon:** They caught me on the road.
 
-**Neskon:** No lord came. No king.
+**Neskon:** The beasts are in our valley too.
 
-**Neskon:** It's not just here.
+**Neskon:** My people are waiting.
+
+*(2026-12-19, the user: he was caught by the bandits, so he doesn't know
+what became of his home - Chapter II finds it empty.)*
 
 Both follow the lord on foot, and Wido with them. The arrow points home. If they fall behind:
 
@@ -1318,10 +1336,8 @@ fire, Harl and Odo beside him: *(new draft)*
 
 **Odo:** We carried you home.
 
-Harl and Odo must live as he must: when one of them falls it is the same
-(a bad dream on the road; home, all three come to by the fire). There,
-the one who fell (Harl here; Odo the other way round): *(new draft)*
+Harl and Odo don't die. One who falls lies unconscious until the lord
+carries him back to the nearest fire (with no fire yet, he tends to him
+on the spot). Up again, he says in passing:
 
-**Harl:** They had me, my lord.
-
-**Odo:** We carried him home.
+**Harl** (or Odo): They had me, my lord.
