@@ -128,7 +128,8 @@ class Cart extends Node3D:
 	var bar: Sprite3D
 	var body: Node3D
 	var wheels: Array[MeshInstance3D] = []
-	var pack: MeshInstance3D
+	## The load's icon stacks, on the bed (_show_load).
+	var pack: Node3D
 	var packed := ""
 
 	func total() -> int:
@@ -1320,8 +1321,8 @@ func _add(b: PlacedBuilding) -> void:
 		wheel.position = SHAPES.AXLE + Vector3(0, 0, 0.5 * s)
 		c.body.add_child(wheel)
 		c.wheels.append(wheel)
-	c.pack = MeshInstance3D.new()
-	c.pack.position = SHAPES.BED + Vector3(0, 0.01, 0)
+	c.pack = Node3D.new()
+	c.pack.position = SHAPES.BED
 	c.body.add_child(c.pack)
 	c.sprite = _ox_sprite()
 	c.sprite.top_level = true
@@ -1385,16 +1386,28 @@ func _ground(p: Vector2) -> Vector3:
 	return Vector3(p.x, map.generator.walk_at(p) + 0.02, p.y)
 
 
-## The load as it lies on the bed: a shape for every other unit or so.
+## The load on the bed as the goods' icons (Storage's stacks, as on a boat's
+## deck): a stack per good, along the bed, lit like the ox.
 func _show_load(c: Cart) -> void:
-	var units := PackedStringArray()
-	var total := c.total()
-	var slots: int = mini(SHAPES.SLOTS.size(), ceili(total * SHAPES.SLOTS.size() / float(CAP)))
-	for r: String in c.goods:
-		for k in maxi(roundi(slots * int(c.goods[r]) / float(total)), 1):
-			units.append(r)
-	units.resize(mini(units.size(), slots))
-	c.pack.mesh = SHAPES.load_mesh(units)
+	for sp in c.pack.get_children():
+		sp.queue_free()
+	var kinds: Array = Buildings.STORED.filter(func(r: String) -> bool: return int(c.goods.get(r, 0)) > 0)
+	for i in kinds.size():
+		var r: String = kinds[i]
+		var sp := Sprite3D.new()
+		sp.texture = Storage._stack_texture(r, clampi(ceili(int(c.goods[r]) / float(Storage.PER_ICON)), 1, Storage.MAX_STACK))
+		sp.pixel_size = CameraController.SPRITE_PIXEL
+		sp.centered = false
+		sp.offset = Vector2(-floorf(sp.texture.get_width() * 0.5), 0)
+		sp.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		sp.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		sp.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+		sp.shaded = true
+		sp.double_sided = true
+		sp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sp.position = Vector3(((i + 0.5) / kinds.size() - 0.5) * SHAPES.BED_SIZE.x * 0.6, 0, 0)
+		Villagers.lit(sp)
+		c.pack.add_child(sp)
 
 
 ## The station's model at rest (it bounces as it goes up): [front, axle] of

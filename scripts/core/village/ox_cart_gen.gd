@@ -1,7 +1,8 @@
 extends RefCounted
 ## The ox cart's shapes (OxCarts), made of the buildings' kit (BuildingGen) in
 ## a lighter wood of its own and without their outline, so it reads at its few
-## pixels: the cart, what lies on its bed and the cart broken down on the road.
+## pixels: the cart and the cart broken down on the road (its load is the
+## goods' icons: OxCarts._show_load).
 ## Local space: the ox stands at the origin, facing +x; the cart behind it.
 
 const G := preload("res://scripts/core/village/building_gen.gd")
@@ -10,9 +11,6 @@ const BED := Vector3(-1.72, 0.6, 0.0)
 const BED_SIZE := Vector2(1.34, 0.78)
 const AXLE := Vector3(-1.76, 0.47, 0.0)
 const WHEEL_R := 0.47
-## Where the units of a load lie on the bed (along, up, across), in order.
-const SLOTS := [Vector3(-0.42, 0, -0.17), Vector3(-0.42, 0, 0.18), Vector3(0.02, 0, 0.17), Vector3(0.0, 0, -0.18),
-	Vector3(0.43, 0, -0.16), Vector3(0.42, 0, 0.18), Vector3(0.2, 0.26, 0.02), Vector3(-0.24, 0.26, -0.02)]
 
 static var _mat: ShaderMaterial
 static var _line: ShaderMaterial
@@ -20,7 +18,7 @@ static var _cache := {}
 
 
 ## The buildings' material in fresh, pale wood; `line`: with their outline
-## (the cart), without it (its load: the pieces would run together).
+## (the cart), without it (the shafts: none over the ox).
 static func material(line := false) -> ShaderMaterial:
 	if _mat == null:
 		_mat = BuildingGen.plain_material().duplicate()
@@ -28,7 +26,6 @@ static func material(line := false) -> ShaderMaterial:
 		_mat.set_shader_parameter("timber", Color(0.36, 0.25, 0.165))
 		_mat.set_shader_parameter("planks", Color(0.66, 0.5, 0.34))
 		_mat.set_shader_parameter("log_end", Color(0.74, 0.58, 0.4))
-		_mat.set_shader_parameter("stone", Color(0.68, 0.68, 0.64))
 		_mat.set_shader_parameter("foot_shade", 1.0)
 		_mat.set_shader_parameter("wrap", 0.9)
 		_line = _mat.duplicate()
@@ -36,12 +33,12 @@ static func material(line := false) -> ShaderMaterial:
 	return _line if line else _mat
 
 
-static func _made(key: String, draw: Callable, line := true) -> ArrayMesh:
+static func _made(key: String, draw: Callable) -> ArrayMesh:
 	if not _cache.has(key):
 		var b := G._B.new()
 		b.rng.seed = hash(key)
 		draw.call(b)
-		var m := b.commit(material(line))
+		var m := b.commit(material(true))
 		var d := b.commit(material(), true) # (the shafts: no outline over the ox)
 		if d != null:
 			m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, d.surface_get_arrays(0), [], {},
@@ -65,15 +62,6 @@ static func wheel() -> ArrayMesh:
 static func sledge() -> ArrayMesh:
 	return _made("sledge", _sledge)
 
-
-## `units` (a resource each, SLOTS.size() at most) on the bed, round its
-## middle; null for none.
-static func load_mesh(units: PackedStringArray) -> ArrayMesh:
-	if units.is_empty():
-		return null
-	return _made("load:" + ",".join(units), func(b: G._B) -> void:
-		for i in mini(units.size(), SLOTS.size()):
-			_unit(b, units[i], SLOTS[i]), false)
 
 
 ## The cart after the ox fell: over on one wheel, the other off.
@@ -141,41 +129,3 @@ static func _sledge(b: G._B) -> void:
 	for i in 7:
 		b.box(Vector3(-2.35 + i * 0.205, 0.32, b.rng.randf_range(-0.03, 0.03)), Vector3(0.18, 0.06, 0.92 + b.rng.randf_range(-0.06, 0.08)), P)
 	_shafts(b, Vector3(-0.82, 0.36, 0.36))
-
-
-## One unit of `res` standing on `at`.
-static func _unit(b: G._B, res: String, at: Vector3) -> void:
-	var r := b.rng
-	var M := G.Mat
-	var turn := r.randf_range(-0.25, 0.25)
-	b.xf = Transform3D(Basis(Vector3.UP, turn), at)
-	b.tint = Color.WHITE * r.randf_range(0.82, 1.0)
-	b.tint.a = 1.0
-	match res:
-		"wood":
-			b.xf = Transform3D(Basis(Vector3.UP, turn * 0.15), Vector3(at.x * 0.25, at.y + 0.09 + (0.0 if absf(at.x) < 0.3 else 0.1), at.z * 1.1 + at.x * 0.18))
-			b.beam(Vector3(-0.62, 0, 0), Vector3(0.62, 0, 0), 0.095, 6, M.TIMBER, M.LOG_END)
-		"reed":
-			b.beam(Vector3(-0.36, 0.12, 0), Vector3(0.36, 0.13, 0), 0.13, 6, M.THATCH)
-			b.beam(Vector3(-0.03, 0.125, 0), Vector3(0.03, 0.125, 0), 0.145, 6, M.TIMBER)
-		"food":
-			b.frustum(Vector3.ZERO, 0.19, 0.13, 0.2, 7, M.CLOTH)
-			b.frustum(Vector3(0, 0.2, 0), 0.13, 0.03, 0.09, 7, M.CLOTH)
-		"turf":
-			b.box(Vector3.ZERO, Vector3(0.38, 0.09, 0.3), M.SOIL)
-			b.box(Vector3(0.02, 0.09, 0), Vector3(0.38, 0.07, 0.3), M.TURF)
-		"mud":
-			b.prism(Vector3.ZERO, 0.18, 0.22, 8, M.PLANKS)
-			b.prism(Vector3(0, 0.22, 0), 0.14, 0.03, 8, M.SOIL)
-		"ore":
-			b.tint = Color(0.8, 0.6, 0.48) * r.randf_range(0.85, 1.0)
-			for i in 3:
-				b.frustum(Vector3(r.randf_range(-0.12, 0.12), i * 0.05, r.randf_range(-0.08, 0.08)), 0.14, 0.05, 0.16, 5, M.STONE)
-		"stone":
-			b.box(Vector3.ZERO, Vector3(0.38, 0.25, 0.29), M.STONE)
-		_: # tools and arms: in a crate
-			b.box(Vector3.ZERO, Vector3(0.38, 0.24, 0.3), M.PLANKS)
-			for x: float in [-0.14, 0.14]:
-				b.box(Vector3(x, 0.0, 0), Vector3(0.05, 0.26, 0.33), M.TIMBER)
-	b.tint = Color.WHITE
-	b.xf = Transform3D.IDENTITY
