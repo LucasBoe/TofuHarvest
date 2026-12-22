@@ -36,6 +36,13 @@ const CHAPTERS: Array[Dictionary] = [
 		"scene": "res://scenes/levels/chapter_1.tscn",
 		"open": true,
 	},
+	# (Told so far: its opening, to the first morning; then free play.)
+	{
+		"id": &"splintered_bog",
+		"title": "Chapter II",
+		"sub": "Splintered Bog",
+		"scene": "res://scenes/levels/splintered_bog.tscn",
+	},
 ]
 
 ## Free play beside the campaign (the chronicle's last line): the core game
@@ -44,6 +51,18 @@ const CHAPTERS: Array[Dictionary] = [
 const SANDBOX := {
 	"title": "Sandbox",
 	"scene": "res://scenes/levels/sandbox.tscn",
+}
+## Aremol, the lake town: a map of Chapter I's size, most of it a great
+## lake, the town on its east shore (LandSettings.MapType.LAKE_TOWN).
+const AREMOL := {
+	"title": "Aremol, the Lake Town",
+	"scene": "res://scenes/levels/aremol.tscn",
+}
+## Chapter II's map without its story.
+const FREE_BOG := {
+	"title": "Splintered Bog, free play",
+	"scene": "res://scenes/levels/splintered_bog.tscn",
+	"args": {"sandbox": ""},
 }
 
 
@@ -133,12 +152,15 @@ static func open_book() -> void:
 	open(BOOK)
 
 
-## Starts the sandbox (SANDBOX) behind the loading screen, as open() a
-## chapter - titled "Sandbox".
-static func open_sandbox() -> void:
-	var path: String = SANDBOX.scene
-	var title: String = SANDBOX.title
-	(func() -> void: LoadingScreen.swap(path, title)).call_deferred()
+## Opens a free-play map behind a loading screen with its own title (`args`:
+## the options its level gets, Level.next_args).
+static func open_sandbox(map_entry := SANDBOX) -> void:
+	var path: String = map_entry.scene
+	var title: String = map_entry.title
+	(func() -> void:
+		if map_entry.has("args"):
+			Level.next_args = map_entry.args
+		LoadingScreen.swap(path, title)).call_deferred()
 
 
 ## Loads the scene at `path` in place of the running one, unpaused at normal

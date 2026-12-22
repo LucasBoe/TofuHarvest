@@ -5,7 +5,7 @@ extends Control
 ## End of an Age"). An open one has Begin beside it (Play again, once
 ## finished); one not yet open is faded, with the padlock. Enter begins the
 ## chapter the player is at (Campaign.current). At the page's foot, under a
-## rule of its own, the sandbox (Campaign.SANDBOX): always open, with Play.
+## rule of their own, the free-play maps: always open, with Play.
 ##
 ## The game starts here (the main scene). Started with dev options though
 ## (anything after -- on the command line: the tools' shots, perf runs) it
@@ -23,10 +23,9 @@ const RULE_Y := 66
 ## The list: its rows' left and width, the first one's top, their height.
 const LIST := Rect2i(40, 84, 368, 0)
 const ROW := 32
-## The sandbox's line at the page's foot, set apart from the chapters: the
-## rule over it (its y, as RULE_Y over the list) and its row's top.
-const SANDBOX_RULE_Y := 428
-const SANDBOX_Y := 446
+## Free-play rows below their own rule at the foot of the page.
+const SANDBOX_RULE_Y := 379
+const SANDBOX_Y := 388
 ## The width of a row's button (Begin, Play again, Play).
 const BUTTON_W := 88
 const FADE := 0.35
@@ -91,7 +90,9 @@ func _ready() -> void:
 	var y := LIST.position.y
 	for i in Campaign.count():
 		y = _row(i, y)
-	_sandbox_row()
+	_sandbox_row(Campaign.SANDBOX, SANDBOX_Y)
+	_sandbox_row(Campaign.AREMOL, SANDBOX_Y + ROW)
+	_sandbox_row(Campaign.FREE_BOG, SANDBOX_Y + ROW * 2)
 
 	var quit := Button.new()
 	quit.text = "Quit"
@@ -124,9 +125,9 @@ func play(i: int) -> void:
 		_leave(func() -> void: Campaign.open(Campaign.chapter(i).scene))
 
 
-## Starts the sandbox (Campaign.SANDBOX), after a fade to black.
-func play_sandbox() -> void:
-	_leave(Campaign.open_sandbox)
+## Starts a free-play map after a fade to black.
+func play_sandbox(map_entry := Campaign.SANDBOX) -> void:
+	_leave(Campaign.open_sandbox.bind(map_entry))
 
 
 ## Fades to black, then calls `go` (once: the first choice made counts).
@@ -183,13 +184,12 @@ func _row(i: int, y: int) -> int:
 	return bottom
 
 
-## The sandbox's row at the page's foot (under its rule: _book_image): its
-## name and Play, as an open chapter's; no line under.
-func _sandbox_row() -> void:
-	var title := _label(Rect2i(LIST.position.x, SANDBOX_Y + 7, LIST.size.x - 110, 18),
+## A free-play map's name and Play button.
+func _sandbox_row(map_entry: Dictionary, y: int) -> void:
+	var title := _label(Rect2i(LIST.position.x, y + 7, LIST.size.x - 110, 18),
 			INK_RED, HEADLINE, 16)
-	title.text = Campaign.SANDBOX.title
-	_button("Play", SANDBOX_Y, play_sandbox)
+	title.text = map_entry.title
+	_button("Play", y, play_sandbox.bind(map_entry))
 
 
 ## A row's button at its right (row top `y`), centred in the row.

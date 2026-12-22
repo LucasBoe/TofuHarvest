@@ -1,0 +1,106 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/levels/sandbox.tscn" id="1_sandbox"]
+[ext_resource type="Script" path="res://scripts/core/land/land_settings.gd" id="2_settings"]
+
+[ext_resource type="Script" path="res://scripts/levels/splintered_bog/neskons_village.gd" id="3_neskon"]
+[ext_resource type="Script" path="res://scripts/levels/splintered_bog/three_places.gd" id="4_places"]
+[ext_resource type="Script" path="res://scripts/levels/splintered_bog/last_watch.gd" id="4_watch"]
+[ext_resource type="Script" path="res://scripts/levels/splintered_bog/splintered_bog.gd" id="5_level"]
+
+[sub_resource type="Resource" id="Settings_highlands"]
+script = ExtResource("2_settings")
+world_seed = 96531
+map_type = 1
+map_radius = 11.0
+boundary_wobble = 0.1
+high_ground = Array[PackedVector2Array]([PackedVector2Array(-18, -18, 12, -18, 11, -8, 9, -6.8, 6.5, -6.6, 3.4, -6.9, 1.2, -5.8, 0.8, -4.4, 1.3, -3.3, 2.6, -2.3, 4.3, -1.2, 5.0, 0.0, 4.8, 1.6, 3.5, 2.8, 1.6, 3.7, 0.5, 5.3, -2.2, 6.1, -5.2, 5.0, -7.2, 3.6, -9.4, 3.5, -18, 3.2), PackedVector2Array(8.4, -5.2, 18, -6, 18, 0.4, 11.2, 0.2, 10.2, -1.2, 8.8, -1.4, 8.0, -2.8)])
+high_rock = Array[PackedVector2Array]([PackedVector2Array(-18, -18, -1.6, -18, -1.7, -7, -2.5, -4.2, -3.2, -3.6, -4.2, -3.8, -5.8, -2.8, -6.8, -2.2, -18, -1.8), PackedVector2Array(-1.5, 1.0, -0.9, -0.6, 0.6, -1.3, 2.3, -1.4, 3.6, -0.8, 4.1, 0.3, 3.9, 1.4, 2.8, 2.2, 1.3, 2.6, 0.1, 3.1, -0.9, 2.9)])
+ways_up = PackedVector2Array(-2.2, 6.1, 1.9, -2.9, -1.3, 0.9, -1.1, 2.3, 0.9, 2.6, 0.8, 4.6, -7.2, -2.0, 8.3, -2.0)
+lakes = Array[PackedVector2Array]([PackedVector2Array(-0.1, 10.0, 0.3, 9.2, 1.3, 8.7, 2.5, 9.1, 3.6, 8.7, 4.9, 9.2, 6.3, 8.8, 7.5, 9.4, 9, 18, -2, 18, -1.0, 11.6, -0.6, 10.7), PackedVector2Array(9.3, 3.3, 8.5, 4.0, 8.9, 4.7, 8.0, 5.3, 7.5, 5.9, 8.3, 6.5, 7.4, 7.2, 7.6, 7.9, 6.7, 8.3, 6.9, 9.1, 5.6, 9.7, 6.2, 11, 6.2, 18, 18, 18, 18, 3.4, 11, 3.0), PackedVector2Array(8.2, 5.2, 7.2, 5.1, 6.6, 5.7, 5.9, 6.3, 5.9, 6.45, 6.75, 5.9, 7.3, 5.4, 8.2, 5.6), PackedVector2Array(7.8, 7.4, 6.6, 7.3, 5.8, 7.7, 5.0, 7.4, 4.95, 7.55, 5.8, 7.95, 6.6, 7.6, 7.8, 7.7), PackedVector2Array(7.0, 9.0, 5.6, 9.3, 4.6, 9.0, 4.55, 9.1, 5.6, 9.5, 7.0, 9.6), PackedVector2Array(6.0, 10.4, 4.6, 10.3, 3.6, 10.6, 3.6, 10.8, 4.6, 10.6, 6.0, 11), PackedVector2Array(2.1, 6.9, 2.9, 7.6, 2.75, 7.75, 2.0, 7.1), PackedVector2Array(4.2, 7.5, 4.3, 7.5, 4.0, 8.1, 3.9, 8.0), PackedVector2Array(0.6, 7.5, 0.95, 7.7, 0.9, 8.3, 0.7, 8.0), PackedVector2Array(1.3, 8.9, 2.4, 9.6, 2.3, 9.8, 1.2, 9.1), PackedVector2Array(3.8, 4.3, 4.5, 4.4, 4.4, 4.55, 3.8, 4.5)])
+lake_wobble = 0.2
+lake_islands = PackedVector3Array(9.1, 4.3, 0.05, 9.6, 4.6, -0.1, 9.9, 5.1, -0.1, 9.3, 5.4, -0.15, 8.5, 6.3, 0.35, 9.1, 6.8, 0.25, 7.7, 8.5, 0.2, 7, 9, 0.35, 8.5, 8, 0.15, 10.1, 6.0, -0.35, 10.5, 6.5, -0.3, 10.0, 6.9, -0.4, 6.3, 10.2, 0.3)
+marsh_shape = PackedVector2Array(0.6, 5.4, 1.8, 3.9, 3.6, 2.9, 5.0, 2.9, 6.2, 2.8, 7.6, 2.9, 8.8, 2.6, 9.8, 2.7, 10.8, 3.4, 10.8, 6, 10.4, 8.2, 9.8, 10.8, 7.0, 12.4, 4, 12.8, 1.8, 12.4, 1.2, 10.6, 0.9, 8.9, 0.0, 7.6, -0.2, 6.8)
+clearings = PackedVector3Array(-2.6, 4.0, 1.5, -4.2, -1.6, 1.2, 1.6, 0.6, 1.0, 0.9, 1.4, 1.4, 6.9, 0.7, 1.9, -1.5, 9.3, 1.3, 3.4, -4.2, 1.5, 5.3, -2.4, 1.2)
+small_swamps = PackedVector3Array(1.77, 1.96, 0.35, 2.43, 1.37, 0.35, -5.41, -2.7, 0.3)
+woods = PackedVector3Array(3.3, 0.5, 1.1, 1.5, -1.1, 0.8, -0.6, -2.9, 1.3, -3.2, 1.4, 1.5, -2.2, -0.5, 0.8, -7.5, 1.2, 1.2, -6.5, 7.6, 1.2)
+broken_roads = PackedVector3Array(1.89, 5.47, 0.71, 2.96, 6.27, 0.71, 4.03, 5.66, 0.71, 4.9, 5.0, 0.6, -0.37, 6.84, 0.45, -5.31, 8.78, 0.71)
+old_roads = Array[PackedVector2Array]([PackedVector2Array(-10, 7.4, -5, 8.8, -1.6, 9.2, -2.2, 7.2, -2.6, 4.0), PackedVector2Array(-2.6, 4.0, -5, 1.2, -4.2, -1.6, -0.8, -3.0, 0.9, -2.4, 2.6, -3.5, 5.3, -2.6, 6.9, 0.7), PackedVector2Array(-2.6, 4.0, -1.0, 2.2, 0.8, 1.4, 2.0, 0.9), PackedVector2Array(6.9, 0.7, 9.4, 1.6, 12, 1.6), PackedVector2Array(-1.6, 9.2, -0.7, 7.9, 0.4, 6.2, 1.6, 5.3, 2.4, 5.5, 3.7, 6.0, 5.0, 5.0, 5.6, 3.2, 6.9, 0.7)])
+road_tails = Array[PackedVector2Array]([PackedVector2Array(-8.05, 7.15, -8.9, 7.0, -9.8, 7.4, -10.9, 7.3, -12.1, 7.8, -13.4, 7.7, -15, 8.3)])
+old_trails = Array[PackedVector2Array]([PackedVector2Array(-2.6, 4.0, -0.9, 4.3, 0.5, 4.6, 1.2, 5.2), PackedVector2Array(-4.2, -1.6, -3.3, -0.4, -2.6, 0.5)])
+town_at = Vector2(1.4, 1.0)
+hamlet_at = Vector2(6.9, 0.7)
+town_title = "Watchtower"
+town_people = 14
+town_crafts = PackedStringArray("carpenter")
+town_stock = {
+"food": 55,
+"mud": 24,
+"reed": 20,
+"stone": 0,
+"tools": 5,
+"turf": 4,
+"wood": 40
+}
+town_crowded = true
+town_hall = false
+places = Array[Dictionary]([{
+"cells": [["hut", "food_storage"], ["hut", "storage"], ["carpenter", "hut"], ["gatherers", "hut"]],
+"crafts": ["carpenter"],
+"crowded": true,
+"hamlet": true,
+"people": 30,
+"stock": {"food": 40, "mud": 6, "reed": 10, "stone": 6, "tools": 5, "turf": 6, "wood": 30},
+"title": "Refuge"
+}, {
+"at": Vector2(-3.95, -2.15),
+"cells": [["hut", "food_storage", "storage"], ["quarry"], ["gatherers", "carpenter"]],
+"crafts": ["carpenter", "mason"],
+"people": 6,
+"side": Vector2(-0.8, 0.4),
+"stock": {"food": 20, "mud": 6, "stone": 30, "tools": 4, "wood": 40},
+"title": "Quarry"
+}])
+rim_height = 5.2
+terrain_amplitude = 2.6
+terrain_frequency = 0.12
+hill_bumps = 1.05
+basin_lift = 0.9
+water_level = -0.75
+terrain_resolution = 0.48
+cliff_relief = 7
+cliff_front = 3
+cliff_texture = 5
+cliff_brightness = 0.88
+cliff_contrast = 0.77
+river_width = 3.8
+river_depth = 0.8
+road_width = 1.35
+hamlet_dist = Vector2(3.4, 5.6)
+hamlet_dist_best = 4.2
+nest_clear = 2.5
+nest_quiet = 2.0
+stinger_raid = 7
+forest_amount = 0.32
+lush_amount = 0.8
+swamp_amount = 0.53
+field_amount = 0.03
+flower_amount = 0.06
+rock_amount = 0.29
+
+[node name="SplinteredBog" instance=ExtResource("1_sandbox")]
+script = ExtResource("5_level")
+random_start_seed = false
+
+[node name="Land" parent="." index="2"]
+settings = SubResource("Settings_highlands")
+
+[node name="NeskonsVillage" type="Node3D" parent="Land"]
+script = ExtResource("3_neskon")
+place = Vector2(-1.55, 9.3)
+
+[node name="ThreePlaces" type="Node3D" parent="Land"]
+script = ExtResource("4_places")
+
+[node name="LastWatch" type="Node3D" parent="Land"]
+script = ExtResource("4_watch")
