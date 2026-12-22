@@ -62,6 +62,11 @@ extends LevelProp
 	set(v):
 		open = v
 		queue_rebuild()
+## Fill a closed doorway with planks, iron straps and ring pulls.
+@export var timber_door := false:
+	set(v):
+		timber_door = v
+		queue_rebuild()
 ## The gable holds a lit wheel window instead of the medallion, crockets
 ## climb its edges and a finial stands on its point.
 @export var rose := false:
@@ -129,7 +134,10 @@ func _build(k: MeshKit) -> void:
 		var lit := beyond.r + beyond.g + beyond.b > 0.0
 		if lit:
 			k.tint = beyond
-		k.extrude(hole, back + 0.06, back + 0.06, MeshKit.MAT_GLOW if lit else MeshKit.MAT_VOID, -1, false)
+		if timber_door and not open:
+			_timber_door(k, hole, back)
+		else:
+			k.extrude(hole, back + 0.06, back + 0.06, MeshKit.MAT_GLOW if lit else MeshKit.MAT_VOID, -1, false)
 		k.tint = tint
 	# Colonettes in the outer jambs.
 	var w0 := opening_width + (orders - 1) * ORDER_STEP
@@ -164,6 +172,31 @@ func _build(k: MeshKit) -> void:
 		var h := (steps - i) * step_rise
 		var w := w0 + 0.9 + i * 0.6
 		k.box(Vector3(0, h * 0.5, front + (i + 0.5) * step_depth), Vector3(w, h, step_depth), MeshKit.MAT_BLOCKS, MeshKit.MAT_SLAB)
+
+
+func _timber_door(k: MeshKit, outline: PackedVector2Array, back: float) -> void:
+	var width := opening_width
+	var face := back + 0.08
+	k.tint = Color(0.83, 0.74, 0.63)
+	k.extrude(outline, face, face, MeshKit.MAT_WOOD, -1, false)
+	var planks := maxi(2, roundi(width / 0.3))
+	for i in range(1, planks):
+		var x := width * (float(i) / planks - 0.5)
+		var top := spring + sqrt(width * width - pow(absf(x) + width * 0.5, 2.0))
+		k.box(Vector3(x, top * 0.5, face + 0.015), Vector3(0.026, top, 0.026), MeshKit.MAT_WOOD)
+	k.tint = Color.WHITE
+	for side in [-1.0, 1.0]:
+		for height in [spring * 0.3, spring * 0.82]:
+			k.box(Vector3(side * width * 0.27, height, face + 0.04), Vector3(width * 0.4, 0.09, 0.06), MeshKit.MAT_IRON)
+		var at := Vector3(side * width * 0.12, spring * 0.42, face + 0.07)
+		for i in 8:
+			var a := TAU * i / 8.0
+			var b := TAU * (i + 1) / 8.0
+			var start := at + Vector3(cos(a), sin(a), 0) * 0.09
+			var end := at + Vector3(cos(b), sin(b), 0) * 0.09
+			k.xf = MeshKit.along(start, end)
+			k.prism(Vector3.ZERO, 0.018, 0.018, start.distance_to(end), 5, MeshKit.MAT_IRON)
+	k.xf = Transform3D.IDENTITY
 
 
 ## The wheel window filling the gable (its face at local z `zf`): a moulded

@@ -1,7 +1,7 @@
 class_name GridGround
 extends LevelGround
 ## A hand-built level's ground, described with shapes: a flat floor (height
-## 0) inside `bounds`, raised platforms the player rides up onto (discs and
+## `base_height`) inside `bounds`, raised platforms the player rides up onto (discs and
 ## boxes: a dais, steps, a terrace, a bridge's deck) and solids he rides
 ## around (circles and boxes: pillars, walls, rails). Warm spots (fires)
 ## heal him faster.
@@ -35,6 +35,7 @@ const BUCKET := 4.0
 
 ## Where the floor is: outside it nothing is walkable.
 var bounds := Rect2(-20, -20, 40, 40)
+var base_height := 0.0
 ## Camera pan radius (Level sets it).
 var pan_extent := 20.0
 ## Whose height picks among stacked surfaces (the player).
@@ -52,13 +53,23 @@ var _origin := Vector2i.ZERO
 var _size := Vector2i.ZERO
 var _cell_ids: Array = []    # per cell: PackedInt32Array of path points
 var _point_h := PackedFloat32Array()
-var _min_h := 0.0
-var _max_h := 0.0
+var _min_h := INF
+var _max_h := -INF
 var _last_hit := Vector3(INF, 0.0, INF)
 
 
 func add_solid_circle(c: Vector2, r: float, lo := -INF, hi := INF) -> void:
 	_solids.append({kind = &"circle", c = c, r = r, lo = lo, hi = hi})
+
+
+## A closed, possibly concave footprint, such as an irregular pond.
+func add_solid_polygon(points: PackedVector2Array, lo := -INF, hi := INF) -> void:
+	if points.size() < 3:
+		return
+	var box := Rect2(points[0], Vector2.ZERO)
+	for p in points:
+		box = box.expand(p)
+	_solids.append({kind = &"polygon", c = box.get_center(), half = box.size * 0.5, points = points, lo = lo, hi = hi})
 
 
 ## A solid box: `half` its half size, turned `angle` (radians, as a node's
@@ -98,7 +109,7 @@ func add_warm_spot(c: Vector2, r: float) -> void:
 
 ## The surfaces at p: [[top, bottom], ...] - the floor (0) first.
 func _surfaces_at(p: Vector2) -> Array:
-	var out := [[0.0, -INF]]
+	var out := [[base_height, -INF]]
 	for i: int in _raised_buckets.get(_bucket_of(p), []):
 		var s: Dictionary = _raised[i]
 		if _inside(s, p, 0.0):
@@ -157,15 +168,16 @@ func height_near(p: Vector2, ref: float) -> float:
 
 
 func height_range() -> Vector2:
-	return Vector2(_min_h, _max_h)
+	return Vector2(minf(base_height, _min_h), maxf(base_height, _max_h))
 
 
 ## Where a ray (world space) first meets a surface from above, or null.
 func raycast(origin: Vector3, dir: Vector3) -> Variant:
 	if dir.y > -1e-4:
 		return null
-	var t := maxf((_max_h + 0.5 - origin.y) / dir.y, 0.0)
-	var t_end := (_min_h - 0.5 - origin.y) / dir.y
+	var heights := height_range()
+	var t := maxf((heights.y + 0.5 - origin.y) / dir.y, 0.0)
+	var t_end := (heights.x - 0.5 - origin.y) / dir.y
 	var dt := 0.06 / maxf(Vector2(dir.x, dir.z).length(), absf(dir.y))
 	var prev_y := origin.y + dir.y * t
 	while t <= t_end:
@@ -193,7 +205,7 @@ func bake() -> void:
 	for s in _raised:
 		for i in _cells_of(s, 0.0):
 			if surf[i] == null:
-				surf[i] = [[0.0, -INF]]
+				surf[i] = [[base_height, -INF]]
 			surf[i].append([s.h, s.bottom])
 	# Solids: at every height (the cell is shut), or from lo to hi.
 	var shut := PackedByteArray()
@@ -214,7 +226,7 @@ func bake() -> void:
 	_point_h = PackedFloat32Array()
 	_cell_ids = []
 	_cell_ids.resize(n)
-	var floor_only := [[0.0, -INF]]
+	var floor_only := [[base_height, -INF]]
 	var id := 0
 	for i in n:
 		var ids := PackedInt32Array()
@@ -433,6 +445,15 @@ func _reach(s: Dictionary) -> float:
 func _inside(s: Dictionary, p: Vector2, grow: float) -> bool:
 	if s.kind == &"circle":
 		return p.distance_to(s.c) < s.r + grow
+	if s.kind == &"polygon":
+		var points: PackedVector2Array = s.points
+		if Geometry2D.is_point_in_polygon(p, points):
+			return true
+		for i in points.size():
+			var nearest := Geometry2D.get_closest_point_to_segment(p, points[i], points[(i + 1) % points.size()])
+			if p.distance_squared_to(nearest) < grow * grow:
+				return true
+		return false
 	# Into the box's own frame (rotation.y turns +x toward -z, i.e. map y).
 	var q: Vector2 = (p - s.c).rotated(s.angle)
 	var half: Vector2 = s.half

@@ -38,7 +38,11 @@ uniform vec3 view_back = vec3(0.0, 0.0, 1.0);
 uniform float cut_radius = 2.0;
 // Book spines (MAT_BOOKS): bindings, a gilt band now and then.
 uniform vec3 book_shelf : source_color = vec3(0.16, 0.1, 0.06);
+#ifdef LEVEL_FADE_CUTAWAY
 instance uniform float cutaway = 0.0;
+#else
+const float cutaway = 0.0;
+#endif
 // Edges: inside this area (world x, z min; x, z max) above edge_from (world
 // y) form reads from the dark: boxes' faces get a shaded foot and corners
 // and a faint lit arris (MeshKit's face corners in UV2), what the sun
@@ -473,7 +477,7 @@ void fragment() {
 	// Candle and fire light (mood_glow), the murk of the depths.
 	vec3 glow = glow_count > 0 ? mood_glow(world_pos, world_nrm, PX_ANCHOR) : vec3(0.0);
 	glow += mood_lift(world_pos);
-	float murk = mood_murk(world_pos, PX_ANCHOR);
+	float murk = mood_murk(world_pos);
 	if (mat == 3) {
 		ALBEDO = vec3(0.0);
 		EMISSION = void_color;

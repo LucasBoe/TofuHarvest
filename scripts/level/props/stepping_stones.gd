@@ -35,7 +35,7 @@ func _init() -> void:
 
 
 func _build(k: MeshKit) -> void:
-	if points.size() < 2:
+	if points.size() < 2 or stone_size <= 0.0:
 		return
 	var rng := RandomNumberGenerator.new()
 	rng.seed = stone_seed

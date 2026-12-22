@@ -42,7 +42,7 @@ func _build(_k: MeshKit) -> void:
 
 ## Override for another material than the stone.
 func _material() -> Material:
-	return LevelMaterials.stone()
+	return LevelMaterials.stone(LevelMaterials.uses_cutaway(self))
 
 
 ## Override: the prop's footprint on the ground (GridGround).

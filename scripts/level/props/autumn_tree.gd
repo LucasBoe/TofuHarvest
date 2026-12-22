@@ -96,7 +96,7 @@ func _ready() -> void:
 
 
 func _material() -> Material:
-	return LevelMaterials.leaves()
+	return LevelMaterials.leaves(LevelMaterials.uses_cutaway(self))
 
 
 ## Where the crown's middle is (local).

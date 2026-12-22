@@ -7,7 +7,10 @@ extends Node3D
 ## level brings everything else.
 ##
 ## A hand-built level scene: a script extending Level on its root, with a
-## WorldEnvironment, lights and the environment as children.
+## WorldEnvironment, lights and the environment as children. The
+## WorldEnvironment uses the shared map look (MapLook,
+## scenes/levels/map_environment.tres) unless a reason for its own is written
+## into its "look_exception" metadata (the prologue's own lights and mood).
 ##   - Props in group &"ground_shape" (add_to_ground) make up its ground
 ##     (a GridGround over `bounds`); override _make_ground() for another kind.
 ##   - A Marker3D named "Spawn" places the player, one named "CameraStart"
@@ -56,6 +59,8 @@ signal cutscene_changed(on: bool)
 
 ## The walkable floor (GridGround bounds).
 @export var bounds := Rect2(-20, -20, 40, 40)
+## Height of the ground outside the platforms and terraces.
+@export var base_ground_height := 0.0
 ## The camera may pan this far from the origin.
 @export var pan_extent := 20.0
 ## Widest regular zoom (view height, world units); one extra-wide step
@@ -108,6 +113,7 @@ static var next_args: Variant = null
 
 
 func _ready() -> void:
+	MapLook.check(self) # (before anything changes the environment)
 	args = user_args()
 	if next_args is Dictionary:
 		args = next_args
@@ -187,6 +193,7 @@ func _ready() -> void:
 func _make_ground() -> LevelGround:
 	var g := GridGround.new()
 	g.bounds = bounds
+	g.base_height = base_ground_height
 	g.pan_extent = pan_extent
 	for n in get_tree().get_nodes_in_group(&"ground_shape"):
 		if is_ancestor_of(n) and n.has_method("add_to_ground"):
@@ -198,6 +205,7 @@ func _make_ground() -> LevelGround:
 ## How far the camera may pan (the ground's extent) and zoom out.
 func _fit_camera() -> void:
 	rig.bounds_radius = ground.extent()
+	rig.min_ground_height = minf(base_ground_height, 0.0)
 	rig.set_max_view_height(max_view_height)
 
 

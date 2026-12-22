@@ -2,8 +2,8 @@
 class_name Carpet
 extends LevelProp
 ## Carpet runners on a floor, all in one mesh: each a rectangle (local x0,
-## z0, x1, z1) of red cloth with a gilt border and a gilt motif - a tree
-## of branching lines - repeated down its length. Not solid.
+## z0, x1, z1) of red cloth with a gilt border and the wall banner's crest
+## repeated down its length. Not solid.
 
 @export var runners: PackedVector4Array = []:
 	set(v):
@@ -24,10 +24,17 @@ extends LevelProp
 
 const PX := 0.09
 const T := 0.02
+const BANNER_ART := preload("res://sprites/level/banner.png")
+# The crest and a plain cloth pixel in the 14 × 32 banner artwork.
+const CREST_RECT := Rect2i(3, 8, 8, 12)
+const CLOTH_SAMPLE := Vector2i(3, 7)
 
 
 func _build(k: MeshKit) -> void:
 	var C := MeshKit.MAT_CLOTH
+	var banner := BANNER_ART.get_image()
+	var crest := banner.get_region(CREST_RECT)
+	var backing := banner.get_pixelv(CLOTH_SAMPLE)
 	for r in runners:
 		var x0 := minf(r.x, r.z)
 		var x1 := maxf(r.x, r.z)
@@ -53,22 +60,29 @@ func _build(k: MeshKit) -> void:
 		if motif_every <= 0.0 or w < 1.0:
 			continue
 		var n := maxi(1, floori(l / motif_every))
+		var crest_height := minf(w * 0.64, minf(1.8, l / n - PX * 4.0))
+		if crest_height <= 0.0:
+			continue
 		for i in n:
 			var z := -l * 0.5 + (i + 0.5) * l / n
-			_tree(k, Vector3(0, T + 0.004, z), minf(w * 0.32, 0.9))
+			_crest(k, Vector3(0, T + 0.008, z), crest_height, crest, backing)
 	k.xf = Transform3D.IDENTITY
 
 
-## A gilt tree a texel wide: a trunk along z, branches forking off it.
-func _tree(k: MeshKit, at: Vector3, s: float) -> void:
-	var C := MeshKit.MAT_CLOTH
-	k.box(at, Vector3(PX, 0.008, s * 2.0), C)
-	for j in 3:
-		var z := at.z - s * 0.8 + j * s * 0.55
-		var bl := s * (0.9 - j * 0.2)
-		for sx: float in [-1.0, 1.0]:
-			# Branches: stepped diagonals, a texel at a time.
-			var steps := maxi(1, floori(bl / PX))
-			for q in steps:
-				k.box(Vector3(at.x + sx * (q + 1) * PX, at.y, z - q * PX * 0.7), Vector3(PX, 0.008, PX), C)
-	k.box(at + Vector3(0, 0, s * 1.05), Vector3(s * 0.7, 0.008, PX), C)
+## Lay each crest pixel into the carpet, leaving the banner's backing out.
+func _crest(k: MeshKit, at: Vector3, height: float, art: Image, backing: Color) -> void:
+	var size := art.get_size()
+	var pixel := height / size.y
+	var origin := at - Vector3(size.x, 0, size.y) * pixel * 0.5
+	for y in size.y:
+		for x in size.x:
+			var ink := art.get_pixel(x, y)
+			if ink.a < 0.5 or ink.is_equal_approx(backing):
+				continue
+			k.tint = ink
+			var a := origin + Vector3(x, 0, y) * pixel
+			var b := a + Vector3.RIGHT * pixel
+			var d := a + Vector3.BACK * pixel
+			var c := d + Vector3.RIGHT * pixel
+			k.quad(a, b, c, d, Vector2(a.x, a.z), Vector2(b.x, b.z), Vector2(c.x, c.z), Vector2(d.x, d.z),
+				Vector3.UP, MeshKit.MAT_CLOTH)

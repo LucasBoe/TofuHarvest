@@ -37,13 +37,17 @@ uniform vec3 meadow_bare : source_color = vec3(0.19, 0.15, 0.1);
 // Trodden trails through a meadow (worn SteppingStones): legs a.xy -> b.zw
 // (world x, z), each this wide; bare earth, the grass frayed at the edges,
 // few leaves on it.
-uniform vec4 trails[16];
-uniform float trail_width[16];
+uniform vec4 trails[40];
+uniform float trail_width[40];
 uniform int trail_count = 0;
 uniform vec3 trail_soil : source_color = vec3(0.27, 0.21, 0.14);
 // Ponds: xy = middle, zw = radii (world x, z).
 uniform vec4 ponds[4];
 uniform int pond_count = 0;
+// An authored shoreline, its vertices and bounding rectangle (world x/z).
+uniform vec2 pond_outline[64];
+uniform int pond_outline_count = 0;
+uniform vec4 pond_outline_bounds;
 uniform vec3 water_deep : source_color = vec3(0.07, 0.2, 0.25);
 uniform vec3 water_shallow : source_color = vec3(0.16, 0.34, 0.36);
 uniform vec3 water_sky : source_color = vec3(0.46, 0.6, 0.66);
@@ -149,7 +153,7 @@ void fragment() {
 	}
 	bed_d += (vnoise(P * 2.1 + 7.0) - 0.5) * 0.3;
 	// On a trail: how far in from its ragged edge, 0 (off it) .. 1 (its middle).
-	float trail_in = 0.0;
+	float trail_in = -1.0;
 	for (int i = 0; i < trail_count; i++) {
 		vec2 a = trails[i].xy;
 		vec2 ab = trails[i].zw - a;
@@ -160,6 +164,7 @@ void fragment() {
 	if (trail_count > 0) {
 		trail_in = clamp(trail_in + (vnoise(P * 1.6 + 5.0) - 0.5) * 0.6, 0.0, 1.0);
 	}
+	trail_in = max(trail_in, 0.0);
 	// In a pond: how far from the shore (inside: negative), ragged.
 	float pond_d = 1000.0;
 	vec4 pond = vec4(0.0);
@@ -169,6 +174,26 @@ void fragment() {
 		if (d < pond_d) {
 			pond_d = d;
 			pond = ponds[i];
+		}
+	}
+	if (pond_outline_count >= 3 && all(greaterThanEqual(P, pond_outline_bounds.xy - vec2(1.0))) && all(lessThanEqual(P, pond_outline_bounds.zw + vec2(1.0)))) {
+		float closest = 1000.0;
+		bool wet = false;
+		vec2 a = pond_outline[pond_outline_count - 1];
+		for (int i = 0; i < pond_outline_count; i++) {
+			vec2 b = pond_outline[i];
+			vec2 ab = b - a;
+			float t = clamp(dot(P - a, ab) / max(dot(ab, ab), 0.0001), 0.0, 1.0);
+			closest = min(closest, length(P - a - ab * t));
+			if ((a.y > P.y) != (b.y > P.y)) {
+				if (P.x < a.x + (P.y - a.y) * ab.x / ab.y) wet = !wet;
+			}
+			a = b;
+		}
+		float d = wet ? -closest : closest;
+		if (d < pond_d) {
+			pond_d = d;
+			pond = vec4((pond_outline_bounds.xy + pond_outline_bounds.zw) * 0.5, (pond_outline_bounds.zw - pond_outline_bounds.xy) * 0.5);
 		}
 	}
 	pond_d += (vnoise(P * 0.9 + 40.0) - 0.5) * 0.7;
@@ -393,7 +418,7 @@ void fragment() {
 	// Candle and fire light, the murk of the depths (level_mood).
 	vec3 glow = glow_count > 0 ? mood_glow(world_pos, vec3(0.0, 1.0, 0.0), PX_ANCHOR) : vec3(0.0);
 	glow += mood_lift(world_pos);
-	float murk = mood_murk(world_pos, PX_ANCHOR);
+	float murk = mood_murk(world_pos);
 	EMISSION = emit + ALBEDO * glow * (1.0 - murk * 0.5);
 	ALBEDO *= 1.0 - murk;
 	EMISSION = EMISSION * (1.0 - murk * 0.6) + murk_color * murk;

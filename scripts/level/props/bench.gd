@@ -12,10 +12,21 @@ extends LevelProp
 	set(v):
 		tint = v
 		queue_rebuild()
+@export var stone := false:
+	set(v):
+		stone = v
+		queue_rebuild()
 
 
 func _build(k: MeshKit) -> void:
 	k.tint = tint
+	if stone:
+		for sx: float in [-1.0, 1.0]:
+			var x := sx * (length * 0.5 - 0.32)
+			k.box(Vector3(x, 0.23, 0), Vector3(0.35, 0.46, 0.53), MeshKit.MAT_BLOCKS)
+			k.box(Vector3(x, 0.07, 0), Vector3(0.46, 0.14, 0.64), MeshKit.MAT_TRIM)
+		k.box(Vector3(0, 0.54, 0), Vector3(length, 0.18, 0.68), MeshKit.MAT_TRIM, MeshKit.MAT_SLAB)
+		return
 	var I := MeshKit.MAT_IRON
 	var W := MeshKit.MAT_WOOD
 	var hx := length * 0.5 - 0.12

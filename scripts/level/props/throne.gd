@@ -18,11 +18,10 @@ extends LevelProp
 	set(v):
 		tint = v
 		queue_rebuild()
-## A gilt emblem on the throne's cloth back (a tree, as the carpets'
-## motif; the curtain behind hides under the canopy from the level camera)
-## and a hem down the curtain, the thread catching the firelight (lit as
-## lantern glass, by the level's glass glow - it all hangs in the shade);
-## its red: how bright. Transparent: none.
+## A gilt tree on the throne's cloth back and a gilt hem on the curtain.
+## The canopy hides the curtain from the level camera. The thread uses
+## the lantern-glass glow, with brightness set by the red channel.
+## Transparent disables the gilt.
 @export var emblem := Color(0, 0, 0, 0):
 	set(v):
 		emblem = v
@@ -87,8 +86,8 @@ func _build(k: MeshKit) -> void:
 			k.box(Vector3(sx * (px - 0.1), y + CANOPY_H * 0.5, 0.1 - pz + 0.035), Vector3(PX, CANOPY_H - 0.6, 0.012), MeshKit.MAT_GLASS)
 
 
-## A gilt tree a texel wide, upright on the curtain: trunk, stepped
-## branches, roots, as the carpets' motif.
+## A gilt tree upright on the curtain, with a texel-wide trunk,
+## stepped branches and roots.
 func _tree(k: MeshKit, at: Vector3, s: float) -> void:
 	var C := MeshKit.MAT_GLASS
 	k.box(at, Vector3(PX, s * 2.0, 0.012), C)

@@ -97,6 +97,10 @@ const CUT_STRIP := 0.5
 	set(v):
 		leaves = v
 		_refresh()
+@export var trail_soil := Color(0.27, 0.21, 0.14):
+	set(v):
+		trail_soil = v
+		_refresh()
 ## Scales the floor's colors (darker, cooler stone in a shaded court).
 @export var tint := Color.WHITE:
 	set(v):
@@ -162,11 +166,23 @@ func _refresh() -> void:
 	_mat.set_shader_parameter("meadow", meadow)
 	_mat.set_shader_parameter("floor_tint", tint)
 	var ps := PackedVector4Array()
+	var outline := PackedVector2Array()
+	var outline_bounds := Rect2()
 	for p in get_tree().get_nodes_in_group(&"pond"):
-		if ps.size() < 4 and p is Pond and _in_my_level(p):
+		if not p is Pond or not _in_my_level(p) or absf(p.global_position.y - global_position.y) > 0.5:
+			continue
+		if p.shore.size() >= 3 and outline.is_empty():
+			outline = p.world_shore()
+			outline_bounds = Rect2(outline[0], Vector2.ZERO)
+			for q in outline:
+				outline_bounds = outline_bounds.expand(q)
+		elif p.shore.size() < 3 and ps.size() < 4:
 			ps.append(Vector4(p.global_position.x, p.global_position.z, p.radius.x, p.radius.y))
 	_mat.set_shader_parameter("ponds", ps)
 	_mat.set_shader_parameter("pond_count", ps.size())
+	_mat.set_shader_parameter("pond_outline", outline)
+	_mat.set_shader_parameter("pond_outline_count", outline.size())
+	_mat.set_shader_parameter("pond_outline_bounds", Vector4(outline_bounds.position.x, outline_bounds.position.y, outline_bounds.end.x, outline_bounds.end.y))
 	var trees := PackedVector3Array()
 	for t in get_tree().get_nodes_in_group(&"autumn_tree"):
 		# Trees drop leaves around them (not shrubs); as many as the shader takes.
@@ -185,7 +201,7 @@ func _refresh() -> void:
 			continue
 		var pts: PackedVector2Array = n.points
 		for i in pts.size() - 1:
-			if trails.size() < 16:
+			if trails.size() < 40:
 				var a: Vector3 = n.global_transform * Vector3(pts[i].x, 0, pts[i].y)
 				var b: Vector3 = n.global_transform * Vector3(pts[i + 1].x, 0, pts[i + 1].y)
 				trails.append(Vector4(a.x, a.z, b.x, b.z))
@@ -193,6 +209,7 @@ func _refresh() -> void:
 	_mat.set_shader_parameter("trails", trails)
 	_mat.set_shader_parameter("trail_width", widths)
 	_mat.set_shader_parameter("trail_count", trails.size())
+	_mat.set_shader_parameter("trail_soil", trail_soil)
 
 
 ## The area minus its holes, as rectangles (world x, z): the grid their
@@ -319,6 +336,6 @@ func _in_my_level(n: Node) -> bool:
 ## A floor with an `area` above the ground is a terrace: the player rides on
 ## it at its height.
 func add_to_ground(g: GridGround) -> void:
-	if area.has_area() and global_position.y > 0.01:
+	if area.has_area() and global_position.y > g.base_height + 0.01:
 		for r in _ground_rects():
 			g.add_raised_box(r.get_center(), r.size * 0.5, global_position.y)

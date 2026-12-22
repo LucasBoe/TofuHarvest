@@ -75,6 +75,11 @@ extends LevelProp
 	set(v):
 		battlements = v
 		queue_rebuild()
+## A pitched slate cap above the crown, tapering to a bronze finial.
+@export_range(0.0, 20.0) var spire_height := 0.0:
+	set(v):
+		spire_height = v
+		queue_rebuild()
 @export var solid := true
 @export var tint := Color.WHITE:
 	set(v):
@@ -137,6 +142,28 @@ func _build(k: MeshKit) -> void:
 		k.box(Vector3(0, h, 0), Vector3(size.x + OVERHANG * 2.0, 0.5, size.z + OVERHANG * 2.0), MeshKit.MAT_BLOCKS, MeshKit.MAT_SLAB)
 	else:
 		k.box(Vector3(0, h + 0.1, 0), Vector3(size.x + 0.2, 0.2, size.z + 0.2), MeshKit.MAT_TRIM, MeshKit.MAT_SLAB)
+	if spire_height > 0.0:
+		_spire(k, h)
+
+
+func _spire(k: MeshKit, h: float) -> void:
+	var half := Vector2(size.x, size.z) * 0.5 + Vector2.ONE * 0.35
+	var base := h + 0.17
+	var tip := Vector3(0, base + spire_height, 0)
+	var eaves := [
+		Vector3(-half.x, base, half.y), Vector3(half.x, base, half.y),
+		Vector3(half.x, base, -half.y), Vector3(-half.x, base, -half.y),
+	]
+	k.box(Vector3(0, base, 0), Vector3(half.x * 2.0, 0.18, half.y * 2.0), MeshKit.MAT_SLATE, MeshKit.MAT_SLAB)
+	for i in eaves.size():
+		var a: Vector3 = eaves[i]
+		var b: Vector3 = eaves[(i + 1) % eaves.size()]
+		var width := a.distance_to(b)
+		var slope := ((a + b) * 0.5).distance_to(tip)
+		var normal := (b - a).cross(tip - a).normalized()
+		k.tri(a, b, tip, Vector2(0, slope), Vector2(width, slope), Vector2(width * 0.5, 0), normal, MeshKit.MAT_SLATE)
+	k.prism(tip - Vector3.UP * 0.22, 0.16, 0.1, 0.7, 8, MeshKit.MAT_METAL)
+	k.prism(tip + Vector3.UP * 0.48, 0.11, 0.0, 0.38, 8, MeshKit.MAT_METAL)
 
 
 ## Rows of lancets on the face at local z = hd (in k's frame), between the

@@ -52,6 +52,10 @@ extends LevelProp
 	set(v):
 		roof_height = v
 		queue_rebuild()
+@export var roof_tint := Color.WHITE:
+	set(v):
+		roof_tint = v
+		queue_rebuild()
 ## Bays (counted from the one at `bay_origin`, negative to the left) with a
 ## gable rising through the eaves.
 @export var gables: PackedInt32Array = []:
@@ -76,6 +80,11 @@ extends LevelProp
 @export var buttresses := true:
 	set(v):
 		buttresses = v
+		queue_rebuild()
+## Plaster and timber framing on the front wall above the ground floor.
+@export var timber_upper := false:
+	set(v):
+		timber_upper = v
 		queue_rebuild()
 @export_range(0, 6) var chimneys := 2:
 	set(v):
@@ -150,6 +159,8 @@ func _build(k: MeshKit) -> void:
 	k.box(Vector3(0, e - 0.2, -depth * 0.5 + 0.1), Vector3(length + 0.2, 0.4, depth + 0.4), MeshKit.MAT_TRIM)
 	_roof(k, e)
 	var bays := _bays()
+	if timber_upper and storeys > 1:
+		_timber_front(k, bays)
 	# Windows: taller below, shorter up top.
 	for s in storeys:
 		var y0 := s * storey_height
@@ -213,17 +224,42 @@ func _roof(k: MeshKit, e: float) -> void:
 	var nb := Vector3(0, run, -r).normalized()
 	var front := ov
 	var back := -depth - ov
+	k.tint = tint * roof_tint
 	k.quad(Vector3(-half, e, front), Vector3(half, e, front), Vector3(half, e + r, zr), Vector3(-half, e + r, zr),
 		Vector2(-half, slope_len), Vector2(half, slope_len), Vector2(half, 0), Vector2(-half, 0), nf, MeshKit.MAT_SLATE)
 	k.quad(Vector3(half, e, back), Vector3(-half, e, back), Vector3(-half, e + r, zr), Vector3(half, e + r, zr),
 		Vector2(half, slope_len), Vector2(-half, slope_len), Vector2(-half, 0), Vector2(half, 0), nb, MeshKit.MAT_SLATE)
 	# Ridge capping, gable walls with coping.
 	k.box(Vector3(0, e + r + 0.06, zr), Vector3(length + 0.4, 0.16, 0.3), MeshKit.MAT_SLATE)
+	k.tint = tint
 	for sx: float in [-1.0, 1.0]:
 		var x := sx * length * 0.5
 		k.tri(Vector3(x, e, 0.0), Vector3(x, e, -depth), Vector3(x, e + r, zr),
 			Vector2(0.0, e), Vector2(depth, e), Vector2(depth * 0.5, e + r), Vector3(sx, 0, 0), MeshKit.MAT_BLOCKS)
 		k.prism(Vector3(x, e + r, zr), 0.28, 0.0, 1.4, 4, MeshKit.MAT_TRIM, -1, false, PI * 0.25)
+
+
+func _timber_front(k: MeshKit, bays: Array[float]) -> void:
+	var old := k.xf
+	for floor_index in range(1, storeys):
+		var bottom := floor_index * storey_height
+		var mid := bottom + storey_height * 0.5
+		k.tint = tint * Color(0.82, 0.75, 0.63)
+		k.box(Vector3(0, mid, 0.002), Vector3(length - 0.16, storey_height - 0.14, 0.03), MeshKit.MAT_CLOTH)
+		k.tint = Color(0.66, 0.60, 0.54)
+		k.box(Vector3(0, bottom + 0.16, 0.17), Vector3(length, 0.22, 0.12), MeshKit.MAT_WOOD)
+		k.box(Vector3(0, bottom + storey_height - 0.27, 0.12), Vector3(length, 0.18, 0.16), MeshKit.MAT_WOOD)
+		for x in bays:
+			var edge := x - bay * 0.5
+			k.box(Vector3(edge, mid, 0.11), Vector3(0.21, storey_height - 0.6, 0.18), MeshKit.MAT_WOOD)
+			var start := Vector3(edge, bottom + 0.35, 0.11)
+			var end := start + Vector3(bay * 0.27, storey_height * 0.54, 0)
+			k.xf = old * MeshKit.along(start, end)
+			k.box(Vector3.UP * start.distance_to(end) * 0.5, Vector3(0.16, start.distance_to(end), 0.16), MeshKit.MAT_WOOD)
+			k.xf = old
+		if not bays.is_empty():
+			k.box(Vector3(bays[-1] + bay * 0.5, mid, 0.11), Vector3(0.21, storey_height - 0.6, 0.18), MeshKit.MAT_WOOD)
+	k.tint = tint
 
 
 func _window(k: MeshKit, at: Vector3, w: float, apex: float, on: bool) -> void:
@@ -275,10 +311,12 @@ func _gable(k: MeshKit, gx: float, e: float, rng: RandomNumberGenerator) -> void
 	var y0 := e - 0.4
 	var apex_f := Vector3(gx, y0 + gh + 0.1, 0.12)
 	var apex_b := Vector3(gx, y0 + gh + 0.1, zm)
+	k.tint = tint * roof_tint
 	for sx: float in [-1.0, 1.0]:
 		var eave := Vector3(gx + sx * (gw * 0.5 + 0.15), y0 - 0.05, 0.12)
 		var n := Vector3(sx * gh, gw * 0.5, 0).normalized()
 		k.tri(eave, apex_f, apex_b, Vector2(0, 0), Vector2(gw * 0.6, 0), Vector2(gw * 0.6, -zm), n, MeshKit.MAT_SLATE)
+	k.tint = tint
 	_window(k, Vector3(gx, y0 + 0.35, 0.04), window_width * 0.7, gh * 0.55, rng.randf() < lit)
 	k.prism(Vector3(gx, y0 + gh, 0.0), 0.2, 0.0, 1.0, 4, MeshKit.MAT_TRIM, -1, false, PI * 0.25)
 

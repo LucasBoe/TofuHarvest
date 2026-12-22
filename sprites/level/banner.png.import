@@ -3,20 +3,19 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://6s45vwsgsamd"
-path.s3tc="res://.godot/imported/banner.png-8c901ad005994d710e48d60c80b041e3.s3tc.ctex"
+path="res://.godot/imported/banner.png-8c901ad005994d710e48d60c80b041e3.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
-"vram_texture": true
+"vram_texture": false
 }
 
 [deps]
 
 source_file="res://sprites/level/banner.png"
-dest_files=["res://.godot/imported/banner.png-8c901ad005994d710e48d60c80b041e3.s3tc.ctex"]
+dest_files=["res://.godot/imported/banner.png-8c901ad005994d710e48d60c80b041e3.ctex"]
 
 [params]
 
-compress/mode=2
+compress/mode=0
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0

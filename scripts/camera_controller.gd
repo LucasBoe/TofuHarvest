@@ -87,6 +87,7 @@ var _far_zoom_blend := 0.0
 var camera: Camera3D
 ## Terrain height lookup (Callable(Vector2) -> float); the rig rides on it.
 var ground_height: Callable
+var min_ground_height := 0.0
 
 ## Following survives rotation / zoom; manually panning releases it.
 var follow_target: Node3D
@@ -517,7 +518,7 @@ func _ground_level(at: Vector2) -> float:
 	var sum := 0.0
 	for o: Vector2 in [Vector2.ZERO, Vector2(r, 0), Vector2(-r, 0), Vector2(0, r), Vector2(0, -r),
 			Vector2(r, r) * 0.7, Vector2(-r, r) * 0.7, Vector2(r, -r) * 0.7, Vector2(-r, -r) * 0.7]:
-		sum += maxf(ground_height.call(at + o), 0.0)
+		sum += maxf(ground_height.call(at + o), min_ground_height)
 	return sum / 9.0
 
 

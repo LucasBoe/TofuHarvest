@@ -30,10 +30,10 @@ const HAND_HEIGHT := 0.55
 const HAND_REACH := 0.3
 ## His throw row's frame rate; the pebble leaves on its second frame.
 const THROW_FPS := 10.0
-## Within this of the water's edge (the pond's oval, m) he throws from where
+## Within this of the water's edge (m) he throws from where
 ## he stands; farther, he walks to it first.
 const STAND_OUT := 0.6
-## Clicks count this far outside the oval (its shore is ragged); touches
+## Clicks count this far outside the shore (its edge is ragged); touches
 ## stay this far inside it.
 const CLICK_OUT := 0.1
 const WET_IN := 0.45
@@ -90,7 +90,7 @@ func map_position() -> Vector2:
 
 ## A click at map point `p` is on the pond's water.
 func accepts(p: Vector2) -> bool:
-	return _pond() != null and _oval(p, CLICK_OUT) <= 1.0
+	return _pond() != null and _within_shore(p, CLICK_OUT)
 
 
 ## The water under the cursor (Vector3), or null - also while a stone is
@@ -121,7 +121,7 @@ func throw_at(by: PlayerRider, target: Vector2) -> int:
 		return -1
 	throwing = true
 	target = _inside(target, WET_IN)
-	if _oval(by.map_position(), STAND_OUT) > 1.0 and _edge_is_nearer(by, target):
+	if not _within_shore(by.map_position(), STAND_OUT) and _edge_is_nearer(by, target):
 		by.walk_to(_edge_on_way(by.map_position(), target))
 		var orders := by.walk_orders
 		while by.is_moving() and by.walk_orders == orders and by.follow_target == null:
@@ -157,7 +157,7 @@ func throw_at(by: PlayerRider, target: Vector2) -> int:
 	for k in count + 1:
 		await _arc(at, to, arc, Vector2(to.x - at.x, to.z - at.z).length() / speed)
 		var here := Vector2(to.x, to.z)
-		var sink := k == count or _oval(here + dir * hop, -WET_IN) > 1.0
+		var sink := k == count or not _within_shore(here + dir * hop, -WET_IN)
 		_rings.append([here, 0.0, SINK_SIZE if sink else maxf(RING_SIZE - RING_LESS * k, 0.4)])
 		_plop.pitch_scale = (0.75 if sink else 1.3 - k * 0.06) * _rng.randf_range(0.95, 1.05)
 		_plop.play()
@@ -205,17 +205,23 @@ func _pond_center() -> Vector2:
 	return Vector2(p.global_position.x, p.global_position.z)
 
 
-## How far out `p` lies on the pond's oval grown by `out` (m; negative:
-## shrunk): 1 on it, less inside.
-func _oval(p: Vector2, out: float) -> float:
+## Whether p is inside the shoreline grown by `out` (m).
+func _within_shore(p: Vector2, out: float) -> bool:
 	var pond := _pond()
+	if pond.shore.size() >= 3:
+		return pond.shore_distance(p) <= out
 	var r := (pond.radius + Vector2.ONE * out).max(Vector2.ONE * 0.1)
-	return ((p - _pond_center()) / r).length()
+	return ((p - _pond_center()) / r).length() <= 1.0
 
 
-## `p` pulled in to `margin` inside the oval.
+## `p` pulled in to `margin` inside the shore.
 func _inside(p: Vector2, margin: float) -> Vector2:
 	var pond := _pond()
+	if pond.shore.size() >= 3:
+		if pond.shore_distance(p) <= -margin:
+			return p
+		var nearest := pond.closest_shore(p)
+		return nearest[0] + nearest[1] * margin
 	var c := _pond_center()
 	var r := (pond.radius - Vector2.ONE * margin).max(Vector2.ONE * 0.1)
 	var q := (p - c) / r
@@ -226,6 +232,22 @@ func _inside(p: Vector2, margin: float) -> Vector2:
 ## water's edge, STAND_OUT out.
 func _edge_on_way(from: Vector2, to: Vector2) -> Vector2:
 	var pond := _pond()
+	if pond.shore.size() >= 3:
+		# Find the first bank along the approach, including a concave inlet.
+		var steps := maxi(1, ceili(from.distance_to(to) / 0.25))
+		for i in range(1, steps + 1):
+			var hi := float(i) / steps
+			if pond.shore_distance(from.lerp(to, hi)) > STAND_OUT:
+				continue
+			var lo := float(i - 1) / steps
+			for j in 8:
+				var mid := (lo + hi) * 0.5
+				if pond.shore_distance(from.lerp(to, mid)) > STAND_OUT:
+					lo = mid
+				else:
+					hi = mid
+			return from.lerp(to, hi)
+		return from
 	var r := pond.radius + Vector2.ONE * STAND_OUT
 	var a := (from - _pond_center()) / r
 	var d := (to - from) / r

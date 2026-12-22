@@ -6,7 +6,7 @@ extends Node3D
 ##   - candle and fire light on the stone and floors (level_mood's glow:
 ##     no real lights, no draws) from the reading desks' candles and the
 ##     braziers that have no light of their own;
-##   - the murk the floors below the player sink into (deep in the library,
+##   - the murk over the lower floors (deep in the library,
 ##     the lowland below the court, the drop under the balcony);
 ##   - the evening light breaking in through the library's north windows:
 ##     beams down to the floors, the windows' shapes bright where they land,
@@ -55,10 +55,9 @@ const CANDLE_REACH := 2.6
 const FIRE_STRENGTH := 1.4
 ## The murk per area: its color, how dark at the most, over how many metres
 ## below the player's floor.
-const MURK_COURT := {"color": Color(0.025, 0.03, 0.06), "max": 0.5, "depth": 9.0}
-## The library's is fixed, not the player's: from just under the upper
-## floor (the bridges, the north walkway, the tower's top - world y 16.9)
-## down, whoever stands where - upper floor bright, lower floors dark.
+const MURK_COURT := {"color": Color(0.025, 0.03, 0.06), "max": 0.19, "depth": 24.0}
+const COURT_MURK_TOP := 5.0
+## The library darkens below its upper walkways at world y 16.9.
 const MURK_LIBRARY := {"color": Color(0.1, 0.065, 0.025), "max": 0.42, "depth": 11.0}
 const LIBRARY_MURK_TOP := 16.2
 ## And the upper floor lit up (the light comes in high): from LIFT_FROM
@@ -72,6 +71,7 @@ const LIBRARY_LIFT_SPAN := 3.2
 const LIBRARY_LIFT_TOP := 18.0
 const LIBRARY_LIFT_AREA := Rect2(-21.0, -57.2, 35.0, 47.0)
 const MURK_BALCONY := {"color": Color(0.05, 0.02, 0.06), "max": 0.6, "depth": 14.0}
+const BALCONY_MURK_TOP := 16.3
 ## The library's murk once the story has grown ominous (it goes toward it).
 const MURK_OMINOUS := {"color": Color(0.03, 0.035, 0.06), "max": 0.3, "depth": 15.0}
 ## Ominous: the candles this strong (and guttering), the window light this
@@ -122,10 +122,6 @@ const PATH_LIGHT: Array[Vector3] = [
 ]
 const PATH_LIGHT_REACH := 3.6
 const PATH_LIGHT_STRENGTH := 2.0
-## The murk starts this far below the player's feet, and follows him at
-## this rate (per second) - down a stair it slides, it doesn't jump.
-const MURK_BELOW := 0.6
-const MURK_FOLLOW := 3.0
 
 var library := 0.0
 var balcony := 0.0
@@ -138,7 +134,6 @@ var _glows: Array[Vector4] = []   # xyz, reach
 var _glow_cols: Array[Color] = [] # color * strength
 var _glow_t := 0.0
 var _glow_at := Vector3(INF, INF, INF)
-var _murk_top := 0.0
 var _shaft_mat: ShaderMaterial
 var _shafts: MeshInstance3D
 var _patch_mat: ShaderMaterial
@@ -151,6 +146,7 @@ var _sun_dust: CPUParticles3D
 var garden := 0.0
 var _glass_base := 0.9
 var _glass_color := Color(1.0, 0.66, 0.28)
+var _stone_materials: Array[ShaderMaterial] = []
 var _dust: CPUParticles3D
 var _embers: CPUParticles3D
 var _leaves: CPUParticles3D
@@ -165,7 +161,8 @@ func _ready() -> void:
 
 
 func _setup() -> void:
-	_materials.append(LevelMaterials.stone())
+	_stone_materials.assign([LevelMaterials.stone(), LevelMaterials.stone(true)])
+	_materials.append_array(_stone_materials)
 	for n in _descendants(_level):
 		if n is PavedFloor and (n as MeshInstance3D).material_override is ShaderMaterial:
 			_materials.append((n as MeshInstance3D).material_override)
@@ -181,10 +178,11 @@ func _setup() -> void:
 				_add_glow(b.global_position + Vector3.UP * (b._fire_y() + 0.2 + b.lift), reach * 0.9, c * 0.55)
 	var stone := LevelMaterials.stone()
 	# The terrace: crisp arrises and rims, a calm deck between.
-	stone.set_shader_parameter("edge_area", Vector4(TERRACE_EDGES.position.x, TERRACE_EDGES.position.y,
-		TERRACE_EDGES.end.x, TERRACE_EDGES.end.y))
-	stone.set_shader_parameter("edge_from", TERRACE_EDGES_FROM)
-	stone.set_shader_parameter("edge_amount", 1.0)
+	for m in _stone_materials:
+		m.set_shader_parameter("edge_area", Vector4(TERRACE_EDGES.position.x, TERRACE_EDGES.position.y,
+			TERRACE_EDGES.end.x, TERRACE_EDGES.end.y))
+		m.set_shader_parameter("edge_from", TERRACE_EDGES_FROM)
+		m.set_shader_parameter("edge_amount", 1.0)
 	var gs: Variant = stone.get_shader_parameter("glass_strength")
 	var gc: Variant = stone.get_shader_parameter("glass_glow")
 	if gs != null:
@@ -246,8 +244,6 @@ func _setup() -> void:
 	_leaves.color_initial_ramp = leaf_cols
 	_leaves.color_ramp = CentralFire._ramp([[0.0, Color(1, 1, 1, 0)], [0.08, Color(1, 1, 1, 1)],
 		[0.9, Color(1, 1, 1, 1)], [1.0, Color(1, 1, 1, 0)]])
-	if is_instance_valid(_level.player):
-		_murk_top = _level.player.global_position.y - MURK_BELOW
 
 
 ## The library's and the balcony's weights (0..1, eased by prologue.gd)
@@ -277,23 +273,20 @@ func apply(p_library: float, p_balcony: float, delta: float, p_ominous := 0.0, p
 		_sun_dust.visible = garden > 0.01
 	_shafts.visible = library > 0.01
 	_patches.visible = library > 0.01
-	var stone := LevelMaterials.stone()
-	stone.set_shader_parameter("glass_strength", lerpf(_glass_base, LIBRARY_GLASS, dim))
-	stone.set_shader_parameter("glass_glow", _glass_color.lerp(LIBRARY_GLASS_COLOR.lerp(OMINOUS_SHAFT, o), library))
+	for m in _stone_materials:
+		m.set_shader_parameter("glass_strength", lerpf(_glass_base, LIBRARY_GLASS, dim))
+		m.set_shader_parameter("glass_glow", _glass_color.lerp(LIBRARY_GLASS_COLOR.lerp(OMINOUS_SHAFT, o), library))
 	_dust.visible = library > 0.01
 	_embers.visible = balcony > 0.01
 	_leaves.visible = court > 0.01
-	# The murk: below the player's floor, eased as he climbs or goes down.
-	if is_instance_valid(_level.player):
-		var goal := _level.player.global_position.y - MURK_BELOW
-		_murk_top = lerpf(_murk_top, goal, 1.0 - exp(-MURK_FOLLOW * delta))
+	# Each area has a fixed world height for its shadow gradient.
 	var lib_col: Color = (MURK_LIBRARY.color as Color).lerp(MURK_OMINOUS.color, ominous)
 	var lib_max := lerpf(MURK_LIBRARY.max, MURK_OMINOUS.max, ominous)
 	var lib_depth := lerpf(MURK_LIBRARY.depth, MURK_OMINOUS.depth, ominous)
 	var col: Color = (MURK_COURT.color as Color).lerp(lib_col, library).lerp(MURK_BALCONY.color, balcony)
 	var most := lerpf(lerpf(MURK_COURT.max, lib_max, library), MURK_BALCONY.max, balcony)
 	var depth := lerpf(lerpf(MURK_COURT.depth, lib_depth, library), MURK_BALCONY.depth, balcony)
-	var top := lerpf(_murk_top, LIBRARY_MURK_TOP, library)
+	var top := lerpf(lerpf(COURT_MURK_TOP, LIBRARY_MURK_TOP, library), BALCONY_MURK_TOP, balcony)
 	var lift := LIBRARY_LIFT.lerp(OMINOUS_SHAFT * LIBRARY_LIFT.v, o) * dim
 	for m in _materials:
 		m.set_shader_parameter("murk_top", top)

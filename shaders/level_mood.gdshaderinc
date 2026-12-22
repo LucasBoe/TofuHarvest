@@ -3,9 +3,7 @@
 //
 // Glow: candles and fires lighting what is round them, without real lights
 // (no draws): up to MOOD_GLOWS points, in flat steps like painted pools.
-// Murk: below murk_top (world y) things sink into murk_color, the deeper
-// the more (murk_depth to the full murk_max) - floors far below the one
-// the player is on fall away into the dark. In flat steps (a floor is one).
+// Murk: surfaces fade into murk_color over murk_depth metres below murk_top.
 // Pools: real omni lights fall off in a few flat rings too (mood_pool).
 // Lift: above lift_from (world y) things are lit up by lift_color, the
 // higher the more (all of it lift_span higher) - upper floors in the light -
@@ -84,13 +82,12 @@ vec3 mood_lift(vec3 wp) {
 	return lift_color * (floor(k * 6.0 + 0.5) / 6.0);
 }
 
-// How far a point has sunk into the murk (0..murk_max), in flat steps.
-float mood_murk(vec3 wp, vec2 fc) {
+// Smooth vertical falloff from no murk to murk_max.
+float mood_murk(vec3 wp) {
 	if (murk_max <= 0.0) {
 		return 0.0;
 	}
-	float m = clamp((murk_top - wp.y) / murk_depth, 0.0, 1.0) * murk_max;
-	return floor(m * 10.0 + 0.5) / 10.0;
+	return smoothstep(0.0, murk_depth, murk_top - wp.y) * murk_max;
 }
 
 // An omni light's attenuation in flat rings.

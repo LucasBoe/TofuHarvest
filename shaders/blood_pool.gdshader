@@ -50,7 +50,7 @@ void fragment() {
 	SPECULAR = 0.0;
 	vec3 glow = glow_count > 0 ? mood_glow(world_pos, vec3(0.0, 1.0, 0.0), PX_ANCHOR) : vec3(0.0);
 	glow += mood_lift(world_pos);
-	float murk = mood_murk(world_pos, PX_ANCHOR);
+	float murk = mood_murk(world_pos);
 	EMISSION = ALBEDO * glow * (1.0 - murk * 0.5);
 	ALBEDO *= 1.0 - murk;
 	EMISSION = EMISSION * (1.0 - murk * 0.6) + murk_color * murk;

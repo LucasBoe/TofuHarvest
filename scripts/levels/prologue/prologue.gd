@@ -246,7 +246,7 @@ func _update_mood(delta: float) -> void:
 	env.glow_intensity = lerpf(_court.glow, LIBRARY_GLOW, l)
 	env.glow_hdr_threshold = lerpf(_court.glow_threshold, LIBRARY_GLOW_THRESHOLD, l)
 	env.glow_bloom = lerpf(_court.bloom, LIBRARY_BLOOM, l)
-	# The lowland's mist lies as low as the library's pit: none indoors.
+	# The mist stays at its scene height. Ease it out as the player enters the library.
 	env.fog_height_density = lerpf(_court.fog, 0.0, l)
 	# Candle and fire light, the murk below, window light, embers, leaves.
 	if mood:

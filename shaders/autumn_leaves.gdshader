@@ -14,6 +14,8 @@ render_mode cull_disabled;
 #include "res://shaders/pixel.gdshaderinc"
 
 uniform sampler2D atlas : filter_nearest;
+uniform sampler2D painted_art : source_color, filter_nearest, repeat_disable;
+uniform bool is_painted = false;
 uniform vec3 deep : source_color = vec3(0.34, 0.09, 0.06);
 uniform vec3 red : source_color = vec3(0.66, 0.18, 0.08);
 uniform vec3 orange : source_color = vec3(0.85, 0.37, 0.11);
@@ -35,13 +37,17 @@ uniform vec3 focus = vec3(0.0, -1000.0, 0.0);
 uniform vec3 view_back = vec3(0.0, 0.0, 1.0);
 uniform float cut_radius = 2.4;
 // Cutaway (per instance, CutawayZones): ivy on a hall the player is inside.
+#ifdef LEVEL_FADE_CUTAWAY
 instance uniform float cutaway = 0.0;
+#else
+const float cutaway = 0.0;
+#endif
 
 varying vec3 world_pos;
 
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	if (int(COLOR.a * 16.0) != 6) {
+	if (!is_painted && int(COLOR.a * 16.0) != 6) {
 		// Leaves stir: whole texels at a time, slowly.
 		float s = sin(TIME * 0.9 + world_pos.x * 0.6 + world_pos.z * 0.4);
 		VERTEX.x += round(s * sway / PIXEL) * PIXEL;
@@ -69,7 +75,13 @@ void fragment() {
 			}
 		}
 	}
-	if (is_bark) {
+	if (is_painted) {
+		vec4 paint = texture(painted_art, UV);
+		if (paint.a < 0.5) {
+			discard;
+		}
+		ALBEDO = paint.rgb;
+	} else if (is_bark) {
 		vec2 T = floor(UV / PIXEL);
 		float n = px_hash(vec3(T.x, floor(T.y / 3.0), 5.0));
 		vec3 b = mix(bark, pale_bark, COLOR.g);

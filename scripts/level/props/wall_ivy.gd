@@ -3,8 +3,25 @@ class_name WallIvy
 extends LevelProp
 ## Creeper climbing a wall: leaf cards (the trees' leaf atlas, autumn red)
 ## laid flat on the wall's face along a few vines growing up from the foot,
-## thinning out as they climb. Faces local +z: place it on the wall face,
-## its foot on the ground. Not solid.
+## thinning out as they climb. A painted texture can replace the cards on a
+## particular wall. Faces local +z, with its foot on the ground. Not solid.
+
+## Optional painted ivy at one world texel per image pixel.
+@export var painted_art: Texture2D:
+	set(v):
+		painted_art = v
+		material_override = null
+		queue_rebuild()
+## Optional image crop in pixels, for shorter individual vines. Empty uses the whole image.
+@export var painted_region := Rect2i():
+	set(v):
+		painted_region = v
+		queue_rebuild()
+## Position of the image's upper-left corner on the wall, in local x and y.
+@export var painted_top_left := Vector2.ZERO:
+	set(v):
+		painted_top_left = v
+		queue_rebuild()
 
 ## The patch's spread (x) and how high it climbs (y).
 @export var size := Vector2(4, 7):
@@ -43,10 +60,16 @@ func _ready() -> void:
 
 
 func _material() -> Material:
-	return LevelMaterials.leaves()
+	var cutaway := LevelMaterials.uses_cutaway(self)
+	if painted_art:
+		return LevelMaterials.painted_leaves(painted_art, cutaway)
+	return LevelMaterials.leaves(cutaway)
 
 
 func _build(k: MeshKit) -> void:
+	if painted_art:
+		_build_painted_ivy(k)
+		return
 	var rng := RandomNumberGenerator.new()
 	rng.seed = ivy_seed
 	var card := AutumnTree.CARD
@@ -90,6 +113,25 @@ func _build(k: MeshKit) -> void:
 			var g := 1.0 if rng.randf() < greenness else 0.0
 			k.tint = Color(clampf(hue + rng.randf_range(-0.3, 0.3), 0.0, 1.0), g, 1 if crimson and rng.randf() < 0.75 else 0)
 			k.card(corners, uvs, nrm, 0)
+
+
+func _build_painted_ivy(k: MeshKit) -> void:
+	var image_size := painted_art.get_size()
+	var region := Rect2i(Vector2i.ZERO, Vector2i(image_size))
+	if painted_region.has_area():
+		region = region.intersection(painted_region)
+	if not region.has_area():
+		return
+	var size_on_wall := Vector2(region.size) * CameraController.SPRITE_PIXEL
+	var uv_start := Vector2(region.position) / image_size
+	var uv_end := Vector2(region.end) / image_size
+	# In front of the wall and behind the glass (which sits at +0.06).
+	var top_left := Vector3(painted_top_left.x, painted_top_left.y, 0.045)
+	var top_right := top_left + Vector3.RIGHT * size_on_wall.x
+	var down := Vector3.DOWN * size_on_wall.y
+	k.quad(top_left, top_right, top_right + down, top_left + down,
+		uv_start, Vector2(uv_end.x, uv_start.y), uv_end, Vector2(uv_start.x, uv_end.y),
+		Vector3.BACK, MeshKit.MAT_BLOCKS)
 
 
 ## The glass of GothicWindows beside this patch (same parent) set in the same
