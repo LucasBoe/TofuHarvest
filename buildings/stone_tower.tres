@@ -1,0 +1,7 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/core/village/styles/stone_tower_style.gd" id="1_sttower"]
+
+[resource]
+script = ExtResource("1_sttower")
+yaw = 0.35

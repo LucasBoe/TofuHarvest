@@ -254,12 +254,13 @@ static func tint(fig: Node, p_level: Level) -> Color:
 	return SpeechBubble.FILL_PLAYER if p_level and fig == p_level.player else SpeechBubble.FILL
 
 
-## A figure's portrait in its bubble: its "portrait" metadata (a Texture2D;
-## null: none) - else the lord's HUD card art for the player, and for anyone
+## A figure's portrait in its bubble: its "portrait" metadata (a Texture2D,
+## or a Callable giving one when asked - a face that can change; null: none) - else the lord's HUD card art for the player, and for anyone
 ## else the head and shoulders cut from their own sprite (cut_portrait).
 static func portrait(fig: Node, p_level: Level) -> Texture2D:
 	if fig.has_meta("portrait"):
-		return fig.get_meta("portrait")
+		var p: Variant = fig.get_meta("portrait")
+		return p.call() if p is Callable else p
 	if p_level and fig == p_level.player:
 		var on_foot: bool = fig.has_method("foot_sheet") and fig.foot_sheet() != null
 		return LORD_PORTRAIT_FOOT if on_foot else LORD_PORTRAIT

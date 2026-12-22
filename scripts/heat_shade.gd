@@ -20,7 +20,11 @@ var torch: Node3D
 const TORCH_RADIUS := 9.0
 const TORCH_STRENGTH := 0.9
 ## Workers with torches (optional, Villagers.torch_points).
-var villagers: Villagers
+var villagers: Object
+## What the camera looks at: the torches nearest it come first (there is
+## room for MAX_TORCHES; unset: in order).
+var view: Node3D
+const MAX_TORCHES := 12
 ## Spearmen with torches (optional, Spearmen.torch_points).
 var spearmen: Spearmen
 var _mat: ShaderMaterial
@@ -53,13 +57,19 @@ func _process(_delta: float) -> void:
 	_torches = PackedVector4Array()
 	if is_instance_valid(torch):
 		_torches.append(Vector4(torch.global_position.x, torch.global_position.z, TORCH_RADIUS, TORCH_STRENGTH))
-	for src: Node in [villagers, spearmen]:
+	var all: Array = []
+	for src: Object in [villagers, spearmen]:
 		if is_instance_valid(src):
 			for t: Vector4 in src.torch_points():
-				if _torches.size() < 12:
-					_torches.append(t)
+				all.append(t)
+	if is_instance_valid(view) and all.size() + _torches.size() > MAX_TORCHES:
+		var mid := Vector2(view.global_position.x, view.global_position.z)
+		all.sort_custom(func(a: Vector4, b: Vector4) -> bool:
+			return Vector2(a.x, a.y).distance_squared_to(mid) < Vector2(b.x, b.y).distance_squared_to(mid))
+	for t: Vector4 in all.slice(0, MAX_TORCHES - _torches.size()):
+		_torches.append(t)
 	var n := _torches.size()
-	_torches.resize(12) # the uniform array always gets all 12 slots
+	_torches.resize(MAX_TORCHES) # the uniform array always gets all its slots
 	_count = n
 	for m in [_mat, _glow]:
 		m.set_shader_parameter("heat_field", heat.field_texture)

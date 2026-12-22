@@ -53,6 +53,10 @@ const DEFS := {
 	"carpenter": {"name": "Carpenter", "mesh": "gen://carpenter", "roof": [], "props": []},
 	"quarry": {"name": "Quarry", "mesh": "gen://quarry", "roof": [], "props": []},
 	"boatyard": {"name": "Boatyard", "mesh": "gen://boatyard", "roof": [], "props": []},
+	# An ox and its cart bring goods to the player's other places (OxCarts).
+	"ox_station": {"name": "Ox Carriers", "mesh": "gen://ox_station", "roof": [], "props": []},
+	# A small watch tower archers shoot from (StoneTowers; Splintered Bog only).
+	"stone_tower": {"name": "Stone Tower", "mesh": "gen://stone_tower", "roof": [], "props": []},
 	"campfire": {"name": "Campfire", "mesh": "gen://campfire", "roof": [], "props": []},
 	"bridge": {"name": "Bridge", "mesh": "gen://bridge", "roof": [], "props": []},
 	# The smith's (the smith craft): tools from bog ore and wood. Also the
@@ -73,17 +77,24 @@ const DEFS := {
 ## (Zones.story_building, on its own pegs): the cell stays as it was - no
 ## zone, no settlement, its trees cleared only where it stands.
 const PLACEABLE := {
-	"hut": {"type": CellType.SETTLEMENT, "needs": ["meadow", "swamp", "shore"], "cost": {"wood": 8, "reed": 4}},
+	# Wattle and daub under reed (the user, 2026-12-21: every map).
+	"hut": {"type": CellType.SETTLEMENT, "needs": ["meadow", "swamp", "shore"], "cost": {"reed": 6, "mud": 2, "wood": 2}},
 	"reedcamp": {"type": CellType.SHORE, "needs": ["swamp", "shore"], "cost": {"wood": 6}},
-	"farm": {"type": CellType.AGRICULTURE, "needs": ["meadow"], "cost": {"wood": 10, "reed": 4}},
+	# Mostly mud and reed, a little wood (the user, 2026-12-21: every map).
+	# One slot among the rest (the user, 2026-12-22: "Farm building only takes
+	# one slot"): its fields take the free slots by it (Village.raise_field).
+	"farm": {"type": CellType.SETTLEMENT, "needs": ["meadow"], "cost": {"mud": 6, "reed": 4, "wood": 2}},
 	"gatherers": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6, "reed": 2}},
 	"fishers": {"type": CellType.SHORE, "needs": ["shore"], "cost": {"wood": 8, "reed": 2}},
 	"boatyard": {"type": CellType.SHORE, "needs": ["shore"], "cost": {"wood": 10, "reed": 2}},
 	"woodcamp": {"type": CellType.WOODLAND, "needs": ["forest"], "cost": {"wood": 6}},
 	"digpit": {"type": CellType.SETTLEMENT, "needs": ["swamp"], "cost": {"wood": 4}},
 	"quarry": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 8, "reed": 2}},
+	"ox_station": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 10, "reed": 4}},
+	"stone_tower": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"stone": 8, "wood": 6}},
 	"storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6}},
-	"food_storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 8, "reed": 4}},
+	# Mud-walled, reed-roofed: keeps food cool (the user, 2026-12-21: every map).
+	"food_storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"mud": 4, "reed": 4, "wood": 4}},
 	"training_camp": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 8, "reed": 2}},
 	"carpenter": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 6, "reed": 2}},
 	# A wattle shed over a clay hearth: mostly mud (the bog pit's).
@@ -134,7 +145,7 @@ static func craft_name(craft: String) -> String:
 ## that, loose piles hold stock near the clan hall. Water stays at the hall.
 ## Tools too (ToolWear: worn ones are replaced from the nearest), and the
 ## bog ore the smith makes them from. Display order on the storage deck.
-const STORED := ["wood", "planks", "reed", "stone", "turf", "mud", "ore", "tools", "food"]
+const STORED := ["wood", "planks", "reed", "stone", "turf", "mud", "ore", "tools", "bows", "shields", "battle_axes", "food"]
 ## Storage categories share placement rules but keep their goods separate.
 static func is_storage(id: String) -> bool:
 	return id in ["storage", "food_storage"]
@@ -207,4 +218,4 @@ static func slots(t: int) -> int:
 
 
 static func building_name(id: String) -> String:
-	return DEFS[id].name if DEFS.has(id) else id
+	return DEFS[id].name if DEFS.has(id) else ("Palisade" if id == "palisade" else id)

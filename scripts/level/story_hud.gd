@@ -244,8 +244,22 @@ func _text_label(style := &"") -> Label:
 func objective(text: String) -> void:
 	if text != _goal and not _task_lines.is_empty():
 		tasks([]) # (a goal's tasks go with it)
+	if text != _goal:
+		objective_urgent(false) # (the red goes with the goal)
 	_goal = text
 	_show_goal()
+
+
+## The story's goal in the urgent red (until the next objective()), or plain.
+func objective_urgent(on := true) -> void:
+	if on:
+		_objective.add_theme_color_override("font_color", URGENT)
+		_objective_mark.modulate = URGENT.lightened(0.2)
+		_objective_rule.modulate = URGENT
+	else:
+		_objective.remove_theme_color_override("font_color")
+		_objective_mark.modulate = Color.WHITE
+		_objective_rule.modulate = Color.WHITE
 
 
 ## A goal under the story's (and its tasks), in red, until called with ""
@@ -290,6 +304,23 @@ func goal(key: String, text: String, lines: Array = []) -> void:
 		g.lines = lines.duplicate(true)
 		_fill_tasks(g.tasks, g.lines, flips)
 	_show_goal()
+
+
+## Quest `key`'s goal shown in the urgent red (the night's "Survive the
+## night", with its steps under it), or back to the plain look.
+func goal_urgent(key: String, on := true) -> void:
+	var i := _side_index(key)
+	if i < 0 or _side[i].leaving:
+		return
+	var g: Dictionary = _side[i]
+	if on:
+		(g.label as Label).add_theme_color_override("font_color", URGENT)
+		(g.mark as Control).modulate = URGENT.lightened(0.2)
+		(g.rule as Control).modulate = URGENT
+	else:
+		(g.label as Label).remove_theme_color_override("font_color")
+		(g.mark as Control).modulate = Color.WHITE
+		(g.rule as Control).modulate = Color.WHITE
 
 
 ## Quest `key`'s goal reached (see the header): it flashes, is ticked, a
@@ -598,6 +629,25 @@ func _process(_delta: float) -> void:
 	_layout()
 
 
+## How far right the goals step so an open panel at the left edge (a
+## building's, a boat's, a person's) that reaches up into them does not lie
+## on them (the user's screenshot, 2026-12-22: a training camp's). 0: clear.
+const PANEL_GAP := 10.0
+
+
+func _past_panel(at: Vector2) -> float:
+	var lvl := get_parent() as Level
+	if lvl == null or lvl.ui == null:
+		return 0.0
+	for c in lvl.ui.get_children():
+		if not (c is BuildingDetails or c is NpcDetails or c is BoatDetails) or not (c as Control).is_visible_in_tree():
+			continue
+		var r := (c as Control).get_global_rect()
+		if r.position.x < at.x + 40.0 and r.position.y < at.y + _stack_h and r.end.y > at.y:
+			return maxf(r.end.x + PANEL_GAP - at.x, 0.0)
+	return 0.0
+
+
 ## The objective top left, the hint bottom middle (on whole pixels).
 func _layout() -> void:
 	var vs := _viewport_size()
@@ -608,6 +658,7 @@ func _layout() -> void:
 		var at := OBJECTIVE_AT
 		if top_bar and is_instance_valid(top_bar) and top_bar.is_visible_in_tree():
 			at.y += top_bar.get_global_rect().end.y
+		at.x += _past_panel(at)
 		_objective_box.position = at.round()
 		# The story's goal and its tasks on top, then the quests' goals (each
 		# its own slide), the urgent goal's line at the bottom (its own slide).

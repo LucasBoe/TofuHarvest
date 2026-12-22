@@ -113,6 +113,7 @@ var _dirty := true
 
 func setup(p_zones: Zones) -> void:
 	zones = p_zones
+	_add_slots_command()
 	if _multi == null:
 		var mat := StandardMaterial3D.new()
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -272,9 +273,7 @@ func _range_points() -> PackedVector2Array:
 	if frame != _range_frame:
 		_range_frame = frame
 		var b := zones.story_building
-		_range_at = BuildRange.anchors(zones, b)
-		if _range_at.is_empty() and b == "":
-			_range_at = BuildRange.anchors(zones, "carpenter")
+		_range_at = BuildRange.all_anchors(zones, b)
 	return _range_at
 
 
@@ -335,9 +334,9 @@ func _work_out_rules(id: int, deadline := 0) -> Variant:
 	var c := zones.gen.cells[id]
 	var v := zones.village
 	if not c.playable or c.rim or c.terrain == Cell.Terrain.LAKE \
-			or v.hamlet_ids.has(id) or id == v.hearth_cell:
+			or v.foreign(id) or id == v.hearth_cell or c.kept:
 		return none
-	var used := c.buildings.size() - Buildings.storage_count(c.buildings)
+	var used := v.slots_used(c) # (a field on part of it too)
 	if c.cell_type != Buildings.CellType.NONE:
 		if Buildings.slots(c.cell_type) == 0:
 			return none
@@ -369,6 +368,31 @@ func _work_out_rules(id: int, deadline := 0) -> Variant:
 
 ## Works the cell's spots out within this frame's budget (going on where
 ## the last call stopped): true once they are ready.
+## Dev: console `slots` shows every candidate spot coloured by outcome
+## (slots_debug.gd), again to hide it.
+const SLOTS_DEBUG := preload("res://scripts/core/village/slots_debug.gd")
+var _slots_debug: Node3D
+
+
+func _add_slots_command() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var con := tree.root.get_node_or_null("Console") as DevConsole if tree else null
+	if con == null:
+		return
+	con.add_command("slots", func(_a: PackedStringArray) -> String:
+		if _slots_debug and _slots_debug.shown():
+			_slots_debug.hide_them()
+			return "slots: off"
+		if _slots_debug == null:
+			_slots_debug = SLOTS_DEBUG.new()
+			_slots_debug.name = "SlotsDebug"
+			add_child(_slots_debug)
+		_slots_debug.setup(zones)
+		return _slots_debug.show_them(),
+		"Shows every building spot the slot search tries, coloured by why it is kept or dropped (again: off).",
+		"slots", Callable(), self)
+
+
 func _ready_in_time(id: int, deadline: int) -> bool:
 	if _spots.has(id):
 		return true

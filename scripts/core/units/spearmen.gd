@@ -34,7 +34,8 @@ extends Node3D
 ## on after.
 ##
 ## Outlaws (Outlaws: men, not monsters) he fights too: one fighting within
-## FOE_REACT of him he goes for on his own; sent at one (attack: a right
+## FOE_REACT of him he goes for on his own, and whoever hits him from
+## however far (an archer: _answer_hit), unless he has a man at hand; sent at one (attack: a right
 ## click on him) he runs at him, asleep or not. Each thrust that lands takes
 ## FOE_DAMAGE (Outlaws.hurt), FOE_COOLDOWN between them. Once the man he
 ## was sent at is down or runs off, he goes on to the next of the band near
@@ -50,6 +51,32 @@ extends Node3D
 ## a man over for a word (call_over / come_over: he keeps by the lord) and
 ## sends him back to where he was (send_back).
 ##
+## Archers (Spearman.archer) are of the same band, with a bow: they guard,
+## follow, sleep and take orders alike, but shoot (_loose, Arrows) from up
+## to BOW_RANGE off - a monster on the wing too, without it diving at them.
+## Veterans (Spearman.veteran): a man who fought on VETERAN_NIGHTS nights -
+## struck at an enemy or was hurt by one (_fought; a night runs from noon to
+## noon, _night) - is battle-proven. Only a veteran teaches at a training
+## camp, and only men of his own arm (trains_at: Villagers.drill_rate,
+## arm_rate). The lord's companions start as veterans. Men of an arm nobody
+## has yet train without one (the level's call: no dead end). His nights show
+## as a badge (badge_texture) on his card.
+##
+## Each arm has its own trait. Spearmen reach farther (SPEAR_REACH), no more.
+## Shield-bearers (Spearman.shield; a sword and a big shield) are very slow
+## (PACE), feel little of an arrow (RANGED_ARMOR) and catch those flying past
+## them at others (catch_arrow). Axemen (Spearman.axe) are fast, break
+## shields (MATCH) and swing all round: every enemy within SWING takes the
+## blow (swept). Archers hit hard from afar, are hurt more hand to hand
+## (MELEE_ARMOR) and less by other archers.
+## Together: shields front, spears behind
+## (SHIELD_CALL) - shield-bearers answer first, spearmen strike past them from
+## the second row.
+##
+## The player's orders stick (Spearman.hold, HOLD_STEP): sent somewhere, or
+## to someone or a building, he fights there only what comes within his own
+## reach, till the next order.
+##
 ## Sprites: SHEET's walk row and its spear-attack row, each frame with
 ## a spear from sprites/weapons/spear_spritesheet.png laid in at the front
 ## hand - upright while walking, lowered step by step through the attack, and
@@ -60,8 +87,11 @@ extends Node3D
 ## A hit that took health, including a lethal hit.
 signal damaged(pos: Vector2)
 ## A spared man (Spearman.spared: a story's own) took a hit that would have
-## killed him: he stands at 0 health, the story takes it from there.
+## killed him: he stands at 0 health, the story takes it from there. (A
+## character of his own - kind_of: Harl, Odo, Neskon - goes down: _go_down.)
 signal felled(index: int)
+## One who went down is on his feet again (_come_to).
+signal came_to(index: int)
 
 signal selected_changed(index: int)
 ## Spearman `index` finished the work he was given (work(); `tag`: its).
@@ -98,7 +128,115 @@ const STAB_HAND := [Vector2i(9, 7), Vector2i(9, 5), Vector2i(9, 3), Vector2i(10,
 ## Where along the shaft (from its butt) the hand grips it.
 const GRIP := 0.3
 
+## The archers' bodies (LOOK, LOOK_PORTRAIT), held in SHEET's cells with a
+## bow for the spear.
+const ARCHER_LOOK := "archer"
+## The shield-bearers' and axemen's bodies; which looks carry what
+## (Spearman.arm).
+const SHIELD_LOOK := "shieldbearer"
+const BARE_LOOK := "shieldbearer_bare" # (its body is SHIELD_LOOK's)
+const AXE_LOOK := "axeman"
+const LOOK_ARMS := {ARCHER_LOOK: "bow", SHIELD_LOOK: "shield", BARE_LOOK: "sword", AXE_LOOK: "axe"}
+## Shield-bearers: their pace (of a spearman's), what a blow of the axe takes
+## (twice a spear's thrust), how much farther one counts for an archer
+## choosing whom to shoot. Their shield: its size, its corner in the frame.
+const SHIELD_SHY := 8.0
+## An axe smashes a shield with its blow number SMASH (both sides); then the
+## man has only his sword: no slower than others, arrows hurt him, he catches none.
+const SMASH := 2
+const SHIELD_PX := Vector2i(6, 10)
+const SHIELD_AT := Vector2i(7, 3)
+## The pace of each arm (of a spearman's; unlisted: the same), and what its
+## blows or arrows do to each other arm (times FOE_DAMAGE, ARROW_DAMAGE;
+## unlisted: once). Both sides' soldiers - Chapter I's outlaws have no arm.
+const PACE := {"shield": 0.45, "axe": 1.6}
+const MATCH := {"axe": {"shield": 1.5}}
+## How hard an arm strikes another soldier (times FOE_DAMAGE, ARROW_DAMAGE;
+## unlisted: once), and the health of its men (unlisted: MAX_HEALTH).
+const MIGHT := {"spear": 0.75, "axe": 1.5}
+const HEALTH := {"axe": 26.0, "bow": 16.0}
+## How much an arm feels of a blow hand to hand, and of an arrow (unlisted:
+## all of it).
+const MELEE_ARMOR := {"bow": 1.5}
+const RANGED_ARMOR := {"shield": 0.1, "bow": 0.6}
+## A shield-bearer catches arrows at others passing this near him (map
+## distance) and no higher over his feet.
+const CATCH_NEAR := 1.3
+const CATCH_HIGH := 2.0
+## Against soldiers a spear lands from farther off than the rest (REACH), and
+## its man keeps that much more room (FOE_ROOM).
+const SPEAR_REACH := 2.3
+const SPEAR_ROOM := 1.9
+## Two soldiers: a blow begins within START (a spear's: this much sooner), the
+## pause after one varies by up to SOLDIER_JITTER s - both sides alike.
+const SPEAR_SOONER := 0.8
+const SOLDIER_JITTER := 0.15
+## How far round him an axeman's swing reaches.
+const SWING := 2.0
+## A spear's shaft on a climbing man's back (darker than his breeches).
+const SLUNG_SHAFT := Color("3f2818")
+const AXE_SHAFT := Color("82684a")
+const AXE_IRON := Color("8a8c9a")
+const AXE_EDGE := Color("ccd0dc")
+## Archers: how far they shoot, how near a monster diving or an outlaw
+## fighting has them shoot on their own, the shot's frames per second
+## (raised, nocked, drawn, loosed) and the pause after one; what an arrow
+## takes off an outlaw and a nest; how far from a nest they stand.
+const BOW_RANGE := 10.5
+const BOW_REACT := 13.5
+## Up on a huge rock (a charge like a building: they climb it and keep watch
+## from its top): an archer shoots this much farther, everyone sees this much
+## farther, and a blow struck up from its foot does this much of its harm.
+const HUGE_ROCK := preload("res://scripts/core/land/huge_rock.gd")
+const HIGH_BOW := 3.0
+const HIGH_SIGHT := 8.0
+const HIGH_GUARD := 0.25
+## Metres a second up it and down again; a man climbing is drawn this much
+## nearer the viewer (the same place on screen), clear of the face.
+const CLIMB := 1.7
+const CLIMB_DOWN := 2.6
+const CLIMB_CLEAR := 4.5
+## Hand over hand on his rope (ClimbRopes): the sheet's climbing row where the
+## way is steeper than this (its rise to its length, over CLIMB_LOOK to both
+## sides), a frame every CLIMB_PULL; along the ledges he walks.
+const CLIMB_STEEP := 0.3
+const CLIMB_LOOK := 0.35
+const CLIMB_PULL := 0.23
+## Two whose ways start this close share a line up the face: the second keeps
+## this much below (above, going down) the first.
+const CLIMB_BESIDE := 0.7
+const CLIMB_GAP := 1.5
+const TOP_CLEAR := 1.2
+const BOW_FPS := 5.0
+const BOW_COOLDOWN := 1.2
+const ARROW_DAMAGE := 5.5
+const ARROW_NEST := 1.75
+const BOW_NEST_STAND := 7.5
+## A veteran archer's place at a training camp: this far in front of a dummy,
+## off to its inner side (model units).
+const BOW_FRONT := 1.2
+const BOW_SIDE := 0.12
+## Nights fought (Spearman.nights) that make a veteran.
+const VETERAN_NIGHTS := 3
+const ARM_PLURAL := {"spear": "spearmen", "shield": "shield-bearers", "axe": "axemen", "bow": "archers"}
+
 const STARTING := 2
+## Men sent to a spot on the ground (send) stand in rows facing the way they
+## came from it: this many in one, this far apart (m).
+const ROW_MOST := 5
+const ROW_GAP := 1.4
+## Round someone or something they stand in rings, each man this far from the
+## next, each ring this much wider (m): every one of them can be made out.
+const RING_GAP := 1.4
+const RING_OUT := 1.4
+## Out of a fight too they step aside from one another: this far apart (on
+## the screen: FightMotion.apart) standing and walking, at most this fast (m/s).
+const ASIDE := 1.05
+const ASIDE_WALK := 0.85
+const ASIDE_PUSH := 1.6
+## Ordered to someone he already stands by, he holds back this long (s): they
+## may only now be setting off, with him.
+const FIRM_WAIT := 1.0
 const SPEED := 3.2
 ## How far from his charge he keeps: around a unit, beyond the farthest
 ## corner of a building's footprint. He stands still at his spot until it is
@@ -121,6 +259,31 @@ const TRAIL_REPLAN := 0.15
 ## stab within START of it; the thrust (last frame) spears it if it is still
 ## within REACH (map distance).
 const REACT := 5.0
+## Beasts raiding the village (Beasts.raider_near) he hears from farther off:
+## nobody stands by while people die across the yard.
+const RAID_REACT := 18.0
+## Held (Spearman.hold: sent somewhere by the player, or to someone or a
+## building): there he goes for nothing beyond his own reach of his spot
+## (start_of; an archer's BOW_RANGE) or of the one or the building he guards,
+## HOLD_STEP of slack, and lets a foe go once it is farther - till the
+## player's next order. (The user, 2026-12-21: "even if I order them back
+## they happily run to their death a second after again".)
+const HOLD_STEP := 0.6
+## Shields front, spears behind (the user's pick, 2026-12-21): a foe on foot
+## (a beast, a man) one of ours goes for unasked, the free shield-bearers
+## within SHIELD_CALL of him or of it answer first (_call_shields). A
+## spearman whose foe a shield-bearer goes for (from no farther than
+## SHIELD_FAR) keeps BEHIND him (BESIDE to one side) till a shield holds it -
+## in his reach - and then strikes past him from the second row, SECOND_ROW
+## short of his reach, on the shield's side (ROW_TURN off his line). At most
+## WAIT_MOST s behind one that doesn't get there.
+const SHIELD_CALL := 7.0
+const SHIELD_FAR := 25.0
+const BEHIND := 1.4
+const BESIDE := 0.8
+const SECOND_ROW := 0.2
+const ROW_TURN := 0.6
+const WAIT_MOST := 10.0
 const RUN := 4.5
 const START := 2.2
 const REACH := 1.6
@@ -132,15 +295,34 @@ const BODY_PX := 6.5
 ## Health: between a villager's (10) and the player's (40); per second out in
 ## the cold / in the fire's warmth (heated cells).
 const MAX_HEALTH := 20.0
-## A story's spared man's (Harl and Odo: their fall is the lord's - the
-## user, 2026-12-15, after they kept going down first at the camp).
-const SPARED_HEALTH := 30.0
+## The characters' (Harl, Odo, Neskon): three times a soldier's (the user,
+## 2026-12-22: "significantly more hp").
+const SPARED_HEALTH := 60.0
+## They don't die: at 0 health they go down, unconscious, and lie there until
+## the lord carries them back (the user, 2026-12-22) - to the nearest burning
+## fire, where he mends at DOWN_REGEN a second and are up again at UP_AT of
+## their health. Or friends look after them where they lie (TEND_SECS).
+const DOWN_REGEN := 0.6
+const UP_AT := 0.5
+## Where the lord lays him down: this far from the fire.
+const BY_FIRE := 1.7
+## Or friends look after him where he lies (the user, 2026-12-22: "idle
+## friendly units next to the fallen hero recover them over a days time"):
+## with anyone idle this near him, however many, he is up after TEND_SECS (a
+## day, DayNightCycle.day_length). Nobody there: it waits, nothing is lost.
+const TEND_REACH := 2.6
+const TEND_SECS := 240.0
 const REGEN := 0.04
 const REGEN_WARM := 0.5
 ## Hungry (Villagers.hungry) his health sinks to this share at the lowest.
 const HUNGER_FLOOR := 0.25
 ## The health bar's bottom above his feet (pixels; clear of the spear tip).
 const BAR_LIFT_PX := 14.0
+## The badge of nights fought (badge_texture): VETERAN_NIGHTS chevrons, each
+## BADGE_STEP wide, BADGE_H tall with their dark rim.
+const BADGE_STEP := 6
+const BADGE_H := 5
+const BADGE_W := BADGE_STEP * VETERAN_NIGHTS + 1
 ## The torch stick in the back hand: its color and length (pixels).
 const STICK := Color(0.28, 0.19, 0.12)
 const STICK_PX := 4
@@ -169,15 +351,32 @@ const REST_SPREAD := 10.0
 ## monsters or outlaws on his own: he keeps by his charge and only fights
 ## back one right at him (within START). Sent at one, he still goes.
 const WOUNDED := 0.35
-## A story's spared man (Harl, Odo: their fall is the lord's) is badly hurt
-## sooner - at this share - and then pulls back out of the fight, even sent
-## at one: away from any outlaw fighting within FALL_BACK of him, at a run
+## A story's spared man (Harl, Odo, Neskon) badly hurt - at this share -
+## pulls back out of the fight, even sent at one: away from any outlaw fighting within FALL_BACK of him, at a run
 ## (faster than theirs), until none is (the user, 2026-12-15) - and holds
 ## there, not back to his charge in the thick of it, while one still fights
 ## within HOLD_BACK.
-const SPARED_WOUNDED := 0.5
+const SPARED_WOUNDED := 0.25
 const FALL_BACK := 7.0
 const HOLD_BACK := 14.0
+## In a fight the men keep room: this far from the man they fight, and from
+## one another (as the screen shows it: FightMotion.apart), stepping apart at ROOM_PUSH a second. Of the
+## rivals' soldiers, one others of them already go for counts SPREAD farther.
+const FOE_ROOM := 1.25
+const ROOM := 1.0
+## ...and from any enemy, as the screen shows it.
+const FOE_APART := 0.95
+const ROOM_PUSH := 1.8
+const SPREAD := 2.0
+## An enemy this near is at hand: he is fought first, before an archer
+## shooting from afar (both sides).
+const AT_HAND := 2.5
+## An archer's shots come this much apart from the next man's (s).
+const BOW_JITTER := 0.5
+## The rivals' cloth (rival_sheet): the clan's tunic colours and the caps'
+## recoloured, mustard over black.
+const RIVAL := {"b8296d": "c8962c", "842178": "8a5a1c", "4e5830": "33303a", "68723e": "454150", "848c50": "5c5768",
+	"585a68": "4a444c", "5c5e6e": "3c3840", "8a8c9a": "6a6470", "ccd0dc": "a09aa4"}
 ## Outlaws: one fighting within FOE_REACT he goes for; a thrust that lands
 ## takes FOE_DAMAGE, then FOE_COOLDOWN s before the next. His man down or
 ## run off (sent at him: attack), the next of the band within FOLLOW_ON.
@@ -204,9 +403,18 @@ enum St { GUARD, WALK, CHASE, STAB, POKE, TASK, DRILL }
 var gen: LandGenerator
 var paths: WalkPaths
 var monsters: Monsters
+## The beasts on foot (beasts.gd; set by Land).
+var beasts: Node
 var villagers: Villagers
+## The people a building belongs to: (PlacedBuilding) -> Villagers
+## (Land.folk_at; unset: `villagers`).
+var folk_at: Callable
 ## The monster nests (set by Land): what he pokes when sent at one.
 var nests: Nests
+## The archers' arrows in the air.
+var arrows: Arrows
+## Blood, dust, the fallen (the outlaws' too).
+var fx: FightFx
 ## The outlaws (set by a level that has them: Chapter1): men he fights.
 var outlaws: Outlaws
 ## Ground speed factor at a map point (like the player's).
@@ -217,6 +425,9 @@ var night := 0.0
 ## While this says so (a Callable returning bool - a level's talk on), none
 ## lies down to sleep, and the sleeping get up.
 var awake_while := Callable()
+## Men who are not the player's to order (a story's: Chapter II's Last Watch
+## until it is his): never picked, by click or box (MapControls).
+var not_ours: Array[Spearman] = []
 var _men: Array[Spearman] = []
 ## The sheet, and the same with the torch stick in the back hand; the stick's
 ## tip per sheet frame (pixels from the frame's top-left, unflipped).
@@ -236,6 +447,8 @@ var _aims := PackedFloat32Array()
 ## the one at rest (lying; _lie_h: its height in pixels).
 var _bend_row := 0
 var _lie_row := 0
+var _climb_row := 0
+var ropes: ClimbRopes
 var _lie_h := 0
 ## The selected spearmen (box / Shift+click select several); the first is
 ## the one the details panel shows (selected()).
@@ -243,16 +456,25 @@ var _sel: Array[Spearman] = []
 ## Gold arrows over the selected, one each (pooled).
 var _markers: Array[Sprite3D] = []
 var _rng := RandomNumberGenerator.new()
+## The night it is (counted up at each noon: a night and the day after it
+## are one), and the clock when last looked at (-1: not yet).
+var _night := 0
+var _last_tod := -1.0
 
 
 class Spearman:
 	var sprite: Sprite3D
+	## Aboard a boat (Boats): where he stands on it now (world, his feet);
+	## while valid he goes where the boat goes and does nothing else.
+	var ride: Callable
 	var name := ""
 	## What he guards: a PlacedBuilding, the PlayerRider, a
 	## Villagers.Worker or another Spearman - or the Nests.Nest he
 	## attacks (then `before`: whom he guarded before, to go back to).
 	var charge: Object
 	var before: Object
+	## The settlement's people he is housed with: his bed, food and torches.
+	var folk: Villagers
 	## His spot's direction around the charge.
 	var angle := 0.0
 	var state: int = St.GUARD
@@ -273,6 +495,18 @@ class Spearman:
 	## The stab's sheet row (its aim), the monster he goes for, thrust done.
 	var aim_row := 1
 	var prey: Object
+	## Who struck him last, still to be answered (_answer_hit).
+	var hit_by: Outlaws.Outlaw
+	## Under way on an order of the player's (assign's `firm`): no enemy turns
+	## him aside.
+	var firm := false
+	var firm_t := 0.0 # (FIRM_WAIT, what is left of it)
+	## Holding where the player put him, once there (HOLD_STEP): set by his
+	## orders (assign's `firm`, send's `hold`), kept through an attack he is
+	## sent on, let go by a story's.
+	var hold := false
+	## Seconds he has kept behind a shield-bearer for this foe (WAIT_MOST).
+	var wait_t := 0.0
 	## `prey` was given him (hunt): chased while it lives, diving or not.
 	var hunted := false
 	var struck := false
@@ -294,6 +528,14 @@ class Spearman:
 	## Seconds he has stood at his spot with nothing to do (asleep from
 	## REST_AFTER + drowse: _asleep); the "z" over him then (sleep_mark).
 	var rest_t := 0.0
+	## The huge rock he is up on or climbing (null: on the ground), his way up
+	## (HugeRock.ways), how far along it he is and whether he is to come down.
+	var perch: HUGE_ROCK
+	var way := PackedVector3Array()
+	var way_len := 0.0
+	var way_pos := Vector3.ZERO # (where he is on it)
+	var way_at := 0.0
+	var leaving := false
 	var drowse := 0.0
 	var zz: Sprite3D
 	## His place round his charge (assign: angle's; at a training camp the
@@ -304,15 +546,52 @@ class Spearman:
 	## A story's own man (Chapter I: Harl and Odo): never dies - at 0 health
 	## he is felled instead (the signal), and the story decides what then.
 	var spared := false
+	## Unconscious (_go_down): lying there; the lord has him up on his horse
+	## (sprite hidden); laid down and mending.
+	var down := false
+	var carried := false
+	var mending := false
+	## Unconscious: who looks after him (_find_tenders; the nearest first), the
+	## seconds to the next look round - and whom he himself looks after.
+	var tenders: Array[Object] = []
+	var tend_in := 0.0
+	var tends: Spearman
 	## His own look (dress(): LOOK's body, LOOK_PORTRAIT's face) - "": the
 	## spearmen's.
 	var look := ""
+	## What he carries (Villagers.KITS): "spear", "shield" (and a sword), "axe", "bow".
+	var arm := "spear"
+	var archer: bool:
+		get: return arm == "bow"
+	## (A shield-bearer who still has his shield.)
+	var shield: bool:
+		get: return arm == "shield" and not bare
+	## A shield-bearer without his shield (lose_shield): only a sword - until he
+	## takes a new one at a training camp (_rearm). Blows of an axe it has had.
+	var bare := false
+	var dents := 0
+	var axe: bool:
+		get: return arm == "axe"
+	## On how many nights he fought (_fought), and the last of them.
+	var nights := 0
+	var fought_on := -1
+	## Battle-proven: he can teach his arm at a training camp.
+	var veteran: bool:
+		get: return nights >= VETERAN_NIGHTS
+	## One of the men the lord started with (spawn_defaults): a veteran.
+	var companion := false:
+		set(v):
+			companion = v
+			if v:
+				nights = maxi(nights, VETERAN_NIGHTS)
 	## Showing the thrust: seconds to the next one; the dummy he shows it at
 	## (map position).
 	var demo_wait := 0.0
 	var dummy := Vector2.INF
+	## The thrust's lean, the knock of a hit.
+	var motion: FightMotion
 	var pos: Vector2:
-		get: return Vector2(sprite.position.x, sprite.position.z)
+		get: return Vector2(way_pos.x, way_pos.z) if perch != null else Vector2(sprite.position.x, sprite.position.z)
 
 
 func build(p_gen: LandGenerator, p_paths: WalkPaths, p_monsters: Monsters, p_villagers: Villagers) -> void:
@@ -324,6 +603,16 @@ func build(p_gen: LandGenerator, p_paths: WalkPaths, p_monsters: Monsters, p_vil
 		c.queue_free()
 	_men.clear()
 	_markers.clear() # freed with the other children
+	arrows = Arrows.new()
+	arrows.name = "Arrows"
+	add_child(arrows)
+	ropes = ClimbRopes.new()
+	ropes.name = "ClimbRopes"
+	add_child(ropes)
+	fx = FightFx.new()
+	fx.name = "FightFx"
+	fx.gen = gen
+	add_child(fx)
 	if not _sel.is_empty():
 		_sel.clear()
 		selected_changed.emit(-1)
@@ -336,7 +625,12 @@ func build(p_gen: LandGenerator, p_paths: WalkPaths, p_monsters: Monsters, p_vil
 func spawn_defaults(charge: Object, at: Vector2) -> void:
 	for i in STARTING:
 		var a := i * TAU / STARTING + 0.6
-		_spawn(charge, at + Vector2.from_angle(a) * GUARD_DIST, a)
+		_spawn(charge, at + Vector2.from_angle(a) * GUARD_DIST, a).companion = true
+
+
+## Dev: a man of `arm` standing at `at`, guarding nobody.
+func post(at: Vector2, arm := "spear") -> Spearman:
+	return _spawn(null, at, 0.0, "", null, arm)
 
 
 ## Dev: one more spearman next to `at`, guarding `charge` beside the others
@@ -346,23 +640,46 @@ func recruit(charge: Object, at: Vector2) -> void:
 	assign(_men.find(s), charge)
 
 
+## Dev: one more man of `arm` next to `at`, guarding `charge`.
+func recruit_arm(charge: Object, at: Vector2, arm: String) -> void:
+	var s := _spawn(charge, at + Vector2.from_angle(_rng.randf() * TAU) * GUARD_DIST, 0.0, "", null, arm)
+	assign(_men.find(s), charge)
+
+
+## One more archer next to `at`, guarding `charge` beside the others there.
+func recruit_archer(charge: Object, at: Vector2) -> void:
+	var s := _spawn(charge, at + Vector2.from_angle(_rng.randf() * TAU) * GUARD_DIST, 0.0, "", null, "bow")
+	assign(_men.find(s), charge)
+
+
+## The people whose building `o` is - else the home village's.
+func _folk_for(o: Object) -> Villagers:
+	return folk_at.call(o) if folk_at.is_valid() and o is PlacedBuilding else villagers
+
+
 ## A villager trained at a training camp joins (Villagers.trained): a
-## new spearman with their name (and their bed) at `at`, guarding the camp
+## new man of `arm` (Villagers.KITS) with their name (and their bed) at `at`, guarding the camp
 ## beside any others there.
-func enlist(person: String, at: Vector2, camp: Object, bed: PlacedBuilding = null) -> void:
-	var s := _spawn(camp, at, 0.0, person, bed)
+func enlist(person: String, at: Vector2, camp: Object, bed: PlacedBuilding = null, arm := "spear") -> void:
+	var s := _spawn(camp, at, 0.0, person, bed, arm)
 	assign(_men.find(s), camp)
 
 
 ## A new spearman at `at` (named `person`, else a new name), moving into
 ## `bed` - else the free one nearest `at`.
-func _spawn(charge: Object, at: Vector2, angle: float, person := "", bed: PlacedBuilding = null) -> Spearman:
+func _spawn(charge: Object, at: Vector2, angle: float, person := "", bed: PlacedBuilding = null,
+		arm := "spear") -> Spearman:
 	var s := Spearman.new()
+	s.arm = arm
+	s.max_health = float(HEALTH.get(arm, MAX_HEALTH))
+	s.health = s.max_health
 	s.name = person if person != "" else _new_name()
 	s.charge = charge
 	s.angle = angle
+	s.slot = _free_slot(charge, s)
 	s.drowse = _rng.randf() * REST_SPREAD
 	s.sprite = _make_sprite()
+	s.motion = FightMotion.new(s.sprite)
 	add_child(s.sprite)
 	s.bar = Villagers.health_bar()
 	add_child(s.bar)
@@ -372,13 +689,51 @@ func _spawn(charge: Object, at: Vector2, angle: float, person := "", bed: Placed
 	add_child(s.light)
 	_place(s, paths.walkable_position(at) if paths else at)
 	_men.append(s)
-	if villagers:
-		villagers.house_guard(s, at, bed)
+	if arm != "spear":
+		dress(_men.size() - 1, SHIELD_LOOK if s.shield else AXE_LOOK if s.axe else ARCHER_LOOK)
+	s.folk = _folk_for(bed if bed else charge)
+	if s.folk:
+		s.folk.house_guard(s, at, bed)
 	return s
 
 
 func count() -> int:
 	return _men.size()
+
+
+## Those of them with a spear.
+func spear_count(folk: Villagers = null) -> int:
+	return _men.filter(func(s: Spearman) -> bool: return s.arm == "spear" and (folk == null or s.folk == folk)).size()
+
+
+## Those of them of `arm` (Villagers.KITS).
+func arm_count(arm: String, folk: Villagers = null) -> int:
+	return _men.filter(func(s: Spearman) -> bool: return s.arm == arm and (folk == null or s.folk == folk)).size()
+
+
+## The veterans of `arm` sent to `camp` (there, or on their way).
+func veterans_at(camp: Object, arm: String) -> Array[Spearman]:
+	return _men.filter(func(s: Spearman) -> bool: return s.veteran and s.arm == arm and s.charge == camp)
+
+
+## He fought now (struck at an enemy, or was hurt): tonight counts.
+func _fought(s: Spearman) -> void:
+	if s.fought_on != _night:
+		s.fought_on = _night
+		s.nights += 1
+
+
+## The night counts on at noon (the home folk's clock; a jump of the clock
+## set by hand counts nothing).
+func _tick_night() -> void:
+	if villagers == null:
+		return
+	var t := villagers.time_of_day
+	if _last_tod >= 0.0:
+		var d := fposmod(t - _last_tod, 1.0)
+		if d < 0.5 and fposmod(_last_tod - 0.5, 1.0) + d >= 1.0:
+			_night += 1
+	_last_tod = t
 
 
 ## Spearman s's index (-1: not one of them, e.g. dead).
@@ -390,21 +745,116 @@ func man(index: int) -> Spearman:
 	return _men[index] if index >= 0 and index < _men.size() else null
 
 
+## The first place round `charge` no man but `s` has.
+func _free_slot(charge: Object, s: Spearman) -> int:
+	var taken := {}
+	for o in _men:
+		if o != s and o.charge == charge:
+			taken[o.slot] = true
+	var slot := 0
+	while taken.has(slot):
+		slot += 1
+	return slot
+
+
+## Place `slot` in the rings round something, the innermost `r` wide: from
+## its middle. (A ring's places are taken far from one another first.)
+static func _ring_place(slot: int, r: float) -> Vector2:
+	var ring := 0
+	var most := maxi(int(TAU * r / RING_GAP), 1)
+	while slot >= most:
+		slot -= most
+		ring += 1
+		r += RING_OUT
+		most = maxi(int(TAU * r / RING_GAP), 1)
+	var step := maxi(roundi(most * 0.382), 1)
+	while _shared(step, most) > 1:
+		step += 1
+	return Vector2.from_angle(0.6 + ring * 0.45 + float(slot * step % most) * TAU / most) * r
+
+
+## The greatest number both can be divided by.
+static func _shared(a: int, b: int) -> int:
+	return a if b == 0 else _shared(b, a % b)
+
+
+## A spot on the ground to hold (a charge of his own: send).
+class Post:
+	extends RefCounted
+	var at := Vector2.ZERO
+
+
+## Sends these men to ground point `to`, each to his place there: rows
+## across their way, the archers behind. They hold it (Post), and turn to no
+## enemy before they are there (assign's `firm`). `hold` (the player's
+## order): there too, nothing beyond their reach (Spearman.hold).
+func send(indices: Array, to: Vector2, hold := false) -> void:
+	var men: Array = indices.map(man).filter(func(s: Spearman) -> bool: return s != null and not s.down)
+	if men.is_empty():
+		return
+	var mid := Vector2.ZERO
+	for s: Spearman in men:
+		mid += s.pos / men.size()
+	var ahead := (to - mid).normalized() if to.distance_to(mid) > 0.5 else Vector2.DOWN
+	var across := ahead.orthogonal()
+	var front: Array = men.filter(func(s: Spearman) -> bool: return not s.archer)
+	men = front + men.filter(func(s: Spearman) -> bool: return s.archer)
+	var rows := ceili(men.size() / float(ROW_MOST))
+	var placed := {}
+	for r in rows:
+		var row: Array = men.slice(r * ROW_MOST, (r + 1) * ROW_MOST)
+		# (Side by side as they are now: they don't cross each other.)
+		row.sort_custom(func(a: Spearman, b: Spearman) -> bool: return a.pos.dot(across) < b.pos.dot(across))
+		for k in row.size():
+			var post := Post.new()
+			post.at = to + across * (k - (row.size() - 1) * 0.5) * ROW_GAP + ahead * ((rows - 1) * 0.5 - r) * ROW_GAP
+			if paths:
+				post.at = paths.walkable_position(post.at)
+			for back in 6: # (others hold that spot already: behind them)
+				if not _men.any(func(o: Spearman) -> bool: return o != row[k] and o.charge is Post \
+						and (not men.has(o) or placed.has(o)) and (o.charge as Post).at.distance_to(post.at) < ROW_GAP * 0.7):
+					break
+				post.at -= ahead * ROW_GAP
+				if paths:
+					post.at = paths.walkable_position(post.at)
+			if paths:
+				post.at = _short_way(to, post.at)
+			placed[row[k]] = true
+			assign(_men.find(row[k]), post, true)
+			(row[k] as Spearman).hold = hold
+
+
+## A man's place in a row sent to `to` (send), moved in toward `to` while the
+## walk between them goes a long way round (down a cliff's edge, round water):
+## he stands up there by the others, not below it.
+func _short_way(to: Vector2, at: Vector2) -> Vector2:
+	var from := paths.walkable_position(to)
+	for k in 3:
+		var p := paths.walkable_position(at.lerp(from, k * 0.5))
+		var way := paths.path(from, p)
+		var long := 0.0
+		for i in range(1, way.size()):
+			long += way[i].distance_to(way[i - 1])
+		if way.is_empty() or way[way.size() - 1].distance_to(p) > 1.0:
+			continue
+		if long <= from.distance_to(p) * 1.5 + 1.5:
+			return p
+	return from
+
+
 ## Give spearman `index` a new charge (a building or a unit, not himself);
-## he takes a spot around it beside those already guarding it.
-func assign(index: int, charge: Object) -> void:
+## he takes a spot around it beside those already guarding it. `firm` (the
+## player's own orders): he breaks off any fight at once and turns to no
+## enemy until he is there - or, with someone on the move, until they stop -
+## and there holds (Spearman.hold). A nest (an attack) leaves his hold as
+## it was, for when he is back.
+func assign(index: int, charge: Object, firm := false) -> void:
 	var s := man(index)
-	if s == null or charge == null or charge == s:
+	if s == null or charge == null or charge == s or (firm and s.down): # (no order reaches him)
 		return
 	# The first spot round it no other guard of it holds (again ordered to
 	# a charge he guards: he keeps his).
-	var taken := []
-	for o in _men:
-		if o != s and o.charge == charge:
-			taken.append(o.angle)
-	var slot := 0
-	while taken.any(func(a: float) -> bool: return is_equal_approx(a, 0.6 + slot * 2.4)):
-		slot += 1
+	var slot := _free_slot(charge, s)
 	if charge is Nests.Nest:
 		if not (s.charge is Nests.Nest):
 			s.before = s.charge
@@ -418,7 +868,17 @@ func assign(index: int, charge: Object) -> void:
 	s.charge_last = Vector2.INF # (a new charge: not on the move yet)
 	if s.state == St.DRILL:
 		_stand(s)
-	if s.hunted:
+	s.firm = firm
+	s.firm_t = 0.0 if charge is Post or charge is PlacedBuilding or charge is HUGE_ROCK else FIRM_WAIT
+	if not (charge is Nests.Nest):
+		s.hold = firm
+	if firm:
+		s.prey = null
+		s.hunted = false
+		s.hit_by = null
+		if s.state in [St.CHASE, St.STAB, St.POKE]:
+			_stand(s)
+	elif s.hunted:
 		s.hunted = false
 		if s.state == St.CHASE:
 			s.prey = null
@@ -479,7 +939,7 @@ func working(index: int) -> bool:
 ## at it until it is speared or gone, then goes back to his charge.
 func hunt(index: int, m: Object) -> void:
 	var s := man(index)
-	if s == null or m == null or monsters == null or not monsters.alive(m):
+	if s == null or m == null or not (_is_beast(m) or (monsters != null and monsters.alive(m))):
 		return
 	_go_for(s, m)
 
@@ -498,9 +958,13 @@ func attack(index: int, foe: Object) -> void:
 
 
 func _go_for(s: Spearman, foe: Object) -> void:
+	if s.down:
+		return
+	s.firm = false
 	s.prey = foe
 	s.hunted = true
 	s.cooldown = 0.0
+	s.wait_t = 0.0
 	if s.state != St.STAB: # (a stab under way ends first, then the chase)
 		s.state = St.CHASE
 		s.goal = Vector2.INF
@@ -516,11 +980,12 @@ static func is_camp(b: Object) -> bool:
 	return b is PlacedBuilding and (b as PlacedBuilding).def_id == "training_camp"
 
 
-## Whether a spearman trains at `camp` now: sent there (his charge) and at
-## his place by one of its dummies (the level's Villagers.drill_rate).
-func trains_at(camp: Object) -> bool:
+## Whether a veteran of `arm` trains at `camp` now: sent there (his charge)
+## and at his place by one of its dummies (the level's Villagers.drill_rate,
+## arm_rate).
+func trains_at(camp: Object, arm := "spear") -> bool:
 	for s in _men:
-		if _training(s) and s.charge == camp:
+		if s.arm == arm and s.veteran and not s.down and s.charge == camp and _training(s):
 			return true
 	return false
 
@@ -536,7 +1001,12 @@ func _training(s: Spearman) -> bool:
 
 ## Recruits drill at the camp spearman s trains at.
 func _recruits_at(s: Spearman) -> bool:
-	return villagers != null and not (villagers.training_info(s.charge).recruits as Array).is_empty()
+	if villagers == null:
+		return false
+	for arm: String in (["bow"] if s.archer else ["spear", "shield", "axe"]):
+		if not (_folk_for(s.charge).training_info(s.charge, arm).recruits as Array).is_empty():
+			return true
+	return false
 
 
 ## Calls spearman `index` over to `who` (the lord - a unit he then keeps
@@ -568,7 +1038,7 @@ func come_over(indices: Array, who: Object) -> void:
 			return
 		var there := true
 		for s in called:
-			if _men.has(s) and s.charge == who and s.pos.distance_to(at) > CALL_NEAR:
+			if _men.has(s) and not s.down and s.charge == who and s.pos.distance_to(at) > CALL_NEAR:
 				there = false
 		if there:
 			return
@@ -597,10 +1067,16 @@ func send_back(index: int) -> bool:
 
 ## Puts spearman `index` at `at` at once (a story's cut: carried home after
 ## a fall), standing, whatever he was after let go; his charge stays.
+## One unconscious comes to there.
 func put(index: int, at: Vector2) -> void:
 	var s := man(index)
 	if s == null:
 		return
+	if s.down:
+		_come_to(s)
+	s.sprite.visible = true
+	s.perch = null
+	s.leaving = false
 	s.prey = null
 	s.hunted = false
 	s.trailing = false
@@ -612,6 +1088,32 @@ func put(index: int, at: Vector2) -> void:
 	s.task = []
 	_stand(s)
 	_place(s, paths.walkable_position(at) if paths else at)
+
+
+## Spearman `index` steps aboard a boat: `at` gives where he stands on it
+## (world, called each frame). What he guarded and was after is let go of.
+func board(index: int, at: Callable) -> void:
+	var s := man(index)
+	if s == null:
+		return
+	put(index, s.pos)
+	s.charge = null
+	s.before = null
+	s.ride = at
+
+
+## Off the boat at `at` (the bank): he stands there for the next order.
+func step_off(index: int, at: Vector2) -> void:
+	var s := man(index)
+	if s == null:
+		return
+	s.ride = Callable()
+	put(index, at)
+
+
+func riding(index: int) -> bool:
+	var s := man(index)
+	return s != null and s.ride.is_valid()
 
 
 ## The training camp spearman `index` trains at - sent there, or called
@@ -634,11 +1136,26 @@ func _process(delta: float) -> void:
 	if gen == null:
 		return
 	var cam := get_viewport().get_camera_3d()
-	for s in _men:
-		_think(s, delta, cam)
+	_tick_night()
+	_carry_errand()
+	for s in _men.duplicate():
+		if s.down:
+			_lie(s, delta)
+		elif s.ride.is_valid():
+			s.sprite.position = s.ride.call()
+			s.moving = false
+		else:
+			_think(s, delta, cam)
+			_keep_room(s, delta, cam)
+			if s.tends != null: # (he sits up with him: no sleep)
+				s.rest_t = 0.0
+				if s.state == St.GUARD and not s.moving:
+					_face(s, s.tends.pos - s.pos)
 		_animate(s, delta, cam)
+		_move_figure(s, delta, cam)
 		_update_torch(s, cam)
-		_heal(s, delta)
+		if not s.down and not (s.state in [St.CHASE, St.STAB] and arm_of(s.prey) != ""): # (not amid a fight of soldiers)
+			_heal(s, delta)
 		_update_bar(s, cam)
 	_update_marker(cam)
 
@@ -662,6 +1179,8 @@ func _think(s: Spearman, delta: float, cam: Camera3D) -> void:
 	if s.state == St.DRILL:
 		_drill(s, delta, cam)
 		return
+	if s.perch != null and _climb(s, delta, cam):
+		return
 	if s.state == St.STAB:
 		_stand(s) # (his thrust broken off: badly hurt, out of the fight)
 	if _pulls_back(s):
@@ -676,24 +1195,38 @@ func _think(s: Spearman, delta: float, cam: Camera3D) -> void:
 		if s.state != St.GUARD:
 			_stand(s)
 		return
+	_answer_hit(s)
 	# A monster diving close by - else an outlaw fighting: go for it
 	# (badly hurt: only one right at him).
-	if s.cooldown <= 0.0 and s.state != St.CHASE:
+	# Not while an order of the player's takes him elsewhere.
+	if s.cooldown <= 0.0 and s.state != St.CHASE and not s.firm:
 		var hurt_bad := _wounded(s)
-		var m: Object = _diver_near(s, START if hurt_bad else REACT) if monsters else null
+		var m: Object = _diver_near(s, START if hurt_bad else (BOW_REACT + _high(s) if s.archer else REACT)) if monsters else null
 		if m == null and outlaws:
-			m = outlaws.fighter_near(s.pos, START if hurt_bad else FOE_REACT)
+			m = _foe_for(s, START if hurt_bad else (BOW_REACT + _high(s) if s.archer else FOE_REACT))
+		if m == null and beasts:
+			m = beasts.fighter_near(s.pos, START if hurt_bad else (BOW_REACT + _high(s) if s.archer else FOE_REACT))
+			if m == null and not hurt_bad and s.perch == null:
+				m = beasts.raider_near(s.pos, RAID_REACT)
+		if m == null and s.archer and on_top(s):
+			m = _from_above(s)
+		if m != null and s.hold and not _in_hold(s, m):
+			m = null # (held: nothing beyond his reach there)
 		if m != null:
 			s.prey = m
 			s.state = St.CHASE
 			s.goal = Vector2.INF
+			s.wait_t = 0.0
+			_call_shields(s, m)
 	if s.state != St.CHASE and not s.task.is_empty():
 		_do_task(s, delta)
 		return
 	if s.state == St.CHASE:
-		if not _still_after(s) or _falls_back(s):
+		if not _still_after(s) or _falls_back(s) or (s.hold and not s.hunted and not _in_hold(s, s.prey)):
 			# His man down or run off (sent at him): the next of the band.
-			var next: Object = outlaws.next_near(s.prey, s.pos, FOLLOW_ON) \
+			# (Held: one gone out of his reach there he lets go.)
+			var next: Object = s.hit_by if s.hunted and outlaws and outlaws.targetable(s.hit_by) \
+				else outlaws.next_near(s.prey, s.pos, BOW_RANGE + _high(s) if s.archer else FOLLOW_ON, _gone_for.bind(s)) \
 				if s.hunted and outlaws and s.prey is Outlaws.Outlaw else null
 			if next != null:
 				s.prey = next
@@ -704,16 +1237,30 @@ func _think(s: Spearman, delta: float, cam: Camera3D) -> void:
 				_stand(s)
 				s.goal = Vector2.INF # back to his spot (or his work)
 		if s.state == St.CHASE:
-			var at := _ground(_prey_body(s.prey))
-			if s.hunted and s.prey is Monsters.Monster and s.pos.distance_to(at) <= PROVOKE:
+			var at := _ground(_prey_body(s.prey, s.pos))
+			if s.hunted and not s.archer and s.prey is Monsters.Monster and s.pos.distance_to(at) <= PROVOKE:
 				monsters.provoke(s.prey, s, s.pos)
-			if s.pos.distance_to(at) <= START:
-				if s.cooldown <= 0.0 or not (s.prey is Outlaws.Outlaw):
+			var cover := _shield_for(s)
+			if cover != null and not _holds(cover) and s.wait_t < WAIT_MOST and not (_after_me(s, s.prey) \
+					and s.pos.distance_to(at) - _girth(s.prey) <= start_of(s.arm, _foe_arm(s.prey))):
+				# Shields front: behind the shield-bearer coming for it till
+				# he holds it (one at him he still strikes, below).
+				s.wait_t += delta
+				_keep_behind(s, cover, at, delta)
+				return
+			if s.pos.distance_to(at) - _girth(s.prey) <= (BOW_RANGE + _high(s) if s.archer else start_of(s.arm, _arm_vs(s))):
+				if s.cooldown <= 0.0 or not (s.archer or s.prey is Outlaws.Outlaw or _is_beast(s.prey)):
 					_start_stab(s, cam)
 				else:
 					_face(s, at - s.pos) # (squared up, his next thrust coming)
+			elif s.perch != null and s.archer and not s.hunted:
+				# Out of his reach: he keeps his high place.
+				s.prey = null
+				s.cooldown = 0.4
+				_stand(s)
 			else:
-				var to := paths.walkable_position(at) if paths else at
+				var to := _second_row(s, cover, at) if cover != null and _holds(cover) else at
+				to = paths.walkable_position(to) if paths else to
 				if to.distance_to(s.goal) > REPLAN:
 					_set_out(s, to)
 				_follow(s, RUN, delta)
@@ -721,6 +1268,7 @@ func _think(s: Spearman, delta: float, cam: Camera3D) -> void:
 	# Guarding: stand at his spot; set out only when it moved away.
 	var spot: Variant = _spot(s)
 	if spot == null:
+		s.firm = false
 		_stand(s)
 		s.rest_t = rested + delta
 		return
@@ -733,12 +1281,19 @@ func _think(s: Spearman, delta: float, cam: Camera3D) -> void:
 		_stand(s)
 		s.goal = Vector2.INF
 	if s.state == St.GUARD:
+		if s.perch == null and s.charge is HUGE_ROCK and _start_climb(s):
+			return
 		var trainer := _camp_trainer(s)
 		var leave := TRAIN_NEAR * 0.5 if trainer else LEAVE
 		if s.pos.distance_to(spot) > leave and (spot as Vector2).distance_to(s.goal) > REPLAN:
 			_set_out(s, spot)
 			s.state = St.WALK
-		elif _can_poke(s):
+			return
+		s.firm_t -= delta
+		if s.firm_t <= 0.0:
+			s.firm = false # (there, or no way on: free to fight again)
+		_rearm(s)
+		if _can_poke(s):
 			_start_poke(s, cam)
 		elif trainer and _recruits_at(s):
 			# Recruits at the dummies: he shows them the thrust, again and
@@ -863,7 +1418,7 @@ func _asleep(s: Spearman) -> bool:
 ## Whether his charge is a unit on the move (moved within STILL seconds).
 ## (A unit standing: he keeps his place in its file.)
 func _on_the_move(s: Spearman, delta: float) -> bool:
-	if s.charge is PlacedBuilding or s.charge is Nests.Nest:
+	if s.charge is PlacedBuilding or s.charge is Nests.Nest or s.charge is HUGE_ROCK or s.charge is Post:
 		return false
 	var c: Variant = _charge_pos(s.charge)
 	if c == null:
@@ -900,11 +1455,14 @@ func _trail(s: Spearman, delta: float) -> void:
 ## when there is none (his goal is where he stands, or out of reach) or he
 ## got nowhere for STUCK seconds.
 func _follow(s: Spearman, speed: float, delta: float, limit := INF) -> bool:
+	if s.perch != null:
+		s.leaving = true # (down first: _climb)
+		return false
 	if s.path_i >= s.path.size():
 		return true
 	var here := s.pos
 	var start := here
-	var step := minf(speed * delta * (slow.call(here) as float if slow.is_valid() else 1.0), limit)
+	var step := minf(speed * pace_of(s) * delta * (slow.call(here) as float if slow.is_valid() else 1.0), limit)
 	var allowed := step
 	while s.path_i < s.path.size():
 		var d := s.path[s.path_i] - here
@@ -978,14 +1536,21 @@ func _fall_back(s: Spearman, delta: float) -> void:
 func _falls_back(s: Spearman) -> bool:
 	if s.hunted or not _wounded(s) or not _prey_alive(s.prey):
 		return false
-	return s.pos.distance_to(_ground(_prey_body(s.prey))) > START
+	if not s.spared and s.prey is Outlaws.Outlaw and (s.prey as Outlaws.Outlaw).archer:
+		return false # (an archer shoots him down wherever he stands)
+	return s.pos.distance_to(_ground(_prey_body(s.prey, s.pos))) > START
 
 
 ## Whether he keeps after his prey: a monster still diving (or hunted, alive);
 ## an outlaw still to be gone for and fighting (or sent at him).
 func _still_after(s: Spearman) -> bool:
+	if s.archer and on_top(s) and (_is_beast(s.prey) and beasts.alive(s.prey) or _prey_alive(s.prey)) \
+			and s.pos.distance_to(_ground(_prey_body(s.prey, s.pos))) <= BOW_RANGE + _high(s) + 1.0:
+		return true # (up high: what he can reach, whatever it is doing)
 	if s.prey is Outlaws.Outlaw:
 		return outlaws != null and outlaws.targetable(s.prey) and (s.hunted or outlaws.fighting(s.prey))
+	if _is_beast(s.prey):
+		return s.hunted or beasts.fighting(s.prey)
 	return _diving(s.prey) or (s.hunted and s.prey is Monsters.Monster and monsters.alive(s.prey))
 
 
@@ -993,14 +1558,40 @@ func _still_after(s: Spearman) -> bool:
 func _prey_alive(o: Object) -> bool:
 	if o is Outlaws.Outlaw:
 		return outlaws != null and outlaws.targetable(o)
+	if _is_beast(o):
+		return true
 	return o is Monsters.Monster and monsters != null and monsters.alive(o)
 
 
-## `o`'s body (world: aiming at it) - a monster's, an outlaw's.
-func _prey_body(o: Object) -> Vector3:
+## `o`'s body (world: aiming at it) - a monster's, an outlaw's. (`from`: of a
+## long beast the part nearest to him.)
+func _prey_body(o: Object, from := Vector2.INF) -> Vector3:
 	if o is Outlaws.Outlaw:
 		return outlaws.body_position(o)
+	if not (o is Monsters.Monster):
+		return beasts.body_position(o, from)
 	return monsters.body_position(o)
+
+
+## What `o` carries (arm_of) - "beast": a big one the spear's longer reach
+## counts against (Beasts.long_reach).
+func _foe_arm(o: Object) -> String:
+	return "beast" if _is_beast(o) and beasts.long_reach(o) else arm_of(o)
+
+
+## Where an arrow at `o` goes (a beast that rears up: its head).
+func _arrow_mark(o: Object) -> Vector3:
+	return beasts.arrow_mark(o) if _is_beast(o) else _prey_body(o)
+
+
+## Whether `o` is a beast on foot (Beasts) that can be struck.
+func _is_beast(o: Object) -> bool:
+	return beasts != null and beasts.alive(o)
+
+
+## How much farther off a big beast's body is reached (Beasts.girth).
+func _girth(o: Object) -> float:
+	return beasts.girth(o) if _is_beast(o) else 0.0
 
 
 ## Turns to the monster and starts the stab.
@@ -1017,7 +1608,7 @@ func _start_stab(s: Spearman, cam: Camera3D) -> void:
 func _aim(s: Spearman, cam: Camera3D) -> void:
 	if cam == null or s.prey == null or not _prey_alive(s.prey):
 		return
-	_aim_at(s, cam, _prey_body(s.prey))
+	_aim_at(s, cam, _prey_body(s.prey, s.pos))
 
 
 ## The same for any point (world space).
@@ -1044,37 +1635,326 @@ func _stab(s: Spearman, delta: float, cam: Camera3D) -> void:
 	var alive := s.prey != null and _prey_alive(s.prey)
 	if alive and not s.struck:
 		_aim(s, cam)
-		var at := _ground(_prey_body(s.prey))
-		if s.pos.distance_to(at) > REACH * 0.7:
+		var at := _ground(_prey_body(s.prey, s.pos))
+		var room := room_of(s.arm, arm_of(s.prey)) if s.prey is Outlaws.Outlaw else REACH * 0.7 + (SPEAR_REACH - REACH if s.arm == "spear" and _foe_arm(s.prey) != "" else 0.0) + _girth(s.prey)
+		if s.arm == "spear" and _backed(s):
+			room = maxf(room, SPEAR_REACH - SECOND_ROW + _girth(s.prey)) # (the second row: past the shield)
+		if not s.archer and s.pos.distance_to(at) > room:
 			# The last step in - never off walkable ground (water, a building).
-			var next := s.pos + (at - s.pos).limit_length(RUN * delta)
+			var next := s.pos + (at - s.pos).limit_length(RUN * pace_of(s) * delta)
 			if paths == null or paths.walkable_position(next) == next:
 				_place(s, next)
-	if not s.struck and int(s.stab_t * STAB_FPS) >= FRAMES - 1:
+	if not s.struck and int(s.stab_t * _fps(s)) >= FRAMES - 1:
 		s.struck = true
-		if alive and s.pos.distance_to(_ground(_prey_body(s.prey))) <= REACH:
+		if s.archer:
+			if alive:
+				_shoot(s, cam)
+		elif alive and s.pos.distance_to(_ground(_prey_body(s.prey, s.pos))) - _girth(s.prey) <= reach_of(s.arm, _arm_vs(s)):
+			_fought(s)
 			if s.prey is Outlaws.Outlaw:
-				outlaws.hurt(s.prey, FOE_DAMAGE, s.pos, s)
+				if s.axe:
+					s.motion.spin()
+					fx.swing(s.sprite.position, SWING, s.sprite.flip_h)
+					outlaws.swept(s, SWING)
+				else:
+					outlaws.hurt(s.prey, FOE_DAMAGE, s.pos, s)
+			elif _is_beast(s.prey):
+				if s.axe:
+					s.motion.spin()
+					fx.swing(s.sprite.position, SWING, s.sprite.flip_h)
+				beasts.hurt(s.prey, FOE_DAMAGE, s.pos, s)
 			else:
 				monsters.spear(s.prey, s.pos)
-	if s.stab_t >= FRAMES / STAB_FPS + STAB_HOLD:
+	if s.stab_t >= FRAMES / _fps(s) + STAB_HOLD:
 		_stand(s)
 		s.goal = Vector2.INF # back to his spot
 		if s.prey is Outlaws.Outlaw:
 			# A man fights back: at him again after a moment (or on to the
 			# next of the band, sent at them: the chase picks him).
-			s.cooldown = FOE_COOLDOWN
+			s.cooldown = BOW_COOLDOWN + (_rng.randf() - 0.5) * BOW_JITTER if s.archer \
+				else FOE_COOLDOWN + (_rng.randf() * SOLDIER_JITTER if arm_of(s.prey) != "" else 0.0)
 			if s.hunted or _still_after(s):
 				s.state = St.CHASE
 			else:
 				s.prey = null
 		elif s.hunted and _prey_alive(s.prey):
-			s.cooldown = COOLDOWN
+			s.cooldown = BOW_COOLDOWN if s.archer else COOLDOWN
 			s.state = St.CHASE # missed: after it again
 		else:
-			s.cooldown = COOLDOWN
+			s.cooldown = BOW_COOLDOWN if s.archer else COOLDOWN
 			s.prey = null
 			s.hunted = false
+
+
+## Hit, he goes for whoever did it, however far off: an archer's arrows
+## don't find him standing there. Not while he has a man at hand (AT_HAND) or
+## one he was sent at (then next), nor badly hurt (WOUNDED) - unless it is
+## an archer: standing there would be the end of him. An archer shoots at
+## whom he likes.
+func _answer_hit(s: Spearman) -> void:
+	if s.firm or (s.hold and s.hit_by != null and not _in_hold(s, s.hit_by)):
+		s.hit_by = null # (on his way, or held: not after one beyond his reach)
+	if s.hit_by == null:
+		return
+	if s.archer or outlaws == null or not outlaws.targetable(s.hit_by) \
+			or (_wounded(s) and (s.spared or not s.hit_by.archer)):
+		s.hit_by = null
+		return
+	if s.hunted or (s.state == St.CHASE and _prey_alive(s.prey) \
+			and s.pos.distance_to(_ground(_prey_body(s.prey, s.pos))) <= AT_HAND):
+		return
+	s.prey = s.hit_by
+	s.hit_by = null
+	s.state = St.CHASE
+	s.goal = Vector2.INF
+
+
+## The outlaw fighting within `r` of him to go for: the nearest, those the
+## other men already go for counting SPREAD farther each (a line, not a
+## heap).
+func _foe_for(s: Spearman, r: float) -> Outlaws.Outlaw:
+	var best: Outlaws.Outlaw = null
+	var best_d := INF
+	for o in outlaws.fighters():
+		var d := s.pos.distance_to(o.pos)
+		if d >= r:
+			continue
+		d += _gone_for(o, s)
+		if d < best_d:
+			best = o
+			best_d = d
+	return best
+
+
+## How much farther `o` counts for s: SPREAD for each man like him who
+## already goes for him. (Soldiers only: outlaws are ganged up on, as
+## Chapter I's fight is balanced.)
+func _gone_for(o: Outlaws.Outlaw, s: Spearman) -> float:
+	var out := 0.0
+	if not o.soldier:
+		return out
+	if o.shield and s.archer:
+		out += SHIELD_SHY # (the arrow would do little)
+	for x in _men:
+		if x != s and x.prey == o and x.archer == s.archer:
+			out += SPREAD
+	return out
+
+
+## Held (Spearman.hold): whether `foe` is within his reach of his spot - or of
+## the one or the building he guards (HOLD_STEP of slack). Not held: true.
+func _in_hold(s: Spearman, foe: Object) -> bool:
+	if not s.hold:
+		return true
+	if foe == null or not is_instance_valid(foe):
+		return false
+	var at := _ground(_prey_body(foe, s.pos))
+	var reach := (BOW_RANGE + _high(s) if s.archer else start_of(s.arm, _foe_arm(foe))) + _girth(foe) + HOLD_STEP
+	var spot: Variant = _spot(s)
+	if (spot if spot != null else s.pos).distance_to(at) <= reach:
+		return true
+	if s.charge is PlacedBuilding or s.charge is PlayerRider or s.charge is Spearman or s.charge is Villagers.Worker:
+		var c: Variant = _charge_pos(s.charge)
+		return c != null and (c as Vector2).distance_to(at) <= _charge_radius(s.charge) + reach
+	return false
+
+
+## Whether foe `o` is at s himself: s is its man (an outlaw's target, a
+## beast's prey or victim), or it is right at him (FOE_ROOM).
+func _after_me(s: Spearman, o: Object) -> bool:
+	for k: String in ["target", "prey", "victim"]:
+		if o.get(k) == s:
+			return true
+	return s.pos.distance_to(_ground(_prey_body(o, s.pos))) - _girth(o) <= FOE_ROOM
+
+
+## A foe on foot (a man, a beast - no Stinger on the wing): shields front -
+## not before an axeman, who breaks shields (MATCH).
+func _on_foot(o: Object) -> bool:
+	return (o is Outlaws.Outlaw and arm_of(o) != "axe") or _is_beast(o)
+
+
+## Shields front: `foe` (on foot) is gone for unasked by s (not an archer, nor
+## a shield-bearer himself) - the free shield-bearers within SHIELD_CALL of
+## him or of it answer first: none under way on an order, held where it is
+## out of his reach, in a fight already, at work, up high or badly hurt.
+func _call_shields(s: Spearman, foe: Object) -> void:
+	if s.archer or s.shield or not _on_foot(foe):
+		return
+	var at := _ground(_prey_body(foe, s.pos))
+	for x in _men:
+		if x == s or not x.shield or x.prey != null or x.firm or x.state not in [St.GUARD, St.WALK] \
+				or not x.task.is_empty() or x.perch != null or x.ride.is_valid() or _wounded(x):
+			continue
+		if (x.pos.distance_to(at) - _girth(foe) > SHIELD_CALL and x.pos.distance_to(s.pos) > SHIELD_CALL) \
+				or not _in_hold(x, foe):
+			continue
+		x.prey = foe
+		x.state = St.CHASE
+		x.goal = Vector2.INF
+
+
+## The shield-bearer of ours going for spearman s's foe (on foot), the nearest
+## to it within SHIELD_FAR - null if none (or s carries no spear).
+func _shield_for(s: Spearman) -> Spearman:
+	if s.arm != "spear" or not _on_foot(s.prey):
+		return null
+	var at := _ground(_prey_body(s.prey, s.pos))
+	var best: Spearman = null
+	var best_d := SHIELD_FAR + _girth(s.prey)
+	for x in _men:
+		if x.shield and x.prey == s.prey and x.state in [St.CHASE, St.STAB] and x.perch == null:
+			var d := x.pos.distance_to(at)
+			if d < best_d:
+				best = x
+				best_d = d
+	return best
+
+
+## Whether shield-bearer x holds his foe: it is within his reach.
+func _holds(x: Spearman) -> bool:
+	return _prey_alive(x.prey) and x.pos.distance_to(_ground(_prey_body(x.prey, x.pos))) - _girth(x.prey) \
+		<= start_of(x.arm, _foe_arm(x.prey))
+
+
+## A shield-bearer holds spearman s's foe: he strikes past him.
+func _backed(s: Spearman) -> bool:
+	var x := _shield_for(s)
+	return x != null and _holds(x)
+
+
+## What s's blow at his foe is reckoned against (reach_of, start_of): from the
+## second row (_backed) a spear reaches any foe on foot as it does a soldier.
+func _arm_vs(s: Spearman) -> String:
+	var foe := _foe_arm(s.prey)
+	return "beast" if foe == "" and s.arm == "spear" and _on_foot(s.prey) and _backed(s) else foe
+
+
+## Shields front: spearman s keeps behind shield-bearer x coming for their foe
+## at `at` (to one side: each his own), facing it; held (Spearman.hold), he
+## stays where he is.
+func _keep_behind(s: Spearman, x: Spearman, at: Vector2, delta: float) -> void:
+	if s.hold:
+		_face(s, at - s.pos)
+		return
+	var back := x.pos - at
+	back = back.normalized() if back.length() > 0.01 else Vector2.from_angle(_men.find(s) * 2.4)
+	var side := 1.0 if _men.find(s) % 2 == 0 else -1.0
+	var to := x.pos + back * BEHIND + back.orthogonal() * BESIDE * side
+	to = paths.walkable_position(to) if paths else to
+	if to.distance_to(s.goal) > REPLAN * 0.5:
+		_set_out(s, to)
+	if _follow(s, RUN, delta):
+		_face(s, at - s.pos)
+
+
+## Where spearman s strikes from past shield-bearer x holding their foe at
+## `at`: the second row, on x's side (ROW_TURN off his line, each to his own
+## side).
+func _second_row(s: Spearman, x: Spearman, at: Vector2) -> Vector2:
+	var back := x.pos - at
+	back = back.normalized() if back.length() > 0.01 else Vector2.from_angle(_men.find(s) * 2.4)
+	var side := 1.0 if _men.find(s) % 2 == 0 else -1.0
+	return at + back.rotated(ROW_TURN * side) * (SPEAR_REACH - SECOND_ROW + _girth(s.prey))
+
+
+## In a fight, standing: a step apart from the others and from the man he
+## fights where they are too close (never off walkable ground).
+func _keep_room(s: Spearman, delta: float, cam: Camera3D) -> void:
+	if s.state not in [St.CHASE, St.STAB] or not (s.prey is Outlaws.Outlaw) or s.moving:
+		_step_aside(s, delta, cam)
+		return
+	if s.perch != null:
+		return
+	var push := Vector2.ZERO
+	for x in _men:
+		var d := s.pos - x.pos
+		if x != s and FightMotion.apart(d, cam) < ROOM:
+			push += d.normalized() if d.length() > 0.01 else Vector2.from_angle(_men.find(s) * 2.4)
+	for o in outlaws.fighters():
+		var d := s.pos - o.pos
+		if o.soldier and d.length() < 2.0 and d.length() > 0.01 and FightMotion.apart(d, cam) < FOE_APART:
+			push += d.normalized()
+	if _prey_alive(s.prey):
+		var d := s.pos - (s.prey as Outlaws.Outlaw).pos
+		if d.length() < FOE_ROOM * 0.85: # (a spearman too: he can't hold a man off for good)
+			push += d.normalized()
+	if push.length() < 0.05:
+		return
+	var to := s.pos + push.limit_length(1.0) * ROOM_PUSH * delta
+	if paths == null or paths.walkable_position(to) == to:
+		_place(s, to)
+
+
+## Not in a fight with men: he gives way to others standing or walking too
+## close, the closer the faster - never so far from his own place that he
+## would walk back to it, nor off walkable ground.
+func _step_aside(s: Spearman, delta: float, cam: Camera3D) -> void:
+	if s.perch != null or s.state in [St.POKE, St.DRILL, St.TASK] or _asleep(s) or _camp_trainer(s):
+		return
+	var room := ASIDE_WALK if s.moving else ASIDE
+	var push := Vector2.ZERO
+	for x in _men:
+		if x == s or x.perch != null or x.ride.is_valid():
+			continue
+		var d := s.pos - x.pos
+		var near := FightMotion.apart(d, cam)
+		if near < room:
+			push += (d.normalized() if d.length() > 0.01 else Vector2.from_angle(_men.find(s) * 2.4)) * (1.0 - near / room)
+	if push.length() < 0.05:
+		return
+	var to := s.pos + push.limit_length(1.0) * ASIDE_PUSH * delta
+	if s.state == St.GUARD and not s.trailing:
+		var spot: Variant = _spot(s)
+		if spot != null and to.distance_to(spot) > maxf(LEAVE * 0.9, s.pos.distance_to(spot)):
+			return
+	if paths == null or paths.walkable_position(to) == to:
+		_place(s, to)
+
+
+## His figure in the fight (FightMotion): the thrust's lean toward what he
+## strikes, the knock of a hit.
+func _move_figure(s: Spearman, delta: float, cam: Camera3D) -> void:
+	if s.state == St.STAB and s.prey != null and _prey_alive(s.prey):
+		s.motion.strike(_ground(_prey_body(s.prey, s.pos)) - s.pos, strike_part(s.stab_t, _fps(s)), cam, s.archer)
+	s.motion.tick(delta)
+
+
+## How far a strike is, `t` s in at `fps` (FightMotion.strike's k).
+static func strike_part(t: float, fps: float) -> float:
+	var wind := (FRAMES - 1) / fps
+	return t / wind if t < wind else 1.0 + (t - wind) / (1.0 / fps + STAB_HOLD)
+
+
+## Frames per second of his thrust (an archer's shot).
+static func _fps(s: Spearman) -> float:
+	return BOW_FPS if s.archer else STAB_FPS
+
+
+## An archer's arrow at his prey: it follows its mark and strikes as it
+## gets there - if that is still there to strike.
+func _shoot(s: Spearman, cam: Camera3D) -> void:
+	var foe := s.prey
+	var from := s.pos
+	_loose(s, cam, _arrow_mark(foe),
+		func() -> Variant: return _arrow_mark(foe) if _prey_alive(foe) else null,
+		func() -> void:
+			_fought(s)
+			if foe is Outlaws.Outlaw:
+				outlaws.hurt(foe, ARROW_DAMAGE, from, s)
+			elif _is_beast(foe):
+				beasts.hurt(foe, ARROW_DAMAGE, from, s)
+			else:
+				monsters.spear(foe, from),
+		func(at: Vector3) -> bool: return outlaws != null and outlaws.catch_arrow(at, foe, from, s))
+
+
+## Looses an arrow from his bow at `to` (world; `mark`, `hit`, `stop`: Arrows.shoot).
+func _loose(s: Spearman, cam: Camera3D, to: Vector3, mark := Callable(), hit := Callable(),
+		stop := Callable()) -> void:
+	var up := cam.global_basis.y if cam else Vector3.UP
+	arrows.shoot(s.sprite.position + up * BODY_PX * CameraController.SPRITE_PIXEL, to, mark, hit, stop)
+	struck.emit("snap", s.pos)
 
 
 ## Sent at a nest, standing close enough to it, and ready?
@@ -1082,7 +1962,7 @@ func _can_poke(s: Spearman) -> bool:
 	if not (s.charge is Nests.Nest) or nests == null or s.cooldown > 0.0:
 		return false
 	var n := s.charge as Nests.Nest
-	return n.alive and s.pos.distance_to(n.pos) <= Nests.RADIUS + Nests.REACH
+	return n.alive and s.perch == null and s.pos.distance_to(n.pos) <= (BOW_RANGE if s.archer else Nests.RADIUS + Nests.REACH)
 
 
 func _start_poke(s: Spearman, cam: Camera3D) -> void:
@@ -1098,34 +1978,49 @@ func _start_poke(s: Spearman, cam: Camera3D) -> void:
 func _poke(s: Spearman, delta: float, cam: Camera3D) -> void:
 	s.stab_t += delta
 	var n := s.charge as Nests.Nest
-	if not s.struck and int(s.stab_t * STAB_FPS) >= FRAMES - 1:
+	if not s.struck and int(s.stab_t * _fps(s)) >= FRAMES - 1:
 		s.struck = true
 		if n and n.alive:
+			_fought(s)
 			_aim_at(s, cam, nests.body_point(n))
-			nests.poke(n, s.pos)
-	if s.stab_t >= FRAMES / STAB_FPS + STAB_HOLD:
+			if s.archer:
+				# (It strikes the hive's near side.)
+				var side := n.pos + (s.pos - n.pos).normalized() * Nests.RADIUS
+				_loose(s, cam, nests.body_point(n), Callable(), func() -> void: nests.poke(n, side, ARROW_NEST))
+			else:
+				nests.poke(n, s.pos)
+	if s.stab_t >= FRAMES / _fps(s) + STAB_HOLD:
 		_stand(s)
-		s.cooldown = POKE_COOLDOWN + _rng.randf() * POKE_JITTER
+		s.cooldown = (BOW_COOLDOWN if s.archer else POKE_COOLDOWN) + _rng.randf() * POKE_JITTER
 
 
 ## A spearman sent to a training camp who holds one of its dummies (trains
 ## there once at his place; the rest keep close by).
 func _camp_trainer(s: Spearman) -> bool:
-	return is_camp(s.charge) and _charge_pos(s.charge) != null and not _drill_spot(s).is_empty()
+	return _teaches(s) and is_camp(s.charge) and _charge_pos(s.charge) != null and not _drill_spot(s).is_empty()
+
+
+## Who can train others at a camp: a veteran (men of his own arm).
+static func _teaches(s: Spearman) -> bool:
+	return s.veteran
 
 
 func _start_drill(s: Spearman, cam: Camera3D) -> void:
 	s.state = St.DRILL
 	s.stab_t = 0.0
+	s.struck = false
 	s.path = PackedVector2Array()
 	_aim_at(s, cam, _dummy_point(s))
 
 
 ## Showing the thrust (the stab, at the dummy - it takes no harm); then a
 ## moment before the next (DEMO_EVERY).
-func _drill(s: Spearman, delta: float, _cam: Camera3D) -> void:
+func _drill(s: Spearman, delta: float, cam: Camera3D) -> void:
 	s.stab_t += delta
-	if s.stab_t >= FRAMES / STAB_FPS + STAB_HOLD:
+	if s.archer and not s.struck and int(s.stab_t * _fps(s)) >= FRAMES - 1:
+		s.struck = true
+		_loose(s, cam, _dummy_point(s))
+	if s.stab_t >= FRAMES / _fps(s) + STAB_HOLD:
 		_stand(s)
 		s.demo_wait = DEMO_EVERY + _rng.randf() * DEMO_JITTER
 
@@ -1152,7 +2047,10 @@ func _drill_spot(s: Spearman) -> Array:
 	if k < 0:
 		return []
 	var d := dummies[k]
-	var stand := b.node.transform * (d + Vector3(0, 0, TRAIN_FRONT))
+	var off := Vector3(0, 0, TRAIN_FRONT)
+	if s.archer:
+		off = Vector3(BOW_SIDE if d.x < 0.0 else -BOW_SIDE, 0, BOW_FRONT)
+	var stand := b.node.transform * (d + off)
 	var at := b.node.transform * d
 	var p2 := Vector2(stand.x, stand.z)
 	return [paths.walkable_position(p2) if paths else p2, Vector2(at.x, at.z)]
@@ -1161,11 +2059,12 @@ func _drill_spot(s: Spearman) -> Array:
 ## Which of camp b's n dummies spearman s holds (-1: none - each has its
 ## man). The men sent there hold the one of their slot (assign: the first
 ## free, so a man sent back takes his again); any more step in, in slot
-## order, where a dummy falls free.
+## order, where a dummy falls free. (Master archers among themselves: they
+## stand farther off, a spearman may train at the same dummy.)
 func _dummy_of(s: Spearman, b: PlacedBuilding, n: int) -> int:
 	var men: Array[Spearman] = []
 	for o in _men:
-		if o.charge == b:
+		if o.charge == b and o.archer == s.archer and _teaches(o):
 			men.append(o)
 	men.sort_custom(func(x: Spearman, y: Spearman) -> bool:
 		return x.slot < y.slot or (x.slot == y.slot and _men.find(x) < _men.find(y)))
@@ -1187,18 +2086,174 @@ func _dummy_of(s: Spearman, b: PlacedBuilding, n: int) -> int:
 	return -1
 
 
+# ---------------------------------------------------------------------------
+# Huge rocks (HugeRock: guarded from their tops)
+# ---------------------------------------------------------------------------
+
+## Whether `rock` can be climbed now: room up there, and its foot within
+## reach (in a dark forest only once the trees before it are felled).
+func climbable(rock: HUGE_ROCK) -> bool:
+	if rock.ways.is_empty():
+		return false
+	var foot := _ground(rock.ways[0][0])
+	return paths == null or paths.walkable_position(foot).distance_to(foot) <= LEAVE
+
+
+## Up on top of a huge rock (not still climbing)?
+func on_top(x: Object) -> bool:
+	return x is Spearman and (x as Spearman).perch != null and (x as Spearman).way_at >= (x as Spearman).way_len
+
+
+## The foot of the rock he is on: where his way up begins.
+func foot_of(s: Spearman) -> Vector2:
+	return _ground(s.way[0]) if s.perch != null else s.pos
+
+
+## An archer up high shoots any he can reach: a monster on the wing, a beast
+## of a night raid, before they are at anyone.
+func _from_above(s: Spearman) -> Object:
+	var r := BOW_RANGE + _high(s)
+	var m: Object = monsters.first_near(s.pos, r) if monsters else null
+	if m != null and not monsters.alive(m):
+		m = null
+	if m == null and beasts:
+		m = beasts.raid_beast_near(s.pos, r)
+	return m
+
+
+## How much farther he shoots from where he stands.
+func _high(s: Spearman) -> float:
+	return HIGH_BOW if on_top(s) else 0.0
+
+
+## His own way up the rock he guards (empty: no room for him on top).
+func _way_up(s: Spearman) -> PackedVector3Array:
+	var rock := s.charge as HUGE_ROCK
+	return rock.ways[s.slot] if s.slot < rock.ways.size() else PackedVector3Array()
+
+
+## Arrived at the foot of his rock: up he goes (false: not there, no room).
+func _start_climb(s: Spearman) -> bool:
+	var up := _way_up(s)
+	if up.is_empty() or s.pos.distance_to(_ground(up[0])) > LEAVE:
+		return false
+	s.way = PackedVector3Array([s.sprite.position])
+	s.way.append_array(up)
+	s.perch = s.charge as HUGE_ROCK
+	s.way_len = 0.0
+	for k in s.way.size() - 1:
+		s.way_len += s.way[k].distance_to(s.way[k + 1])
+	s.way_at = 0.0
+	s.way_pos = s.way[0]
+	s.leaving = false
+	s.path = PackedVector2Array()
+	return true
+
+
+## Up his rock, or down from it once he guards something else or is to go
+## anywhere; true while he climbs (he does nothing else then).
+func _climb(s: Spearman, delta: float, cam: Camera3D) -> bool:
+	var down := s.leaving or s.charge != s.perch
+	var hangs := s.perch.inside or ropes.hold(s, s.way)
+	if not down and s.way_at >= s.way_len:
+		s.sprite.visible = true
+		return false
+	if not hangs and not down:
+		# At the foot: he throws his rope up first.
+		s.moving = false
+		return true
+	if _climber_ahead(s, down):
+		return true # (hanging there till there is room)
+	s.way_at = move_toward(s.way_at, 0.0 if down else s.way_len, (CLIMB_DOWN if down else CLIMB) * delta)
+	if down and s.way_at <= 0.0:
+		var foot := _ground(s.way[0])
+		s.sprite.visible = true
+		s.perch = null
+		s.leaving = false
+		s.goal = Vector2.INF
+		s.path = PackedVector2Array()
+		_place(s, paths.walkable_position(foot) if paths else foot)
+		return true
+	var at := _way_point(s, s.way_at)
+	s.sprite.visible = not _on_stairs(s)
+	if s.perch.inside:
+		_face(s, _ground(at - s.way_pos))
+	s.way_pos = at
+	var clear := CLIMB_CLEAR if s.way_at < s.way_len else TOP_CLEAR
+	s.sprite.position = at + Vector3.UP * 0.03 + (cam.global_basis.z * clear if cam else Vector3.ZERO)
+	s.moving = true
+	return true
+
+
+## Whether another man is on the rock just ahead of s, on the same line and
+## the same way (up, or `down`): he waits.
+func _climber_ahead(s: Spearman, down: bool) -> bool:
+	for k in _men.size():
+		var o := _men[k]
+		if o == s or o.perch != s.perch or on_top(o) or (o.leaving or o.charge != o.perch) != down \
+				or _ground(o.way[1]).distance_to(_ground(s.way[1])) > CLIMB_BESIDE:
+			continue
+		var gap := (o.way_pos.y - s.way_pos.y) * (-1.0 if down else 1.0)
+		if absf(gap) < 0.05:
+			gap = 0.01 if k < _men.find(s) else -0.01 # (side by side: the first goes)
+		if gap > 0.0 and gap < CLIMB_GAP:
+			return true
+	return false
+
+
+## The point `along` metres up his way.
+static func _way_point(s: Spearman, along: float) -> Vector3:
+	var left := maxf(along, 0.0)
+	for k in s.way.size() - 1:
+		var part := s.way[k].distance_to(s.way[k + 1])
+		if left < part:
+			return s.way[k].lerp(s.way[k + 1], left / part)
+		left -= part
+	return s.way[s.way.size() - 1]
+
+
+## On the stairs inside a tower (HugeRock.inside): nobody sees him.
+func _on_stairs(s: Spearman) -> bool:
+	if not s.perch.inside:
+		return false
+	var doorway := s.way[0].distance_to(s.way[1]) + s.way[1].distance_to(s.way[2])
+	return s.way_at > doorway and s.way_at < doorway + s.way[2].distance_to(s.way[3])
+
+
+## Hanging on his rope (not walking along a ledge, or up on top)?
+func _on_rope(s: Spearman) -> bool:
+	if s.perch == null or s.perch.inside or s.way_at < 0.05 or on_top(s):
+		return false
+	var lo := maxf(s.way_at - CLIMB_LOOK, 0.0)
+	var hi := minf(s.way_at + CLIMB_LOOK, s.way_len)
+	return _way_point(s, hi).y - _way_point(s, lo).y > (hi - lo) * CLIMB_STEEP
+
+
 ## His spot around the charge (null if the charge is gone) - at a training
 ## camp, if he holds one of its dummies: his place by it (_drill_spot).
 func _spot(s: Spearman) -> Variant:
 	var c: Variant = _charge_pos(s.charge)
 	if c == null:
 		return null
-	if is_camp(s.charge):
+	if is_camp(s.charge) and _teaches(s):
 		var ds := _drill_spot(s)
 		if not ds.is_empty():
 			s.dummy = ds[1]
 			return ds[0]
-	var p: Vector2 = c + Vector2.from_angle(s.angle) * _charge_radius(s.charge)
+	if s.charge is Post:
+		return c
+	if s.charge is HUGE_ROCK:
+		if s.perch == s.charge:
+			return s.pos
+		var up := _way_up(s)
+		if not up.is_empty():
+			var foot := _ground(up[0])
+			return paths.walkable_position(foot) if paths else foot
+	var p: Vector2 = c
+	if s.charge is Nests.Nest: # (one ring: they must reach it)
+		p += Vector2.from_angle(s.angle) * (BOW_NEST_STAND if s.archer else _charge_radius(s.charge))
+	else:
+		p += _ring_place(s.slot, _charge_radius(s.charge))
 	return paths.walkable_position(p) if paths else p
 
 
@@ -1212,9 +2267,13 @@ func _charge_pos(t: Object) -> Variant:
 	if t is Spearman:
 		return (t as Spearman).pos if _men.has(t) else null
 	if t is Villagers.Worker:
-		return (t as Villagers.Worker).pos if villagers and villagers.has_worker(t) else null
+		return (t as Villagers.Worker).pos if villagers and (t as Villagers.Worker).folk.has_worker(t) else null
 	if t is Nests.Nest:
 		return (t as Nests.Nest).pos if (t as Nests.Nest).alive else null
+	if t is HUGE_ROCK:
+		return (t as HUGE_ROCK).pos
+	if t is Post:
+		return (t as Post).at
 	if t is Node3D:
 		return Vector2((t as Node3D).position.x, (t as Node3D).position.z)
 	return null
@@ -1232,7 +2291,9 @@ func _charge_radius(t: Object) -> float:
 		return r + GUARD_MARGIN
 	if t is Nests.Nest:
 		return Nests.RADIUS + Nests.STAND
-	return GUARD_DIST
+	if t is HUGE_ROCK:
+		return (t as HUGE_ROCK).radius
+	return float(t.get_meta("guard_radius", GUARD_DIST))
 
 
 func _ground(p: Vector3) -> Vector2:
@@ -1261,10 +2322,13 @@ func _animate(s: Spearman, delta: float, cam: Camera3D) -> void:
 	if s.zz != null:
 		Villagers.place_sleep_mark(s.zz, asleep, Vector2(CELL.y * 0.5 - 1.0, _lie_h), s.sprite.flip_h,
 			float(_men.find(s)) * 0.43, cam)
-	if asleep:
+	if asleep or s.down:
 		s.sprite.frame = _lie_row * FRAMES
+	elif _on_rope(s):
+		s.sprite.flip_h = false # (seen from behind)
+		s.sprite.frame = _climb_row * FRAMES + int(s.way_at / CLIMB_PULL) % FRAMES
 	elif s.state in [St.STAB, St.POKE, St.DRILL]:
-		s.sprite.frame = s.aim_row * FRAMES + mini(int(s.stab_t * STAB_FPS), FRAMES - 1)
+		s.sprite.frame = s.aim_row * FRAMES + mini(int(s.stab_t * _fps(s)), FRAMES - 1)
 	elif s.state == St.TASK and not s.moving and s.task_i < s.task.size() \
 			and String(s.task[s.task_i][0]) == "act":
 		var step: Array = s.task[s.task_i]
@@ -1273,6 +2337,9 @@ func _animate(s: Spearman, delta: float, cam: Camera3D) -> void:
 	elif s.moving:
 		s.walk_t += delta * (12.0 if s.state == St.CHASE else 8.0)
 		s.sprite.frame = int(s.walk_t) % FRAMES
+	elif s.state == St.GUARD and _bends_over(s):
+		s.walk_t += delta
+		s.sprite.frame = _bend_row * FRAMES + int(GATHER_FRAMES[int(s.walk_t * 1.5) % GATHER_FRAMES.size()])
 	else:
 		s.sprite.frame = 0
 
@@ -1282,10 +2349,12 @@ func _animate(s: Spearman, delta: float, cam: Camera3D) -> void:
 # ---------------------------------------------------------------------------
 
 ## The spearmen as people about (for the monsters): spearman -> map position.
+## (Not those lying unconscious: nothing goes for them.)
 func people() -> Dictionary:
 	var out := {}
 	for s in _men:
-		out[s] = s.pos
+		if not s.down:
+			out[s] = s.pos
 	return out
 
 
@@ -1293,51 +2362,412 @@ func people() -> Dictionary:
 ## Villagers.torch_points).
 func torch_points() -> Array:
 	var out := []
-	if not _torch_on():
+	if night <= Villagers.TORCH_ON:
 		return out
 	var k := clampf((night - Villagers.TORCH_ON) / 0.5, 0.0, 1.0) * 0.75
 	for s in _men:
-		out.append(Vector4(s.pos.x, s.pos.y, Villagers.TORCH_RADIUS, k))
+		if not s.down:
+			out.append(Vector4(s.pos.x, s.pos.y, Villagers.TORCH_RADIUS, k))
 	return out
 
 
-## A spearman takes `amount` damage (anyone else is ignored); at 0 he dies.
-func hurt(target: Object, amount: float) -> void:
+## A spearman takes `amount` damage (anyone else is ignored), struck from map
+## point `from` by `by` (if known); at 0 he dies.
+func hurt(target: Object, amount: float, from := Vector2.INF, by: Object = null) -> void:
 	if amount <= 0.0 or not (target is Spearman) or not _men.has(target):
 		return
 	var s := target as Spearman
-	s.health -= amount
+	if s.down:
+		return
+	if by is Outlaws.Outlaw:
+		s.hit_by = by
+	var caught := s.shield and arm_of(by) == "bow" and from.is_finite() and not _asleep(s)
+	var smashed := s.shield and arm_of(by) == "axe"
+	_fought(s)
+	s.health -= amount * factor(by, s) * (HIGH_GUARD if s.perch != null and by is Outlaws.Outlaw and not (by as Outlaws.Outlaw).archer else 1.0)
 	s.rest_t = 0.0 # (woken: up on his feet)
 	damaged.emit(s.pos)
+	var dir := s.pos - from if from.is_finite() else Vector2.from_angle(_rng.randf() * TAU)
+	if caught:
+		_stops(s.motion, s.sprite.position, dir)
+	else:
+		s.motion.hit(dir, get_viewport().get_camera_3d())
+	if from.is_finite() and not caught:
+		fx.blood(s.sprite.position, dir)
+	if smashed and s.health > 0.0:
+		s.dents += 1
+		if s.dents >= SMASH:
+			lose_shield(s, true, dir)
 	if s.health <= 0.0:
+		if is_character(s):
+			_go_down(s)
+			felled.emit(_men.find(s))
+			return
 		if s.spared:
 			s.health = 0.0
 			felled.emit(_men.find(s))
 			return
-		_die(s)
+		_die(s, dir)
 
 
-## A spearman dies: gone (whoever he guarded goes unguarded by him; those
+## What a soldier carries (Villagers.KITS), "" for anyone else.
+static func arm_of(x: Object) -> String: # ("sword": a shield-bearer without his shield)
+	if x is Spearman:
+		return "sword" if (x as Spearman).bare else (x as Spearman).arm
+	if x is Outlaws.Outlaw:
+		return "sword" if (x as Outlaws.Outlaw).bare else (x as Outlaws.Outlaw).arm
+	return ""
+
+
+static func pace_of(x: Object) -> float:
+	return float(PACE.get(arm_of(x), 1.0))
+
+
+## Shield-bearer s's shield is gone: swallowed by a beast, or smashed
+## (`broken`: its splinters fly along map direction `dir`).
+func lose_shield(s: Spearman, broken := false, dir := Vector2.ZERO) -> void:
+	if not s.shield:
+		return
+	s.bare = true
+	s.dents = 0
+	dress(_men.find(s), BARE_LOOK)
+	selected_changed.emit(selected()) # (his face on the card)
+	if broken:
+		shatter(s.sprite.position, dir)
+
+
+func shatter(at: Vector3, dir: Vector2) -> void:
+	for i in 3:
+		fx.splinters(at, -dir.rotated((i - 1) * 0.9) if dir.length() > 0.01 else Vector2.from_angle(i * 2.1))
+	struck.emit("put", _ground(at))
+
+
+## Sent to a training camp without his shield: he takes a new one out of the
+## stores there, if there is one.
+func _rearm(s: Spearman) -> void:
+	if not s.bare or not is_camp(s.charge):
+		return
+	var folk := _folk_for(s.charge)
+	if folk == null or not folk.lacking(Villagers.SHIELD_COST).is_empty():
+		return
+	folk.pay(Villagers.SHIELD_COST, s.pos, "Shields")
+	s.bare = false
+	dress(_men.find(s), SHIELD_LOOK)
+	selected_changed.emit(selected())
+
+
+## How close `arm` must be for a blow at a foe with `foe` ("": no soldier) to
+## land, and how close its man goes.
+static func reach_of(arm: String, foe: String) -> float:
+	return SPEAR_REACH if arm == "spear" and foe != "" else REACH
+
+
+## How close he begins a blow (he steps in while winding up).
+static func start_of(arm: String, foe: String) -> float:
+	return START + (SPEAR_SOONER if arm == "spear" and foe != "" else 0.0)
+
+
+static func room_of(arm: String, foe: String) -> float:
+	return SPEAR_ROOM if arm == "spear" and foe != "" else FOE_ROOM
+
+
+## How much of `by`'s blow (an archer's: his arrow) `target` feels: MIGHT, MATCH,
+## his MELEE_ARMOR or RANGED_ARMOR.
+static func factor(by: Object, target: Object) -> float:
+	var foe := arm_of(target)
+	if foe == "" or (target is Spearman and (target as Spearman).spared and arm_of(by) == ""):
+		return 1.0 # (a story's own man: outlaws hurt him alike, whatever he carries)
+	return float(MIGHT.get(arm_of(by), 1.0)) * float((MATCH.get(arm_of(by), {}) as Dictionary).get(foe, 1.0)) \
+		* float((RANGED_ARMOR if arm_of(by) == "bow" else MELEE_ARMOR).get(foe, 1.0))
+
+
+## A rival axeman's swing: every man of ours within `r` of him is hit.
+func swept(o: Outlaws.Outlaw, r: float) -> void:
+	for s: Spearman in _men.duplicate():
+		if foot_of(s).distance_to(o.pos) <= r:
+			hurt(s, o.damage, o.pos, o)
+
+
+## A rival archer's arrow (`o`'s, loosed at `foe` from `from`), now at `at`
+## (world): whether one of our shield-bearers catches it - he is the one hit.
+func catch_arrow(at: Vector3, foe: Object, from: Vector2, o: Outlaws.Outlaw) -> bool:
+	for s in _men:
+		if s != foe and s.shield and not _asleep(s) and catches(s.sprite.position, at):
+			hurt(s, o.damage, from, o)
+			return true
+	return false
+
+
+## Whether an arrow at `at` passes a shield-bearer standing at `feet` near
+## and low enough to be caught.
+static func catches(feet: Vector3, at: Vector3) -> bool:
+	return Vector2(at.x - feet.x, at.z - feet.z).length() <= CATCH_NEAR and at.y - feet.y <= CATCH_HIGH
+
+
+## An arrow stops in a shield-bearer's shield (our man's or a rival's, his
+## figure `motion` at `at`), flying along map direction `dir`: splinters, no blood.
+func _stops(motion: FightMotion, at: Vector3, dir: Vector2) -> void:
+	motion.block(dir, get_viewport().get_camera_3d())
+	fx.splinters(at, dir)
+	struck.emit("put", _ground(at))
+
+
+## A spearman dies, knocked down along `dir`, and lies there a while
+## (FightFx.fall; whoever he guarded goes unguarded by him; those
 ## guarding him stand watch), his bed free for a newcomer.
-func _die(s: Spearman) -> void:
+func _die(s: Spearman, dir := Vector2.RIGHT) -> void:
 	var i := _men.find(s)
 	if i < 0:
 		return
-	for n: Node in [s.sprite, s.bar, s.flame, s.light]:
-		n.queue_free()
+	for n: Node in [s.bar, s.flame, s.light, s.zz, s.load]:
+		if n:
+			n.queue_free()
+	s.sprite.texture = (_looks.get(s.look, [_sheet]) as Array)[0] # (no torch)
+	s.sprite.offset = Vector2(-_fw * 0.5, -_feet)
+	fx.fall(s.sprite, _lie_row * FRAMES, dir)
 	_men.remove_at(i)
 	_sel.erase(s)
 	selected_changed.emit(selected()) # (indices after him moved down)
-	if villagers:
-		villagers.unhouse_guard(s)
+	if is_instance_valid(s.folk):
+		s.folk.unhouse_guard(s)
+
+
+# ---------------------------------------------------------------------------
+# Down, not dead: Harl, Odo, Neskon (is_character) - see SPARED_HEALTH
+# ---------------------------------------------------------------------------
+
+## s goes down where he stands (from up on a rock: at its foot), out of
+## everything, no longer selected. What he guarded, and work a story gave
+## him, wait for him.
+func _go_down(s: Spearman) -> void:
+	if s.perch != null:
+		var foot := foot_of(s)
+		s.perch = null
+		s.leaving = false
+		_place(s, paths.walkable_position(foot) if paths else foot)
+	s.health = 0.0
+	s.down = true
+	s.carried = false
+	s.mending = false
+	s.prey = null
+	s.hunted = false
+	s.firm = false
+	s.hit_by = null
+	s.trailing = false
+	s.moving = false
+	s.goal = Vector2.INF
+	s.charge_last = Vector2.INF
+	_carry(s, "")
+	_stand(s)
+	if _sel.has(s):
+		_sel.erase(s)
+		selected_changed.emit(selected())
+
+
+## Lying there; once laid down by the lord he mends till he can get up.
+func _lie(s: Spearman, delta: float) -> void:
+	s.moving = false
+	if s.carried:
+		return
+	s.tend_in -= delta
+	if s.tend_in <= 0.0:
+		s.tend_in = 0.4
+		_find_tenders(s)
+	if s.mending:
+		s.health += DOWN_REGEN * delta
+	elif not s.tenders.is_empty():
+		s.health += s.max_health * UP_AT / TEND_SECS * delta
+	if s.health >= s.max_health * UP_AT:
+		_come_to(s)
+
+
+## Who looks after the unconscious `s`: soldiers standing with nothing to do,
+## idle villagers and the lord at a halt, within TEND_REACH, the nearest first.
+func _find_tenders(s: Spearman) -> void:
+	for o in s.tenders:
+		if o is Spearman and o.tends == s:
+			o.tends = null
+	var near: Array[Object] = []
+	var at := {}
+	for o in _men:
+		if o != s and not o.down and o.state == St.GUARD and not o.moving and o.prey == null and o.perch == null \
+				and o.task.is_empty() and not o.ride.is_valid() and o.pos.distance_to(s.pos) <= TEND_REACH:
+			near.append(o)
+			at[o] = o.pos
+	var land := get_parent() as Land
+	if land:
+		for vg in land.folks():
+			for i in (vg.villager_count() if vg else 0):
+				var w := vg.worker(i)
+				if w.idle and w.state == Villagers.St.WAIT and w.sprite.visible and w.pos.distance_to(s.pos) <= TEND_REACH:
+					near.append(w)
+					at[w] = w.pos
+	var lord := outlaws.player if outlaws else null
+	if lord != null and is_instance_valid(lord) and lord.health > 0.0 and not lord.is_moving() \
+			and not lord.is_striking() and lord.map_position().distance_to(s.pos) <= TEND_REACH:
+		near.append(lord)
+		at[lord] = lord.map_position()
+	near.sort_custom(func(a: Object, b: Object) -> bool:
+		return (at[a] as Vector2).distance_to(s.pos) < (at[b] as Vector2).distance_to(s.pos))
+	s.tenders = near
+	for o in near:
+		if o is Spearman:
+			o.tends = s
+
+
+## Looking after someone unconscious just now, and the first of them to: he
+## bends over him.
+func _bends_over(s: Spearman) -> bool:
+	if s.tends == null or not s.tends.down or s.tends.mending:
+		return false
+	for o in s.tends.tenders:
+		if o is Spearman:
+			return o == s
+	return false
+
+
+## On his feet again: back to whom he guarded.
+func _come_to(s: Spearman) -> void:
+	if s == _ward:
+		_ward_had = false
+		_ward = null
+		if is_instance_valid(_bearer) and s.carried:
+			_bearer.carry_person(null)
+	s.down = false
+	s.carried = false
+	s.mending = false
+	for o in s.tenders:
+		if o is Spearman and o.tends == s:
+			o.tends = null
+	s.tenders = []
+	s.sprite.visible = true
+	s.health = maxf(s.health, s.max_health * UP_AT)
+	s.rest_t = 0.0
+	came_to.emit(_men.find(s))
+
+
+## The lord's errand (carry_back): whom he fetches, whether he has him up,
+## where he takes him, and his orders as this errand gave them.
+var _bearer: PlayerRider
+var _ward: Spearman
+var _ward_had := false
+var _ward_goal := Vector2.INF
+var _bearer_orders := 0
+
+
+## Lies unconscious, waiting for the lord (a right click: carry_back).
+func is_down(index: int) -> bool:
+	var s := man(index)
+	return s != null and s.down and not s.carried and not s.mending
+
+
+## Sends `lord` to carry the unconscious man `index` back, as
+## Villagers.carry_home does a villager: over to him, up across the horse's
+## back, and to the nearest burning fire. Any other order on the way ends it:
+## he is laid down where they are. False if he is not down.
+func carry_back(index: int, lord: PlayerRider) -> bool:
+	if not is_down(index) or lord == null:
+		return false
+	_end_carry()
+	_bearer = lord
+	_ward = man(index)
+	var away := lord.map_position() - _ward.pos
+	lord.walk_to(_ward.pos + (away.normalized() if away.length() > 0.01 else Vector2.RIGHT) * Villagers.LORD_STAND)
+	_bearer_orders = lord.walk_orders
+	return true
+
+
+func _carry_errand() -> void:
+	var s := _ward
+	if s == null:
+		return
+	if not is_instance_valid(_bearer) or not _men.has(s) or _bearer.walk_orders != _bearer_orders:
+		_end_carry()
+		return
+	var here := _bearer.map_position()
+	var reach := Villagers.LORD_REACH
+	if not _ward_had:
+		if here.distance_to(s.pos) <= reach:
+			if not _bearer.carries_person(): # (a villager he had up is laid down first)
+				_take_up(s)
+		elif not _bearer.is_moving():
+			_end_carry() # (he could not get to him)
+		return
+	if here.distance_to(s.pos) > reach * 3.0:
+		_end_carry() # (the lord fell: he lies where they were)
+		return
+	_place(s, here)
+	var left := here.distance_to(_ward_goal)
+	if left <= reach or (not _bearer.is_moving() and left <= reach * 2.5):
+		_end_carry()
+		_place(s, _ward_goal)
+		s.mending = true
+	elif not _bearer.is_moving():
+		_end_carry()
+
+
+## Up across the horse's back, and off to the nearest fire - or, with none
+## burning anywhere he knows of, he stays and looks after him (_find_tenders).
+func _take_up(s: Spearman) -> void:
+	var fire := fire_near(s.pos)
+	if not fire.is_finite():
+		_ward = null
+		return
+	s.carried = true
+	s.sprite.visible = false
+	_ward_had = true
+	_bearer.carry_person((_looks.get(s.look, [_sheet]) as Array)[0], s.sprite.hframes, s.sprite.vframes, _lie_row * FRAMES)
+	var off := s.pos - fire
+	_ward_goal = fire + (off.normalized() if off.length() > 0.01 else Vector2.RIGHT) * BY_FIRE
+	if paths:
+		_ward_goal = paths.walkable_position(_ward_goal)
+	_bearer.walk_to(_ward_goal)
+	_bearer_orders = _bearer.walk_orders
+
+
+## The errand ends: one the lord has up is laid down where they are.
+func _end_carry() -> void:
+	var s := _ward
+	var had := _ward_had
+	_ward = null
+	_ward_had = false
+	if not had:
+		return
+	if is_instance_valid(_bearer):
+		_bearer.carry_person(null)
+	if s != null:
+		s.carried = false
+		s.sprite.visible = true
+
+
+## The burning fire nearest `at` (map position; INF: none): a village's, a
+## campfire, the Last Watch's - not a burning ruin, nor one the lord has not
+## found yet (the fog of war).
+func fire_near(at: Vector2) -> Vector2:
+	var land := get_parent() as Land
+	var fog := land.fog_of_war()
+	var ruins := []
+	if villagers and villagers.village:
+		ruins = villagers.village.ruins.map(func(r: Dictionary) -> Variant: return r.get("fire"))
+	var best := Vector2.INF
+	for f: Node3D in land.find_children("*", "CentralFire", true, false) + land.find_children("*", "WatchFire", true, false):
+		if ruins.has(f) or not f.is_visible_in_tree() or f.is_queued_for_deletion() \
+				or (f is WatchFire and not (f as WatchFire).lit) or (f is CentralFire and (f as CentralFire)._glow < 0.3):
+			continue
+		var p := Vector2(f.global_position.x, f.global_position.z)
+		if fog and fog.enabled and not fog.explored(p):
+			continue
+		if p.distance_to(at) < best.distance_to(at) or not best.is_finite():
+			best = p
+	return best
 
 
 func _heal(s: Spearman, delta: float) -> void:
-	if villagers and villagers.hungry:
+	if is_instance_valid(s.folk) and s.folk.hungry:
 		# Hungry (Villagers.HUNGER_PER_DAY): no healing, weaker by the hour -
 		# but never starved to death (HUNGER_FLOOR).
 		if s.health > s.max_health * HUNGER_FLOOR:
-			s.health = maxf(s.health - villagers.hunger_step, s.max_health * HUNGER_FLOOR)
+			s.health = maxf(s.health - s.folk.hunger_step, s.max_health * HUNGER_FLOOR)
 		return
 	if s.health < s.max_health:
 		var warm := gen.cells[gen.cell_at(s.pos)].heat != FireHeat.Level.COLD
@@ -1345,24 +2775,24 @@ func _heal(s: Spearman, delta: float) -> void:
 
 
 func _update_bar(s: Spearman, cam: Camera3D) -> void:
-	s.bar.visible = cam != null and s.health < s.max_health
+	s.bar.visible = cam != null and s.health < s.max_health and s.sprite.visible
 	if not s.bar.visible:
 		return
 	s.bar.texture = Villagers.health_bar_texture(s.health, s.max_health)
-	var lift := _lie_h + 2.0 if _asleep(s) else BAR_LIFT_PX
+	var lift := _lie_h + 2.0 if _asleep(s) or s.down else BAR_LIFT_PX
 	s.bar.position = s.sprite.position + cam.global_basis.y * lift * CameraController.SPRITE_PIXEL
 
 
 ## Torches burn: dark enough, and the village has wood to spare for them
 ## (Villagers.torches_lit: builds first).
-func _torch_on() -> bool:
-	return night > Villagers.TORCH_ON and (villagers == null or villagers.torches_lit)
+func _torch_on(s: Spearman) -> bool:
+	return not s.down and night > Villagers.TORCH_ON and (not is_instance_valid(s.folk) or s.folk.torches_lit)
 
 
 ## At night: the torch sheet, and flame + light at the stick's tip (in
 ## billboard space, following the sprite's pixels and its flip).
 func _update_torch(s: Spearman, cam: Camera3D) -> void:
-	var lit := _torch_on()
+	var lit := _torch_on(s)
 	var own: Array = _looks.get(s.look, [_sheet, _sheet_torch, _tips])
 	s.sprite.texture = own[1] if lit else own[0]
 	s.flame.emitting = lit
@@ -1422,6 +2852,18 @@ func select_many(indices: Array, add := false) -> void:
 		selected_changed.emit(selected())
 
 
+## The indices of every man who carries `arm`, `first` before the rest (the
+## details panel shows him).
+func of_arm(arm: String, first: Spearman = null) -> Array[int]:
+	var out: Array[int] = []
+	for i in _men.size():
+		if _men[i].arm == arm and _men[i] != first and not not_ours.has(_men[i]):
+			out.append(i)
+	if first != null and _men.has(first):
+		out.push_front(_men.find(first))
+	return out
+
+
 ## Shift+click: spearman `index` joins the selection, or leaves it.
 func toggle(index: int) -> void:
 	var s := man(index)
@@ -1469,39 +2911,100 @@ func _update_marker(cam: Camera3D) -> void:
 		_markers[k].position = s.sprite.position + cam.global_basis.y * (lift + bob) * CameraController.SPRITE_PIXEL
 
 
+static var _badges: Array[ImageTexture] = []
+
+## The badge for `nights` fought: a chevron for each, gold, on empty slots up
+## to VETERAN_NIGHTS - all three: a veteran.
+static func badge_texture(nights: int) -> Texture2D:
+	if _badges.is_empty():
+		var v := [[2, 0], [1, 1], [3, 1], [0, 2], [4, 2]] # (one chevron, in a 5 x 3 cell)
+		for n in VETERAN_NIGHTS + 1:
+			var img := Image.create(BADGE_W, BADGE_H, false, Image.FORMAT_RGBA8)
+			for k in VETERAN_NIGHTS:
+				for p: Array in v:
+					for dx in [-1, 0, 1]:
+						for dy in [-1, 0, 1]:
+							img.set_pixel(k * BADGE_STEP + 1 + p[0] + dx, 1 + p[1] + dy, UIPalette.INK)
+			for k in VETERAN_NIGHTS:
+				for p: Array in v:
+					img.set_pixel(k * BADGE_STEP + 1 + p[0], 1 + p[1], UIPalette.GOLD if k < n else UIPalette.SLOT)
+			_badges.append(ImageTexture.create_from_image(img))
+	return _badges[clampi(nights, 0, VETERAN_NIGHTS)]
+
+
+## How battle-proven he is, in words (the badge's tooltip).
+static func badge_words(nights: int) -> String:
+	if nights >= VETERAN_NIGHTS:
+		return "Veteran: fought on %d nights. He can train men of his arm at a training camp." % nights
+	return "Fought on %d of %d nights. A veteran can train men of his arm at a training camp." % [nights, VETERAN_NIGHTS]
+
+
 ## Name, title and what he is doing, for the HUD (NpcDetails).
 func describe(index: int) -> Dictionary:
 	var s := man(index)
 	if s == null:
 		return {}
 	var text := ""
-	if s.state in [St.CHASE, St.STAB] and s.prey is Outlaws.Outlaw:
+	if s.down:
+		text = "The lord is carrying him back." if s.carried \
+			else "Laid down to rest. He will be up again soon." if s.mending \
+			else _tended_line(s) if not s.tenders.is_empty() \
+			else "Unconscious. Someone must stay by him for a day - or the lord carries him to a fire, where he is up sooner. Right-click him."
+	elif s.state in [St.CHASE, St.STAB] and s.prey is Outlaws.Outlaw:
 		text = "Fighting an outlaw!"
 	elif s.state in [St.CHASE, St.STAB]:
-		text = "Going for a diving monster with his spear!"
+		text = "Shooting at a monster!" if s.archer else "Going for a diving monster with his %s!" % {"shield": "sword", "axe": "axe"}.get(s.arm, "spear")
 	elif _camp_trainer(s):
 		if not _training(s):
-			text = "On his way to the training camp, to train men."
+			text = "On his way to the training camp, to train %s." % ARM_PLURAL.get(s.arm, "men")
 		elif _recruits_at(s):
-			text = "Training the recruits: showing them the thrust."
+			text = "Training the archers: showing them the shot." if s.archer \
+				else "Training the recruits: showing them the thrust."
 		else:
 			text = "At the training camp, waiting for recruits."
 	elif _charge_pos(s.charge) == null:
 		text = "Standing watch. Right-click a building or someone for him to guard, or a monster nest to attack."
 	elif s.charge is Nests.Nest:
-		text = "Poking the monster nest with his spear!"
+		text = "Shooting at the monster nest!" if s.archer else "Hacking at the monster nest with his %s!" % ("axe" if s.axe else "sword") if s.arm == "shield" or s.axe else "Poking the monster nest with his spear!"
+	elif s.charge is HUGE_ROCK and not _asleep(s):
+		text = ("Keeping watch from the %s: he sees%s farther up there." % [s.charge.title, " and shoots" if s.archer else ""]) if on_top(s) \
+			else "Climbing the %s." % s.charge.title if s.perch != null \
+			else "On his way to the %s." % s.charge.title if s.state == St.WALK else "Guarding the %s from its foot." % s.charge.title
 	elif _asleep(s):
 		text = "Asleep at his post - up the moment he is needed."
+	elif is_camp(s.charge) and not _teaches(s):
+		text = "Guarding the training camp. Only veterans teach there: men who fought on %d nights." % VETERAN_NIGHTS
 	elif is_camp(s.charge):
 		text = "At the training camp. Every dummy has its trainer."
 	elif _wounded(s):
 		text = "Badly hurt: keeping close to %s, out of the fight." % _charge_name(s.charge)
 	else:
-		text = "Keeping close to %s." % _charge_name(s.charge)
-	var job := "Spearman · right-click to assign (Shift: all)"
+		text = "Keeping close to %s." % _charge_name(s.charge) if not (s.charge is Post) \
+			else ("On his way where you sent him." if s.firm else "Holding his ground here.")
+	var title := {"bow": "Archer", "shield": "Shield-bearer", "axe": "Axeman"}.get(s.arm, "Spearman") as String
+	if s.veteran:
+		title = "Veteran " + title.to_lower()
+	if s.bare:
+		text += " His shield is gone: at a training camp he takes a new one%s." % ("" if s.folk == null or s.folk.lacking(Villagers.SHIELD_COST).is_empty() else " (none in store: a carpenter makes them)")
+	var job := title + " · right-click to assign (Shift: all)"
 	if _sel.size() > 1 and _sel.has(s):
-		job = "Spearman · %d selected · right-click to assign" % _sel.size()
-	return {"name": s.name, "job": job, "text": text}
+		job = title + " · %d selected · right-click to assign" % _sel.size()
+	if s.down:
+		job = title + " · unconscious"
+	elif s.veteran and not is_camp(s.charge) and not (s.charge is Nests.Nest) and s.state == St.GUARD:
+		text += " Right-click a training camp: he trains %s there." % ARM_PLURAL.get(s.arm, "men")
+	return {"name": s.name, "job": job, "text": text, "badge": s.nights}
+
+
+## "Odo looks after him. Up again in about half a day."
+func _tended_line(s: Spearman) -> String:
+	var first: Object = s.tenders[0]
+	var who: String = "The lord" if first is PlayerRider else String(first.name) if String(first.name) != "" else "A soldier"
+	if s.tenders.size() > 1:
+		who += " and %s" % ("another" if s.tenders.size() == 2 else "others")
+	var left := 1.0 - s.health / (s.max_health * UP_AT)
+	return "%s %s after him. Up again in %s." % [who, "looks" if s.tenders.size() == 1 else "look",
+		"about a day" if left > 0.85 else "less than a day" if left > 0.6 else "about half a day" if left > 0.35 else "a few hours" if left > 0.1 else "a moment"]
 
 
 func _charge_name(t: Object) -> String:
@@ -1513,6 +3016,12 @@ func _charge_name(t: Object) -> String:
 		return (t as Villagers.Worker).name
 	if t is Nests.Nest:
 		return "the monster nest"
+	if t is HUGE_ROCK:
+		return "the " + (t as HUGE_ROCK).title
+	if t is Post:
+		return "his post"
+	if t.has_meta("charge_name"):
+		return t.get_meta("charge_name")
 	return "you"
 
 
@@ -1531,12 +3040,13 @@ func _new_name() -> String:
 ## Man `index` in a look of his own (LOOK % look: a story's named man), from
 ## now on - his sheets built once for all who wear it.
 func dress(index: int, look: String) -> void:
-	if index < 0 or index >= _men.size() or not ResourceLoader.exists(LOOK % look):
+	var body := LOOK % (SHIELD_LOOK if look == BARE_LOOK else look)
+	if index < 0 or index >= _men.size() or not ResourceLoader.exists(body):
 		return
 	if not _looks.has(look):
 		var keep := [_sheet, _sheet_torch, _tips]
 		_tips = []
-		_make_sheet(LOOK % look)
+		_make_sheet(body, String(LOOK_ARMS.get(look, _men[index].arm)))
 		_looks[look] = [_sheet, _sheet_torch, _tips]
 		_sheet = keep[0]
 		_sheet_torch = keep[1]
@@ -1546,13 +3056,67 @@ func dress(index: int, look: String) -> void:
 	s.sprite.texture = _looks[look][0]
 
 
-## Man `index`'s face (24 x 24): his look's (LOOK_PORTRAIT), else null - the
-## spearmen's own then.
+## The soldiers' faces on the selection cards (PlayerPortrait) and in talks,
+## one per culture - the arm shows only as an icon laid over it (the user,
+## 2026-12-21): the reed folk (trained from the folk: reed hat, plain tunic)
+## and the lord's own (a look of their own: Harl, Odo; or one he started
+## with: steel cap, navy). Shape and dress tell the culture, colour the side
+## (the user: "color for team / faction"): reed folk not his to order
+## (not_ours) in a dusty kin of his colours, his own in his.
+const REEDFOLK_FACE := preload("res://sprites/characters/portraits/reedfolk.png")
+const REEDFOLK_FRIEND_FACE := preload("res://sprites/characters/portraits/reedfolk_friend.png")
+const MILITARY_FACE := preload("res://sprites/characters/portraits/military.png")
+## A character's own face (kind_of), without his weapon as the soldiers'.
+const UNIQUE_FACE := "res://sprites/characters/portraits/%s_face.png"
+const MILITARY := "military"
+const REEDFOLK := "reedfolk"
+
+
+## Man `index`'s card face: his side's (REEDFOLK_FACE, MILITARY_FACE).
+func card_face(index: int) -> Texture2D:
+	if index < 0 or index >= _men.size():
+		return REEDFOLK_FACE
+	return face_of(_men[index])
+
+
+## One with a name and look of his own (Harl, Odo, Neskon): never dies.
+func is_character(s: Spearman) -> bool:
+	return kind_of(s) not in [MILITARY, REEDFOLK]
+
+
+## Who `s` is on the cards and in talks: a character of his own (dress():
+## "harl", "odo", "neskon" - never shown as one of the soldiers, the user,
+## 2026-12-22), else his culture: MILITARY (the empire's), REEDFOLK.
+func kind_of(s: Spearman) -> String:
+	if s.look != "" and not LOOK_ARMS.has(s.look): # (an arm's look is anyone's)
+		return s.look
+	return MILITARY if s.companion else REEDFOLK
+
+
+## Spearman `s`'s face (card_face): a character's own (UNIQUE_FACE), else
+## his culture's, in his side's colours.
+func face_of(s: Spearman) -> Texture2D:
+	var kind := kind_of(s)
+	if kind == MILITARY:
+		return MILITARY_FACE
+	if kind != REEDFOLK:
+		for path: String in [UNIQUE_FACE % kind, LOOK_PORTRAIT % kind]:
+			if ResourceLoader.exists(path):
+				return load(path) as Texture2D
+		return MILITARY_FACE
+	return REEDFOLK_FRIEND_FACE if not_ours.has(s) else REEDFOLK_FACE
+
+
+## His talk face, asked each time (LevelTalk.portrait): it turns to his
+## colours once he is the lord's to order.
+func talk_face(s: Spearman) -> Callable:
+	return func() -> Texture2D: return face_of(s) if is_instance_valid(self) else REEDFOLK_FACE
+
+
+## Man `index`'s face in talks: the same as on his card (card_face - the
+## user, 2026-12-21: "Same faces in talks").
 func portrait(index: int) -> Texture2D:
-	if index < 0 or index >= _men.size() or _men[index].look == "":
-		return null
-	var path := LOOK_PORTRAIT % _men[index].look
-	return load(path) as Texture2D if ResourceLoader.exists(path) else null
+	return card_face(index)
 
 
 ## A spearman's walk (`body`: SHEET or a LOOK, row ROW_WALK) with his spear
@@ -1576,8 +3140,15 @@ static func carrying(body: Texture2D) -> Texture2D:
 ## canvas that fits every frame (figure centered), outlined like the villagers.
 ## (`sheet`: another body drawn in SHEET's cells, hands where its are - a
 ## look's, dress().)
-func _make_sheet(sheet := SHEET) -> void:
+## (`arm`: "shield": a sword for the spear, the shield before him, _give_shield;
+## "axe": a two-handed axe for it, _give_axe;
+## "bow": a bow for the spear - raised, nocked, drawn and loosed at each aim;
+## all else, and the layout, the same.)
+## (`rival`: in the rivals' cloth, RIVAL.)
+func _make_sheet(sheet := SHEET, arm := "spear", rival := false) -> void:
 	var npc := Villagers.rgba(load(sheet))
+	if rival:
+		npc = _recoloured(npc)
 	var art := Villagers.rgba(load(SPEAR))
 	var stab_row := ROW_STAB if npc.get_height() >= (ROW_STAB + 1) * CELL.y else ROW_WALK
 	var poses: Array[Dictionary] = []
@@ -1627,13 +3198,26 @@ func _make_sheet(sheet := SHEET) -> void:
 			hi = hi.max(at + Vector2i(SPEAR_PX, SPEAR_PX))
 	# (Room too for him lying, his torch planted at his head, and his spear
 	# laid before him: 2 rows below the feet.)
+	# (An archer's frames are laid out as a spearman's: the bow now, the
+	# canvas is the spears'.)
+	if arm == "bow":
+		_give_bow(rows, stab_row)
+		poses = [_bow_pose(90.0)]
+	elif arm in ["shield", "sword"]: # ("sword": his shield gone)
+		_give_shield(rows)
+		poses = [_sword_pose(0.0)]
+	elif arm == "axe":
+		_give_axe(rows)
+		poses = [_axe_pose(0.0)]
+	var shield := _shield_image(rival) if arm == "shield" else null
 	var half := maxi(maxi(CELL.x / 2 - lo.x, hi.x - CELL.x / 2) + 1, CELL.y / 2 + 3)
 	_fw = half * 2
 	_fh = maxi(hi.y, CELL.y + 2) - lo.y + 2
 	var body := Vector2i(half - CELL.x / 2, 1 - lo.y)
 	_feet = _fh - (body.y + CELL.y)
 	_lie_row = rows.size()
-	var img := Image.create_empty(FRAMES * _fw, (rows.size() + 1) * _fh, false, Image.FORMAT_RGBA8)
+	_climb_row = _lie_row + 1
+	var img := Image.create_empty(FRAMES * _fw, (rows.size() + 2) * _fh, false, Image.FORMAT_RGBA8)
 	var torch := img.duplicate() as Image
 	_tips.clear()
 	for r in rows.size():
@@ -1647,6 +3231,8 @@ func _make_sheet(sheet := SHEET) -> void:
 				if pose.img != null:
 					im.blend_rect(pose.img, Rect2i(0, 0, SPEAR_PX, SPEAR_PX), o + c[2] - pose.grip)
 				im.blend_rect(npc, Rect2i(c[1] * CELL.x, c[0] * CELL.y, CELL.x, CELL.y), o)
+				if shield != null and c.size() > 4:
+					im.blend_rect(shield, Rect2i(Vector2i.ZERO, SHIELD_PX), o + c[4])
 			# Torch: a stick held up in the back hand (as the villagers do:
 			# behind the middle of the widest row, the arms).
 			var arms := _arms(npc, c[0], c[1], ref)
@@ -1654,9 +3240,150 @@ func _make_sheet(sheet := SHEET) -> void:
 			for dy in STICK_PX:
 				torch.set_pixel(at.x, at.y - dy, STICK)
 			_tips.append(at - Vector2i(f * _fw, r * _fh) - Vector2i(0, STICK_PX))
-	_lay_row(npc, poses, img, torch, sheet)
+	_lay_row(npc, poses, img, torch, sheet, rival, shield)
+	_climb_frames(npc, img, torch, body, arm, shield)
 	_sheet = ImageTexture.create_from_image(Villagers.outlined(img, _fw, _fh))
 	_sheet_torch = ImageTexture.create_from_image(Villagers.outlined(torch, _fw, _fh))
+
+
+## `img` in the rivals' cloth (RIVAL).
+static func _recoloured(img: Image) -> Image:
+	var out := img.duplicate() as Image
+	for y in out.get_height():
+		for x in out.get_width():
+			var c := out.get_pixel(x, y)
+			var key := c.to_html(false)
+			if c.a > 0.5 and RIVAL.has(key):
+				out.set_pixel(x, y, Color(String(RIVAL[key])))
+	return out
+
+
+## The rivals' soldiers (Outlaws.spawn_troop), drawn as our men are, in
+## their own cloth: by `arm`. [texture, rows, lying row, frame
+## width, frame height, the bar's lift, pixels below the feet, bend row].
+func rival_sheet(arm: String) -> Array:
+	var key := "rival_" + arm
+	if not _looks.has(key):
+		var keep := [_sheet, _sheet_torch, _tips]
+		_tips = []
+		_make_sheet({"bow": LOOK % ARCHER_LOOK, "shield": LOOK % SHIELD_LOOK, "sword": LOOK % SHIELD_LOOK, "axe": LOOK % AXE_LOOK}.get(arm, SHEET), arm, true)
+		_looks[key] = [_sheet, _sheet_torch, _tips]
+		_sheet = keep[0]
+		_sheet_torch = keep[1]
+		_tips = keep[2]
+	return [_looks[key][0], _climb_row + 1, _lie_row, _fw, _fh, BAR_LIFT_PX, _feet, _bend_row]
+
+
+## The sheet row whose thrust points nearest to `target` (world) from
+## someone standing at `at`.
+func aim_row(at: Vector3, target: Vector3, cam: Camera3D) -> int:
+	var d := target - (at + cam.global_basis.y * BODY_PX * CameraController.SPRITE_PIXEL)
+	var angle := rad_to_deg(atan2(d.dot(cam.global_basis.y), absf(d.dot(cam.global_basis.x))))
+	var best := 0
+	for i in _aims.size():
+		if absf(_aims[i] - angle) < absf(_aims[best] - angle):
+			best = i
+	return best + 1
+
+
+## The bow in a sheet's rows (_make_sheet's cells) for the spear: carried
+## upright in the walk row; in each aim's row held low, raised with an arrow
+## nocked, drawn, loosed - the arm out from the second on.
+func _give_bow(rows: Array, stab_row: int) -> void:
+	for f in FRAMES:
+		rows[0][f][3] = _bow_pose(0.0)
+	for r in _aims.size():
+		for f in FRAMES:
+			var pose := _bow_pose(0.0) if f == 0 else _bow_pose(_aims[r], [0, 1, 2, 0][f], f < FRAMES - 1)
+			var k := 0 if f == 0 else FRAMES - 1
+			rows[r + 1][f] = [stab_row, k, STAB_HAND[k], pose]
+
+
+## The sword and the shield in a sheet's rows: the shield before him, the
+## sword upright; in each aim's row raised behind him, then brought down
+## over the shield's rim, which he draws aside for the blow.
+func _give_shield(rows: Array) -> void:
+	for f in FRAMES:
+		rows[0][f][3] = _sword_pose(100.0)
+		rows[0][f].append(SHIELD_AT + Vector2i(0, f % 2))
+	for r in _aims.size():
+		for f in FRAMES:
+			var c: Array = rows[r + 1][f]
+			c[3] = _sword_pose([100.0, 115.0, 130.0, clampf(_aims[r], -40.0, 40.0)][f])
+			c.append(SHIELD_AT + [Vector2i.ZERO, Vector2i(1, 0), Vector2i(1, 0), Vector2i(-2, 1)][f])
+
+
+## The two-handed axe in a sheet's rows: on his shoulder, swung back behind
+## him, then round at the height of his waist (the rest of the swing:
+## FightMotion.spin, FightFx.swing).
+func _give_axe(rows: Array) -> void:
+	for f in FRAMES:
+		rows[0][f][3] = _axe_pose(115.0)
+	for r in _aims.size():
+		for f in FRAMES:
+			rows[r + 1][f][3] = _axe_pose([125.0, 150.0, 180.0, clampf(_aims[r], -12.0, 12.0)][f])
+
+
+## A sword as a spear pose (_spear_pose), `angle` degrees above level.
+static func _sword_pose(angle: float) -> Dictionary:
+	var img := Image.create_empty(SPEAR_PX, SPEAR_PX, false, Image.FORMAT_RGBA8)
+	var d := Vector2.from_angle(-deg_to_rad(angle))
+	var grip := (Vector2.ONE * (SPEAR_PX / 2) - d * 2.0).round()
+	var put := func(p: Vector2, c: Color) -> void:
+		var q := Vector2i(p.round())
+		if Rect2i(0, 0, SPEAR_PX, SPEAR_PX).has_point(q):
+			img.set_pixelv(q, c)
+	put.call(grip - d, AXE_IRON)
+	put.call(grip, AXE_SHAFT)
+	for i in range(1, 8):
+		put.call(grip + d * i, AXE_EDGE)
+	for k in [-1.0, 1.0]:
+		put.call(grip + d + d.orthogonal() * k, AXE_IRON)
+	return {"img": img, "grip": Vector2i(grip), "angle": angle}
+
+
+## A two-handed axe as a spear pose (_spear_pose), `angle` degrees above
+## level, gripped near its butt.
+static func _axe_pose(angle: float) -> Dictionary:
+	var img := Image.create_empty(SPEAR_PX, SPEAR_PX, false, Image.FORMAT_RGBA8)
+	var d := Vector2.from_angle(-deg_to_rad(angle))
+	var edge := d.orthogonal() * (-1.0 if d.orthogonal().x < -0.01 or (absf(d.orthogonal().x) <= 0.01 and d.orthogonal().y < 0.0) else 1.0)
+	var mid := Vector2.ONE * (SPEAR_PX / 2)
+	var grip := (mid - d * 3.0).round()
+	var put := func(p: Vector2, c: Color) -> void:
+		var q := Vector2i(p.round())
+		if Rect2i(0, 0, SPEAR_PX, SPEAR_PX).has_point(q):
+			img.set_pixelv(q, c)
+	for i in range(-2, 8):
+		put.call(grip + d * i, AXE_SHAFT)
+	for i in [4, 5, 6, 7]:
+		put.call(grip + d * i + edge, AXE_IRON)
+		put.call(grip + d * i + edge * 2.0, AXE_IRON)
+	for i in [3, 4, 5, 6, 7, 8]:
+		put.call(grip + d * i + edge * 3.0, AXE_EDGE)
+	return {"img": img, "grip": Vector2i(grip), "angle": angle}
+
+
+## The shield, SHIELD_PX: an iron rim, the clan's two colours on the boards
+## (`rival`: theirs), a bright boss.
+static func _shield_image(rival: bool) -> Image:
+	var img := Image.create_empty(SHIELD_PX.x, SHIELD_PX.y, false, Image.FORMAT_RGBA8)
+	for y in SHIELD_PX.y:
+		for x in SHIELD_PX.x:
+			var side := x == 0 or x == SHIELD_PX.x - 1
+			var end := y == 0 or y == SHIELD_PX.y - 1
+			if side and end:
+				continue
+			var c := "5c5e6e" if side or end else ("b8296d" if x < SHIELD_PX.x / 2 else "842178")
+			img.set_pixel(x, y, Color(c))
+	for p: Vector2i in [Vector2i(2, 4), Vector2i(3, 4), Vector2i(2, 5), Vector2i(3, 5)]:
+		img.set_pixelv(p, Color("ccd0dc" if p.y == 4 else "8a8c9a"))
+	return _recoloured(img) if rival else img
+
+
+## A bow as a spear pose (_spear_pose), held at its middle.
+static func _bow_pose(angle: float, pull := 0, nocked := false) -> Dictionary:
+	return {"img": Villagers.bow_image(angle, pull, nocked), "grip": Vector2i.ONE * Villagers.BOW_GRIP, "angle": angle}
 
 
 ## The row at rest (_lie_row, every frame alike): his sleeping pose
@@ -1664,8 +3391,11 @@ func _make_sheet(sheet := SHEET) -> void:
 ## feet's line, centered across - else walk frame Villagers.SLEEP_FRAME
 ## turned on its side; his spear (its flattest pose) laid on the ground
 ## before him; in `torch` the stick planted upright at his head.
-func _lay_row(npc: Image, poses: Array[Dictionary], img: Image, torch: Image, sheet := SHEET) -> void:
+func _lay_row(npc: Image, poses: Array[Dictionary], img: Image, torch: Image, sheet := SHEET, rival := false,
+		shield: Image = null) -> void:
 	var lie: Image = Villagers.sleep_art(sheet)
+	if lie != null and rival:
+		lie = _recoloured(lie)
 	var low := 0
 	if lie == null:
 		lie = Image.create_empty(CELL.y, CELL.x, false, Image.FORMAT_RGBA8)
@@ -1694,10 +3424,110 @@ func _lay_row(npc: Image, poses: Array[Dictionary], img: Image, torch: Image, sh
 			var spear: Image = flat.img
 			var used := spear.get_used_rect()
 			im.blend_rect(spear, used, o + Vector2i((_fw - used.size.x) / 2, floor_y + 2 - used.size.y / 2))
+			if shield != null:
+				# His shield laid over his legs, flat.
+				var flat_shield := shield.duplicate() as Image
+				flat_shield.rotate_90(CLOCKWISE)
+				flat_shield.resize(SHIELD_PX.y, 4, Image.INTERPOLATE_NEAREST)
+				im.blend_rect(flat_shield, Rect2i(0, 0, SHIELD_PX.y, 4), o + Vector2i(x0 - 2, floor_y - 2))
 		var at := o + Vector2i(x0 + lie.get_width() + 1, floor_y)
 		for dy in STICK_PX + 2:
 			torch.set_pixel(at.x, at.y - dy, STICK)
 		_tips.append(at - o - Vector2i(0, STICK_PX + 2))
+
+
+## The climbing row (_climb_row): seen from behind, hand over hand up a rope
+## before his middle (column 6 of CELL), what he carries slung on his back.
+## Drawn out of his walk's first frame: its head from behind (no face), its
+## cloth. In `torch` the stick is stuck in his belt. `body`: CELL's corner.
+func _climb_frames(npc: Image, img: Image, torch: Image, body: Vector2i, arm: String, shield: Image) -> void:
+	const MID := 6
+	var at := func(x: int, y: int) -> Color: return npc.get_pixel(x, ROW_WALK * CELL.y + y)
+	var top := 0
+	while top < 5 and (at.call(MID, top) as Color).a < 0.5:
+		top += 1
+	var cloth: Color = at.call(MID, 6)
+	var shade: Color = at.call(8, 6)
+	var coat: Color = at.call(8, 7)
+	var skin: Color = at.call(9, 8)
+	var legs: Color = at.call(7, 10)
+	var boot: Color = at.call(4, 11)
+	var back := Image.create_empty(CELL.x + 1, CELL.y, false, Image.FORMAT_RGBA8)
+	for x in CELL.x: # (the hat's top as it is, a feather too)
+		back.set_pixel(x, top, at.call(x, top))
+	for y in range(top + 1, 5):
+		for x in [5, 6, 7]:
+			back.set_pixel(x, y, at.call(4, y))
+		for x in 4:
+			back.set_pixel(x, y, at.call(x, y))
+	var neck: Color = at.call(4, 5)
+	back.set_pixel(MID, 5, neck if neck.a > 0.5 else at.call(5, 5))
+	for x in range(4, 9):
+		back.set_pixel(x, 6, cloth if x < 8 else shade)
+		for y in [7, 8]:
+			back.set_pixel(x, y, coat if x in [4, 8] else (cloth if x < 7 else shade))
+		back.set_pixel(x, 9, coat)
+	# One side's arm and leg: [sleeve, hand, leg, boot], the other mirrored -
+	# reaching up (its leg stretched), between, pulled down (its knee up).
+	var limbs := [
+		[[[3, 6], [3, 5], [3, 4], [3, 3], [4, 2], [4, 1]], [5, 0], [[5, 10], [5, 11]], [5, 12]],
+		[[[3, 6], [2, 5], [3, 4], [3, 3]], [4, 2], [[4, 10], [5, 11]], [5, 12]],
+		[[[3, 7], [2, 6], [2, 5]], [3, 4], [[4, 10], [3, 10]], [4, 11]]]
+	for f in FRAMES:
+		var one := back.duplicate() as Image
+		for side in 2:
+			var l: Array = limbs[[0, 1, 2, 1][(f + side * 2) % FRAMES]]
+			var put := func(p: Array, c: Color) -> void:
+				one.set_pixel(p[0] if side == 0 else 2 * MID - int(p[0]), p[1], c)
+			for p: Array in l[0]:
+				put.call(p, cloth if side == 0 else shade)
+			put.call(l[1], skin)
+			for p: Array in l[2]:
+				put.call(p, legs)
+			put.call(l[3], boot)
+		var o := Vector2i(f * _fw, _climb_row * _fh) + body
+		for im: Image in [img, torch]:
+			im.blend_rect(one, Rect2i(Vector2i.ZERO, one.get_size()), o)
+			if shield != null:
+				var small := shield.duplicate() as Image
+				small.resize(5, 7, Image.INTERPOLATE_NEAREST)
+				im.blend_rect(small, Rect2i(0, 0, 5, 7), o + Vector2i(4, 4))
+			else:
+				_sling(im, o, arm)
+		var tip := o + Vector2i(10, 9)
+		for dy in STICK_PX:
+			torch.set_pixel(tip.x, tip.y - dy, STICK)
+		_tips.append(tip - Vector2i(f * _fw, _climb_row * _fh) - Vector2i(0, STICK_PX))
+
+
+## A spear, an axe or a bow slung across the back of a climbing man whose
+## CELL has its corner at `o`.
+static func _sling(im: Image, o: Vector2i, arm: String) -> void:
+	var dots := []
+	match arm:
+		"axe": # (head down by his hip, the edge out)
+			for i in 6:
+				dots.append([4 + i / 2, 5 + i, AXE_SHAFT])
+			for y in 3:
+				dots.append([8, 9 + y, AXE_IRON])
+				dots.append([9, 9 + y, AXE_EDGE])
+			dots.append([7, 10, AXE_IRON])
+			dots.append([7, 11, AXE_SHAFT])
+		"sword": # (point up over his shoulder)
+			for i in range(0, 8):
+				dots.append([4 + i / 2, 9 - i, AXE_SHAFT if i == 0 else AXE_IRON if i == 1 else AXE_EDGE])
+		"bow": # (over one shoulder, the string across his chest)
+			for p: Array in [[8, 4], [8, 5], [8, 6], [7, 7], [7, 8], [6, 9], [5, 10], [4, 10], [3, 10]]:
+				dots.append([p[0], p[1], Villagers.TOOL_WOOD])
+			for p: Array in [[7, 5], [6, 6], [5, 7], [4, 8], [3, 9]]:
+				dots.append([p[0], p[1], Villagers.BOW_STRING])
+		_: # (point up over his shoulder)
+			for i in range(0, 13):
+				dots.append([4 + i / 2, 10 - i, SLUNG_SHAFT if i < 10 else AXE_EDGE])
+	for d: Array in dots:
+		var p := o + Vector2i(d[0], d[1])
+		if Rect2i(Vector2i.ZERO, im.get_size()).has_point(p):
+			im.set_pixelv(p, d[2])
 
 
 ## The arms in a body frame: (middle x, y) of its widest row of pixels
@@ -1764,7 +3594,7 @@ func _make_sprite() -> Sprite3D:
 	var s := Sprite3D.new()
 	s.texture = _sheet
 	s.hframes = FRAMES
-	s.vframes = _lie_row + 1
+	s.vframes = _climb_row + 1
 	s.pixel_size = CameraController.SPRITE_PIXEL
 	s.centered = false
 	s.offset = Vector2(-_fw * 0.5, -_feet)

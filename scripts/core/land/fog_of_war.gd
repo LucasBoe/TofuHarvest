@@ -26,6 +26,13 @@ extends Node
 ## sight is left on arriving, and takes its own opacity off what goes on.
 ## A source is redone only when it moves into another texel (or the forest
 ## around it changes), within BUDGET_USEC per frame.
+##
+## Cheats, as Age of Empires' (dev console: marco, polo; each toggles):
+##   marco - the whole map explored: shown, dimmed out of sight; monsters
+##           still only in sight
+##   polo  - no fog at all: everything in sight, monsters everywhere
+## Under them what our people really saw is kept on (_seen_ever), so
+## switching back shows the map as it was explored.
 
 ## Sight radii (world units).
 const SIGHT_PLAYER := 22.0
@@ -64,6 +71,18 @@ var enabled := true:
 		if v != enabled:
 			enabled = v
 			explored_reset.emit()
+## The cheats (see above).
+var marco := false:
+	set(v):
+		if v != marco:
+			marco = v
+			_paint_explored()
+			explored_reset.emit()
+var polo := false:
+	set(v):
+		if v != polo:
+			polo = v
+			explored_reset.emit()
 
 var origin := Vector2.ZERO
 var size := Vector2.ONE
@@ -86,6 +105,9 @@ var _box_lo := Vector2i(1 << 30, 1 << 30)
 var _box_hi := Vector2i(-1, -1)
 ## How many sources see each texel.
 var _count := PackedInt32Array()
+## Per texel: ever seen by our people (1) - the texture's explored byte
+## too, unless marco shows it all.
+var _seen_ever := PackedByteArray()
 ## The texture's bytes: [explored, visible] per texel.
 var _bytes := PackedByteArray()
 ## Per source key: [texel x, texel z, radius (texels), seen texel indices,
@@ -132,16 +154,60 @@ func build(gen: LandGenerator, trees: PackedVector2Array) -> void:
 	_box_hi = Vector2i(-1, -1)
 	_bytes = PackedByteArray()
 	_bytes.resize(_w * _h * 2)
+	_seen_ever = PackedByteArray()
+	_seen_ever.resize(_w * _h)
 	_cache.clear()
 	_dirty.clear()
 	_wall = PackedByteArray()
 	_wall.resize(_w * _h)
 	_sample_walls(0, 0, _w - 1, _h - 1)
 	set_trees(trees)
+	if marco:
+		for i in _w * _h:
+			_bytes[i * 2] = 255
 	_image = Image.create_from_data(_w, _h, false, Image.FORMAT_RG8, _bytes)
 	tex_prev = ImageTexture.create_from_image(_image)
 	tex_now = ImageTexture.create_from_image(_image)
 	_uploaded_at = -1.0
+	_changed = true
+
+
+func _ready() -> void:
+	var con := get_node_or_null("/root/Console")
+	if con == null or not con.has_method("add_command"):
+		return
+	con.add_command("marco", _cmd_marco,
+		"Shows the whole map, as explored (again: hides what nobody saw).", "marco", Callable(), self)
+	con.add_command("polo", _cmd_polo,
+		"No fog of war: everything in sight, monsters too (again: the fog back).", "polo", Callable(), self)
+
+
+func _cmd_marco(_args: PackedStringArray) -> String:
+	marco = not marco
+	return ("Map revealed." if marco else "Map hidden again.") + _off_note()
+
+
+func _cmd_polo(_args: PackedStringArray) -> String:
+	polo = not polo
+	return ("Fog of war lifted." if polo else "Fog of war back.") + _off_note()
+
+
+func _off_note() -> String:
+	return "" if enabled else " (The fog is off anyway: --nofow.)"
+
+
+## Is the shade to be drawn (on, and no polo)?
+func shading() -> bool:
+	return enabled and not polo
+
+
+## The texture's explored bytes anew: everything under marco, else what
+## was really seen.
+func _paint_explored() -> void:
+	if _w == 0:
+		return
+	for i in _w * _h:
+		_bytes[i * 2] = 255 if marco or _seen_ever[i] > 0 else 0
 	_changed = true
 
 
@@ -220,29 +286,30 @@ func _opacity_at(i: int, trees_in_box: float) -> float:
 
 ## Is `p` (map position) in sight right now? (Off: always.)
 func seen(p: Vector2) -> bool:
-	if not enabled or _w == 0:
+	if not enabled or polo or _w == 0:
 		return true
 	var x := floori((p.x - origin.x) / CELL)
 	var z := floori((p.y - origin.y) / CELL)
 	return x >= 0 and z >= 0 and x < _w and z < _h and _count[z * _w + x] > 0
 
 
-## The box round all ground ever seen (map space; off: all of it).
+## The box round all ground ever seen (map space; off, marco, polo: all of
+## it).
 func explored_box() -> Rect2:
-	if not enabled or _w == 0:
+	if not enabled or marco or polo or _w == 0:
 		return Rect2(origin, size).grow(1.0)
 	if _box_lo.x > _box_hi.x:
 		return Rect2()
 	return Rect2(origin + Vector2(_box_lo) * CELL, Vector2(_box_hi - _box_lo + Vector2i.ONE) * CELL)
 
 
-## Has `p` ever been seen? (Off: always.)
+## Has `p` ever been seen? (Off, marco, polo: always.)
 func explored(p: Vector2) -> bool:
-	if not enabled or _w == 0:
+	if not enabled or marco or polo or _w == 0:
 		return true
 	var x := floori((p.x - origin.x) / CELL)
 	var z := floori((p.y - origin.y) / CELL)
-	return x >= 0 and z >= 0 and x < _w and z < _h and _bytes[(z * _w + x) * 2] > 0
+	return x >= 0 and z >= 0 and x < _w and z < _h and _seen_ever[z * _w + x] > 0
 
 
 ## 0..1: how far the shade is from the previous upload to the latest one.
@@ -321,7 +388,8 @@ func _apply(list: PackedInt32Array, add: bool) -> void:
 	if add:
 		for i in list:
 			if _count[i] == 0:
-				if _bytes[i * 2] == 0:
+				if _seen_ever[i] == 0:
+					_seen_ever[i] = 1
 					var t := Vector2i(i % _w, i / _w)
 					_grew_lo = _grew_lo.min(t)
 					_grew_hi = _grew_hi.max(t)

@@ -7,6 +7,8 @@ extends Resource
 @export var world_seed: int = 60094
 
 @export_group("Layout")
+enum MapType { LOWLAND, ROCKY_HIGHLANDS, LAKE_TOWN }
+@export var map_type: MapType = MapType.LOWLAND
 ## Target spacing between cell centers. Every cell ends up with roughly
 ## cell_size^2 * sqrt(3)/2 area.
 @export_range(2.0, 20.0, 0.1) var cell_size: float = 9.8
@@ -65,9 +67,108 @@ enum SeedPattern { HEX_JITTER, POISSON }
 ## Spacing of the terrain mesh vertices (relative to a 6-unit cell).
 @export_range(0.25, 4.0, 0.05) var terrain_resolution: float = 0.6
 
+@export_group("Cliffs (ROCKY_HIGHLANDS)")
+enum CliffRelief { SPLINTERS, SHEETS, RIBS, STEPS, SHEETS_SCATTERED, SHEETS_RIM, SHEETS_CLUSTERED, NONE }
+## The shape of the small fractures on top of the cliff slabs (NONE: meadow).
+@export var cliff_relief: CliffRelief = CliffRelief.SPLINTERS
+enum CliffFront { PLAIN, BUTTRESSES, FALLEN_BLOCKS, SPLIT_PAIRS }
+## Occasional larger rock shapes projecting from the foot of the cliff.
+@export var cliff_front: CliffFront = CliffFront.PLAIN
+enum CliffTexture { CLASSIC, FISSURED, LAYERED, WEATHERED, LAYERED_WEATHERED, MOSSY_SLATE }
+## The surface pattern on exposed cliff faces, on both terrain and slabs.
+@export var cliff_texture: CliffTexture = CliffTexture.CLASSIC
+## Brightness and contrast of the exposed rock, with 1.0 as neutral.
+@export_range(0.7, 1.3, 0.01) var cliff_brightness: float = 1.0
+@export_range(0.65, 1.4, 0.01) var cliff_contrast: float = 1.0
+
+@export_group("Laid out by hand (ROCKY_HIGHLANDS)")
+## All in cells from the map's center (x east, y south).
+## The plateaus, and the higher rock on top of them.
+@export var high_ground: Array[PackedVector2Array] = []
+@export var high_rock: Array[PackedVector2Array] = []
+## How high each of the two stands over the lowland.
+@export var high_lift := Vector2(5.6, 11.4)
+## A way up is cut where the cliffs allow it nearest each of these.
+@export var ways_up := PackedVector2Array()
+@export var lakes: Array[PackedVector2Array] = []
+## Open, dry meadow for the map's places: (x, y, radius).
+@export var clearings := PackedVector3Array()
+## Small swamps laid by hand, for reed and mud near a place: (x, y, radius).
+## No nest feeds them (Nests).
+@export var small_swamps := PackedVector3Array()
+## Woods: (x, y, radius).
+@export var woods := PackedVector3Array()
+## Old roads between the places, each through its points.
+@export var old_roads: Array[PackedVector2Array] = []
+## Where a road runs on past the edge of the playable ground, out of sight
+## (points as old_roads'; the first moves onto the nearest road's end): only
+## its track on the ground, nobody walks there.
+@export var road_tails: Array[PackedVector2Array] = []
+## Where beasts broke the roads: (x, y, radius), in cells. Only splinters lie
+## there: no quicker to walk than the ground.
+@export var broken_roads := PackedVector3Array()
+## Trodden ways off the roads (the mire's short cut).
+@export var old_trails: Array[PackedVector2Array] = []
+## The neighbouring hamlet stands nearest this (ZERO: by hamlet_dist).
+@export var hamlet_at := Vector2.ZERO
+## The home village's name, shown once the player runs more than one place.
+@export var town_title := ""
+## What stands in the home village from the start, besides the hall and its
+## fire: {at: Vector2 (cells from the map's middle), buildings: [...]} a cell.
+@export var town_cells: Array[Dictionary] = []
+## Who lives there at the start (0, empty: as everywhere): how many, the
+## crafts among them, and what is in store ({good: amount}, the rest as
+## Economy.START).
+@export var town_people := 0
+@export var town_crafts := PackedStringArray()
+@export var town_stock := {}
+## More may start than there are beds (they sleep out of doors); whether the
+## usual clan hall stands by the fire (Splintered Bog: the old tower does,
+## ThreePlaces).
+@export var town_crowded := false
+@export var town_hall := true
+## Other places the player can come to run, each a settlement of its own:
+## see Places for what goes in one.
+@export var places: Array[Dictionary] = []
+
+@export_group("Lake (LAKE_TOWN)")
+## The great lake's middle, in cells from the map's center (+x east).
+@export var lake_center := Vector2(-0.9, 0.3)
+## The lake's radius, in cells, before its shore wobbles (bays, points).
+@export_range(1.0, 20.0, 0.1) var lake_radius: float = 6.9
+## How far the shore wanders in and out (fraction of lake_radius).
+@export_range(0.0, 0.5, 0.01) var lake_wobble: float = 0.2
+## Depth of the lake floor below the water level.
+@export_range(0.2, 6.0, 0.05) var lake_depth: float = 2.2
+## The lake's shore traced as a polygon (cells, x east, y south); empty:
+## the round lake above (lake_center, lake_radius). The shore still wobbles
+## (lake_wobble, in cells here).
+@export var lake_shore := PackedVector2Array()
+## Islands in the lake: (x, y, radius) in cells.
+@export var lake_islands := PackedVector3Array()
+## Reed marsh by the lake (cells, polygon): low wet ground broken by pools
+## and channels, swampland. Empty: none.
+@export var marsh_shape := PackedVector2Array()
+## A road laid from the rim through these points (cells) to the town. Empty: none.
+@export var road_stops := PackedVector2Array()
+## Where the town's fire is wanted, in cells from the map's center: the
+## hearth is the dry, flat cell nearest it (Village.plan).
+@export var town_at := Vector2(7.0, -0.6)
+## The lake town's wooden decks: this many whole cells out on the lake, the
+## first the lake cell nearest deck_at (in cells), the rest grown from it
+## toward that point. 0: no decks.
+@export var deck_at := Vector2(4.2, -0.9)
+@export_range(0, 24) var deck_cells: int = 8
+## How far the decks stand above the water level (the town's shore shelf
+## stands 1.0 above it).
+@export_range(0.1, 4.0, 0.05) var deck_rise: float = 1.0
+
 @export_group("Rivers")
 ## Number of river sources to try before laying out the grid.
 @export_range(0, 8) var river_count: int = 4
+## Where the rivers rise (degrees round the map's centre, 0 east, -90
+## north); empty: spread round at random.
+@export var river_from := PackedFloat32Array()
 @export_range(0.2, 6.0, 0.05) var river_width: float = 0.5
 ## How deep the river bed is carved into the terrain.
 @export_range(0.05, 3.0, 0.05) var river_depth: float = 0.6
@@ -99,6 +200,11 @@ enum SeedPattern { HEX_JITTER, POISSON }
 ## The swamp within this many cells of the fire feeds no nest: no monster
 ## rises or hides there. 0: all of it.
 @export_range(0.0, 15.0, 0.5) var nest_quiet: float = 0.0
+
+@export_group("Stingers")
+## So many swamp monsters come to the home village every night, besides those
+## about anyway. The fire's light does not keep them off (Monsters, raiders).
+@export_range(0, 30) var stinger_raid: int = 0
 
 @export_group("Vegetation")
 ## Share of the land covered by forest.

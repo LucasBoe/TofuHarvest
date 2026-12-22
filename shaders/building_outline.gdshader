@@ -11,6 +11,14 @@ render_mode unshaded, cull_front, depth_draw_opaque, shadows_disabled, fog_disab
 uniform vec4 outline_color : source_color = vec4(0.2, 0.15, 0.11, 1.0);
 // World units (1 = one low-res texel).
 uniform float thickness = 1.0;
+// None round boards either (TownLook: deck planks side by side, ropes) and timber.
+uniform bool bare_boards = false;
+// None round the loose ends of roofs (TownHouses._ragged, _ridge_caps), and
+// a soft brown line round roofs and walls: black specks showed between the ends.
+uniform bool bare_ends = false;
+// That brown is unshaded: it fades to outline_color with the daylight (0 .. 1).
+uniform float daylight = 1.0;
+uniform vec3 brown_line = vec3(0.36, 0.21, 0.11);
 
 varying float scale;
 varying float build_at;
@@ -44,8 +52,14 @@ void fragment() {
 		discard;
 	}
 	// No dark hull around water or nets.
-	if (mat == 18 || mat == 19) {
+	if (mat == 18 || mat == 19 || (bare_boards && (mat == 21 || mat == 7 || mat == 14))) {
+		discard;
+	}
+	if (bare_ends && (mat == 3 || mat == 4) && UV2.y * scale < 0.31) {
 		discard;
 	}
 	ALBEDO = outline_color.rgb;
+	if (bare_ends && (mat == 3 || mat == 4 || mat == 0)) {
+		ALBEDO = mix(outline_color.rgb, brown_line, daylight);
+	}
 }

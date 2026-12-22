@@ -26,6 +26,17 @@ var emphasis_strength := 0.0
 
 ## Heat level per cell id (only heated cells are listed).
 var levels: Dictionary = {}
+## Cells lit by a small fire of their own while it burns (ForwardFires: a
+## campfire out in the wild lights its own cell, no more): cell id -> true.
+## set_lone turns one on and off.
+var lone: Dictionary = {}
+## The levels the settlements' fires give alone (build, add_source).
+var _base: Dictionary = {}
+## The field before the blur, and as the texture holds it (set_lone
+## patches both round one cell); the blur's radius in texels.
+var _raw := PackedFloat32Array()
+var _bytes := PackedByteArray()
+var _rad := 1
 
 var field_texture: ImageTexture
 var field_origin := Vector2.ZERO
@@ -34,11 +45,41 @@ var field_size := 1.0
 
 func build(gen: LandGenerator, source_cell: int) -> void:
 	levels.clear()
+	_base.clear()
+	lone.clear()
 	for c in gen.cells:
 		c.heat = Level.COLD
 	if source_cell >= 0:
 		_spread(gen, source_cell)
 	_bake_field(gen)
+
+
+## A small fire's own cell lit (`on`) or dark again (ForwardFires): its
+## level is the fire's while it burns, else what the settlements' fires give
+## it. Only the field round that cell is worked out again.
+func set_lone(gen: LandGenerator, cell_id: int, on: bool) -> void:
+	if cell_id < 0 or on == lone.has(cell_id):
+		return
+	if on:
+		lone[cell_id] = true
+	else:
+		lone.erase(cell_id)
+	var was := levels.has(cell_id)
+	var lvl: int = Level.SOURCE if on else int(_base.get(cell_id, Level.COLD))
+	if lvl == Level.COLD:
+		levels.erase(cell_id)
+	else:
+		levels[cell_id] = lvl
+	gen.cells[cell_id].heat = lvl
+	if was != levels.has(cell_id):
+		_patch(gen, cell_id)
+
+
+## One more fire (a settlement that joined) heats the cells round it.
+func add_source(gen: LandGenerator, source_cell: int) -> void:
+	if source_cell >= 0:
+		_spread(gen, source_cell)
+		_bake_field(gen)
 
 
 func _spread(gen: LandGenerator, source_cell: int) -> void:
@@ -55,7 +96,9 @@ func _spread(gen: LandGenerator, source_cell: int) -> void:
 				frontier.append(nb)
 	for id: int in dist:
 		var lvl: int = Level.SOURCE if dist[id] == 0 else Level.HOT - (dist[id] - 1)
-		if lvl > Level.COLD:
+		if lvl > int(_base.get(id, Level.COLD)):
+			_base[id] = lvl
+		if lvl > int(levels.get(id, Level.COLD)):
 			levels[id] = lvl
 			gen.cells[id].heat = lvl
 
@@ -89,6 +132,8 @@ func _bake_field(gen: LandGenerator) -> void:
 					v[zi * n + xi] = 1.0
 	# Light blur: the shader thresholds it, which rounds the cell corners.
 	var rad := maxi(1, int(round(3.2 / texel)))
+	_raw = v.duplicate()
+	_rad = rad
 	for _pass in 2:
 		v = _blur(v, n, rad, true)
 		v = _blur(v, n, rad, false)
@@ -96,7 +141,76 @@ func _bake_field(gen: LandGenerator) -> void:
 	bytes.resize(n * n)
 	for i in n * n:
 		bytes[i] = clampi(int(v[i] * 255.0), 0, 255)
+	_bytes = bytes
 	field_texture = ImageTexture.create_from_image(Image.create_from_data(n, n, false, Image.FORMAT_R8, bytes))
+
+
+## The field round cell `id` worked out again (lit or not, as `levels` has
+## it): its texels, then the blur over them and as far as it reaches (two
+## passes, 2 * _rad texels each way) - read from a margin as wide again, so
+## the patch comes out as the whole field's blur would.
+func _patch(gen: LandGenerator, id: int) -> void:
+	var n := FIELD_RES
+	if _raw.size() != n * n or _bytes.size() != n * n or field_texture == null:
+		_bake_field(gen)
+		return
+	var texel := field_size / n
+	var lo := Vector2(INF, INF)
+	var hi := -lo
+	for p in gen.cells[id].outline:
+		lo = lo.min(p)
+		hi = hi.max(p)
+	var x0 := clampi(floori((lo.x - field_origin.x) / texel) - 1, 0, n - 1)
+	var x1 := clampi(ceili((hi.x - field_origin.x) / texel) + 1, 0, n - 1)
+	var z0 := clampi(floori((lo.y - field_origin.y) / texel) - 1, 0, n - 1)
+	var z1 := clampi(ceili((hi.y - field_origin.y) / texel) + 1, 0, n - 1)
+	var on := 1.0 if levels.has(id) else 0.0
+	for zi in range(z0, z1 + 1):
+		for xi in range(x0, x1 + 1):
+			if gen.cell_at(field_origin + Vector2(xi + 0.5, zi + 0.5) * texel) == id:
+				_raw[zi * n + xi] = on
+	var all := Rect2i(0, 0, n, n)
+	var reach := 2 * _rad
+	var out := Rect2i(x0, z0, x1 - x0 + 1, z1 - z0 + 1).grow(reach).intersection(all)
+	var inp := out.grow(reach).intersection(all)
+	var w := inp.size.x
+	var h := inp.size.y
+	var v := PackedFloat32Array()
+	v.resize(w * h)
+	for zi in h:
+		for xi in w:
+			v[zi * w + xi] = _raw[(inp.position.y + zi) * n + inp.position.x + xi]
+	for _pass in 2:
+		v = _blur_rect(v, w, h, _rad, true)
+		v = _blur_rect(v, w, h, _rad, false)
+	for zi in range(out.position.y, out.end.y):
+		for xi in range(out.position.x, out.end.x):
+			_bytes[zi * n + xi] = clampi(int(v[(zi - inp.position.y) * w + xi - inp.position.x] * 255.0), 0, 255)
+	field_texture.update(Image.create_from_data(n, n, false, Image.FORMAT_R8, _bytes))
+
+
+## _blur on a w x h piece (rows of w; `horizontal`: along them).
+static func _blur_rect(v: PackedFloat32Array, w: int, h: int, rad: int, horizontal: bool) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(w * h)
+	var k := 1.0 / (rad * 2 + 1)
+	var lines := h if horizontal else w
+	var along := w if horizontal else h
+	for a in lines:
+		var sum := 0.0
+		for j in range(-rad, rad + 1):
+			var b := clampi(j, 0, along - 1)
+			sum += v[a * w + b] if horizontal else v[b * w + a]
+		for b in along:
+			var idx := a * w + b if horizontal else b * w + a
+			out[idx] = sum * k
+			var add := clampi(b + rad + 1, 0, along - 1)
+			var sub := clampi(b - rad, 0, along - 1)
+			if horizontal:
+				sum += v[a * w + add] - v[a * w + sub]
+			else:
+				sum += v[add * w + a] - v[sub * w + a]
+	return out
 
 
 static func _blur(v: PackedFloat32Array, n: int, rad: int, horizontal: bool) -> PackedFloat32Array:

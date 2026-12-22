@@ -39,7 +39,8 @@ const BOARD_ASKEW := 0.16
 const BOARD_ROLL := 0.06
 const BOARD_LIFT := 0.012
 ## The boards' color (the material's timber): a dark warm brown (picked from
-## trial renders) - darker and redder than the road's sandy paint (0.44,
+## trial renders; the lake town's grey-brown was tried and dropped,
+## 2026-12-19) - darker and redder than the road's sandy paint (0.44,
 ## 0.36, 0.25), still lighter than the river's water.
 const WOOD := Color(0.36, 0.27, 0.19)
 ## The logs and stakes under bridges: the boards' wood, this much darker.
@@ -95,7 +96,7 @@ func rebuild(gen: LandGenerator) -> void:
 ## the sun - a log's or a stake's - came out black.
 static func _material() -> ShaderMaterial:
 	if _wood == null:
-		_wood = BuildingGen.material().duplicate() as ShaderMaterial
+		_wood = BuildingGen.plain_material().duplicate() as ShaderMaterial
 		_wood.next_pass = null
 		_wood.set_shader_parameter("timber", WOOD)
 		_wood.set_shader_parameter("foot_shade", 1.0)
@@ -130,6 +131,8 @@ func _lay(gen: LandGenerator, b: BuildingGen._B, pts: PackedVector2Array) -> voi
 		var to := mini(j + rest, n - 1)
 		if gen.burned_at(pts[(i + j) / 2]):
 			_burned(gen, b, pts, from, to, i, j)
+		elif gen.settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS:
+			_boardwalk(gen, b, pts.slice(from, to + 1))
 		else:
 			_bridge(gen, b, pts, from, to, i, j)
 		for q in range(maxi(from - 2, 0), mini(to + 2, n - 1) + 1):
@@ -146,6 +149,10 @@ func _lay(gen: LandGenerator, b: BuildingGen._B, pts: PackedVector2Array) -> voi
 		next = along + l + b.rng.randf_range(ROW_GAP.x, ROW_GAP.y)
 		if b.rng.randf() < ROW_SKIP:
 			continue
+		if gen.road_broken(pts[q]):
+			_splinters(gen, b, pts[q], _dir(pts, q))
+			next = along + b.rng.randf_range(0.4, 1.1)
+			continue
 		_row(gen, b, pts[q], _dir(pts, q), l)
 
 
@@ -153,10 +160,46 @@ func _lay(gen: LandGenerator, b: BuildingGen._B, pts: PackedVector2Array) -> voi
 static func _under(gen: LandGenerator, p: Vector2) -> Under:
 	if gen.water_at(p) > gen.surface_at(p) - 0.02:
 		return Under.RIVER
+	if gen.settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS and gen.is_water(p, 0.12):
+		return Under.RIVER
 	var id := gen.cell_at(p)
 	if id >= 0 and gen.cells[id].terrain == Cell.Terrain.SWAMP:
 		return Under.SWAMP
 	return Under.SWAMP if gen.is_water(p, 0.15) else Under.GROUND
+
+
+## A raised deck of transverse planks follows the bends of a marsh crossing.
+func _boardwalk(gen: LandGenerator, b: BuildingGen._B, pts: PackedVector2Array) -> void:
+	if pts.size() < 2:
+		return
+	var half := maxf(gen.settings.road_width * 0.5 + 0.21, 0.8)
+	var ys := PackedFloat32Array()
+	var previous_post := Vector3.ZERO
+	for i in pts.size():
+		var p := pts[i]
+		var dir := _dir(pts, i)
+		var side := dir.orthogonal()
+		var water := maxf(gen.settings.water_level, gen.water_at(p))
+		var y := maxf(gen.surface_at(p) + BRIDGE_T, water + CLEAR)
+		ys.append(y + BRIDGE_T)
+		b.tint = Color.WHITE * b.rng.randf_range(0.73, 1.0)
+		b.tint.a = 1.0
+		var off := b.rng.randf_range(-0.045, 0.045)
+		var center := p + side * off
+		_plank(b, Vector3(center.x, y, center.y), side.rotated(b.rng.randf_range(-0.04, 0.04)),
+			0.0, Vector3(STEP * 0.94, BRIDGE_T, half * 2.0), 0.0)
+		if i % 8 != 0 and i != pts.size() - 1:
+			continue
+		_support(gen, b, p, side, y, half * 2.0)
+		var post := p + side * (half - 0.07)
+		b.tint = Color(0.75, 0.72, 0.67)
+		_block(b, Vector3(post.x, y - 0.12, post.y), dir, Vector3(0.13, 0.79, 0.13))
+		var top := Vector3(post.x, y + 0.48, post.y)
+		if i > 0:
+			b.beam(previous_post, top, 0.055, 4, BuildingGen.Mat.TIMBER)
+		previous_post = top
+	gen.bridge_decks.append({"pts": pts, "ys": ys, "half": half})
+	b.tint = Color.WHITE
 
 
 ## The road's way at point q (unit, map plane).
@@ -170,6 +213,24 @@ static func _dir(pts: PackedVector2Array, q: int) -> Vector2:
 ## Where a board lies at p: on the ground, or floating on standing water.
 static func _rest_y(gen: LandGenerator, p: Vector2) -> float:
 	return maxf(gen.surface_at(p), gen.settings.water_level + 0.02)
+
+
+## Where a beast broke the road: short bits of board thrown about, one now
+## and then standing up out of the mud.
+func _splinters(gen: LandGenerator, b: BuildingGen._B, p: Vector2, d: Vector2) -> void:
+	var side := d.orthogonal()
+	for k in b.rng.randi_range(1, 4):
+		var l := b.rng.randf_range(0.6, 1.7)
+		var c := p + side * b.rng.randf_range(-1.5, 1.5) + d * b.rng.randf_range(-0.4, 0.4)
+		if gen.is_water(c, 0.1):
+			continue
+		var up := b.rng.randf() < 0.35
+		b.tint = Color.WHITE * b.rng.randf_range(0.8, 1.15)
+		b.tint.a = 1.0
+		_plank(b, Vector3(c.x, _rest_y(gen, c) + (l * 0.28 if up else BOARD_LIFT), c.y), d.rotated(b.rng.randf_range(-1.4, 1.4)),
+			b.rng.randf_range(1.0, 2.4) if up else b.rng.randf_range(-0.12, 0.12),
+			Vector3(b.rng.randf_range(BOARD_W.x * 0.7, BOARD_W.y), BOARD_T, l), b.rng.randf_range(-0.35, 0.35))
+	b.tint = Color.WHITE
 
 
 ## A row of swamp boards starting at p, about l long, laid along the road
@@ -253,7 +314,7 @@ func _bridge(gen: LandGenerator, b: BuildingGen._B, pts: PackedVector2Array,
 ## way over).
 func _burned(gen: LandGenerator, b: BuildingGen._B, pts: PackedVector2Array,
 		from: int, to: int, wet_from: int, wet_to: int) -> void:
-	var water := -INF
+	var water := gen.settings.water_level if gen.settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS else -INF
 	for q in range(wet_from, wet_to + 1):
 		water = maxf(water, gen.water_at(pts[q]))
 	var a := pts[from]

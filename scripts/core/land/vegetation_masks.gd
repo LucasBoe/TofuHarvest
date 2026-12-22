@@ -29,7 +29,10 @@ var _road_reach := 1.0
 var _road_band := 0.45
 
 ## Walking speed on a road (open ground = 1).
-const ROAD_SPEED := 1.6
+const ROAD_SPEED := 1.3
+## Walking speed in swamp and in lush forest (open ground = 1).
+const SWAMP_SPEED := 0.6
+const LUSH_SPEED := 0.8
 
 
 func build(p_gen: LandGenerator) -> void:
@@ -109,10 +112,14 @@ func sample_biome2(p: Vector2) -> Color:
 ## How fast one walks at p (1 = open ground; lush forest and swamp slow,
 ## roads are quicker - also where they cross slow ground).
 func walk_factor(p: Vector2) -> float:
-	var b := sample_biome2(p)
-	var f := lerpf(1.0, 0.55, b.r) * lerpf(1.0, 0.63, b.g)
+	return walk_factor_on(p, sample_biome2(p))
+
+
+## walk_factor, given the second mask at p.
+func walk_factor_on(p: Vector2, b: Color) -> float:
+	var f := lerpf(1.0, LUSH_SPEED, b.r) * lerpf(1.0, SWAMP_SPEED, b.g)
 	var d := road_distance(p)
-	if d < _road_band + 0.3:
+	if d < _road_band + 0.3 and not (gen and gen.road_broken(p)):
 		f = lerpf(ROAD_SPEED, f, smoothstep(_road_band - 0.1, _road_band + 0.3, d))
 	return f
 
@@ -123,18 +130,21 @@ func _sample(data: PackedByteArray, p: Vector2) -> Color:
 	var g := (p - biome_origin) / biome_size * _biome_res - Vector2(0.5, 0.5)
 	var x0 := clampi(floori(g.x), 0, _biome_res - 2)
 	var z0 := clampi(floori(g.y), 0, _biome_res - 2)
+	var i := (z0 * _biome_res + x0) * 4
+	var j := i + _biome_res * 4
+	# Mostly all four texels are the same.
+	var same := data.decode_u32(i)
+	if data.decode_u32(i + 4) == same and data.decode_u32(j) == same and data.decode_u32(j + 4) == same:
+		if same == 0:
+			return Color(0, 0, 0, 0)
+		return Color(data[i] / 255.0, data[i + 1] / 255.0, data[i + 2] / 255.0, data[i + 3] / 255.0)
 	var fx := clampf(g.x - x0, 0.0, 1.0)
 	var fz := clampf(g.y - z0, 0.0, 1.0)
-	var out := Color(0, 0, 0, 0)
-	for c in 4:
-		var i00 := ((z0 * _biome_res) + x0) * 4 + c
-		var i10 := i00 + 4
-		var i01 := i00 + _biome_res * 4
-		var i11 := i01 + 4
-		var a := lerpf(data[i00], data[i10], fx)
-		var b := lerpf(data[i01], data[i11], fx)
-		out[c] = lerpf(a, b, fz) / 255.0
-	return out
+	return Color(
+		lerpf(lerpf(data[i], data[i + 4], fx), lerpf(data[j], data[j + 4], fx), fz) / 255.0,
+		lerpf(lerpf(data[i + 1], data[i + 5], fx), lerpf(data[j + 1], data[j + 5], fx), fz) / 255.0,
+		lerpf(lerpf(data[i + 2], data[i + 6], fx), lerpf(data[j + 2], data[j + 6], fx), fz) / 255.0,
+		lerpf(lerpf(data[i + 3], data[i + 7], fx), lerpf(data[j + 3], data[j + 7], fx), fz) / 255.0)
 
 var _cells: Array[Cell] = []
 var _seg_edge: Array[PackedInt32Array] = [] # per cell: border index of each outline segment
@@ -209,21 +219,7 @@ func repaint_scar(rect: Rect2) -> void:
 
 
 func _biome_row(zi: int) -> void:
-	var row := PackedByteArray()
-	row.resize(_biome_res * 4)
-	var row2 := PackedByteArray()
-	row2.resize(_biome_res * 4)
 	var texel := biome_size / _biome_res
-	for xi in _biome_res:
-		var b := gen.biome_at(biome_origin + Vector2(xi + 0.5, zi + 0.5) * texel)
-		row[xi * 4] = b.r8
-		row[xi * 4 + 1] = b.g8
-		row[xi * 4 + 2] = b.b8
-		row[xi * 4 + 3] = b.a8
-		var b2 := gen.biome2_at(biome_origin + Vector2(xi + 0.5, zi + 0.5) * texel)
-		row2[xi * 4] = b2.r8
-		row2[xi * 4 + 1] = b2.g8
-		row2[xi * 4 + 2] = b2.b8
-		row2[xi * 4 + 3] = b2.a8
-	_biome_rows[zi] = row
-	_biome2_rows[zi] = row2
+	var rows := gen.mask_row(biome_origin, texel, _biome_res, zi)
+	_biome_rows[zi] = rows[0]
+	_biome2_rows[zi] = rows[1]

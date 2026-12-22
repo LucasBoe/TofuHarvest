@@ -11,6 +11,8 @@ const SHADER := preload("res://shaders/grass.gdshader")
 const CHUNK := 40.0
 ## View size (ortho) above which the grass is hidden.
 const MAX_ZOOM := 80.0
+## How far (m) reeds stand back from a road on the viewer's side (the bog only).
+const REEDS_BACK := 0.6
 const STEP := 0.9
 
 ## [name, blades, min height, max height, radius, blade width, seed-head chance]
@@ -227,11 +229,28 @@ func update_lod(center: Vector2, radius: float, zoom: float) -> void:
 func _scatter_row(zi: int) -> void:
 	var gen := _gen
 	var s := gen.settings
+	var highland := s.map_type == LandSettings.MapType.ROCKY_HIGHLANDS
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(Vector2i(s.world_seed + 9, zi))
 	var out := []
 	var r2 := pow(_side * STEP * 0.5, 2.0)
 	var road_clear := TerrainBuilder.ROAD_TRACK_HALF + 0.2 # up to the slim track
+	# On the bog tall reeds stand farther back on the viewer's side, or they
+	# hide the old plank road.
+	var front := LandGenerator.HIGHLAND_CLIFFS.TO_CAMERA * REEDS_BACK
+	# Asked of every tuft, so looked up once (calls and shared lists make the
+	# worker threads wait for each other).
+	var strip := gen.roads_by_strip(_origin.y + zi * STEP, _origin.y + (zi + 1) * STEP, road_clear + (REEDS_BACK * 2.0 if highland else 0.0))
+	var road_boxes: Array[Rect2] = strip[0]
+	var road_lines: Array[PackedVector2Array] = strip[1]
+	var decked := not gen.deck_cells.is_empty()
+	var ledges := gen.cliff_tops
+	var town := _village.cells
+	var spots: Array = []
+	for cs: Array in _village.clear_spots:
+		var at: Vector2 = cs[0]
+		if at.y + cs[1] * 0.6 >= _origin.y + zi * STEP and at.y - cs[1] * 0.6 <= _origin.y + (zi + 1) * STEP:
+			spots.append(cs)
 	for xi in _side:
 		var p := _origin + (Vector2(xi, zi) + Vector2(rng.randf(), rng.randf())) * STEP
 		if p.length_squared() > r2:
@@ -247,24 +266,52 @@ func _scatter_row(zi: int) -> void:
 		var keep := d * 0.9 + 0.1
 		if rng.randf() > keep:
 			continue
+		if decked and gen.on_deck(p):
+			continue # planks (LandGenerator decks)
 		var y := gen.surface_at(p)
-		if gen.water_at(p) > -INF or y < s.water_level - 0.05:
+		# The meadow runs on over the cliffs' ledges.
+		var ledge := -INF
+		if highland:
+			var at := ((p - gen.terrain_origin) / gen.terrain_step).floor()
+			if ledges.has(int(at.y) * gen.terrain_side + int(at.x)):
+				ledge = gen.cliff_top(p)
+		if ledge > -INF:
+			y = ledge
+		var river := gen.water_at(p)
+		var water := maxf(s.water_level, river)
+		if (highland and y < water - 0.2) or (not highland and (river > -INF or y < water - 0.05)):
 			continue
-		var bank := y < s.water_level + 0.15
+		var bank := y < water + (0.32 if highland else 0.15)
 		if bank and rng.randf() > 0.7:
 			continue # sparse reeds along the banks
 		var slope := absf(gen.surface_at(p + Vector2(0.5, 0)) - y) + absf(gen.surface_at(p + Vector2(0, 0.5)) - y)
+		if ledge > -INF:
+			slope = 0.1
 		if slope > 0.7:
 			continue
 		var b := _overlay.sample_biome(p)
-		if b.g > 0.3 or b.a > 0.35:
+		# Dense stands can run up the shoulders of a ledge. Sparse grassy
+		# patches stay on the benches, and cliff footprints still reject tufts.
+		var turf_slope := lerpf(0.24, 0.39, smoothstep(0.51, 0.67, n))
+		var rocky_turf := highland and (bank or (slope < turf_slope and n > 0.47))
+		if b.g > 0.3 or (b.a > 0.35 and not rocky_turf):
 			continue # fields, rocks
 		if b2.r < 0.3 and b.r > 0.15 and rng.randf() < smoothstep(0.15, 0.5, b.r):
 			continue # forest floor: only stray clumps at the edges
-		if not gen.roads.is_empty() and gen.road_distance(p) < road_clear:
+		var on_road := false
+		var reeds := highland and (b2.g > 0.4 or bank)
+		for k in road_boxes.size():
+			if not on_road and road_boxes[k].has_point(p):
+				var line := road_lines[k]
+				for j in line.size() - 1:
+					if Geometry2D.get_closest_point_to_segment(p, line[j], line[j + 1]).distance_to(p) < road_clear \
+							or (reeds and Geometry2D.get_closest_point_to_segment(p - front, line[j], line[j + 1]).distance_to(p - front) < road_clear + REEDS_BACK * 0.6):
+						on_road = true
+						break
+		if on_road:
 			continue
 		var id := gen.cell_at(p)
-		if id >= 0 and _village.cells.has(id):
+		if id >= 0 and town.has(id):
 			if rng.randf() > 0.25:
 				continue # trampled village ground
 			var inside := false
@@ -275,7 +322,7 @@ func _scatter_row(zi: int) -> void:
 			if inside:
 				continue
 		var spot := false
-		for cs: Array in _village.clear_spots:
+		for cs: Array in spots:
 			if p.distance_to(cs[0]) < cs[1] * 0.6:
 				spot = true
 				break
@@ -294,7 +341,13 @@ func _scatter_row(zi: int) -> void:
 		else:
 			t = MEADOW if rng.randf() < 0.75 else TUFT
 		var sc := lerpf(0.75, 1.3, d) * rng.randf_range(0.8, 1.2)
+		if highland and bank:
+			sc *= 1.22
+		elif rocky_turf and b.a > 0.35:
+			sc *= 0.74
 		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc * rng.randf_range(0.85, 1.15), sc))
+		if ledge == -INF and gen.cliff_at(p, id):
+			continue
 		out.append([t, Transform3D(basis, Vector3(p.x, y - 0.03, p.y))])
 	_rows[zi] = out
 

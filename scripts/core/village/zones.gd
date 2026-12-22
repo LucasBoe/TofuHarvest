@@ -11,9 +11,10 @@ extends Node3D
 ## the same, locked, with why ("Needs a smith"); the first time it opens up
 ## on a map the ring says so and pulses it (unlocked, _watch_unlocks).
 ##
-## A palisade (Palisades, a prototype) is ordered from the same ring: on
-## any cell, round the whole of it (PALISADE; one there: PALISADE_OFF pulls
-## it down). It needs a carpenter like any building.
+## A palisade (Palisades) is ordered from the same ring, round the whole of
+## a cell (PALISADE; one there: PALISADE_OFF pulls it down) - by the rules of
+## any building: it needs a carpenter, lies within their range and costs wood
+## (WallWorks: by its length); its line is marked till it stands.
 ##
 ## Shown in the world (the cells in reach around the lord are not marked):
 ##   preview:  a band in the building's color while its ring button is
@@ -31,6 +32,9 @@ signal changed
 ## master joined: the forge once a smith is here) - once per building.
 ## The ring (ZoneRing.announce_unlock, by RING_GROUP) notes it by itself.
 signal unlocked(building: String)
+## Another settlement is the one building now (take): the ring counts its
+## stock.
+signal chose(town: Settlement)
 
 const LINE_SHADER := preload("res://shaders/grid_lines.gdshader")
 
@@ -51,6 +55,8 @@ const COLORS := {
 	"boatyard": Color("3f9a94"),
 	"quarry": Color("a8a59c"),
 	"forge": Color("b4583c"),
+	"ox_station": Color("a8703f"),
+	"stone_tower": Color("a8a59c"),
 	"palisade": Color("d8b47a"),
 	"palisade_off": Color("c8584a"),
 }
@@ -60,6 +66,7 @@ const PALISADE := "palisade"
 const PALISADE_OFF := "palisade_off"
 ## Fallback color (building_color of an unknown id).
 const REACH_COLOR := Color(1.0, 0.94, 0.80)
+const OX_CARTS := preload("res://scripts/core/village/ox_carts.gd")
 ## Why nothing can be ordered while the village has no carpenter (the only
 ## builders).
 const NO_BUILDER := "No carpenter to build it"
@@ -73,19 +80,19 @@ var village: Village
 ## ordered without a carpenter, and a craft's building only while a master
 ## of that craft has no workplace (people_reason). Null: no such checks.
 var villagers: Villagers
+## The map and its settlements (set by Main): `villagers` and `construction`
+## are those of the one that would build on the cell in hand (take).
+var map: Land
 ## The crafts' buildings as last looked at (_watch_unlocks): id -> locked
 ## for want of people; announced: those already said to be open.
 var _locked := {}
 var _announced := {}
-var _looked := false
+## options() asked for a peg (options_at took the settlement by it).
+var _at_peg := false
 ## The palisades round whole cells (set by Main; null: none offered).
 var palisades: Palisades
 ## Puts down / removes the construction sites of a plan (set by Main).
-var construction: Construction:
-	set(v):
-		construction = v
-		if v and not v.site_finished.is_connected(_on_site_finished):
-			v.site_finished.connect(_on_site_finished)
+var construction: Construction
 ## Planned cells: cell id -> building id (Buildings.PLACEABLE).
 var planned: Dictionary = {}
 ## The cell the lord stands in (-1: none).
@@ -114,9 +121,20 @@ var story_anywhere := false
 ## offers only that building (a `wild` one too); every other peg keeps its
 ## usual rules. BuildSpots.invalidate() after a change.
 var extra_spots := {}
+## Wild buildings (Buildings.PLACEABLE `wild`) this map offers on any cell,
+## by the usual rules but the carpenters' range (Splintered Bog: the
+## campfire, a forward fire - ForwardFires). Ordered on a cell without a
+## peg, one goes up in the cell's middle if it fits there.
+var wild_offered := PackedStringArray()
+## Why such a one can't go on cell `id` though the usual rules let it
+## (Callable(id: int, at: Vector2) -> String, "" if it can): the map's own
+## (ForwardFires: no way there on foot). Unset: none.
+var wild_reason := Callable()
 
 var _plan_fill: MeshInstance3D
 var _plan_lines: Node3D
+## The line of the palisades still to put up.
+var _wall_line: MeshInstance3D
 ## Empty-seat marks: craft building (PlacedBuilding) -> its Sprite3D.
 var _seat_marks := {}
 ## The marks' texture (_seat_texture, made with the first mark).
@@ -149,6 +167,7 @@ func _build_nodes() -> void:
 	_plan_lines = Node3D.new()
 	_plan_lines.name = "PlannedLines"
 	add_child(_plan_lines)
+	_wall_line = _instance("PlannedWalls", _line_mat(COLORS[PALISADE], 5))
 
 
 ## New map: forget all orders.
@@ -162,10 +181,10 @@ func reset() -> void:
 	active = false
 	_locked.clear()
 	_announced.clear()
-	_looked = false
 	if _plan_fill:
 		_preview.mesh = null
 		_preview_line.mesh = null
+		_wall_line.mesh = null
 		_rebuild_planned()
 
 
@@ -185,13 +204,50 @@ func in_reach(id: int) -> bool:
 	return id in reach
 
 
+## The settlements ([] before the map's are known).
+func towns() -> Array[Settlement]:
+	return map.settlements if map else ([] as Array[Settlement])
+
+
+## The settlement that builds on cell `id` (on the peg `at`, else its
+## middle) is taken in hand: one at work there already, else the one whose
+## carpenter's workshop reaches it (the nearest), else the closest fire's.
+func take(id: int, at := Vector3.INF) -> void:
+	if towns().size() < 2 or id < 0:
+		return
+	var p := gen.cells[id].centroid if at == Vector3.INF else Vector2(at.x, at.y)
+	var t := map.town_near(p)
+	var best := BuildRange.radius(self)
+	for o in towns():
+		for a in BuildRange.anchors(self, "", o):
+			if a.distance_to(p) <= best:
+				best = a.distance_to(p)
+				t = o
+	for o in towns():
+		if o.construction.has_sites(id):
+			t = o
+	if t.construction == construction:
+		return
+	villagers = t.villagers
+	construction = t.construction
+	chose.emit(t)
+
+
+## The settlement in hand (take).
+func town() -> Settlement:
+	for t in towns():
+		if t.construction == construction:
+			return t
+	return null
+
+
 ## The cell can be ordered at all (not the wild rim, a pond or the
 ## neighbouring hamlet): options() lists its buildings.
 func orderable(id: int) -> bool:
 	if id < 0 or id >= gen.cells.size():
 		return false
 	var c := gen.cells[id]
-	return c.playable and not c.rim and c.terrain != Cell.Terrain.LAKE and not village.hamlet_ids.has(id)
+	return c.playable and not c.rim and c.terrain != Cell.Terrain.LAKE and not village.foreign(id) and not c.kept
 
 
 ## Building options for a cell: [{id, ok, reason, slots, max_slots}] in ring
@@ -206,16 +262,22 @@ func orderable(id: int) -> bool:
 func options(id: int) -> Array:
 	if not orderable(id) or (story_building != "" and not story_spots.is_empty() and not story_anywhere):
 		return []
+	if not _at_peg:
+		take(id)
 	var c := gen.cells[id]
 	var zoned := c.cell_type != Buildings.CellType.NONE
 	var tags := _terrain_tags(c)
-	var used := c.buildings.size() - Buildings.storage_count(c.buildings)
+	var used := village.slots_used(c) # (a field on part of it too)
 	var out: Array = []
 	for b: String in Buildings.PLACEABLE:
-		if Buildings.is_wild(b):
+		if Buildings.is_wild(b) and not wild_offered.has(b):
 			continue # (only a story offers it: _story_options)
 		if villagers != null and not villagers.in_play(b):
 			continue # (its good is out of play here: Chapter I's quarry)
+		if b == "stone_tower" and not (map != null and map.damage != null and map.damage.on):
+			continue # (only where beasts break buildings: Splintered Bog)
+		if b == OX_CARTS.STATION and not OX_CARTS.offered(map, town()):
+			continue # (only where stone is quarried, with other places to bring it to)
 		var def: Dictionary = Buildings.PLACEABLE[b]
 		var needs: Array = def.needs
 		var reason := ""
@@ -228,6 +290,10 @@ func options(id: int) -> Array:
 			reason = "This is a %s cell" % Buildings.type_name(c.cell_type)
 		else:
 			reason = _ground_reason(def, tags)
+			if reason == "" and b == OX_CARTS.STATION:
+				reason = OX_CARTS.reason(map, town())
+			if reason == "" and Buildings.is_wild(b) and wild_reason.is_valid():
+				reason = wild_reason.call(id, c.centroid)
 		var people := people_reason(b)
 		var waits := people != "" and people != NO_BUILDER and reason == "" \
 			and not (zoned and used >= Buildings.slots(c.cell_type))
@@ -240,14 +306,26 @@ func options(id: int) -> Array:
 		var cap := 0
 		var free := 0
 		if Buildings.is_storage(b):
-			cap = Buildings.slots(Buildings.CellType.SETTLEMENT)
-			free = maxi(cap - Buildings.storage_count(c.buildings), 0)
+			# Only where one really fits (own_slots), the free ones counted
+			# beside what stands and is planned.
+			cap = village.own_slots(c, b).size() if reason == "" else 0
+			free = village.free_own_slots(c, b).size() if cap > 0 else 0
+		elif reason == "" and b == "farm":
+			# (A farm is bigger than the huts the slots are laid for: only
+			# where one really fits beside what stands, Village.slots_for.)
+			cap = village.slot_capacity(c, def.type)
+			free = mini(village.slots_for(c, b).size(), maxi(cap - used, 0)) if cap > 0 else 0
 		elif reason == "":
 			cap = village.slot_capacity(c, def.type)
 			free = maxi(cap - used, 0)
 		if reason == "" and b == "fishers" and not village.fits_on_shore(c):
 			reason = "Needs open water at the bank"
-		if reason == "" and free == 0:
+		if reason == "" and b == "boatyard" and free > 0 and not village.fits_yard_on_shore(c):
+			reason = "No room on the shore for a slip"
+		# Full or no room, the ground would take it: shown greyed with why
+		# (ZoneRing), not hidden.
+		var full := reason == "" and free == 0
+		if full:
 			reason = "All slots taken" if cap > 0 else "No room for buildings"
 		# Out of the carpenters' range (BuildRange - here on the cell's
 		# middle; options_at on the peg): shown greyed, with why.
@@ -255,14 +333,17 @@ func options(id: int) -> Array:
 		if far:
 			reason = BuildRange.REASON
 		out.append({"id": b, "ok": reason == "", "reason": reason,
-			"slots": free, "max_slots": cap, "needs_people": waits, "far": far})
+			"slots": free, "max_slots": cap, "needs_people": waits, "far": far, "full": full})
 	if palisades != null:
 		if palisades.has_cell(id):
-			out.append({"id": PALISADE_OFF, "ok": true, "reason": "", "slots": 0, "max_slots": 0})
+			out.append({"id": PALISADE_OFF, "ok": true, "reason": "", "slots": 0, "max_slots": 0,
+				"cost": map.wall_works.cost(id, false) if map else {}})
 		else:
 			var why := people_reason(PALISADE)
+			if why == "" and not BuildRange.allows(self, "", c.centroid):
+				why = BuildRange.REASON
 			out.append({"id": PALISADE, "ok": why == "", "reason": why, "slots": 0, "max_slots": 0,
-				"needs_people": false})
+				"needs_people": why != "", "cost": map.wall_works.cost(id, true) if map else {}})
 	if construction and construction.has_sites(id):
 		out.append({"id": "", "ok": true, "reason": ""})
 	if story_building != "":
@@ -273,11 +354,11 @@ func options(id: int) -> Array:
 ## Why the folk couldn't put `building` up now, "" if they could: no
 ## carpenter at all (NO_BUILDER), or for a craft's building no master of that
 ## craft without a workplace (Villagers.unlock_reason: "Needs a mason").
-func people_reason(building: String) -> String:
+func people_reason(building: String, villagers := self.villagers) -> String:
 	if villagers == null:
 		return ""
 	if villagers.carpenter_count() == 0:
-		return NO_BUILDER
+		return "The carpenter is making arms" if villagers.bowyer_count() > 0 else NO_BUILDER
 	if villagers.can_unlock(building):
 		return ""
 	var why := villagers.unlock_reason(building)
@@ -321,21 +402,25 @@ func ground_reason(id: int, b: String) -> String:
 ## options() for one spot peg (`at`: Vector3(x, z, yaw), BuildSpots): a
 ## building that would fit the cell but not exactly on this spot is locked.
 func options_at(id: int, at: Vector3) -> Array:
+	take(id, at)
 	var extra := extra_at(at)
 	if extra != "":
 		return _extra_options(id, at, extra)
 	if story_building != "" and not story_spots.is_empty() and (not story_anywhere or is_story_spot(at)):
 		return _story_options(id, at)
+	_at_peg = true
 	var out := options(id)
+	_at_peg = false
 	var spot := Vector2(at.x, at.y)
 	for o: Dictionary in out:
-		# The carpenters' range on the peg itself (options: the cell's middle).
+		# The carpenters' range on the peg itself (options: the cell's middle;
+		# a palisade goes round all the cell: the middle counts).
 		if o.get("far", false) or (o.ok and o.id != "" and not is_palisade(o.id)):
 			o.far = not BuildRange.allows(self, o.id, spot)
 			o.ok = not o.far
 			o.reason = BuildRange.REASON if o.far else ""
 		if (o.ok or o.get("needs_people", false)) and o.id != "" and not is_palisade(o.id) \
-				and not village.fits_at(id, o.id, at):
+				and village.fit_near(id, o.id, at) == Vector3.INF:
 			o.ok = false
 			o.needs_people = false
 			o.reason = "Does not fit on this spot"
@@ -407,10 +492,21 @@ func _story_options(id: int, at: Vector3) -> Array:
 ## spot peg it was ordered on), else in the next free slot; cancelling
 ## removes the cell's unfinished ones.
 func plan(id: int, building: String, at := Vector3.INF) -> void:
+	if building == "farm" and village != null:
+		# (Bigger than the slots: about where the slot is, Village.fit_near.)
+		if at == Vector3.INF:
+			var spots := village.slots_for(gen.cells[id], building)
+			if not spots.is_empty():
+				at = spots[0]
+		elif gen.cell_at(Vector2(at.x, at.y)) == id:
+			var near := village.fit_near(id, building, at)
+			if near != Vector3.INF:
+				at = near
 	if is_palisade(building):
 		if palisades != null:
 			if building == PALISADE:
-				palisades.add_cell(id)
+				take(id)
+				palisades.add_cell(id, town().id if town() else -1)
 			else:
 				palisades.remove_cell(id)
 		changed.emit()
@@ -419,9 +515,17 @@ func plan(id: int, building: String, at := Vector3.INF) -> void:
 		# An extra peg: built at its site (the bridge's yard on the bank).
 		at = extra_site(at)
 		id = gen.cell_at(Vector2(at.x, at.y))
+	if at == Vector3.INF and wild_offered.has(building):
+		# (On the cell: in its middle, its light round it - ForwardFires.)
+		var mid := gen.cells[id].centroid
+		if village.fits_at(id, building, Vector3(mid.x, mid.y, 0.0)):
+			at = Vector3(mid.x, mid.y, 0.0)
+	take(id, at)
 	if building == "":
-		if construction:
+		if towns().is_empty():
 			construction.cancel(id)
+		for t in towns():
+			t.construction.cancel(id)
 		planned.erase(id)
 	else:
 		if construction and not construction.start(id, building, at):
@@ -514,7 +618,7 @@ func _refresh_reach() -> void:
 
 
 ## A site was built: its mark goes (the rest of its cell's plan keeps theirs).
-func _on_site_finished(_b: PlacedBuilding) -> void:
+func on_site_finished(_b: PlacedBuilding) -> void:
 	_rebuild_planned()
 
 
@@ -524,8 +628,8 @@ func _rebuild_planned() -> void:
 	for n in _plan_lines.get_children():
 		n.queue_free()
 	var marks: Array = [] # [[footprint, Color, cell id], ...]
-	if construction:
-		for b: PlacedBuilding in construction.sites():
+	for t in towns():
+		for b: PlacedBuilding in t.construction.sites() if t.construction else []:
 			if planned.has(b.cell_id) and b.footprint.size() >= 3:
 				marks.append([b.footprint, COLORS.get(b.def_id, REACH_COLOR), b.cell_id])
 	_plan_fill.mesh = _footprint_mesh(marks, 0.45) if not marks.is_empty() else null
@@ -535,6 +639,27 @@ func _rebuild_planned() -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.mesh = _outline_mesh(m[0], m[2])
 		_plan_lines.add_child(mi)
+
+
+## The palisades ordered: a line on the ground where stakes are still to go
+## up (Construction.wall_changed).
+func mark_walls() -> void:
+	if _wall_line == null:
+		return
+	var ids: Array = []
+	var lines := {}
+	for t in towns():
+		for site: Construction.Site in t.construction.wall_sites() if t.construction else []:
+			if site.mends:
+				continue
+			for st in site.stretches:
+				var pts := PackedVector3Array()
+				for s: Palisades.Stake in st.stakes:
+					pts.append(Vector3(s.p.x, GridOverlay._Ribbons._ground(gen, s.p) + GridOverlay.LIFT, s.p.y))
+				if pts.size() >= 2:
+					lines[ids.size()] = pts
+					ids.append(ids.size())
+	_wall_line.mesh = GridLines._lines_mesh(ids, lines) if not ids.is_empty() else null
 
 
 ## Tinted band along the inside of each cell's edge, fading toward the middle:
@@ -701,23 +826,28 @@ func _process(delta: float) -> void:
 func _watch_unlocks() -> void:
 	if villagers == null or village == null:
 		return
+	for t in towns():
+		_watch_town(t.id, t.villagers)
+
+
+func _watch_town(town_id: int, villagers: Villagers) -> void:
 	for c: String in Buildings.CRAFTS:
 		var b: String = Buildings.CRAFTS[c].building
 		if not Buildings.PLACEABLE.has(b) or Buildings.is_wild(b) or not villagers.in_play(b):
 			continue
-		var why := people_reason(b)
+		var why := people_reason(b, villagers)
+		var key := "%s%d" % [b, town_id]
 		var locked := why != "" and why != NO_BUILDER
 		# (Never the carpenter's workshop: the first carpenter is no unlock
 		# - nothing is built without one - and another is no news: a second
 		# carpenter works beside the first. The user, 2026-12-15.)
-		if _looked and why == "" and bool(_locked.get(b, false)) and not _announced.has(b) and story_building != b \
+		if why == "" and bool(_locked.get(key, false)) and not _announced.has(b) and story_building != b \
 				and b != "carpenter":
 			_announced[b] = true
 			unlocked.emit(b)
 			if is_inside_tree():
 				get_tree().call_group(RING_GROUP, "announce_unlock", b)
-		_locked[b] = locked
-	_looked = true
+		_locked[key] = locked
 
 
 ## Puts a mark over each standing craft's building without a master
@@ -728,7 +858,7 @@ func _refresh_seats() -> void:
 		for b: PlacedBuilding in village.buildings:
 			if Buildings.craft_of(b.def_id) == "" or not is_instance_valid(b.node):
 				continue
-			var seats := villagers.seat_info(b)
+			var seats := (map.folk_at(b) if map else villagers).seat_info(b)
 			if not seats.is_empty() and (seats.master as Array).is_empty():
 				want[b] = true
 	for b: PlacedBuilding in _seat_marks.keys():

@@ -38,20 +38,53 @@ var water_polys: Array[PackedVector2Array] = []
 var water_boxes: Array[Rect2] = []
 
 ## Terrain raster (the rendered surface): heights on a square grid.
+const TERRACE_WALL_SLOPE := 1.25
+const HIGHLAND_CLIFFS := preload("res://scripts/core/land/highland_cliffs.gd")
 var terrain_origin := Vector2.ZERO
 var terrain_step := 1.0
 var terrain_side := 0
 var terrain_heights := PackedFloat32Array()
+## Two bits per quad, one for each impassably steep, dry triangle.
+var _terrace_walls := PackedByteArray()
 
 ## Road graph over the cell-border vertices.
 var road_nodes := PackedVector2Array()
 var road_node_edges: Array[PackedInt32Array] = []
 var road_edge_a := PackedInt32Array()
 var road_edge_b := PackedInt32Array()
+var road_edge_box: Array[Rect2] = []
 var road_edge_line: Array[PackedVector2Array] = [] # smooth polyline a -> b
 var road_edge_cost := PackedFloat32Array()
 ## Built roads: edge id -> true.
 var roads: Dictionary = {}
+## Ground footprints of the individual solid ledge meshes (HighlandRocks).
+var cliff_solids: Array[PackedVector2Array] = []
+## Footprints of the huge rocks in the open cells (HugeRocks; also in
+## cliff_solids and cliff_footprints).
+var huge_rocks: Array[PackedVector2Array] = []
+## The same as things to climb (scripts/core/land/huge_rock.gd).
+var rocks: Array[RefCounted] = []
+## [bounds, origin, top triangles] of the ledges by raster point they may
+## cover (HighlandRocks), for the grass growing on them.
+var cliff_tops: Dictionary[int, Array] = {}
+## ROCKY_HIGHLANDS: how high each cell is lifted (empty until the cells
+## exist) and the ways up between them (HighlandCliffs.Ramp).
+var cell_lift := PackedFloat32Array()
+var cliff_ramps: Array = []
+## The ground each way up's trail may show on (HighlandCliffs.trail_at).
+var cliff_ramp_boxes: Array[Rect2] = []
+## Cells among neighbors of their own lift: no wall or way up near them.
+var cliff_level := PackedByteArray()
+## Lowest / highest ground around each raster point (HighlandCliffs.build_span).
+var cliff_foot := PackedFloat32Array()
+var cliff_top_height := PackedFloat32Array()
+var cliff_wide_foot := PackedFloat32Array()
+var cliff_wide_top := PackedFloat32Array()
+## The same footprints indexed by every cell they overlap.
+var cliff_footprints: Dictionary[int, Array] = {}
+## Fields on part of a cell (Village.raise_field): cell id -> its ground
+## (map space). The cell keeps its own type round it; the crop shows inside.
+var field_parts: Dictionary = {}
 ## Footbridges' walking surface (RoadBoards fills it with the roads' wood):
 ## each {pts: the rests along it, ys: the boards' top over each rest, half:
 ## how far to either side of the line someone stands on it}. See walk_at.
@@ -95,6 +128,8 @@ var _flower_noise := FastNoiseLite.new()
 var _swamp_noise := FastNoiseLite.new()
 ## Trampled footpaths (segment pairs, map space), set by the village plan.
 var trodden := PackedVector2Array()
+## The roads' tracks out past the edge (settings.road_tails, Village).
+var road_tails: Array[PackedVector2Array] = []
 ## Trampled yards: Vector3(x, z, radius) per village cell.
 var trodden_yards: Array[Vector3] = []
 var _rock_noise := FastNoiseLite.new()
@@ -106,6 +141,8 @@ var _rv_step := 1.0
 var _rv_side := 0
 var _rv_limit := PackedFloat32Array()
 var _rv_water := PackedFloat32Array()
+## Nothing carved anywhere: no river, no pond (the raster need not be asked).
+var _rv_empty := true
 const RV_NONE := 1.0e4
 const BANK_K := 0.3 # steepness of the river valley walls
 const POND_K := 0.12 # ponds sit in gentler, shallower bowls
@@ -117,13 +154,28 @@ const WATER_CHUNK := 12
 
 func generate(p_settings: LandSettings) -> Array[Cell]:
 	settings = p_settings
+	cliff_solids.clear()
+	huge_rocks.clear()
+	rocks.clear()
+	cliff_tops.clear()
+	cell_lift.clear()
+	lift_known.clear()
+	cliff_ramps.clear()
+	cliff_ramp_boxes.clear()
+	cliff_level.clear()
+	cliff_footprints.clear()
+	field_parts.clear()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = settings.world_seed
 	_setup_noise()
+	_build_lake_fields()
 	_offset_cache.clear()
+	_cell_raster = PackedInt32Array()
+	_near_sites.clear()
 	# 1-2. Terrain and rivers come first; the grid lies on top of them.
 	_build_rivers(rng)
-	_build_terrain_raster()
+	if settings.map_type != LandSettings.MapType.ROCKY_HIGHLANDS:
+		_build_terrain_raster()
 	# 3. Grid.
 	_place_sites(rng)
 	for i in settings.relax_iterations:
@@ -137,11 +189,23 @@ func generate(p_settings: LandSettings) -> Array[Cell]:
 	_symmetrize_neighbors()
 	_classify()
 	_build_outlines()
+	_build_cell_raster()
+	if settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS:
+		# The cliffs follow the cell borders: the ground once there are cells.
+		_build_ground_at_cells()
+		var lift := HIGHLAND_CLIFFS.lift_cells(self)
+		cell_lift = lift
+		cliff_ramps = HIGHLAND_CLIFFS.plan_ramps(self)
+		cliff_level = HIGHLAND_CLIFFS.level_cells(self)
+		for r: HIGHLAND_CLIFFS.Ramp in cliff_ramps:
+			cliff_ramp_boxes.append(r.bounds.grow(settings.cell_size))
+		_build_terrain_raster()
 	# 4. Classification.
 	_assign_elevation()
 	_mark_river_cells()
 	_build_land()
 	_assign_terrain()
+	_build_decks()
 	# 5. Roads: graph along the cell borders; the player builds on it.
 	_build_road_graph()
 	roads.clear()
@@ -370,9 +434,32 @@ func _voronoi_cell(i: int) -> void:
 				continue # can't cut the current polygon
 			var sj := sites[j]
 			var mid := (si + sj) * 0.5 + (sj - si) / d * shift
-			var res := _clip(poly, labels, mid, sj - si, j)
-			poly = res[0]
-			labels = res[1]
+			# Sutherland-Hodgman clip of the convex polygon against the
+			# half-plane (p - mid) . nrm <= 0, carrying the edges' neighbor
+			# labels. (Written out: GDScript calls don't run side by side on
+			# the worker threads, they queue for the script.)
+			var nrm := sj - si
+			var op := PackedVector2Array()
+			var ol := PackedInt32Array()
+			var n := poly.size()
+			var a := poly[0]
+			var da := (a - mid).dot(nrm)
+			for k in n:
+				var b := poly[(k + 1) % n]
+				var db := (b - mid).dot(nrm)
+				if da <= 0.0:
+					op.append(a)
+					ol.append(labels[k])
+					if db > 0.0:
+						op.append(a.lerp(b, da / (da - db)))
+						ol.append(j)
+				elif db <= 0.0:
+					op.append(a.lerp(b, da / (da - db)))
+					ol.append(labels[k])
+				a = b
+				da = db
+			poly = op
+			labels = ol
 			if poly.size() < 3:
 				break
 			var max_r2 := 0.0
@@ -407,30 +494,6 @@ func _rebuild_candidates() -> void:
 			ds[k] = sqrt(by_dist[k].x)
 		_cand[i] = idx
 		_cand_dist[i] = ds
-
-
-## Sutherland-Hodgman clip of a convex polygon against the half-plane
-## (p - mid) . nrm <= 0, carrying per-edge neighbor labels.
-static func _clip(poly: PackedVector2Array, labels: PackedInt32Array,
-		mid: Vector2, nrm: Vector2, label: int) -> Array:
-	var op := PackedVector2Array()
-	var ol := PackedInt32Array()
-	var n := poly.size()
-	for k in n:
-		var a := poly[k]
-		var b := poly[(k + 1) % n]
-		var da := (a - mid).dot(nrm)
-		var db := (b - mid).dot(nrm)
-		if da <= 0.0:
-			op.append(a)
-			ol.append(labels[k])
-			if db > 0.0:
-				op.append(a.lerp(b, da / (da - db)))
-				ol.append(label)
-		elif db <= 0.0:
-			op.append(a.lerp(b, da / (da - db)))
-			ol.append(labels[k])
-	return [op, ol]
 
 
 static func polygon_area(poly: PackedVector2Array) -> float:
@@ -599,6 +662,12 @@ func _classify() -> void:
 
 ## Landscape before rivers: hills, bowl, frozen lakes, cliff ring, crater.
 func base_height(p: Vector2) -> float:
+	var h := _land_height(p)
+	return h if cell_lift.is_empty() else h + _highland_lift(p / settings.cell_size)
+
+
+## The same without the cliffs' lift (ROCKY_HIGHLANDS).
+func _land_height(p: Vector2) -> float:
 	var s := settings.cell_size
 	var q := p / s
 	var d := q.length()
@@ -610,8 +679,13 @@ func base_height(p: Vector2) -> float:
 	var t := minf(d / settings.map_radius, 1.6)
 	h += t * t * settings.basin_lift
 	# Wild hills ring the playable area.
-	var br := boundary_radius(atan2(q.y, q.x))
-	var r := smoothstep(br - 1.0, br + settings.rim_width, d)
+	var r := 0.0
+	var sway := settings.boundary_wobble * 1.2 # (the border's noise stays within 1)
+	if d > settings.map_radius * (1.0 + sway) + settings.rim_width:
+		r = 1.0
+	elif d > settings.map_radius * (1.0 - sway) - 1.0:
+		var br := boundary_radius(atan2(q.y, q.x))
+		r = smoothstep(br - 1.0, br + settings.rim_width, d)
 	if r > 0.0:
 		var ridge := _ridge_noise.get_noise_2d(q.x, q.y) * 0.5 + 0.5
 		h += r * settings.rim_height * (0.6 + 0.8 * ridge)
@@ -619,17 +693,185 @@ func base_height(p: Vector2) -> float:
 	if settings.crater_radius > 0.0:
 		var m := 1.0 - smoothstep(settings.crater_radius * 0.5, settings.crater_radius * 2.0, d)
 		h = lerpf(h, settings.water_level - settings.crater_depth * 0.5, m)
+	if settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS:
+		h = _marsh_height(q, maxf(h, settings.water_level + 0.5), marsh_mask(q))
+		h = lerpf(h, settings.water_level - settings.lake_depth, lake_mask(q))
+	elif settings.map_type == LandSettings.MapType.LAKE_TOWN:
+		h = _lake_town_height(q, h)
 	return h
+
+
+## Aremol's ground: a low, even shelf where the town is wanted
+## (settings.town_at), then the great lake (lake_center, lake_radius)
+## sunk under the water level, its shore wandering in bays and points.
+func _lake_town_height(q: Vector2, h: float) -> float:
+	var wl := settings.water_level
+	var town := 1.0 - smoothstep(1.4, 3.2, q.distance_to(settings.town_at))
+	h = lerpf(h, wl + 1.0 + (h - wl - 1.0) * 0.25, town)
+	h = _marsh_height(q, h, marsh_mask(q) * (1.0 - town))
+	return lerpf(h, wl - settings.lake_depth, lake_mask(q))
+
+
+## Low, wet ground where `marsh` is over 0: tussocks just over the water,
+## pools between, and winding channels out to the lake.
+func _marsh_height(q: Vector2, h: float, marsh: float) -> float:
+	if marsh <= 0.0:
+		return h
+	var pools := _swamp_noise.get_noise_2d(q.x * 3.0 + 13.0, q.y * 3.0)
+	var wind := absf(_meander_noise.get_noise_2d(q.x * 1.3 - 40.0, q.y * 1.3 + 8.0))
+	var low := settings.water_level + 0.16 + pools * 0.34
+	if wind < 0.05:
+		low = minf(low, settings.water_level - 0.35 * (1.0 - wind / 0.05))
+	return lerpf(h, low, marsh)
+
+
+## 1 in the great lake (LAKE_TOWN) or a laid-out one, 0 on dry land, soft across the shore
+## (q in cells). 0 on every other map.
+func lake_mask(q: Vector2) -> float:
+	if settings.map_type != LandSettings.MapType.LAKE_TOWN and _lake_sd.is_empty():
+		return 0.0
+	if not _lake_sd.is_empty():
+		var far := _field(_lake_sd, q)
+		if far < -0.8 - settings.lake_wobble * 4.0:
+			return 0.0 # (no bay reaches this far)
+		var coves := _hill_noise.get_noise_2d(q.x * 0.8 + 50.0, q.y * 0.8)
+		var bays := _boundary_noise.get_noise_2d(q.x * 0.35 + 31.0, q.y * 0.35 - 17.0)
+		var sd := far + (coves * 0.5 + bays * 0.8) * settings.lake_wobble * 2.5
+		return smoothstep(-0.7, 0.7, sd)
+	var off := q - settings.lake_center
+	var a := off.angle()
+	var bays := _boundary_noise.get_noise_2d(cos(a) * 2.6 + 31.0, sin(a) * 2.6 - 17.0)
+	var coves := _hill_noise.get_noise_2d(q.x * 0.8 + 50.0, q.y * 0.8)
+	var r := settings.lake_radius * (1.0 + settings.lake_wobble * (bays * 1.4 + coves * 0.5))
+	return 1.0 - smoothstep(0.82, 1.06, off.length() / maxf(r, 0.5))
+
+
+## The reed marsh (settings.marsh_shape): 1 inside, soft at its edge, 0
+## on other maps; fades out toward the wild hills.
+func marsh_mask(q: Vector2) -> float:
+	if _marsh_sd.is_empty():
+		return 0.0
+	var far := _field(_marsh_sd, q)
+	if far < -1.6:
+		return 0.0 # (the noise moves its edge by 0.8 at most)
+	var br := boundary_radius(q.angle())
+	var edge := 1.0 - smoothstep(br - 2.0, br - 0.5, q.length())
+	var n := _swamp_noise.get_noise_2d(q.x * 0.9, q.y * 0.9 + 70.0)
+	return smoothstep(-0.6, 0.9, far + n * 0.8) * edge
+
+
+# Signed distances (cells, + inside) to the traced lake shore (islands cut
+# out) and the marsh, on a raster over the map.
+const FIELD_STEP := 0.2
+var _lake_sd := PackedFloat32Array()
+var _marsh_sd := PackedFloat32Array()
+var _field_origin := Vector2.ZERO
+var _field_side := 0
+
+
+func _build_lake_fields() -> void:
+	_lake_sd = PackedFloat32Array()
+	_marsh_sd = PackedFloat32Array()
+	if settings.map_type == LandSettings.MapType.LOWLAND:
+		return
+	var highland := settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS
+	var shore := settings.lake_shore
+	var marsh := settings.marsh_shape
+	var shores: Array[PackedVector2Array] = settings.lakes
+	if not highland:
+		shores = [shore]
+	var has_lake := not shores.is_empty() and shores[0].size() >= 3
+	if not has_lake and marsh.size() < 3:
+		return
+	var r := settings.map_radius * (1.0 + settings.boundary_wobble) + settings.rim_width + 2.0
+	_field_side = ceili(r * 2.0 / FIELD_STEP) + 1
+	_field_origin = -Vector2.ONE * r
+	if has_lake:
+		_lake_sd.resize(_field_side * _field_side)
+	if marsh.size() >= 3:
+		_marsh_sd.resize(_field_side * _field_side)
+	for zi in _field_side:
+		for xi in _field_side:
+			var q := _field_origin + Vector2(xi, zi) * FIELD_STEP
+			var i := zi * _field_side + xi
+			if has_lake:
+				var d := -INF
+				for s in shores:
+					d = maxf(d, _poly_sd(s, q))
+				for isl in settings.lake_islands:
+					d = minf(d, q.distance_to(Vector2(isl.x, isl.y)) - isl.z)
+				_lake_sd[i] = d
+			if marsh.size() >= 3:
+				_marsh_sd[i] = _poly_sd(marsh, q)
+
+
+## Distance from q to the polygon's edge, + inside.
+static func _poly_sd(poly: PackedVector2Array, q: Vector2) -> float:
+	var best := INF
+	for k in poly.size():
+		var a := poly[k]
+		var b := poly[(k + 1) % poly.size()]
+		best = minf(best, Geometry2D.get_closest_point_to_segment(q, a, b).distance_to(q))
+	return best if Geometry2D.is_point_in_polygon(q, poly) else -best
+
+
+func _field(data: PackedFloat32Array, q: Vector2) -> float:
+	if absf(q.x) > -_field_origin.x or absf(q.y) > -_field_origin.x:
+		return -10.0
+	return _sample_grid(data, _field_origin, FIELD_STEP, _field_side, q, -10.0)
+
+
+func rock_noise_at(p: Vector2) -> float:
+	return _rock_noise.get_noise_2d(p.x, p.y)
+
+
+## The cliffs' lift at q (cells): nothing until the cells exist (their walls
+## run along the cell borders, HighlandCliffs).
+func _highland_lift(q: Vector2) -> float:
+	if cell_lift.is_empty():
+		return 0.0
+	var p := q * settings.cell_size
+	if not cliff_level.is_empty() and HIGHLAND_CLIFFS.is_level(self, p):
+		return cell_lift[cell_at(p)]
+	# Averaged over a few points: the wall's line runs smooth over the raster.
+	var height := 0.0
+	for o in HIGHLAND_CLIFFS.LIFT_SAMPLES:
+		height += HIGHLAND_CLIFFS.lift_at(self, p + o * terrain_step) * 0.2
+	return height
 
 
 ## Analytic terrain height including the carved river valleys.
 func height_at(p: Vector2) -> float:
+	if _rv_empty:
+		return base_height(p)
 	return minf(base_height(p), _sample_grid(_rv_limit, _rv_origin, _rv_step, _rv_side, p, RV_NONE))
 
 
 ## Height of the rendered terrain surface at p (exactly matches the mesh
 ## triangles, so anything placed with it sits flush on the ground).
 func surface_at(p: Vector2) -> float:
+	if terrain_side < 2 or not _deck_h.is_empty():
+		return maxf(_ground_at(p), deck_at(p))
+	# (_ground_at, written out: the most asked question of all.)
+	var g := (p - terrain_origin) / terrain_step
+	var xi := clampi(floori(g.x), 0, terrain_side - 2)
+	var zi := clampi(floori(g.y), 0, terrain_side - 2)
+	var fx := clampf(g.x - xi, 0.0, 1.0)
+	var fz := clampf(g.y - zi, 0.0, 1.0)
+	var i := zi * terrain_side + xi
+	if fx + fz <= 1.0:
+		var h00 := terrain_heights[i]
+		return h00 + (terrain_heights[i + 1] - h00) * fx + (terrain_heights[i + terrain_side] - h00) * fz
+	var h11 := terrain_heights[i + terrain_side + 1]
+	return h11 + (terrain_heights[i + terrain_side] - h11) * (1.0 - fx) + (terrain_heights[i + 1] - h11) * (1.0 - fz)
+
+
+## The terrain mesh's own surface at p (the lake floor under a deck).
+func ground_at(p: Vector2) -> float:
+	return _ground_at(p)
+
+
+func _ground_at(p: Vector2) -> float:
 	if terrain_side < 2:
 		return height_at(p)
 	var g := (p - terrain_origin) / terrain_step
@@ -646,6 +888,19 @@ func surface_at(p: Vector2) -> float:
 	if fx + fz <= 1.0:
 		return h00 + (h10 - h00) * fx + (h01 - h00) * fz
 	return h11 + (h01 - h11) * (1.0 - fx) + (h10 - h11) * (1.0 - fz)
+
+
+## The same two raster triangles used by surface_at and the terrain mesh.
+func is_terrace_wall(p: Vector2) -> bool:
+	if _terrace_walls.is_empty():
+		return false
+	var g := (p - terrain_origin) / terrain_step
+	var xi := clampi(floori(g.x), 0, terrain_side - 2)
+	var zi := clampi(floori(g.y), 0, terrain_side - 2)
+	var fx := clampf(g.x - xi, 0.0, 1.0)
+	var fz := clampf(g.y - zi, 0.0, 1.0)
+	var triangle := 1 if fx + fz <= 1.0 else 2
+	return (_terrace_walls[zi * terrain_side + xi] & triangle) != 0
 
 
 ## Where someone walking stands at p: on a footbridge's boards where one
@@ -685,14 +940,43 @@ func walk_at(p: Vector2) -> float:
 ## ground. `margin` widens it a little (keeps walkers off the very edge).
 ## The one water test for walking, building and the wet share.
 func is_water(p: Vector2, margin := 0.05) -> bool:
+	if not _deck_h.is_empty() and deck_at(p) > -INF:
+		return false
 	var g := surface_at(p)
 	return g < settings.water_level + 0.03 + margin or water_at(p) > g - margin
+
+
+## Height of the level top of a ledge at p, or -INF where none can carry grass.
+func cliff_top(p: Vector2) -> float:
+	var best := -INF
+	var at := ((p - terrain_origin) / terrain_step).floor()
+	for t: Array in cliff_tops.get(int(at.y) * terrain_side + int(at.x), []):
+		if not (t[0] as Rect2).has_point(p):
+			continue
+		var from := Vector3(p.x, 100.0, p.y) - (t[1] as Vector3)
+		for tri: PackedVector3Array in t[2]:
+			var hit: Variant = Geometry3D.ray_intersects_triangle(from, Vector3.DOWN, tri[0], tri[1], tri[2])
+			if hit != null and absf((tri[1] - tri[0]).cross(tri[2] - tri[0]).normalized().y) > 0.74:
+				best = maxf(best, (hit as Vector3).y + t[1].y)
+	return best if best > surface_at(p) - 0.1 else -INF
+
+
+## Does a cliff ledge occupy p in this cell?
+func cliff_at(p: Vector2, id: int) -> bool:
+	if not cliff_footprints.has(id):
+		return false
+	for shape: PackedVector2Array in cliff_footprints[id]:
+		if Geometry2D.is_point_in_polygon(p, shape):
+			return true
+	return false
 
 
 ## River water surface height at p, or -INF if there is no river. The surface
 ## field reaches past the banks: there is only water where it lies above the
 ## ground (see is_water).
 func water_at(p: Vector2) -> float:
+	if _rv_empty:
+		return -INF
 	var w := _sample_grid(_rv_water, _rv_origin, _rv_step, _rv_side, p, -RV_NONE)
 	return w if w > -RV_NONE * 0.5 else -INF
 
@@ -722,35 +1006,103 @@ func terrain_radius() -> float:
 
 ## Upper bound of the terrain height (for ray marching).
 func max_height() -> float:
-	return settings.terrain_amplitude + settings.basin_lift * 2.6 + settings.rim_height * 1.35 + 1.0
+	var shelves := 15.9 if settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS else 0.0
+	return settings.terrain_amplitude + settings.basin_lift * 2.6 + settings.rim_height * 1.35 + 1.0 + shelves
+
+
+func _lay_out_terrain_raster() -> void:
+	# Resolution scales with the cells so big maps stay affordable.
+	terrain_step = settings.terrain_resolution * settings.cell_size / 6.0
+	var cnt := int(ceil(terrain_radius() / terrain_step)) + 1
+	terrain_side = cnt * 2 + 1
+	terrain_origin = Vector2(-cnt, -cnt) * terrain_step
+
+
+## The land without its cliffs, only around the cells' middles: all that
+## planning the ways up asks for (HighlandCliffs._open).
+func _build_ground_at_cells() -> void:
+	_lay_out_terrain_raster()
+	terrain_heights = PackedFloat32Array()
+	terrain_heights.resize(terrain_side * terrain_side)
+	for c in cells:
+		var g := ((c.centroid - terrain_origin) / terrain_step).floor()
+		for corner: Vector2 in [g, g + Vector2(1, 0), g + Vector2(0, 1), g + Vector2(1, 1)]:
+			var xi := clampi(int(corner.x), 0, terrain_side - 1)
+			var zi := clampi(int(corner.y), 0, terrain_side - 1)
+			terrain_heights[zi * terrain_side + xi] = height_at(terrain_origin + Vector2(xi, zi) * terrain_step)
 
 
 func _build_terrain_raster() -> void:
-	# Resolution scales with the cells so big maps stay affordable.
-	terrain_step = settings.terrain_resolution * settings.cell_size / 6.0
-	var r := terrain_radius()
-	var cnt := int(ceil(r / terrain_step)) + 1
-	terrain_side = cnt * 2 + 1
-	terrain_origin = Vector2(-cnt, -cnt) * terrain_step
-	terrain_heights = PackedFloat32Array()
-	terrain_heights.resize(terrain_side * terrain_side)
+	_lay_out_terrain_raster()
+	if not cell_lift.is_empty():
+		HIGHLAND_CLIFFS.know_lifts(self)
 	_rows.clear()
 	_rows.resize(terrain_side)
 	var task := WorkerThreadPool.add_group_task(_terrain_row, terrain_side)
 	WorkerThreadPool.wait_for_group_task_completion(task)
-	for zi in terrain_side:
-		for xi in terrain_side:
-			terrain_heights[zi * terrain_side + xi] = _rows[zi][xi]
+	terrain_heights = PackedFloat32Array()
+	for row in _rows:
+		terrain_heights.append_array(row)
 	_rows.clear()
+	_terrace_walls.clear()
+	if not cell_lift.is_empty():
+		_build_terrace_walls()
+		HIGHLAND_CLIFFS.build_span(self)
+
+
+func _build_terrace_walls() -> void:
+	var rows: Array[PackedByteArray] = []
+	rows.resize(terrain_side)
+	var task := WorkerThreadPool.add_group_task(_terrace_wall_row.bind(rows), terrain_side)
+	WorkerThreadPool.wait_for_group_task_completion(task)
+	for row in rows:
+		_terrace_walls.append_array(row)
+
+
+func _terrace_wall_row(z: int, rows: Array[PackedByteArray]) -> void:
+	var row := PackedByteArray()
+	row.resize(terrain_side)
+	if z < terrain_side - 1:
+		var rise_squared := pow(terrain_step * TERRACE_WALL_SLOPE, 2.0)
+		var dry := settings.water_level + 0.6
+		# (A cliff may stand in wet ground: what rises this high is no shore.)
+		var cliff := settings.water_level + 2.0
+		var side := terrain_side
+		var i := z * side
+		for x in side - 1:
+			var h00 := terrain_heights[i + x]
+			var h10 := terrain_heights[i + x + 1]
+			var h01 := terrain_heights[i + x + side]
+			var h11 := terrain_heights[i + x + side + 1]
+			var wall := 0
+			if (minf(h00, minf(h10, h01)) > dry or maxf(h00, maxf(h10, h01)) > cliff) and Vector2(h10 - h00, h01 - h00).length_squared() > rise_squared:
+				wall |= 1
+			if (minf(h11, minf(h10, h01)) > dry or maxf(h11, maxf(h10, h01)) > cliff) and Vector2(h11 - h01, h11 - h10).length_squared() > rise_squared:
+				wall |= 2
+			row[x] = wall
+	rows[z] = row
 
 
 var _rows: Array[PackedFloat32Array] = []
+## The cliffs' lift by raster point where it is the same all round the point
+## (HighlandCliffs.know_lifts), below 0 where it may change: ask lift_at there.
+var lift_known := PackedFloat32Array()
 
 
 func _terrain_row(zi: int) -> void:
 	var row := PackedFloat32Array()
 	row.resize(terrain_side)
+	var lifted := not cell_lift.is_empty()
+	var size := settings.cell_size
 	for xi in terrain_side:
+		if lifted:
+			# Hills, mire and lake beds, with the cliffs' lift on top.
+			var p := terrain_origin + Vector2(xi, zi) * terrain_step
+			var lift := lift_known[zi * terrain_side + xi]
+			if lift < 0.0:
+				lift = _highland_lift(p / size)
+			row[xi] = _land_height(p) + lift
+			continue
 		row[xi] = height_at(terrain_origin + Vector2(xi, zi) * terrain_step)
 	_rows[zi] = row
 
@@ -768,6 +1120,7 @@ func _assign_elevation() -> void:
 ## clusters of whole cells. The painted terrain and all props follow them.
 func _assign_terrain() -> void:
 	var s := settings.cell_size
+	var highland := settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS
 	for c in cells:
 		if pinned[c.id]:
 			continue
@@ -779,8 +1132,15 @@ func _assign_terrain() -> void:
 		var forest := _forest_noise.get_noise_2d(q.x, q.y) + edge * 0.9
 		var field := _field_noise.get_noise_2d(q.x + 40.0, q.y)
 		var flowers := _flower_noise.get_noise_2d(q.x, q.y + 40.0)
-		if height_at(c.centroid) < settings.water_level:
+		if highland:
+			rock += smoothstep(1.0, 5.2, c.height - cell_lift[c.id]) * 0.5
+			forest -= edge * 0.9
+		if (height_at(c.centroid) < settings.water_level and marsh_mask(q) < 0.5) or (highland and lake_mask(q) > 0.5):
 			c.terrain = Cell.Terrain.LAKE
+		elif marsh_mask(q) >= 0.5:
+			c.terrain = Cell.Terrain.SWAMP # (Aremol's reed marsh)
+		elif highland and (c.land_share < 0.82 or c.has_river):
+			c.terrain = Cell.Terrain.SWAMP
 		elif _cover(rock, settings.rock_amount, 0.0) > 0.5:
 			c.terrain = Cell.Terrain.ROCKY
 		elif _cover(forest, settings.forest_amount, 0.0) > 0.5:
@@ -792,7 +1152,49 @@ func _assign_terrain() -> void:
 		else:
 			c.terrain = Cell.Terrain.MEADOW
 	_assign_wild_biomes()
+	if highland:
+		_lay_out_grounds()
+	# The ways up the cliffs are open ground, and no dark forest shuts them.
+	for r: HIGHLAND_CLIFFS.Ramp in cliff_ramps:
+		for id in r.cells:
+			cells[id].terrain = Cell.Terrain.MEADOW
+		for id: int in [r.from, r.to]:
+			if cells[id].terrain == Cell.Terrain.FOREST:
+				cells[id].terrain = Cell.Terrain.MEADOW
 	_build_type_borders()
+
+
+## Whether `q` (in cells) lies in one of the small swamps laid by hand.
+func in_small_swamp(q: Vector2) -> bool:
+	for b in settings.small_swamps:
+		if q.distance_to(Vector2(b.x, b.y)) < b.z:
+			return true
+	return false
+
+
+## The grounds the map's layout asks for: woods, clearings, and no dark
+## forest across its roads.
+func _lay_out_grounds() -> void:
+	var s := settings.cell_size
+	var wet := [Cell.Terrain.SWAMP, Cell.Terrain.LAKE]
+	for c in cells:
+		if pinned[c.id] or c.terrain == Cell.Terrain.LAKE:
+			continue
+		var q := c.centroid / s
+		for w in settings.woods:
+			if q.distance_to(Vector2(w.x, w.y)) < w.z and not wet.has(c.terrain):
+				c.terrain = Cell.Terrain.FOREST
+		for o in settings.clearings:
+			if q.distance_to(Vector2(o.x, o.y)) < o.z and marsh_mask(q) < 0.5:
+				c.terrain = Cell.Terrain.MEADOW
+		if in_small_swamp(q):
+			c.terrain = Cell.Terrain.SWAMP
+		if c.terrain != Cell.Terrain.FOREST and c.terrain != Cell.Terrain.ROCKY:
+			continue
+		for way: PackedVector2Array in settings.old_roads + settings.old_trails:
+			for k in way.size() - 1:
+				if q.distance_to(Geometry2D.get_closest_point_to_segment(q, way[k], way[k + 1])) < 0.6:
+					c.terrain = Cell.Terrain.LUSH_FOREST if c.terrain == Cell.Terrain.FOREST else Cell.Terrain.MEADOW
 
 
 ## Swampland on low ground and by ponds, lush forest around dark forests,
@@ -919,7 +1321,57 @@ static func _cover(n: float, amount: float, soft: float) -> float:
 ## Vegetation at p as Color(forest, field, flowers, rock): the cell's own
 ## (_biome_cell), but for a story's bog (bogs): no field, flowers or rock in it.
 func biome_at(p: Vector2) -> Color:
-	var b := _biome_cell(p)
+	return _biome_on(p, _mask_ground(p), water_at(p), cell_at(p))
+
+
+## The ground the masks go by.
+func _mask_ground(p: Vector2) -> float:
+	# (The raster, where the cliffs make height_at costly.)
+	return height_at(p) if cell_lift.is_empty() else surface_at(p)
+
+
+## Both masks for row z of n x n texels from `from` on, as RGBA8: [biome_at, biome2_at].
+func mask_row(from: Vector2, texel: float, n: int, z: int) -> Array[PackedByteArray]:
+	var row := PackedByteArray()
+	var row2 := PackedByteArray()
+	row.resize(n * 4)
+	row2.resize(n * 4)
+	# The texels of this row a footpath or trampled yard may reach.
+	var worn := PackedByteArray()
+	worn.resize(n)
+	var at_z := from.y + (z + 0.5) * texel
+	for k in trodden.size() / 2 + trodden_yards.size():
+		var box: Rect2
+		if k < trodden.size() / 2:
+			box = Rect2(trodden[k * 2], Vector2.ZERO).expand(trodden[k * 2 + 1]).grow(1.0)
+		else:
+			var y := trodden_yards[k - trodden.size() / 2]
+			box = Rect2(y.x, y.y, 0.0, 0.0).grow(y.z * 1.5 + 1.0)
+		if at_z < box.position.y or at_z > box.end.y:
+			continue
+		for x in range(maxi(0, floori((box.position.x - from.x) / texel) - 1), mini(n, ceili((box.end.x - from.x) / texel) + 1)):
+			worn[x] = 1
+	for x in n:
+		var p := from + Vector2(x + 0.5, z + 0.5) * texel
+		var ground := _mask_ground(p)
+		var river := water_at(p)
+		var id := cell_at(p)
+		var b := _biome_on(p, ground, river, id)
+		row[x * 4] = b.r8
+		row[x * 4 + 1] = b.g8
+		row[x * 4 + 2] = b.b8
+		row[x * 4 + 3] = b.a8
+		b = _biome2_on(p, ground, river, id, worn[x] == 1)
+		row2[x * 4] = b.r8
+		row2[x * 4 + 1] = b.g8
+		row2[x * 4 + 2] = b.b8
+		row2[x * 4 + 3] = b.a8
+	return [row, row2]
+
+
+## biome_at, given the ground, the river surface and the cell at p.
+func _biome_on(p: Vector2, ground: float, river: float, id: int) -> Color:
+	var b := _biome_cell(p, ground, river, id)
 	if not bogs.is_empty():
 		var wet := 1.0 - bog_at(p)
 		b.g *= wet
@@ -951,14 +1403,39 @@ func bog_at(p: Vector2) -> float:
 	return out
 
 
+## A field on part of a cell (field_parts): its crop from so far in from its
+## edge (cell_size / 6 units), spreading from its middle as it is ploughed.
+const FIELD_PART_CROP := Vector2(0.3, 0.55)
+
+
+## Vegetation at p (_biome_terrain), with the crop of a field on part of the
+## cell over it.
+func _biome_cell(p: Vector2, ground: float, river: float, id: int) -> Color:
+	var b := _biome_terrain(p, ground, river, id)
+	if id < 0 or field_parts.is_empty() or not field_parts.has(id) or ground < settings.water_level + 0.15 or river > -INF:
+		return b
+	var part: PackedVector2Array = field_parts[id]
+	if not Geometry2D.is_point_in_polygon(p, part):
+		return b
+	var e := INF
+	for k in part.size():
+		e = minf(e, p.distance_squared_to(Geometry2D.get_closest_point_to_segment(p, part[k], part[(k + 1) % part.size()])))
+	e = sqrt(e)
+	var q := p / settings.cell_size
+	var wob := _hill_noise.get_noise_2d(q.x * 1.4, q.y * 1.4)
+	var sc := settings.cell_size / 6.0
+	var lag := (1.0 - cells[id].field_grow) * 1.6 * sc
+	var g := smoothstep(FIELD_PART_CROP.x * sc + lag, FIELD_PART_CROP.y * sc + lag, e + wob * 0.25 * sc)
+	return b.lerp(Color(0, 1, 0, 0), g) if g > 0.0 else b
+
+
 ## Vegetation at p as Color(forest, field, flowers, rock), driven by the type
 ## of the cell under p: each type fills its cell (or its cluster of same-type
 ## cells) up to an organic, noise-wobbled margin from the border to other types.
-func _biome_cell(p: Vector2) -> Color:
-	if height_at(p) < settings.water_level + 0.15 or water_at(p) > -INF:
+func _biome_terrain(p: Vector2, ground: float, river: float, id: int) -> Color:
+	if ground < settings.water_level + 0.15 or river > -INF:
 		# River banks and pond shores: pebbles (rock channel), nothing else.
-		return Color(0, 0, 0, 0.6 if water_at(p) > -INF else 0.0)
-	var id := cell_at(p)
+		return Color(0, 0, 0, 0.6 if river > -INF else 0.0)
 	if id < 0 or pinned[id]:
 		return _wild_biome(p)
 	var c := cells[id]
@@ -1019,11 +1496,17 @@ func scar_at(p: Vector2) -> float:
 
 ## Second mask: Color(lush forest, swamp, 0, 0) - the slow ground.
 func biome2_at(p: Vector2) -> Color:
-	if height_at(p) < settings.water_level + 0.15 or water_at(p) > -INF:
+	return _biome2_on(p, _mask_ground(p), water_at(p), cell_at(p))
+
+
+## biome2_at, given the ground, the river surface and the cell at p. Without
+## `worn` no footpath or yard is near p.
+func _biome2_on(p: Vector2, ground: float, river: float, id: int, worn := true) -> Color:
+	if ground < settings.water_level + 0.15 or river > -INF:
 		return Color(0, 0, 0, 1) # a = river bank / shore
 
 	var path := 0.0
-	if not trodden.is_empty():
+	if worn and not trodden.is_empty():
 		var q := p / settings.cell_size
 		# Wobbly, narrowing footpaths.
 		var dw := _hill_noise.get_noise_2d(q.x * 4.0, q.y * 4.0) * 0.35
@@ -1035,15 +1518,19 @@ func biome2_at(p: Vector2) -> Color:
 			var d := p.distance_to(Vector2(y.x, y.y)) + dw * 2.5 \
 				+ _hill_noise.get_noise_2d(q.x * 1.6 + 7.0, q.y * 1.6) * y.z * 0.45
 			path = maxf(path, 1.0 - smoothstep(y.z * 0.6, y.z, d))
-	var base := _biome2_core(p)
+	var base := _biome2_core(p, id)
 	if not bogs.is_empty():
 		base.g = maxf(base.g, bog_at(p))
+	var by_ramp := false
+	for box in cliff_ramp_boxes:
+		by_ramp = by_ramp or box.has_point(p)
+	if by_ramp:
+		path = maxf(path, HIGHLAND_CLIFFS.trail_at(self, p, _hill_noise.get_noise_2d(p.x * 0.45, p.y * 0.45) * 0.5))
 	base.b = path
 	return base
 
 
-func _biome2_core(p: Vector2) -> Color:
-	var id := cell_at(p)
+func _biome2_core(p: Vector2, id: int) -> Color:
 	if id < 0 or pinned[id]:
 		return Color(0, 0, 0, 0)
 	var c := cells[id]
@@ -1066,6 +1553,10 @@ func _biome2_core(p: Vector2) -> Color:
 ## Beyond the cells: mostly forest, from noise.
 func _wild_biome(p: Vector2) -> Color:
 	var q := p / settings.cell_size
+	if settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS:
+		var rock := _rock_noise.get_noise_2dv(q) + smoothstep(1.0, 5.2, surface_at(p) - HIGHLAND_CLIFFS.lift_at(self, p)) * 0.5
+		return Color(_cover(_forest_noise.get_noise_2dv(q), settings.forest_amount, 0.05),
+			0, 0, _cover(rock, settings.rock_amount, 0.16))
 	var forest := _cover(_forest_noise.get_noise_2d(q.x, q.y) + 0.9, settings.forest_amount, 0.05)
 	return Color(forest, 0, 0, 0)
 
@@ -1095,7 +1586,8 @@ func _build_rivers(rng: RandomNumberGenerator) -> void:
 	_rv_water = PackedFloat32Array()
 	_rv_water.resize(_rv_side * _rv_side)
 	_rv_water.fill(-RV_NONE)
-	if settings.river_count <= 0:
+	_rv_empty = true
+	if settings.river_count <= 0 or settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS:
 		return
 
 	# Path-finding raster (coarser) over the playable disk.
@@ -1138,8 +1630,10 @@ func _build_rivers(rng: RandomNumberGenerator) -> void:
 	var phase := rng.randf() * TAU
 	var taken := PackedByteArray()
 	taken.resize(count)
-	for r in settings.river_count:
-		var ang := phase + (r + rng.randf_range(-0.25, 0.25)) * TAU / settings.river_count
+	var rivers := settings.river_count if settings.river_from.is_empty() else settings.river_from.size()
+	for r in rivers:
+		var ang := phase + (r + rng.randf_range(-0.25, 0.25)) * TAU / settings.river_count \
+			if settings.river_from.is_empty() else deg_to_rad(settings.river_from[r])
 		var src := Vector2(cos(ang), sin(ang)) * (boundary_radius(ang) - 0.9) * settings.cell_size
 		var start := _raster_index(src, origin, step, side)
 		if start < 0 or not inside[start] or sink[start]:
@@ -1287,11 +1781,13 @@ static func _resample(pts: PackedVector2Array, spacing: float) -> PackedVector2A
 
 ## Writes the valley into the river raster: flat bed of river_width, walls
 ## rising quadratically, and the water surface over the bed.
-func _carve_river(pts: PackedVector2Array, surf: PackedFloat32Array) -> void:
-	var half := settings.river_width * 0.5
-	var reach := half + 9.0
-	var cells_r := int(ceil(reach / _rv_step))
+func _carve_river(pts: PackedVector2Array, surf: PackedFloat32Array, widths := PackedFloat32Array()) -> void:
+	_rv_empty = false
+	var highland := settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS
 	for k in pts.size():
+		var half := (settings.river_width if widths.is_empty() else widths[k]) * 0.5
+		var reach := half + 9.0
+		var cells_r := int(ceil(reach / _rv_step))
 		var p := pts[k]
 		var bed := surf[k] - settings.river_depth
 		var g := ((p - _rv_origin) / _rv_step).round()
@@ -1307,7 +1803,10 @@ func _carve_river(pts: PackedVector2Array, surf: PackedFloat32Array) -> void:
 					continue
 				var i := zi * _rv_side + xi
 				var e := maxf(d - half, 0.0)
-				_rv_limit[i] = minf(_rv_limit[i], bed + BANK_K * e * e)
+				var bank := BANK_K * e * e
+				if highland:
+					bank = _highland_bank_rise(bank, q)
+				_rv_limit[i] = minf(_rv_limit[i], bed + bank)
 				# Water surface reaches past the banks; the water mesh only shows
 				# where it is above the carved terrain.
 				if d <= half + 4.0:
@@ -1315,12 +1814,14 @@ func _carve_river(pts: PackedVector2Array, surf: PackedFloat32Array) -> void:
 
 
 ## Bowl below the water level around p, so the water plane shows a pond.
-func _carve_pond(p: Vector2) -> void:
-	var radius := settings.cell_size * 0.55 + settings.river_width * 0.5
+func _carve_pond(p: Vector2, size_scale := 1.0) -> void:
+	_rv_empty = false
+	var radius := (settings.cell_size * 0.55 + settings.river_width * 0.5) * size_scale
 	var reach := radius + 10.0
 	var cells_r := int(ceil(reach / _rv_step))
 	var g := ((p - _rv_origin) / _rv_step).round()
 	var bed := settings.water_level - settings.river_depth * 0.6
+	var highland := settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS
 	for dz in range(-cells_r, cells_r + 1):
 		for dx in range(-cells_r, cells_r + 1):
 			var xi := int(g.x) + dx
@@ -1332,7 +1833,10 @@ func _carve_pond(p: Vector2) -> void:
 			var wob := 1.0 + _meander_noise.get_noise_2d(q.x * 3.0, q.y * 3.0) * 0.25
 			var e := maxf(q.distance_to(p) - radius * wob, 0.0)
 			var i := zi * _rv_side + xi
-			_rv_limit[i] = minf(_rv_limit[i], bed + POND_K * e * e)
+			var bank := POND_K * e * e
+			if highland:
+				bank = _highland_bank_rise(bank, q)
+			_rv_limit[i] = minf(_rv_limit[i], bed + bank)
 	# Water shows where the bowl dips below the water level.
 	var shore := sqrt(maxf(settings.water_level - bed, 0.0) / POND_K) + BANK_MARGIN
 	var poly := PackedVector2Array()
@@ -1344,17 +1848,31 @@ func _carve_pond(p: Vector2) -> void:
 	_add_water_poly(poly)
 
 
+## Where a channel cuts into a shelf, hard beds leave irregular lips in the
+## bank. This starts above the flood line, preserving the water outline.
+func _highland_bank_rise(rise: float, p: Vector2) -> float:
+	var blend := smoothstep(1.0, 2.6, rise) * (1.0 - smoothstep(7.0, 10.0, rise))
+	if blend <= 0.0:
+		return rise
+	var bend := _hill_noise.get_noise_2dv(p * 0.77) * 0.85
+	var layer := (rise + bend) / 2.5
+	var bed: float = smoothstep(0.24, 0.76, fposmod(layer, 1.0))
+	var step_height := (floorf(layer) + bed) * 2.5 - bend
+	return lerpf(rise, step_height, blend * 0.72)
+
+
 ## The river's water band (and bank) as polygons, in short overlapping
 ## chunks so each cell only clips against the pieces near it. In the carved
 ## valley the water reaches as far as the bed stays below the surface
 ## (bed + BANK_K * e^2 = surface -> e = sqrt(river_depth / BANK_K)); on flat
 ## low ground it spills wider, so the width is measured along the river.
 ## Runs after all rivers are carved (later ones reshape earlier valleys).
-func _add_river_water(pts: PackedVector2Array) -> void:
-	var carved := settings.river_width * 0.5 + sqrt(settings.river_depth / BANK_K)
+func _add_river_water(pts: PackedVector2Array, widths := PackedFloat32Array()) -> void:
 	var reach := PackedFloat32Array()
 	reach.resize(pts.size())
 	for k in pts.size():
+		var width := settings.river_width if widths.is_empty() else widths[k]
+		var carved := width * 0.5 + sqrt(settings.river_depth / BANK_K)
 		var t := (pts[mini(k + 1, pts.size() - 1)] - pts[maxi(k - 1, 0)]).normalized()
 		var nrm := Vector2(-t.y, t.x)
 		var r := carved
@@ -1495,8 +2013,11 @@ func _build_road_graph() -> void:
 	road_edge_a = PackedInt32Array()
 	road_edge_b = PackedInt32Array()
 	road_edge_line.clear()
+	road_edge_box.clear()
 	road_edge_cost = PackedFloat32Array()
 	var index := {}
+	var highland := settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS
+	var lake_town := settings.map_type == LandSettings.MapType.LAKE_TOWN
 	for c in cells:
 		if not c.playable:
 			continue
@@ -1530,18 +2051,34 @@ func _build_road_graph() -> void:
 			road_edge_b.append(ends[1])
 			var smooth := _chaikin(line, 2)
 			road_edge_line.append(smooth)
+			var box := Rect2(smooth[0], Vector2.ZERO)
+			for q in smooth:
+				box = box.expand(q)
+			road_edge_box.append(box)
 			# Cost: length, steepness, and a toll for bridging a river.
 			var length := 0.0
 			var climb := 0.0
 			var wet := 0.0
+			var blocked := false
 			for q in smooth.size() - 1:
 				var a := smooth[q]
 				var b := smooth[q + 1]
-				length += a.distance_to(b)
+				var span := a.distance_to(b)
+				length += span
 				climb += absf(surface_at(b) - surface_at(a))
-				if water_at(a) > surface_at(a) - 0.05:
+				if water_at(a) > surface_at(a) - 0.05 or (highland and is_water(a)):
 					wet = 1.0
-			road_edge_cost.append(length + climb * 3.0 + wet * settings.cell_size)
+				if lake_town and surface_at(a) < settings.water_level + 0.05:
+					blocked = true # (no road through the great lake)
+				if highland:
+					var samples := maxi(1, ceili(span / (terrain_step * 0.5)))
+					for i in samples + 1:
+						if is_terrace_wall(a.lerp(b, float(i) / samples)):
+							blocked = true
+							break
+					if blocked:
+						break
+			road_edge_cost.append(INF if blocked else length + climb * 3.0 + wet * settings.cell_size)
 			road_node_edges[ends[0]].append(e)
 			road_node_edges[ends[1]].append(e)
 
@@ -1551,9 +2088,13 @@ func nearest_road_node(p: Vector2, max_dist: float) -> int:
 	var best_d := max_dist * max_dist
 	for i in road_nodes.size():
 		var d := road_nodes[i].distance_squared_to(p)
-		if d < best_d:
-			best_d = d
-			best = i
+		if d >= best_d:
+			continue
+		for e in road_node_edges[i]:
+			if is_finite(road_edge_cost[e]):
+				best_d = d
+				best = i
+				break
 	return best
 
 
@@ -1600,12 +2141,21 @@ func road_path(a: int, b: int) -> PackedInt32Array:
 
 func build_roads(edges: PackedInt32Array) -> void:
 	for e in edges:
-		roads[e] = true
+		if is_finite(road_edge_cost[e]):
+			roads[e] = true
 
 
 func remove_roads(edges: PackedInt32Array) -> void:
 	for e in edges:
 		roads.erase(e)
+
+
+## The road is broken at p (LandSettings.broken_roads).
+func road_broken(p: Vector2) -> bool:
+	for q in settings.broken_roads:
+		if p.distance_squared_to(Vector2(q.x, q.y) * settings.cell_size) < pow(q.z * settings.cell_size, 2.0):
+			return true
+	return false
 
 
 ## A burned bridge stands within BURNED_R of p (burned_bridges).
@@ -1620,10 +2170,28 @@ func burned_at(p: Vector2) -> bool:
 func road_distance(p: Vector2) -> float:
 	var best := INF
 	for e: int in roads:
+		# (Roads farther than the nearest so far: passed over by their box.)
+		var box := road_edge_box[e]
+		if p.distance_to(p.clamp(box.position, box.end)) >= best:
+			continue
 		var line := road_edge_line[e]
 		for k in line.size() - 1:
 			best = minf(best, Geometry2D.get_closest_point_to_segment(p, line[k], line[k + 1]).distance_to(p))
 	return best
+
+
+## Smooth lines of the built roads that come within `reach` of the strip
+## z0..z1, with their bounds grown by it: [Array[Rect2], Array[PackedVector2Array]].
+## For whole rows of points that only ask about roads that near.
+func roads_by_strip(z0: float, z1: float, reach: float) -> Array:
+	var boxes: Array[Rect2] = []
+	var lines: Array[PackedVector2Array] = []
+	for e: int in roads:
+		var box := road_edge_box[e].grow(reach)
+		if box.position.y <= z1 and box.end.y >= z0:
+			boxes.append(box)
+			lines.append(road_edge_line[e])
+	return [boxes, lines]
 
 
 # ---------------------------------------------------------------------------
@@ -1776,14 +2344,366 @@ class _HeapItem:
 
 
 # ---------------------------------------------------------------------------
+# Town decks (LAKE_TOWN): whole cells of planks on posts out over the lake
+# ---------------------------------------------------------------------------
+
+## Each deck stands this far inside its cell's outline: a strip of water
+## shows between neighbouring decks (crossed by DECK_WAY_W gangways).
+const DECK_GAP := 0.3
+const DECK_WAY_W := 1.3
+## Resolution of the deck height raster (world units).
+const DECK_STEP := 0.2
+## Edge kinds (deck "kinds", per neighbour): a porch walk left free in front
+## of the townhouses (TownHouses.PORCH), the deck pulled back DECK_CHANNEL
+## more (a wider channel, no gangway) or nothing. Each deck draws its edges'
+## kinds from a bag of its own, even shares of the three (_deck_edge_kinds).
+const DECK_EDGE_PORCH := 0
+const DECK_EDGE_CHANNEL := 1
+const DECK_EDGE_PLAIN := 2
+const DECK_CHANNEL := 0.8
+## Ids of the deck cells (Cell.deck), first the one nearest settings.deck_at.
+var deck_cells := PackedInt32Array()
+## Per deck: {id, poly (the plank outline, CCW), y (top of the planks),
+## kinds ({neighbour id: DECK_EDGE_*}), edges ([[a, b, kind], ...]: the
+## cell outline's segments with their edge's kind)}.
+var decks: Array[Dictionary] = []
+## Gangways: {a, b (ends), half (half width), ya, yb (heights at the ends),
+## shore (true: from a deck to dry land)}.
+var deck_ways: Array[Dictionary] = []
+var _deck_origin := Vector2.ZERO
+var _deck_w := 0
+var _deck_hgt := 0
+var _deck_h := PackedFloat32Array()
+
+
+## Top of a deck or gangway at p, -INF where there is none.
+func deck_at(p: Vector2) -> float:
+	if _deck_h.is_empty():
+		return -INF
+	var g := (p - _deck_origin) / DECK_STEP
+	var xi := floori(g.x)
+	var zi := floori(g.y)
+	if xi < 0 or zi < 0 or xi >= _deck_w or zi >= _deck_hgt:
+		return -INF
+	return _deck_h[zi * _deck_w + xi]
+
+
+## p is on a deck or gangway (no grass, trees or rocks there).
+func on_deck(p: Vector2) -> bool:
+	return deck_at(p) > -INF
+
+
+## A deck or gangway within about r of p (trees keep their crowns off).
+func near_deck(p: Vector2, r: float) -> bool:
+	if _deck_h.is_empty():
+		return false
+	for o: Vector2 in [Vector2.ZERO, Vector2(r, 0), Vector2(-r, 0), Vector2(0, r), Vector2(0, -r)]:
+		if deck_at(p + o) > -INF:
+			return true
+	return false
+
+
+func _build_decks() -> void:
+	deck_cells = PackedInt32Array()
+	decks.clear()
+	deck_ways.clear()
+	_deck_h = PackedFloat32Array()
+	_deck_w = 0
+	_deck_hgt = 0
+	for c in cells:
+		c.deck = false
+	if settings.map_type != LandSettings.MapType.LAKE_TOWN or settings.deck_cells <= 0:
+		return
+	var s := settings.cell_size
+	var at := settings.deck_at * s
+	var first := -1
+	var best := INF
+	for c in cells:
+		if c.playable and not c.rim and lake_mask(c.centroid / s) > 0.95:
+			var d := c.centroid.distance_to(at)
+			if d < best:
+				best = d
+				first = c.id
+	if first < 0:
+		return
+	deck_cells.append(first)
+	while deck_cells.size() < settings.deck_cells:
+		var pick := -1
+		best = INF
+		for id in deck_cells:
+			for nb in cells[id].neighbors:
+				var o := cells[nb]
+				if deck_cells.has(nb) or not o.playable or o.rim or o.has_river \
+						or lake_mask(o.centroid / s) < 0.4:
+					continue
+				var d := o.centroid.distance_to(at)
+				if d < best:
+					best = d
+					pick = nb
+		if pick < 0:
+			break
+		deck_cells.append(pick)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = settings.world_seed + 7177
+	var y0 := settings.water_level + settings.deck_rise
+	for id in deck_cells:
+		var c := cells[id]
+		var poly := c.outline
+		var inset := Geometry2D.offset_polygon(c.outline, -DECK_GAP)
+		for r in inset:
+			if not Geometry2D.is_polygon_clockwise(r) and r.size() >= 3:
+				poly = r
+				break
+		var kinds := _deck_edge_kinds(c, rng)
+		var edges := []
+		var n := c.outline.size()
+		for k in n:
+			var nb := c.outline_labels[k] if k < c.outline_labels.size() else -1
+			var a := c.outline[k]
+			var e := c.outline[(k + 1) % n]
+			var kind: int = kinds.get(nb, DECK_EDGE_PLAIN)
+			edges.append([a, e, kind])
+			if kind != DECK_EDGE_CHANNEL:
+				continue
+			# Pulled back: a strip along that edge cut off the planks.
+			var along := (e - a).normalized()
+			var inn := along.orthogonal()
+			if inn.dot(c.centroid - a) < 0.0:
+				inn = -inn
+			var reach := DECK_GAP + DECK_CHANNEL
+			var strip := PackedVector2Array([a - along * 0.2 - inn, e + along * 0.2 - inn,
+				e + along * 0.2 + inn * reach, a - along * 0.2 + inn * reach])
+			var keep := 0.0
+			var cut := poly
+			for r in Geometry2D.clip_polygons(poly, strip):
+				var ar := absf(polygon_area(r))
+				if not Geometry2D.is_polygon_clockwise(r) and ar > keep:
+					keep = ar
+					cut = r
+			poly = cut
+		c.deck = true
+		c.terrain = Cell.Terrain.MEADOW
+		c.land = [poly] as Array[PackedVector2Array]
+		c.land_holes = [] as Array[PackedVector2Array]
+		c.land_share = 1.0
+		c.land_center = polygon_centroid(poly)
+		# Hand-built: no two decks quite level.
+		decks.append({"id": id, "poly": poly, "y": y0 + rng.randf_range(-0.05, 0.05), "kinds": kinds, "edges": edges})
+	_sink_under_decks()
+	_build_deck_ways(rng)
+	_raster_decks()
+
+
+## c's edges (runs of its outline along one neighbour) to DECK_EDGE_*: drawn
+## from a shuffled bag of the edge count rounded up to a multiple of 3, + 3,
+## a third each - every deck gets its mix, none all one kind.
+func _deck_edge_kinds(c: Cell, rng: RandomNumberGenerator) -> Dictionary:
+	var nbs: Array[int] = []
+	for k in c.outline.size():
+		var nb := c.outline_labels[k] if k < c.outline_labels.size() else -1
+		if not nbs.has(nb):
+			nbs.append(nb)
+	var size := (nbs.size() + 2) / 3 * 3 + 3
+	var bag: Array[int] = []
+	for i in size:
+		bag.append(i % 3)
+	for i in range(bag.size() - 1, 0, -1): # (shuffled on the map's dice)
+		var j := rng.randi_range(0, i)
+		var t := bag[i]
+		bag[i] = bag[j]
+		bag[j] = t
+	var out := {}
+	for nb in nbs:
+		out[nb] = bag.pop_back()
+	return out
+
+
+## The kind of deck id's edge along cell nb (DECK_EDGE_PLAIN if none).
+func deck_edge_kind(id: int, nb: int) -> int:
+	for d in decks:
+		if d.id == id:
+			return (d.kinds as Dictionary).get(nb, DECK_EDGE_PLAIN)
+	return DECK_EDGE_PLAIN
+
+
+## A bank under a deck is dug down below its planks (the deck stands on the
+## bank's posts, the ground never pokes through the boards).
+func _sink_under_decks() -> void:
+	for d in decks:
+		var poly: PackedVector2Array = d.poly
+		var cap: float = float(d.y) - 0.25
+		var grown := Geometry2D.offset_polygon(poly, DECK_GAP + terrain_step * 0.5)
+		var shape := grown[0] if not grown.is_empty() else poly
+		var a := shape[0]
+		var b := shape[0]
+		for q in shape:
+			a = a.min(q)
+			b = b.max(q)
+		var x0 := maxi(0, floori((a.x - terrain_origin.x) / terrain_step))
+		var x1 := mini(terrain_side - 1, ceili((b.x - terrain_origin.x) / terrain_step))
+		var z0 := maxi(0, floori((a.y - terrain_origin.y) / terrain_step))
+		var z1 := mini(terrain_side - 1, ceili((b.y - terrain_origin.y) / terrain_step))
+		for zi in range(z0, z1 + 1):
+			for xi in range(x0, x1 + 1):
+				var i := zi * terrain_side + xi
+				if terrain_heights[i] > cap and Geometry2D.is_point_in_polygon(terrain_origin + Vector2(xi, zi) * terrain_step, shape):
+					terrain_heights[i] = cap
+
+
+func _deck_y(id: int) -> float:
+	for d in decks:
+		if d.id == id:
+			return d.y
+	return -INF
+
+
+## The run of c's outline it shares with cell nb: [midpoint, along
+## (unit), length], or [] if none.
+func _shared_edge(c: Cell, nb: int) -> Array:
+	var pts := PackedVector2Array()
+	var n := c.outline.size()
+	for k in n:
+		if c.outline_labels[k] == nb:
+			pts.append(c.outline[k])
+			pts.append(c.outline[(k + 1) % n])
+	if pts.size() < 2:
+		return []
+	var total := 0.0
+	for k in range(0, pts.size(), 2):
+		total += pts[k].distance_to(pts[k + 1])
+	var half := total * 0.5
+	for k in range(0, pts.size(), 2):
+		var l := pts[k].distance_to(pts[k + 1])
+		if half <= l or k == pts.size() - 2:
+			var dir := (pts[k + 1] - pts[k]) / maxf(l, 1e-4)
+			return [pts[k] + dir * minf(half, l), dir, total]
+		half -= l
+	return []
+
+
+## Gangways across the gap between neighbouring decks (two on a long shared
+## edge) and from a deck onto each dry neighbour's bank.
+func _build_deck_ways(rng: RandomNumberGenerator) -> void:
+	var half := DECK_WAY_W * 0.5
+	for id in deck_cells:
+		var c := cells[id]
+		var ya := _deck_y(id)
+		for nb in c.neighbors:
+			var e := _shared_edge(c, nb)
+			if e.is_empty():
+				continue
+			var mid: Vector2 = e[0]
+			var along: Vector2 = e[1]
+			var length: float = e[2]
+			var out := along.orthogonal()
+			if out.dot(mid - c.centroid) < 0.0:
+				out = -out
+			# Across a channel (either side pulled back) one longer gangway
+			# still: no two neighbouring decks without one. None up a bank
+			# from a pulled-back edge.
+			var near := DECK_GAP + 0.6 + (DECK_CHANNEL if deck_edge_kind(id, nb) == DECK_EDGE_CHANNEL else 0.0)
+			if cells[nb].deck:
+				if nb < id:
+					continue
+				var far := DECK_GAP + 0.6 + (DECK_CHANNEL if deck_edge_kind(nb, id) == DECK_EDGE_CHANNEL else 0.0)
+				var yb := _deck_y(nb)
+				var wide := near > DECK_GAP + 0.7 or far > DECK_GAP + 0.7
+				var ats: Array = [0.0] if length < 5.0 or wide else [-length * 0.22, length * 0.22]
+				for t: float in ats:
+					var m := mid + along * (t + rng.randf_range(-0.4, 0.4))
+					deck_ways.append({"a": m - out * near, "b": m + out * far,
+						"half": half * rng.randf_range(0.85, 1.05), "ya": ya, "yb": yb, "shore": false})
+				continue
+			if deck_edge_kind(id, nb) == DECK_EDGE_CHANNEL:
+				continue
+			var o := cells[nb]
+			if not o.playable or o.rim:
+				continue
+			# Out from the deck's edge until the bank is dry and the ramp
+			# no steeper than about 1 in 2.5.
+			var start := mid - out * (DECK_GAP + 0.5)
+			var end := Vector2.INF
+			var yb := ya
+			for i in range(1, 33):
+				var q := mid + out * (i * 0.25)
+				var g := _ground_at(q)
+				if g < settings.water_level + 0.15:
+					continue
+				if absf(ya - g) * 2.5 <= i * 0.25 + 0.5:
+					end = q + out * 0.4
+					yb = g
+					break
+			if end == Vector2.INF:
+				continue
+			deck_ways.append({"a": start, "b": end, "half": half, "ya": ya, "yb": yb, "shore": true})
+
+
+func _raster_decks() -> void:
+	var lo := Vector2.INF
+	var hi := -Vector2.INF
+	for d in decks:
+		for q: Vector2 in d.poly:
+			lo = lo.min(q)
+			hi = hi.max(q)
+	for w in deck_ways:
+		lo = lo.min(w.a).min(w.b)
+		hi = hi.max(w.a).max(w.b)
+	lo -= Vector2.ONE * 2.0
+	hi += Vector2.ONE * 2.0
+	_deck_origin = lo
+	_deck_w = ceili((hi.x - lo.x) / DECK_STEP)
+	_deck_hgt = ceili((hi.y - lo.y) / DECK_STEP)
+	_deck_h.resize(_deck_w * _deck_hgt)
+	_deck_h.fill(-INF)
+	for d in decks:
+		var poly: PackedVector2Array = d.poly
+		var a := poly[0]
+		var b := poly[0]
+		for q in poly:
+			a = a.min(q)
+			b = b.max(q)
+		var y: float = d.y
+		for zi in range(floori((a.y - lo.y) / DECK_STEP), ceili((b.y - lo.y) / DECK_STEP)):
+			for xi in range(floori((a.x - lo.x) / DECK_STEP), ceili((b.x - lo.x) / DECK_STEP)):
+				var p := lo + (Vector2(xi, zi) + Vector2(0.5, 0.5)) * DECK_STEP
+				if Geometry2D.is_point_in_polygon(p, poly):
+					_deck_h[zi * _deck_w + xi] = y
+	for w in deck_ways:
+		var a: Vector2 = w.a
+		var b: Vector2 = w.b
+		var l := a.distance_to(b)
+		var dir := (b - a) / maxf(l, 1e-4)
+		var half: float = w.half
+		var box := Rect2(a, Vector2.ZERO).expand(b).grow(half + DECK_STEP)
+		for zi in range(maxi(0, floori((box.position.y - lo.y) / DECK_STEP)), mini(_deck_hgt, ceili((box.end.y - lo.y) / DECK_STEP))):
+			for xi in range(maxi(0, floori((box.position.x - lo.x) / DECK_STEP)), mini(_deck_w, ceili((box.end.x - lo.x) / DECK_STEP))):
+				var p := lo + (Vector2(xi, zi) + Vector2(0.5, 0.5)) * DECK_STEP
+				var t := (p - a).dot(dir)
+				if t < 0.0 or t > l or absf((p - a).cross(dir)) > half:
+					continue
+				var i := zi * _deck_w + xi
+				_deck_h[i] = maxf(_deck_h[i], lerpf(w.ya, w.yb, t / l))
+
+
+# ---------------------------------------------------------------------------
 # Queries
 # ---------------------------------------------------------------------------
 
 ## Cell whose outline contains p (map space), or -1.
 func cell_at(p: Vector2) -> int:
+	if not _cell_raster.is_empty():
+		var g := (p - _cell_origin) / _cell_step
+		var xi := floori(g.x)
+		var zi := floori(g.y)
+		if xi >= 0 and zi >= 0 and xi < _cell_side and zi < _cell_side:
+			var id := _cell_raster[zi * _cell_side + xi]
+			if id >= 0:
+				return id
 	var best := -1
 	var best_d := INF
-	for i in query_sites(p, 1):
+	var key := Vector2i(floori(p.x / grid_size), floori(p.y / grid_size))
+	var near: PackedInt32Array = query_sites(p, 1) if _near_sites.is_empty() else _near_sites.get(key, _NO_SITES)
+	for i in near:
 		var d := p.distance_squared_to(sites[i]) - weights[i]
 		if d < best_d:
 			best_d = d
@@ -1797,6 +2717,71 @@ func cell_at(p: Vector2) -> int:
 		if Geometry2D.is_point_in_polygon(p, cells[n].outline):
 			return n
 	return best
+
+
+## Quick lookups for cell_at: a raster with the cell's id in every square
+## that no outline runs through (-1: look closer), and the sites near each
+## bucket (query_sites(p, 1), which is the same all over a bucket).
+const _NO_SITES: PackedInt32Array = []
+var _cell_raster := PackedInt32Array()
+var _cell_origin := Vector2.ZERO
+var _cell_step := 1.0
+var _cell_side := 0
+var _near_sites: Dictionary[Vector2i, PackedInt32Array] = {}
+
+
+func _build_cell_raster() -> void:
+	for key: Vector2i in grid:
+		for dz in range(-1, 2):
+			for dx in range(-1, 2):
+				var at := key + Vector2i(dx, dz)
+				if not _near_sites.has(at):
+					_near_sites[at] = query_sites((Vector2(at) + Vector2(0.5, 0.5)) * grid_size, 1)
+	var r := _outer_radius_cells() * settings.cell_size
+	_cell_step = settings.cell_size / 16.0
+	_cell_side = ceili(r * 2.0 / _cell_step)
+	_cell_origin = -Vector2.ONE * r
+	var marks := PackedByteArray()
+	marks.resize(_cell_side * _cell_side)
+	for c in cells:
+		var n := c.outline.size()
+		for k in n:
+			mark_line(marks, _cell_side, (c.outline[k] - _cell_origin) / _cell_step, (c.outline[(k + 1) % n] - _cell_origin) / _cell_step)
+	var out := PackedInt32Array()
+	out.resize(_cell_side * _cell_side)
+	for z in _cell_side:
+		for x in _cell_side:
+			var i := z * _cell_side + x
+			if marks[i] != 0:
+				out[i] = -1
+			elif x > 0 and marks[i - 1] == 0:
+				out[i] = out[i - 1] # (no border between them)
+			elif z > 0 and marks[i - _cell_side] == 0:
+				out[i] = out[i - _cell_side]
+			else:
+				var p := _cell_origin + Vector2(x + 0.5, z + 0.5) * _cell_step
+				var id := cell_at(p)
+				out[i] = id if id >= 0 and not pinned[id] and Geometry2D.is_point_in_polygon(p, cells[id].outline) else -1
+	_cell_raster = out
+
+
+## Marks every square of a raster (unit squares, side x side) that the line
+## a-b runs through or touches.
+static func mark_line(marks: PackedByteArray, side: int, a: Vector2, b: Vector2) -> void:
+	const EDGE := 0.002
+	if b.x < a.x:
+		var t := a
+		a = b
+		b = t
+	var slope := (b.y - a.y) / (b.x - a.x) if b.x - a.x > 1e-6 else 0.0
+	for x in range(maxi(0, floori(a.x - EDGE)), mini(side - 1, floori(b.x + EDGE)) + 1):
+		var y0 := a.y
+		var y1 := b.y
+		if b.x - a.x > 1e-6:
+			y0 = a.y + (clampf(x - EDGE, a.x, b.x) - a.x) * slope
+			y1 = a.y + (clampf(x + 1 + EDGE, a.x, b.x) - a.x) * slope
+		for y in range(maxi(0, floori(minf(y0, y1) - EDGE)), mini(side - 1, floori(maxf(y0, y1) + EDGE)) + 1):
+			marks[y * side + x] = 1
 
 
 ## Area statistics over playable cells.

@@ -137,6 +137,21 @@ const HAMMER := [
 	"....kddk....",
 	"....kkkk....",
 ]
+## The ox carriers: an ox's head.
+const OX := [
+	"............",
+	"k..........k",
+	"mk........km",
+	"mmkkkkkkkkmm",
+	".kmmrrrrmmk.",
+	"..krrrrrrk..",
+	".kwkwrrwkwk.",
+	"..kwwrrwwk..",
+	"...kwwwwk...",
+	"...kRRRRk...",
+	"...kRkkRk...",
+	"....kkkk....",
+]
 ## Campfire: a flame over crossed branches on stones.
 const FIRE := [
 	"............",
@@ -167,6 +182,21 @@ const PALISADE := [
 	".kwwkwwkwwk.",
 	"kkkkkkkkkkkk",
 ]
+## The stone tower: a slate roof over a gallery on a pale shaft.
+const TOWER := [
+	"....kkkk....",
+	"...kddddk...",
+	"..kddddddk..",
+	".kkkkkkkkkk.",
+	".kwkwkwkwkk.",
+	".kkkkkkkkkk.",
+	"..kmmmmmmk..",
+	"..kmmkmmmk..",
+	"..kmmmmmmk..",
+	"..kmmkkmmk..",
+	"..kmkddkmk..",
+	"..kkkkkkkk..",
+]
 const PIXEL_COLORS := {
 	"k": Color("120c10"), "r": Color("c9a45a"), "R": Color("e6cf9c"),
 	"w": Color("8a6a44"), "d": Color("3a2418"), "x": Color("d24a40"),
@@ -176,6 +206,9 @@ const PIXEL_COLORS := {
 ## Where the ring sits: a world point, projected each frame by `camera`.
 var world_point := Vector3.ZERO
 var camera: Camera3D
+## What the options shown cost where it depends on the place (a palisade's
+## wood): option id -> {resource: amount}; the others: Buildings.PLACEABLE.
+var _costs := {}
 ## Stock the cost row is checked against (set by Main; null: no check).
 var economy: Economy
 var _disc: Control
@@ -187,6 +220,9 @@ var _detail: Label
 var _buttons: Array[Button] = []
 ## Shown while no button is hovered (the cell's terrain).
 var _cell_title := ""
+## A line more under a building's name while hovered (building id -> text;
+## set before open: the gatherers' forage, Villagers.forage_note).
+var notes := {}
 ## Why every building is locked, shown while none is hovered: the reason
 ## they all share when it is about people (no carpenter), else "".
 var _all_locked := ""
@@ -259,15 +295,20 @@ func is_open() -> bool:
 func open(point: Vector3, options: Array, title := "") -> void:
 	world_point = point
 	_cell_title = title
+	_costs.clear()
+	for o: Dictionary in options:
+		if o.has("cost"):
+			_costs[o.id] = o.cost
 	for b in _buttons:
 		b.queue_free()
 	_buttons.clear()
 	_glows.clear()
 	_forget_fresh()
 	# (Locked but shown: a craft's building only its master is missing for,
-	# and one only too far from a carpenter's workshop - Zones' `far`.)
+	# one only too far from a carpenter's workshop - Zones' `far` - and one
+	# the ground would take but the cell is full or has no room: `full`.)
 	var shown := options.filter(func(o: Dictionary) -> bool:
-		return o.id != "" and (o.ok or o.get("needs_people", false) or o.get("far", false)))
+		return o.id != "" and (o.ok or o.get("needs_people", false) or o.get("far", false) or o.get("full", false)))
 	var n := shown.size()
 	_radius = ceilf(maxf(MIN_RADIUS, n * (BUTTON + BUTTON_GAP) / TAU))
 	for i in n:
@@ -326,6 +367,8 @@ func _show_info(name_text := "", reason := "", ok := true, slots := 0, max_slots
 		var short := _short_hint(building) if ok else ""
 		if short != "":
 			_detail.text += "\n" + short
+		if ok and notes.get(building, "") != "":
+			_detail.text += "\n" + String(notes[building])
 		_detail.theme_type_variation = ""
 		_detail.add_theme_color_override("font_color", UIPalette.HP if ok else UIPalette.XP)
 		if building == "":
@@ -339,9 +382,13 @@ func _stock_key(building: String) -> String:
 	if economy == null or building == "":
 		return ""
 	var key := ""
-	for r: String in Buildings.PLACEABLE.get(building, {}).get("cost", {}):
+	for r: String in _cost_of(building):
 		key += "%s%d," % [r, economy.amount(r)]
 	return key
+
+
+func _cost_of(building: String) -> Dictionary:
+	return _costs.get(building, Buildings.PLACEABLE.get(building, {}).get("cost", {}))
 
 
 ## Fills the cost row (amount + icon per resource); hidden for no building.
@@ -352,7 +399,7 @@ func _show_cost(building: String) -> void:
 	for c in _cost.get_children():
 		_cost.remove_child(c)
 		c.queue_free()
-	var cost: Dictionary = Buildings.PLACEABLE.get(building, {}).get("cost", {})
+	var cost := _cost_of(building)
 	_cost.visible = not cost.is_empty()
 	for r: String in cost:
 		# Amount and icon sit tight together; the pairs further apart.
@@ -384,7 +431,7 @@ func _show_cost(building: String) -> void:
 func _short_hint(building: String) -> String:
 	if economy == null or Buildings.is_wild(building):
 		return ""
-	var cost: Dictionary = Buildings.PLACEABLE.get(building, {}).get("cost", {})
+	var cost := _cost_of(building)
 	for r: String in cost:
 		if economy.amount(r) >= int(cost[r]):
 			continue
@@ -627,7 +674,7 @@ func _icon(t: String) -> Texture2D:
 		var path: String = ICON_DIR % ICONS[t]
 		if ResourceLoader.exists(path):
 			return load(path)
-	var key := "cross" if t == "" else (t if t in ["storage", "training_camp", "carpenter", "campfire", "boatyard",
+	var key := "cross" if t == "" else (t if t in ["storage", "training_camp", "carpenter", "campfire", "boatyard", "ox_station", "stone_tower",
 		Zones.PALISADE, Zones.PALISADE_OFF] else "hut")
 	if not _drawn.has(key):
 		# The boatyard: the boat its queue builds (ProductionQueue).
@@ -637,7 +684,7 @@ func _icon(t: String) -> Texture2D:
 			_drawn[key] = _draw_icon(_overlay(PALISADE, CROSS))
 		else:
 			_drawn[key] = _draw_icon({"cross": CROSS, "storage": STORE, "hut": HUT, "training_camp": SPEARS,
-				"carpenter": HAMMER, "campfire": FIRE, Zones.PALISADE: PALISADE}[key])
+				"carpenter": HAMMER, "campfire": FIRE, "ox_station": OX, "stone_tower": TOWER, Zones.PALISADE: PALISADE}[key])
 	return _drawn[key]
 
 
@@ -656,6 +703,21 @@ static func _overlay(under: Array, top: Array) -> Array:
 ## The training camp's crossed spears (also the spearman queue's icon).
 static func spears_icon() -> Texture2D:
 	return _draw_icon(SPEARS)
+
+
+## The shield-bearer queue's icon.
+static func shield_icon() -> Texture2D:
+	return load(ICON_DIR % "shields")
+
+
+## The axeman queue's icon.
+static func axe_icon() -> Texture2D:
+	return load(ICON_DIR % "battle_axes")
+
+
+## The archer queue's icon: a bow.
+static func bow_icon() -> Texture2D:
+	return load(ICON_DIR % "bows")
 
 
 static func _draw_icon(rows: Array) -> Texture2D:

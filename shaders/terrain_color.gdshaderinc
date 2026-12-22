@@ -1,6 +1,7 @@
 // Landscape ground color, shared by the terrain and everything that has to
 // blend into it seamlessly (grass fades to exactly this color at its base).
 #include "res://shaders/pixel.gdshaderinc"
+#include "res://shaders/highland_stone.gdshaderinc"
 
 // --- Landscape palette ---
 uniform vec3 grass_low : source_color = vec3(0.29, 0.27, 0.16);
@@ -16,6 +17,7 @@ uniform vec3 swamp_water : source_color = vec3(0.17, 0.2, 0.2);
 uniform float water_level = -1.7;
 uniform float height_lo = -2.0;
 uniform float height_hi = 6.0;
+uniform bool highland = false;
 
 // --- Vegetation masks (baked by VegetationMasks) ---
 uniform sampler2D biome : filter_linear, repeat_disable;
@@ -25,6 +27,7 @@ uniform float biome_size = 1.0;
 uniform sampler2D biome2 : filter_linear, repeat_disable;
 // Cleared forests' old dark floor, fading out (r; LandGenerator.scar_at).
 uniform sampler2D scar : filter_linear, repeat_disable, hint_default_black;
+uniform sampler2D cliff_apron : filter_linear, repeat_disable, hint_default_black;
 // How far toward the forest floor a scar darkens the meadow.
 const float SCAR_SHADE = 0.5;
 
@@ -48,15 +51,15 @@ float vnoise(vec2 p) {
 		mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x), u.y);
 }
 
-// Baked fbm (FbmTexture): one texture sample instead of 3 value-noise octaves.
-uniform sampler2D fbm_tex : filter_linear, repeat_enable;
-
-float fbm(vec2 p) {
-	return texture(fbm_tex, p / 64.0).r;
+// 1 on the upper side of a tall cliff: the stone and shade at its foot stay below.
+float cliff_upper(vec3 p) {
+	vec2 s = texture(cliff_span, ((p.xz - span_origin) / span_step + 0.5) / span_side).rg;
+	return smoothstep(1.0, 1.8, s.g - s.r) * smoothstep(0.50, 0.80, (p.y - s.r) / max(s.g - s.r, 0.5));
 }
 
-// Ground albedo at a world position with the given (world) normal.
-vec3 terrain_albedo(vec3 world_pos, vec3 world_nrm) {
+// Ground color and exposed bedrock coverage at a world position.
+// foot: how much of the cliff's stone apron shows.
+vec4 terrain_ground(vec3 world_pos, vec3 world_nrm, float foot) {
 	// Everything is evaluated per texel: snapped position, flat bands, dithered
 	// mask edges - no filtering, same texel size as every other object.
 	vec2 xz = px_snap(world_pos.xz);
@@ -64,11 +67,15 @@ vec3 terrain_albedo(vec3 world_pos, vec3 world_nrm) {
 	float r2 = px_hash(vec3(floor(world_pos.xz / PIXEL), 13.0).xzy);
 	float up = clamp(world_nrm.y, 0.0, 1.0);
 	float n = fbm(xz * 0.12);
+	float rock = 0.0;
 
 	// --- Grass: lush in hollows, sunlit on the crests, in flat bands. ---
 	float hgt = clamp((world_pos.y - height_lo) / (height_hi - height_lo), 0.0, 1.0);
 	float g = px_band(hgt * 0.8 + (n - 0.5) * 0.5 + (r - 0.5) * 0.12, 5.0);
 	vec3 col = mix(grass_low, grass_high, g);
+	if (highland) {
+		col = mix(vec3(0.26, 0.26, 0.17), vec3(0.42, 0.37, 0.25), g);
+	}
 	col *= 0.97 + floor(r2 * 3.0) * 0.02;
 	// Layers in the meadow: moss in the damp hollows, bare soil showing
 	// through in thin patches, dry grass on exposed spots - each a clump of
@@ -101,7 +108,8 @@ vec3 terrain_albedo(vec3 world_pos, vec3 world_nrm) {
 	// Swampland: the ground darkens toward the bog in dithered steps (a wide,
 	// soft edge); pools of standing water only in the swamp's core.
 	float sw = px_band(smoothstep(0.05, 0.9, b2.g + (r - 0.5) * 0.3), 4.0);
-	vec3 bog = swamp_mud * (0.9 + floor(r2 * 3.0) * 0.06);
+	vec3 bog_base = highland ? mix(vec3(0.21, 0.17, 0.13), vec3(0.29, 0.27, 0.17), px_band(m1, 4.0)) : swamp_mud;
+	vec3 bog = bog_base * (0.9 + floor(r2 * 3.0) * 0.06);
 	col = mix(col, bog, sw);
 	// Trampled footpaths: worn earth with tufts left at the edges.
 	// Trampled yards and footpaths: bare brown earth, tufts at the edges.
@@ -136,6 +144,31 @@ vec3 terrain_albedo(vec3 world_pos, vec3 world_nrm) {
 	// River banks / shores: dark, damp mud-green instead of pale pebbles.
 	vec3 bank = mix(swamp_mud, forest_floor, 0.5) * (0.92 + floor(r2 * 3.0) * 0.05);
 	col = mix(col, bank, px_mask(b2.a, 0.5, r) * 0.8);
+	if (highland) {
+		float heather = smoothstep(0.46, 0.69, fbm(xz * 0.62 + 22.0));
+		col = mix(col, vec3(0.34, 0.23, 0.17), heather * (1.0 - sw * 0.55) * (1.0 - b2.b) * 0.65);
+		float dry = smoothstep(water_level + 0.35, water_level + 1.55, world_pos.y);
+		float lap = fbm(xz * 1.15 + 44.0);
+		float exposed = (1.0 - up) + (lap - 0.5) * 0.18;
+		float face = smoothstep(0.145, 0.275, exposed) * dry;
+		float slabs = b.a * smoothstep(0.54, 0.73, m2) * smoothstep(0.018, 0.15, exposed) * 0.53;
+		vec2 stone_xz = (floor(xz / STONE_TEXEL) + 0.5) * STONE_TEXEL;
+		float apron = texture(cliff_apron, (stone_xz - biome_origin) / biome_size).r * foot;
+		float scree = px_band(smoothstep(0.24, 0.91, apron + (lap - 0.5) * 0.47), 5.0) * dry;
+		scree *= mix(0.43, 0.74, smoothstep(0.04, 0.24, exposed));
+		col *= 1.0 - 0.58 * px_band(smoothstep(0.25, 0.95, apron + (lap - 0.5) * 0.3), 5.0);
+		rock = max(max(face, slabs), scree) * (1.0 - b2.a * 0.7) * (1.0 - b2.b);
+		// Soil and heather stay on the benches, with a warmer moss edge
+		// where grass gives way to exposed stone.
+		float turf = b.a * smoothstep(0.29, 0.68, lap) * (1.0 - face);
+		float lip = smoothstep(0.065, 0.15, exposed) * (1.0 - smoothstep(0.15, 0.255, exposed));
+		float moss = lip * dry * smoothstep(0.28, 0.64, lap);
+		vec3 turf_color = mix(vec3(0.21, 0.24, 0.13), vec3(0.39, 0.37, 0.20), px_band(lap, 4.0));
+		col = mix(col, turf_color, max(turf * 0.59, moss * 0.85) * (1.0 - b2.b) * (1.0 - sw * 0.5));
+		if (rock > 0.01) {
+			col = mix(col, highland_cliff(world_pos, world_nrm, 0.025 + b2.g * 0.10), rock);
+		}
+	}
 	// Old roads: one slim footpath worn into the ground, its edge wandering
 	// in and out, the grass beside it trampled thin in patches.
 	float rd = texture(road_mask, (xz - biome_origin) / biome_size).r * road_range;
@@ -147,10 +180,17 @@ vec3 terrain_albedo(vec3 world_pos, vec3 world_nrm) {
 		vec3 road = vec3(0.44, 0.36, 0.25) * (0.94 + px_band(fbm(xz * 0.8 + 61.0), 3.0) * 0.1);
 		road = mix(road, mud_color * 1.1, px_mask(fbm(xz * 0.45 + 17.0), 0.68, r2) * 0.5); // darker damp stretches
 		road = mix(road, rock_color * 1.15, step(0.95, r2) * 0.6); // pebbles
-		col = mix(col, road, px_mask(1.0 - rd / edge + ragged * 0.4, 0.0, r));
+		float track = px_mask(1.0 - rd / edge + ragged * 0.4, 0.0, r);
+		col = mix(col, road, track);
+		rock *= 1.0 - track;
 	}
 	// Mud band at the water line.
-	col = mix(col, mud_color * 0.8, 1.0 - step(water_level + 0.25 + r * 0.15, world_pos.y));
+	float above_mud = step(water_level + 0.25 + r * 0.15, world_pos.y);
+	col = mix(col, mud_color * 0.8, 1.0 - above_mud);
 
-	return col;
+	return vec4(col, rock * above_mud);
+}
+
+vec4 terrain_surface(vec3 world_pos, vec3 world_nrm) {
+	return terrain_ground(world_pos, world_nrm, 1.0 - cliff_upper(world_pos));
 }

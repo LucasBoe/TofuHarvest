@@ -12,9 +12,26 @@ signal road_tool_changed(active: bool)
 signal road_built
 signal hovered_building_changed(building: PlacedBuilding)
 signal selected_building_changed(building: PlacedBuilding)
+## A place joined the player's (join_place): the level wires it up.
+signal town_joined(town: Settlement)
+
+## High places that see the land round them on their own (the fog of war's
+## `sources`): any object -> Vector3(x, z, radius). Emptied with each map.
+var lookouts := {}
+## Where the home village's fire burns, if not in its town (INF: there, the
+## usual): Splintered Bog's Watchtower has none of its own - the Last Watch's
+## circle is its fire (the user, 2026-12-21). Set by the map's script before
+## the map is made (ThreePlaces); the place itself stays where it is.
+var home_fire_at := Vector2.INF
+## The ox carriers' carts (OxCarts), where the map has other places to drive
+## to (the level makes it); null elsewhere.
+var ox_carts: Node3D
 
 const TERRAIN_SHADER := preload("res://shaders/terrain.gdshader")
 const WATER_SHADER := preload("res://shaders/water.gdshader")
+const TOWN_LOOK := preload("res://scripts/core/village/town_look.gd")
+const HIGHLAND_ROCKS := preload("res://scripts/core/land/highland_rocks.gd")
+const HUGE_ROCKS := preload("res://scripts/core/land/huge_rocks.gd")
 
 @export var settings: LandSettings
 @export_tool_button("Regenerate", "Reload") var regenerate_action := regenerate
@@ -41,6 +58,7 @@ var _road_hover := -1
 var _road_preview := PackedInt32Array()
 
 var _terrain: MeshInstance3D
+var _cliffs: Node3D
 var _water: MeshInstance3D
 ## Particle ground fog over water, swamp and forest (fades out at midday).
 var _fog: GroundFog
@@ -52,8 +70,14 @@ var _vision: FogOfWar
 var _grass: Grass
 var _boards: RoadBoards
 var _fences: FieldFences
-## Palisades round whole cells (ordered in the building ring, Zones).
+## Palisades round whole cells (ordered in the building ring, Zones), and
+## the carpenters' work at them.
 var _palisades: Palisades
+const WALL_WORKS := preload("res://scripts/core/village/wall_works.gd")
+var wall_works: WALL_WORKS
+const BUILDING_DAMAGE := preload("res://scripts/core/village/building_damage.gd")
+## What beasts have done to the buildings (strike; only where it is `on`).
+var damage: BUILDING_DAMAGE
 ## Grass, trees and rocks that construction clears go over a moment, bit by
 ## bit as the work goes on (shared by props and grass).
 var _fader: InstanceFader
@@ -68,10 +92,23 @@ var ruined := false
 var _fire: CentralFire
 var _villagers: Villagers
 var _monsters: Monsters
+var _beasts: Node
+## The beasts' walk grids (beast_paths): breaks walls -> WalkPaths.
+var _beast_paths := {}
+## The circle no beast bears (the Last Watch's great sign; else none).
+var ward: Ward = Ward.new()
+const Ward := preload("res://scripts/core/land/ward.gd")
+## A step through a palisade costs a wall-breaker this many steps round it.
+const BEAST_WALL_COST := 25.0
+## Open ground counts so much more for an ox cart than for walkers.
+const CART_DEAR := 1.6
 var _nests: Nests
 var _spearmen: Spearmen
 ## The settlement's resource stock (reset on every new map).
 var economy := Economy.new()
+## The places the player runs (Settlement), the home village first. The
+## others join (join_place) and go with the map.
+var settlements: Array[Settlement] = []
 ## Paths for the player (whole playable map; water, forest, buildings blocked).
 var player_paths := WalkPaths.new()
 ## The lord's own rides: the same, but planned on the land he knows (the
@@ -92,6 +129,7 @@ var shafts_shown := true:
 			_shafts.visible = on and _shaft_amount > 0.01
 var _shaft_amount := 0.0
 var _grid: GridOverlay
+var _decks: MeshInstance3D
 var _terrain_mat: ShaderMaterial
 var _preview_mat: StandardMaterial3D
 
@@ -115,17 +153,36 @@ func regenerate() -> void:
 	var t0 := Time.get_ticks_usec()
 	cells = generator.generate(settings)
 	# Starting settlement: decides cell types / terrain before the vegetation bake.
+	_drop_towns()
 	_village.ruined = ruined
+	lookouts.clear()
 	_village.plan(generator)
+	# Old walls a map has of its own (a child that lays them: ground nobody
+	# walks, builds or grows on - scripts/levels/splintered_bog/last_watch.gd).
+	ward.lift()
+	get_tree().call_group(&"old_walls", &"lay_out", self)
 	var t1 := Time.get_ticks_usec()
 	var builder := TerrainBuilder.new(generator)
+	for slab in _cliffs.get_children():
+		_cliffs.remove_child(slab)
+		slab.queue_free()
+	if settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS:
+		HIGHLAND_ROCKS.stone_material().set_shader_parameter("cliff_texture", settings.cliff_texture)
+		HIGHLAND_ROCKS.build_ledges(_cliffs, generator, _village.cells, _terrain_mat)
+		HUGE_ROCKS.build(_cliffs, generator, _village)
 	_terrain.mesh = builder.build_terrain()
 	_water.mesh = builder.build_water()
 	overlay.build(generator)
-	_apply_terrain_uniforms()
+	_apply_terrain_uniforms(builder)
 	_grid.build(generator)
+	_build_decks()
 	# The village picks the central (hearth) cell; fire and heat need it.
 	_village.build(generator)
+	if home_fire_at.is_finite() and _village.hearth_cell >= 0:
+		_village.fire_pos = home_fire_at
+		_village.hearth_cell = generator.cell_at(home_fire_at)
+		_village.spawn_pos = home_fire_at + Vector2(0.0, 2.0)
+	TOWN_LOOK.dress_water(_water.material_override, generator, _village.town_houses)
 	# A monster nest in each swamp, kept clear of trees and grass.
 	_nests.build(generator, _village)
 	# The wagon wrecked on the road in, by a nest (its clearing: clear_spots).
@@ -134,6 +191,14 @@ func regenerate() -> void:
 		_village.clear_spots.append([n.pos, Nests.CLEAR])
 	_terrain_mat.set_shader_parameter("holes", _village.terrain_holes())
 	economy.reset()
+	economy.stock.merge(settings.town_stock, true)
+	if settings.town_people > 0:
+		_villagers.start_people = settings.town_people
+	_villagers.crowded = settings.town_crowded
+	_villagers.sleep_spots = PackedVector2Array()
+	_villagers.wait_by_bed = false
+	if not settings.town_crafts.is_empty():
+		_villagers.start_crafts.assign(settings.town_crafts)
 	_fader.clear()
 	_field_ease.clear()
 	_fields_seen.clear()
@@ -142,19 +207,16 @@ func regenerate() -> void:
 	_timber.gen = generator
 	_timber.clear()
 	_fell.clear()
-	_villagers.build(generator, _village, economy, overlay)
+	_villagers.build(generator, _village, economy, overlay, settlements[0])
 	_fire.build(generator, _village.hearth_cell, _village.fire_pos)
 	_heat.build(generator, _village.hearth_cell)
+	_village.fires = PackedVector2Array([_village.fire_pos])
 	_monsters.build(generator, _village)
 	# (The starting spearmen come with the player, see Main.)
 	_spearmen.build(generator, player_paths, _monsters, _villagers)
 	_spearmen.slow = overlay.walk_factor
 	if _village.hearth_cell >= 0:
-		# The fire is selectable like a building.
-		var k := settings.cell_size / 9.8
-		_village.buildings.append(PlacedBuilding.new("fire", _village.hearth_cell, _fire,
-			AABB(Vector3(-1.6, -0.3, -1.6) * k, Vector3(3.2 * k, 2.6, 3.2 * k)),
-			Village._circle(_village.fire_pos, 1.7 * k)))
+		_village.buildings.append(_fire_building(_fire, _village.hearth_cell, _village.fire_pos))
 	_props.blocked_cells = _village.cells
 	_props.clear_spots = _village.clear_spots
 	_props.build(generator, overlay)
@@ -196,6 +258,168 @@ func regenerate() -> void:
 	selected_building_changed.emit(null)
 
 
+## The fire is selectable like a building.
+func _fire_building(fire: CentralFire, cell: int, at: Vector2) -> PlacedBuilding:
+	var k := settings.cell_size / 9.8
+	return PlacedBuilding.new("fire", cell, fire,
+		AABB(Vector3(-1.6, -0.3, -1.6) * k, Vector3(3.2 * k, 2.6, 3.2 * k)), Village._circle(at, 1.7 * k))
+
+
+# ---------------------------------------------------------------------------
+# Settlements
+# ---------------------------------------------------------------------------
+
+## A new map starts with the home village alone.
+func _drop_towns() -> void:
+	if settlements.is_empty():
+		var home := Settlement.new()
+		home.village = _village
+		home.economy = economy
+		home.villagers = _villagers
+		home.fire = _fire
+		settlements.append(home)
+	settlements[0].title = settings.town_title
+	for t in settlements.slice(1):
+		for n in t.nodes:
+			if is_instance_valid(n):
+				n.queue_free()
+	settlements.resize(1)
+
+
+## Place `i` (Village.places) becomes the player's: a Settlement with its own
+## stock, people and fire, its cells open to build in. Its people start at
+## `spots` (where they stood before; by day). Null if it is already.
+func join_place(i: int, spots := PackedVector2Array()) -> Settlement:
+	if i < 0 or i >= _village.places.size() or bool(_village.places[i].joined):
+		return null
+	var pl := _village.places[i]
+	var t := Settlement.new()
+	t.id = settlements.size()
+	t.title = pl.title
+	t.village = _village
+	t.economy = Economy.new()
+	t.economy.left_out = economy.left_out
+	for r: String in Economy.START:
+		t.economy.stock[r] = int((pl.get("stock", {}) as Dictionary).get(r, 0)) if economy.in_play(r) else 0
+	Places.join(_village, pl, t.id)
+	var at: Vector2 = pl.fire
+	var cell := generator.cell_at(at)
+	t.settle(at, pl.spawn, pl.center, cell)
+	settlements.append(t)
+	t.fire = CentralFire.new()
+	t.fire.name = "Fire%d" % t.id
+	add_child(t.fire)
+	t.fire.build(generator, cell, at)
+	t.nodes.append(t.fire)
+	_village.buildings.append(_fire_building(t.fire, cell, at))
+	_village.buildings[-1].town = t.id
+	_village.fires.append(at)
+	_heat.add_source(generator, cell)
+	# The plants on the fire's ground go, the ways open.
+	var area := cell_rect(generator, cell)
+	var near := func(p: Vector2) -> bool: return p.distance_to(at) < settings.cell_size * 0.2
+	_grass.clear_where(area, near, at)
+	_props.clear_where(area, near, at)
+	_refresh_paths(area)
+	t._spawn_pos = player_paths.walkable_position(t.spawn_pos)
+	t.villagers = Villagers.new()
+	t.villagers.name = "Villagers%d" % t.id
+	t.villagers.dev_commands = false
+	t.villagers.start_crafts.assign(pl.get("crafts", ["carpenter"]))
+	t.villagers.start_people = int(pl.get("people", Villagers.STARTING_VILLAGERS))
+	t.villagers.start_spots = spots
+	t.villagers.crowded = bool(pl.get("crowded", false))
+	t.villagers.sleep_spots = pl.get("sleep_spots", PackedVector2Array())
+	t.villagers.night = _villagers.night
+	t.villagers.time_of_day = _villagers.time_of_day
+	add_child(t.villagers)
+	t.nodes.append(t.villagers)
+	_wire_spearmen(t.villagers)
+	t.villagers.share_looks(_villagers)
+	t.villagers.build(generator, _village, t.economy, overlay, t)
+	town_joined.emit(t)
+	return t
+
+
+func _wire_spearmen(folk: Villagers) -> void:
+	# Villagers trained at a training camp join the spearmen.
+	folk.trained.connect(_spearmen.enlist)
+	folk.arrow_loosed.connect(func(from: Vector3, to: Vector3) -> void: _spearmen.arrows.shoot(from, to))
+
+
+## The settlement nearest `p` (by its middle: a fire may burn away from it,
+## Splintered Bog's home fire in the Last Watch's circle).
+func town_near(p: Vector2) -> Settlement:
+	var best := settlements[0]
+	for t in settlements:
+		if t.center.distance_squared_to(p) < best.center.distance_squared_to(p):
+			best = t
+	return best
+
+
+## The settlement building `b` (or its site) belongs to.
+func town_of(b: PlacedBuilding) -> Settlement:
+	return settlements[b.town] if b != null and b.town < settlements.size() else settlements[0]
+
+
+## The people building `b` belongs to.
+func folk_at(b: PlacedBuilding) -> Villagers:
+	return town_of(b).villagers
+
+
+## Every settlement's people.
+func folks() -> Array[Villagers]:
+	var out: Array[Villagers] = []
+	for t in settlements:
+		out.append(t.villagers)
+	return out
+
+
+## The people the selected villager is one of (none selected: the home ones).
+func picked_folk() -> Villagers:
+	for f in folks():
+		if f.selected_worker() >= 0:
+			return f
+	return _villagers
+
+
+## No villager selected any more, in any settlement.
+func drop_worker() -> void:
+	for f in folks():
+		f.select_worker(-1)
+
+
+## The people whose boat is selected (none: the home ones).
+func boat_folk() -> Villagers:
+	for f in folks():
+		if f.boats and f.boats.selected != null:
+			return f
+	return _villagers
+
+
+## Every settlement's villagers out and about (Villagers.outdoor).
+func outdoor() -> Dictionary:
+	if settlements.size() == 1:
+		return _villagers.outdoor()
+	var out := {}
+	for f in folks():
+		out.merge(f.outdoor())
+	return out
+
+
+func hurt_villager(w: Object, amount: float) -> void:
+	if w is Villagers.Worker and is_instance_valid((w as Villagers.Worker).folk):
+		(w as Villagers.Worker).folk.hurt(w, amount)
+
+
+## Every settlement's torches (Villagers.torch_points).
+func torch_points() -> Array:
+	var out := []
+	for f in folks():
+		out.append_array(f.torch_points())
+	return out
+
+
 ## Level of detail for the vegetation, from the current view.
 func update_prop_lod(center: Vector2, radius: float, zoom: float) -> void:
 	_props.update_lod(center, radius, zoom)
@@ -228,11 +452,41 @@ func _rebuild_player_paths() -> void:
 	player_paths.strict = true
 	player_paths.build(generator, _village, Rect2(lo, hi - lo).grow(1.0), 0.6, overlay, true, true)
 	lord_paths.mirror(player_paths, _vision.explored, _vision.explored_box())
+	_beast_paths.clear()
+
+
+## The beasts' walk grid: the player's, with the palisades' gates shut; for
+## those that break walls down (`breaks`) a way leads through the stakes too,
+## a dear one. Made when first asked for.
+func beast_paths(breaks := true) -> WalkPaths:
+	if not _beast_paths.has(breaks):
+		var p := WalkPaths.new()
+		p.strict = true
+		p.gates_shut = true
+		p.wall_cost = BEAST_WALL_COST if breaks else 0.0
+		p.build(generator, _village, player_paths.bounds(), 0.6, overlay, true, true)
+		_beast_paths[breaks] = p
+	return _beast_paths[breaks]
+
+
+## The ox carts' walk grid: the player's, but they keep to the roads
+## (CART_DEAR) and the palisades' wickets are shut to them. Made when first
+## asked for, kept beside the beasts'.
+func cart_paths() -> WalkPaths:
+	if not _beast_paths.has("cart"):
+		var p := WalkPaths.new()
+		p.dear = CART_DEAR
+		p.wickets_shut = true # (an ox and cart don't fit through a palisade's wicket)
+		p.mirror(player_paths, func(_at: Vector2) -> bool: return true, player_paths.bounds())
+		_beast_paths["cart"] = p
+	return _beast_paths["cart"]
 
 
 ## Both the player grids (player_paths, lord_paths) re-stamp `area`.
 func _refresh_paths(area: Rect2) -> void:
 	player_paths.refresh(area)
+	for p: WalkPaths in _beast_paths.values():
+		p.refresh(area)
 	lord_paths.refresh(area)
 	_vision.refresh_walls(area) # (a clearing opened in the forest: sight too)
 
@@ -549,6 +803,11 @@ func monsters() -> Monsters:
 	return _monsters
 
 
+## The beasts on foot (beasts.gd: Miregrub, Badgehorn, Mireworm).
+func beasts() -> Node:
+	return _beasts
+
+
 ## The spearmen (guards; they walk the player's path grid).
 func spearmen() -> Spearmen:
 	return _spearmen
@@ -579,18 +838,22 @@ func is_night() -> bool:
 ## and trails it at dawn.
 func set_light_level(level: float, night: float, firelight: float = -1.0) -> void:
 	_night = night
+	if _terrain_mat and settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS:
+		_terrain_mat.set_shader_parameter("cliff_daylight", level * (1.0 - night))
 	if _monsters:
 		_monsters.night = night
 	if firelight < 0.0:
 		firelight = night
 	if _fire:
 		_fire.night = firelight
+	for t in settlements.slice(1):
+		t.fire.night = firelight
 	if _village:
 		_village.set_ruin_night(firelight)
 		_village.set_outpost_night(firelight)
 	if _spearmen:
 		_spearmen.night = firelight
-	BuildingGen.material().set_shader_parameter("glow", firelight)
+	BuildingGen.set_glow(firelight)
 	if _heat:
 		_heat.night = firelight
 
@@ -618,9 +881,8 @@ func set_heat_overlay(on: bool) -> void:
 func _update_heat_emphasis() -> void:
 	if _heat == null:
 		return
-	var hearth := _village.hearth_cell
-	_heat.emphasis = heat_overlay or (hovered != null and hovered.id == hearth) \
-		or (selected != null and selected.id == hearth)
+	_heat.emphasis = heat_overlay or settlements.any(func(t: Settlement) -> bool:
+		return (hovered != null and hovered.id == t.hearth_cell) or (selected != null and selected.id == t.hearth_cell))
 
 
 ## Heat data around the fire (levels per cell, heat field for HeatShade).
@@ -666,8 +928,14 @@ func set_cursor(p: Variant) -> void:
 	_grid.set_cursor(p)
 
 
-func _apply_terrain_uniforms() -> void:
+func _apply_terrain_uniforms(builder: TerrainBuilder) -> void:
 	# The grass computes the same ground color at its base: same uniforms.
+	var highland := settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS
+	var apron: ImageTexture
+	var span: ImageTexture
+	if highland:
+		span = LandGenerator.HIGHLAND_CLIFFS.span_texture(generator)
+		apron = ImageTexture.create_from_image(builder.build_cliff_apron(overlay.biome_origin, overlay.biome_size))
 	for m: ShaderMaterial in [_terrain_mat, _grass.material]:
 		m.set_shader_parameter("biome", overlay.biome_texture)
 		m.set_shader_parameter("biome_origin", overlay.biome_origin)
@@ -678,6 +946,22 @@ func _apply_terrain_uniforms() -> void:
 		m.set_shader_parameter("water_level", settings.water_level)
 		m.set_shader_parameter("height_lo", settings.water_level)
 		m.set_shader_parameter("height_hi", settings.water_level + settings.terrain_amplitude * 2.0 + settings.basin_lift)
+		m.set_shader_parameter("highland", highland)
+		m.set_shader_parameter("cliff_apron", apron)
+		m.set_shader_parameter("cliff_texture", settings.cliff_texture)
+		m.set_shader_parameter("cliff_brightness", settings.cliff_brightness)
+		m.set_shader_parameter("cliff_contrast", settings.cliff_contrast)
+		if highland:
+			LandGenerator.HIGHLAND_CLIFFS.set_uniforms(m, generator, span)
+	if highland:
+		var side := generator.terrain_side
+		var heights := Image.create_from_data(side, side, false, Image.FORMAT_RF,
+			generator.terrain_heights.to_byte_array())
+		_terrain_mat.set_shader_parameter("cliff_ground_heights", ImageTexture.create_from_image(heights))
+		_terrain_mat.set_shader_parameter("cliff_grid_origin", generator.terrain_origin)
+		_terrain_mat.set_shader_parameter("cliff_grid_step", generator.terrain_step)
+	else:
+		_terrain_mat.set_shader_parameter("cliff_ground_heights", null)
 
 
 ## Render layers (bit values). Everything is drawn on every layer; they only
@@ -687,6 +971,16 @@ func _apply_terrain_uniforms() -> void:
 ## nobody sees.
 const LAYER_TERRAIN := 2
 const LAYER_PROPS := 4
+
+
+## The lake town's wooden decks (TownDecks), if the map has any.
+func _build_decks() -> void:
+	if _decks:
+		_decks.queue_free()
+		_decks = null
+	_decks = TownDecks.build(generator)
+	if _decks:
+		add_child(_decks)
 
 
 func _ensure_nodes() -> void:
@@ -699,6 +993,10 @@ func _ensure_nodes() -> void:
 	_terrain_mat.shader = TERRAIN_SHADER
 	_terrain.material_override = _terrain_mat
 	add_child(_terrain)
+
+	_cliffs = Node3D.new()
+	_cliffs.name = "CliffLedges"
+	add_child(_cliffs)
 
 	_water = MeshInstance3D.new()
 	_water.name = "Water"
@@ -776,6 +1074,14 @@ func _ensure_nodes() -> void:
 	add_child(_palisades)
 	_palisades.stakes_started.connect(_on_stakes_started)
 	_village.palisades = _palisades
+	wall_works = WALL_WORKS.new()
+	wall_works.name = "WallWorks"
+	add_child(wall_works)
+	wall_works.setup(self, _palisades)
+	damage = BUILDING_DAMAGE.new()
+	damage.name = "BuildingDamage"
+	add_child(damage)
+	damage.setup(self)
 
 	_villagers = Villagers.new()
 	_villagers.name = "Villagers"
@@ -788,15 +1094,21 @@ func _ensure_nodes() -> void:
 	_monsters = Monsters.new()
 	_monsters.name = "Monsters"
 	_monsters.nests = _nests
+	_monsters.ward = ward
 	add_child(_monsters)
 	_nests.destroyed.connect(_monsters.nest_destroyed)
+
+	_beasts = preload("res://scripts/core/units/beasts.gd").new()
+	_beasts.name = "Beasts"
+	add_child(_beasts)
 
 	_spearmen = Spearmen.new()
 	_spearmen.name = "Spearmen"
 	_spearmen.nests = _nests
+	_spearmen.beasts = _beasts
 	add_child(_spearmen)
-	# Villagers trained at a training camp join the spearmen.
-	_villagers.trained.connect(_spearmen.enlist)
+	_spearmen.folk_at = folk_at
+	_wire_spearmen(_villagers)
 
 	_fire = CentralFire.new()
 	_fire.name = "Fire"
@@ -1206,6 +1518,8 @@ static func _shaft_mesh(rng: RandomNumberGenerator, width: float, length: float)
 
 ## Day cycle: aim the shafts along the sun and fade them with low sun.
 func set_sun(dir_to_sun: Vector3, amount: float) -> void:
+	if _terrain_mat and settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS:
+		_terrain_mat.set_shader_parameter("cliff_sun_dir", dir_to_sun)
 	if _shafts == null:
 		return
 	_shaft_mat.set_shader_parameter("amount", amount)

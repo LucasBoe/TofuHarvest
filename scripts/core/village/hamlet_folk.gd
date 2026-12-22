@@ -46,6 +46,8 @@ const MARK_FLASH := Color("fff6c8")
 ## the first is the one by the well.
 const COUNT := 3
 const COUNT_MAX := 12
+## The same in a town of townhouses (Aremol): out on its walks and squares.
+const TOWN_COUNT_MAX := 26
 ## Their looks, [tunic, hair]: brighter than the clan's browns. (The talker,
 ## RECRUIT_NAME, is drawn as the village's specialists are instead,
 ## _specialist; the first look is theirs only if that sheet is missing.)
@@ -165,6 +167,23 @@ const JOIN_RETRY := 1.0
 ## asked to come (their want named), coming along, waiting for him, joined.
 enum Stage { NEW, MET, ASKED, FOLLOW, WAIT, JOINED }
 
+## A fisher's day (Aremol's, Village.town_piers): ashore, walking to the
+## hut's landing, down over its pier, rowing out, the line out, rowing home,
+## back up onto the deck.
+enum Trip { ASHORE, TO_PIER, DOWN, OUT, FISH, HOME, UP }
+## Boats moored at each hut in turn, the mooring the first of them has; one
+## a hut is rowed out, the rest stay moored.
+const PIER_BOATS := [2, 1, 2, 1]
+const PIER_FIRST := [0, 2, 1, 0]
+## Seconds at a fishing place, how many places a trip, seconds ashore
+## between trips; how far out they go from the hut.
+const CAST_TIME := Vector2(20.0, 40.0)
+const CASTS := Vector2i(1, 3)
+const REST_TIME := Vector2(15.0, 45.0)
+const FISH_REACH := Vector2(9.0, 24.0)
+## None sets out with less than this of the working day left (0..1).
+const LATE := 0.12
+
 class Folk:
 	var sprite: Sprite3D
 	var pos := Vector2.ZERO
@@ -184,6 +203,17 @@ class Folk:
 	## On the way to the post; town spots left to see on a break.
 	var to_post := false
 	var stops := 0
+	## Aremol's fishers: the boat they row (null: none), where they are with
+	## it (Trip), seconds left of it, the way down to it (world points, the
+	## landing first), how far along; where they stand while off the ground
+	## (INF: on it).
+	var boat: Boats.Boat
+	var trip := Trip.ASHORE
+	var trip_t := 0.0
+	var gang := PackedVector3Array()
+	var gang_i := 0
+	var at := Vector3.INF
+	var casts := 0
 
 var _map: Land
 var _lord: PlayerRider
@@ -192,6 +222,8 @@ var _render_cam: Camera3D
 var _rig: CameraController
 var _view_cam: Camera3D
 var _folk: Array[Folk] = []
+## The town's own boats (Village.town_boats: not the clan's).
+var _boats: Boats
 var _spots := PackedVector2Array()
 var _rng := RandomNumberGenerator.new()
 var _mark: Sprite2D
@@ -324,22 +356,32 @@ func build() -> void:
 	_node = ""
 	_close()
 	var vl := _map.village()
+	if is_instance_valid(_boats):
+		_boats.queue_free()
+	_boats = null
+	vl.town_boats = null
 	if vl.hamlet_ids.is_empty():
 		return
 	_rng.seed = _map.settings.world_seed + 77
 	var paths := _map.player_paths
 	# Spots to stand about: round the well and in the town's cells.
 	var town: PackedInt32Array = vl.hamlet_walled if not vl.hamlet_walled.is_empty() else vl.hamlet_ids
-	for i in maxi(10, town.size() * 3):
+	for i in maxi(10, town.size() * (3 if vl.town_homes == 0 else 6)):
 		var c := _map.generator.cells[town[i % town.size()]].centroid
 		var p := c + Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(1.8, 4.5)
+		# (Among townhouses: out on the open walks, not under a roof - nor on a
+		# bit of deck a fishers hut cuts off.)
+		for k in 24 if vl.town_homes > 0 else 0:
+			if _map.generator.near_deck(p, 0.0) and not TownHouses.under(vl.town_houses, p) and _reachable(p, vl.hamlet_center):
+				break
+			p = c + Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(1.8, 5.5)
 		_spots.append(paths.walkable_position(p))
 	var posts := _posts(vl)
-	var huts := 0
+	var huts := vl.town_homes # (Aremol's townhouses)
 	for hb in vl.hamlet_buildings:
 		if hb.def_id == "hut":
 			huts += 1
-	var count := clampi(COUNT + huts, COUNT, COUNT_MAX)
+	var count := clampi(COUNT + huts, COUNT, COUNT_MAX) if vl.town_homes == 0 else clampi(COUNT + roundi(huts * 1.2), COUNT, TOWN_COUNT_MAX)
 	var src := Villagers.rgba(load(Villagers.SHEET))
 	var recruit := Villagers.CRAFT_SHEET % RECRUIT_CRAFT
 	if not ResourceLoader.exists(recruit):
@@ -379,6 +421,29 @@ func build() -> void:
 		f.wait = _rng.randf_range(0.5, 4.0)
 		_folk.append(f)
 		_place(f)
+	_moor_boats(vl)
+
+
+## The town joins the player's (Chapter1.join_place): its folk here go, the
+## settlement's villagers take their places. Where they stood.
+func hand_over() -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for f in _folk:
+		if f.sprite.visible and not f.at.is_finite():
+			out.append(f.pos)
+		f.sprite.queue_free()
+	_folk.clear()
+	_mark.visible = false
+	_close()
+	return out
+
+
+## Whether one can walk to `p` from `from`.
+func _reachable(p: Vector2, from: Vector2) -> bool:
+	var paths := _map.player_paths
+	var to := paths.walkable_position(p)
+	var way := paths.path(from, to)
+	return not way.is_empty() and way[way.size() - 1].distance_to(to) < 0.3
 
 
 ## The town's work places' posts (POSTS), shuffled: [where (walkable), where
@@ -420,6 +485,174 @@ func _posts(vl: Village) -> Array:
 	return out
 
 
+## Aremol's boats at its fishers huts (Village.town_piers): small ones like
+## the clan's, but in a Boats of their own - not in the clan's fleet, so not
+## picked, steered, counted or taken out by its fishers. One of the folk (the
+## last ones) rows one out from each hut; every other is out there already.
+func _moor_boats(vl: Village) -> void:
+	if vl.town_piers.is_empty():
+		return
+	_boats = Boats.new()
+	_boats.name = "TownBoats"
+	_boats.settled = true
+	add_child(_boats)
+	_boats.setup(_map.generator)
+	_boats.buildings = func() -> Array: return vl.buildings + vl.hamlet_buildings
+	_boats.standable = func(p: Vector2) -> bool: return not _map.generator.is_water(p, 0.0)
+	vl.town_boats = _boats
+	for k in vl.town_piers.size():
+		var pier := vl.town_piers[k]
+		var hut: PlacedBuilding = pier.hut
+		var first: Boats.Boat = null
+		for j in int(PIER_BOATS[k % PIER_BOATS.size()]):
+			var b := _boats.launch_moored(hut, &"small", int(PIER_FIRST[k % PIER_FIRST.size()]) + j)
+			if first == null:
+				first = b
+		var i := _folk.size() - 1 - k
+		if first == null or i < 1:
+			continue
+		var f := _folk[i]
+		f.boat = first
+		first.user = f
+		var mi := hut.node as MeshInstance3D
+		var o: Vector2 = pier.spot.out
+		# (In at the hut's land end, behind it on the deck.)
+		var back: Vector2 = (pier.spot.hut[0] as Vector2) - o * (float(pier.spot.hut[2]) * 0.5 + 0.3)
+		f.gang = PackedVector3Array([Vector3(back.x, float(pier.y) + 0.03, back.y)])
+		for q: Vector3 in mi.mesh.get_meta("walk", PackedVector3Array()):
+			f.gang.append(mi.global_transform * q + Vector3.UP * 0.03)
+		f.trip_t = _rng.randf_range(2.0, REST_TIME.x)
+		if k % 2 == 0 and _fishing_hours():
+			var to := _boats.open_water_spot(first.berth, FISH_REACH.x, FISH_REACH.y)
+			if to.is_finite():
+				first.pos = to
+				first.dir = Vector2.from_angle(_rng.randf() * TAU)
+				first.rest_dir = Vector2.ZERO
+				_cast(f)
+
+
+## Daylight, as the clan works, with `left` of the day (0..1) still to go.
+func _fishing_hours(left := 0.0) -> bool:
+	var vg := _map.villagers()
+	if vg == null:
+		return not _map.is_night()
+	return vg.time_of_day > Villagers.WORK_START and vg.time_of_day < Villagers.WORK_END - left
+
+
+## The line out, where the boat lies.
+func _cast(f: Folk) -> void:
+	f.trip = Trip.FISH
+	f.trip_t = _rng.randf_range(CAST_TIME.x, CAST_TIME.y)
+	f.work_t = 0.0
+	_face(f, Vector2.from_angle(_rng.randf() * TAU))
+
+
+## A fisher's trip; false while ashore between two (they wander then).
+func _fish(f: Folk, delta: float) -> bool:
+	var b := f.boat
+	match f.trip:
+		Trip.ASHORE:
+			f.trip_t -= delta
+			if f.trip_t > 0.0 or b.sailing or not _fishing_hours(LATE):
+				return false
+			var land := _map.player_paths.walkable_position(Vector2(f.gang[0].x, f.gang[0].z))
+			f.path = _map.player_paths.path(f.pos, land)
+			f.path_i = 0
+			f.trip = Trip.TO_PIER
+		Trip.TO_PIER:
+			if not _walk(f, SPEED, delta):
+				if f.pos.distance_to(Vector2(f.gang[0].x, f.gang[0].z)) > 3.0:
+					_ashore(f) # (no way there)
+					return false
+				if not _fishing_hours():
+					_ashore(f)
+					return false
+				f.trip = Trip.DOWN
+				f.gang_i = 0
+				f.at = f.sprite.position
+		Trip.DOWN:
+			if _climb(f, 1, delta):
+				return true
+			var to := _boats.open_water_spot(b.berth, FISH_REACH.x, FISH_REACH.y)
+			b.arrived = false
+			if not to.is_finite() or not _boats.sail(b, to):
+				f.trip = Trip.UP
+				f.gang_i = f.gang.size() - 1
+				return true
+			f.trip = Trip.OUT
+			f.casts = _rng.randi_range(CASTS.x, CASTS.y)
+		Trip.OUT:
+			if b.arrived:
+				b.arrived = false
+				_cast(f)
+			elif not _fishing_hours() and _boats.sail(b, b.berth):
+				f.trip = Trip.HOME # (the evening caught them on the way out)
+		Trip.FISH:
+			f.trip_t -= delta
+			f.work_t += delta
+			var vg := _map.villagers()
+			var w: Array = vg.work_frame_at("rod", f.work_t) if vg else [-1, 0]
+			f.sprite.frame = maxi(int(w[0]), 0)
+			if f.trip_t <= 0.0 or not _fishing_hours():
+				f.sprite.frame = 0
+				f.casts -= 1
+				b.arrived = false
+				if f.casts > 0 and _fishing_hours():
+					var on := _boats.open_water_spot(b.pos, 5.0, 12.0)
+					if on.is_finite() and on.distance_to(b.berth) < FISH_REACH.y * 1.3 and _boats.sail(b, on):
+						f.trip = Trip.OUT
+						return true
+				if _boats.sail(b, b.berth):
+					f.trip = Trip.HOME
+				else:
+					f.trip_t = 5.0
+		Trip.HOME:
+			if b.arrived:
+				b.arrived = false
+				f.trip = Trip.UP
+				f.gang_i = f.gang.size() - 1
+		Trip.UP:
+			if not _climb(f, -1, delta):
+				_ashore(f)
+				return false
+	if f.trip in [Trip.OUT, Trip.FISH, Trip.HOME]:
+		f.at = _boats.seat(b, 1)
+		f.pos = Vector2(f.at.x, f.at.z)
+		if f.trip != Trip.FISH:
+			f.sprite.frame = 0
+			_face(f, b.dir)
+	return true
+
+
+## Back on the deck, for a while.
+func _ashore(f: Folk) -> void:
+	f.trip = Trip.ASHORE
+	f.trip_t = _rng.randf_range(REST_TIME.x, REST_TIME.y)
+	f.at = Vector3.INF
+	f.path = PackedVector2Array()
+	f.path_i = 0
+	f.wait = _rng.randf_range(0.5, 2.0)
+
+
+## Along the way down to the boat (`by` 1) or up from it (-1), off the
+## ground; false once at its end.
+func _climb(f: Folk, by: int, delta: float) -> bool:
+	if f.gang_i < 0 or f.gang_i >= f.gang.size():
+		return false
+	var to := f.gang[f.gang_i] - f.at
+	var step := SPEED * delta
+	if to.length() <= step:
+		f.at = f.gang[f.gang_i]
+		f.gang_i += by
+	else:
+		f.at += to.normalized() * step
+	f.pos = Vector2(f.at.x, f.at.z)
+	f.anim += delta * WALK_FPS
+	f.sprite.frame = int(f.anim) % FRAMES
+	_face(f, Vector2(to.x, to.z))
+	return f.gang_i >= 0 and f.gang_i < f.gang.size()
+
+
 func _exit_tree() -> void:
 	LevelTalk.hold_speed(self, false)
 
@@ -445,6 +678,8 @@ func _process(delta: float) -> void:
 ## Works a bout at their post (if they have one, by day), then a break in
 ## the town and back; else stands a while, then walks to another spot.
 func _wander(f: Folk, delta: float) -> void:
+	if f.boat and _fish(f, delta):
+		return
 	if _walk(f, SPEED, delta):
 		return
 	if f.to_post:
@@ -602,7 +837,7 @@ func _face(f: Folk, dir: Vector2) -> void:
 
 
 func _place(f: Folk) -> void:
-	f.sprite.position = Vector3(f.pos.x, _map.generator.walk_at(f.pos) + 0.03, f.pos.y)
+	f.sprite.position = f.at if f.at.is_finite() else Vector3(f.pos.x, _map.generator.walk_at(f.pos) + 0.03, f.pos.y)
 
 
 ## The one by the well who has a word to say (riding up to them talks),

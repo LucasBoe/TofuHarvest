@@ -13,42 +13,90 @@ func _init(p_gen: LandGenerator) -> void:
 	gen = p_gen
 
 
-## One indexed grid mesh over the terrain raster, smooth normals from neighbors.
+## One indexed grid mesh over the terrain raster. Bench normals use only
+## nearby ground on their side of the escarpment.
 func build_terrain() -> ArrayMesh:
 	var side := gen.terrain_side
-	var step := gen.terrain_step
-	var h := gen.terrain_heights
+	var rows := []
+	rows.resize(side)
+	var task := WorkerThreadPool.add_group_task(_terrain_row.bind(rows), side)
+	WorkerThreadPool.wait_for_group_task_completion(task)
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
-	verts.resize(side * side)
-	norms.resize(side * side)
-	for zi in side:
-		for xi in side:
-			var i := zi * side + xi
-			var p := gen.terrain_origin + Vector2(xi, zi) * step
-			verts[i] = Vector3(p.x, h[i], p.y)
-			var hl := h[zi * side + maxi(xi - 1, 0)]
-			var hr := h[zi * side + mini(xi + 1, side - 1)]
-			var hd := h[maxi(zi - 1, 0) * side + xi]
-			var hu := h[mini(zi + 1, side - 1) * side + xi]
-			norms[i] = Vector3(hl - hr, 2.0 * step, hd - hu).normalized()
+	for row: Array in rows:
+		verts.append_array(row[0])
+		norms.append_array(row[1])
+	# How far below the rim of a wall each point lies (y: 1 on a wall).
+	var drops := PackedVector2Array()
+	if not gen.cell_lift.is_empty():
+		drops.resize(verts.size())
+		LandGenerator.HIGHLAND_CLIFFS.smooth_walls(gen, verts, drops)
 	var idx := PackedInt32Array()
-	var r2 := gen.terrain_radius() * gen.terrain_radius()
-	for zi in side - 1:
-		for xi in side - 1:
-			var i0 := zi * side + xi
-			if Vector2(verts[i0].x, verts[i0].z).length_squared() > r2:
-				continue
-			# Clockwise from above (Godot front face); diagonal (x+1,z)-(x,z+1).
-			idx.append_array([i0, i0 + 1, i0 + side, i0 + 1, i0 + side + 1, i0 + side])
+	var parts: Array[PackedInt32Array] = []
+	parts.resize(side - 1)
+	task = WorkerThreadPool.add_group_task(_terrain_faces.bind(verts, parts), side - 1)
+	WorkerThreadPool.wait_for_group_task_completion(task)
+	for part in parts:
+		idx.append_array(part)
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = norms
+	if not drops.is_empty():
+		arrays[Mesh.ARRAY_TEX_UV2] = drops
 	arrays[Mesh.ARRAY_INDEX] = idx
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
+
+
+## Row zi of the terrain mesh: rows[zi] = [points, normals].
+func _terrain_row(zi: int, rows: Array) -> void:
+	var side := gen.terrain_side
+	var step := gen.terrain_step
+	var origin := gen.terrain_origin
+	var h := gen.terrain_heights
+	var crease := step * LandGenerator.TERRACE_WALL_SLOPE if gen.settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS else INF
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	verts.resize(side)
+	norms.resize(side)
+	var here := zi * side
+	var before := maxi(zi - 1, 0) * side
+	var after := mini(zi + 1, side - 1) * side
+	for xi in side:
+		var p := origin + Vector2(xi, zi) * step
+		var center := h[here + xi]
+		verts[xi] = Vector3(p.x, center, p.y)
+		var hl := h[here + maxi(xi - 1, 0)]
+		var hr := h[here + mini(xi + 1, side - 1)]
+		var hd := h[before + xi]
+		var hu := h[after + xi]
+		var dx := (center - hl if absf(center - hl) <= crease else 0.0) \
+			+ (hr - center if absf(hr - center) <= crease else 0.0)
+		var dz := (center - hd if absf(center - hd) <= crease else 0.0) \
+			+ (hu - center if absf(hu - center) <= crease else 0.0)
+		norms[xi] = Vector3(-dx, 2.0 * step, -dz).normalized()
+	rows[zi] = [verts, norms]
+
+
+## The triangles between rows zi and zi + 1.
+func _terrain_faces(zi: int, verts: PackedVector3Array, parts: Array[PackedInt32Array]) -> void:
+	var side := gen.terrain_side
+	var r2 := gen.terrain_radius() * gen.terrain_radius()
+	var idx := PackedInt32Array()
+	for xi in side - 1:
+		var i0 := zi * side + xi
+		if Vector2(verts[i0].x, verts[i0].z).length_squared() > r2:
+			continue
+		# Clockwise from above (Godot front face); diagonal (x+1,z)-(x,z+1).
+		idx.append(i0)
+		idx.append(i0 + 1)
+		idx.append(i0 + side)
+		idx.append(i0 + 1)
+		idx.append(i0 + side + 1)
+		idx.append(i0 + side)
+	parts[zi] = idx
 
 
 ## One water surface for rivers and ponds: a grid where the water level
@@ -122,7 +170,7 @@ func _water_row(zi: int) -> void:
 	var wl := gen.settings.water_level
 	for xi in side:
 		var p := Vector2(xi - _w_cnt, zi - _w_cnt) * _w_step
-		var t := gen.surface_at(p)
+		var t := gen.ground_at(p) # (the lake runs on under the decks)
 		var w := maxf(wl, gen.water_at(p))
 		ws[xi] = w
 		ds[xi] = w - t
@@ -178,7 +226,7 @@ func build_road_mask(edges: Array, origin: Vector2, size: float) -> Image:
 	data.fill(255)
 	var texel := size / res
 	var reach := Vector2.ONE * ROAD_RANGE
-	for line in road_lines(edges):
+	for line: PackedVector2Array in road_lines(edges) + gen.road_tails:
 		for k in line.size() - 1:
 			var a := line[k]
 			var b := line[k + 1]
@@ -191,6 +239,30 @@ func build_road_mask(edges: Array, origin: Vector2, size: float) -> Image:
 					var v := int(Geometry2D.get_closest_point_to_segment(p, a, b).distance_to(p) / ROAD_RANGE * 255.0)
 					if v < data[row + x]:
 						data[row + x] = v
+	return Image.create_from_data(res, res, false, Image.FORMAT_L8, data)
+
+
+## A short apron of exposed stone around the ledges, baked in biome space.
+func build_cliff_apron(origin: Vector2, size: float) -> Image:
+	var res := 512
+	var data := PackedByteArray()
+	data.resize(res * res)
+	var texel := size / res
+	var reach := 1.7 * gen.settings.cell_size / 9.8
+	for shape in gen.cliff_solids:
+		if shape in gen.huge_rocks:
+			continue # (those stand in the grass, not on bare stone)
+		for i in shape.size():
+			var a := shape[i]
+			var b := shape[(i + 1) % shape.size()]
+			var lo := (a.min(b) - Vector2.ONE * reach - origin) / texel
+			var hi := (a.max(b) + Vector2.ONE * reach - origin) / texel
+			for y in range(maxi(0, floori(lo.y)), mini(res, ceili(hi.y))):
+				for x in range(maxi(0, floori(lo.x)), mini(res, ceili(hi.x))):
+					var p := origin + Vector2(x + 0.5, y + 0.5) * texel
+					var d := p.distance_to(Geometry2D.get_closest_point_to_segment(p, a, b))
+					var at := y * res + x
+					data[at] = maxi(data[at], roundi(maxf(1.0 - d / reach, 0.0) * 255.0))
 	return Image.create_from_data(res, res, false, Image.FORMAT_L8, data)
 
 

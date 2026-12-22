@@ -65,7 +65,15 @@ var land_holes: Array[PackedVector2Array] = []
 var land_share: float = 1.0
 ## Center of the largest land piece (building slots spread around it).
 var land_center: Vector2
+## A wooden deck on posts out over the lake (LAKE_TOWN; LandGenerator
+## decks): land for walking and building, drawn as planks over the water.
+var deck := false
+## A huge rock lies on one of its building slots (HugeRocks).
+var rock := false
+## A story's place stands here (Neskon's village): nothing is built on it.
+var kept := false
 
 
 func terrain_name() -> String:
-	return TERRAIN_NAMES.get(terrain, "?")
+	var ground: String = TERRAIN_NAMES.get(terrain, "?")
+	return ground + ", Huge Rock" if rock else ground

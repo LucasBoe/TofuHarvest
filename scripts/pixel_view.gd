@@ -69,9 +69,15 @@ var _mesh_outlines := false
 ## guide's (set_guide_outlines: ClickGuide's pulses, in the selected look),
 ## drawn together.
 var _own_meshes: Array = []
+## The mask's mesh copies and the meshes they copy: [copy, source] - moved
+## with them every frame (_process: a boat sailing, a building bouncing).
+var _mesh_pairs: Array = []
 var _own_sprites: Array = []
 var _guide_meshes: Array = []
 var _guide_sprites: Array = []
+## What a story has to look at under the cursor (set_look_outlines), in the
+## hovered look.
+var _look_meshes: Array = []
 ## Sprite texture -> the same texture with every opaque pixel white.
 var _white_textures := {}
 
@@ -204,14 +210,26 @@ func set_guide_outlines(meshes: Array, sprites: Array) -> void:
 		set_sprite_outlines(_own_sprites)
 
 
+## Outlines round a story's own things under the cursor (Neskon's village),
+## beside the callers' own: `meshes` [Node3D], [] takes them away.
+func set_look_outlines(meshes: Array) -> void:
+	if meshes != _look_meshes:
+		_look_meshes = meshes
+		_build_mesh_outlines()
+
+
 func _build_mesh_outlines() -> void:
 	for c in _mask_root.get_children():
 		c.queue_free()
+	_mesh_pairs.clear()
 	var any := false
 	var targets := _own_meshes.duplicate()
 	for n: Variant in _guide_meshes:
 		if is_instance_valid(n):
 			targets.append([n, true])
+	for n: Variant in _look_meshes:
+		if is_instance_valid(n):
+			targets.append([n, false])
 	for t in targets:
 		var node: Node3D = t[0]
 		if not is_instance_valid(node):
@@ -232,6 +250,7 @@ func _build_mesh_outlines() -> void:
 			copy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			_mask_root.add_child(copy)
 			copy.global_transform = mi.global_transform
+			_mesh_pairs.append([copy, mi])
 			any = true
 	_mesh_outlines = any
 	_rebuild_occluders() # (the terrain may be new: called on every new map)
@@ -420,6 +439,11 @@ func _process(_delta: float) -> void:
 	_mask_cam.far = _cam.far
 	if not _sprite_targets.is_empty() or _sprite_root.get_child_count() > 0:
 		_sync_sprite_outlines()
+	# Outlined meshes that move (runs after them: process_priority).
+	for pair: Array in _mesh_pairs:
+		var src: Variant = pair[1]
+		if is_instance_valid(src) and is_instance_valid(pair[0]):
+			(pair[0] as Node3D).global_transform = (src as Node3D).global_transform
 	# Put the snapped-off fraction back on screen. The true camera sits
 	# (fx, fy) texels right/up of the snapped one, so the image moves left/down.
 	# And center it on the window as the source camera's view is: it spans

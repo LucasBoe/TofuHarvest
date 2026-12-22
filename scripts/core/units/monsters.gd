@@ -27,6 +27,12 @@ extends Node3D
 ## or not, until the nest calms down. A nest poked to pieces takes its
 ## monsters with it (they burst), and its swamp stays empty.
 ##
+## Raiders: where the map has it so (LandSettings.stinger_raid) as many more
+## come out of the swamps each night, straight to the home village (RAID_AT).
+## The fire's light keeps them off like any Stinger: they hunt whoever is out in
+## the dark round the village; indoors they get nobody. They keep to the
+## village, set on one after the other, sting MEALS times each, then fly off; by RAID_END the rest do.
+##
 ## Nest guards: besides those, every nest keeps GUARDS of its own that never
 ## stray from it - so the swamp right round a nest is the dangerous part of
 ## any road through it. They hover round it all night; by day they keep
@@ -185,6 +191,24 @@ const GUARD_LOOK := 0.25
 ## as it bursts.
 const KNOCKBACK := 7.0
 
+## The raid on the home village: when its stingers set out (one after another
+## within RAID_SPREAD s, at RAID_SPEED) and when they give up - other beasts
+## come after them (night_pack.gd); after how many stings one has
+## had enough; out of which of the dark swamp cells nearest to the village
+## they come; how far round its fire they look for people.
+const RAID_AT := 0.70
+const RAID_END := 0.04
+const RAID_SPREAD := 8.0
+const RAID_SPEED := 4.0
+const MEALS := 3
+const RAID_FROM := 6
+const RAID_ROUND := Vector2(3.0, 15.0)
+
+## Thrown back by Land.ward: white for so long, carried off for so long.
+const WARD_FLASH := 0.09
+const WARD_THROW := 0.3
+const WARD := preload("res://scripts/core/land/ward.gd")
+
 ## SCARED: caught in light, fleeing out of it. HOME: daybreak, off to the
 ## swamp to hide in; LAND: landing there and sinking in; HIDDEN: in the swamp
 ## until dusk (not drawn). HURT: the morning sun, with no swamp left to hide
@@ -211,6 +235,19 @@ var seen: Callable
 ## angry ones send theirs out.
 var nests: Nests
 
+## The circle no beast bears (Land.ward).
+var ward := WARD.new()
+## The one thinking now is still burnt from it: it keeps out.
+var _shut := false
+## Off: no raid comes (a story's, till the village is the player's).
+var raids := true
+## Seconds until each of the raid's stingers yet to come sets out; the raid of
+## tonight has begun.
+var _raiders: Array[float] = []
+var _raided := false
+## Whom they all go for: the villager one of them stung, till that one is down
+## or indoors.
+var _raid_prey: Object
 var gen: LandGenerator
 var village: Village
 var _monsters: Array[Monster] = []
@@ -299,6 +336,16 @@ class Monster:
 	var struck := false
 	## The frame it was speared in (drawn white; the burst starts after), -1.
 	var flash := -1
+	## Thrown back by Land.ward: seconds it is still being carried off, and for
+	## how long it is burnt (keeps out).
+	var thrown := 0.0
+	var burnt := 0.0
+	## Where it flies straight to, whatever light is on the way (send; INF:
+	## nowhere).
+	var bound := Vector2.INF
+	## One of the raid on the home village; its stings so far.
+	var raider := false
+	var meals := 0
 	var pos: Vector2:
 		get: return Vector2(root.position.x, root.position.z)
 
@@ -315,6 +362,8 @@ func build(p_gen: LandGenerator, p_village: Village) -> void:
 	_regrow.clear()
 	_guard_look = 0.0
 	_tonight = false
+	_raiders.clear()
+	_raided = false
 	_rng.seed = gen.settings.world_seed + 666
 	if _tex.is_empty():
 		for a: String in ["fly", "attack", "hurt", "death"]:
@@ -336,6 +385,7 @@ func _process(delta: float) -> void:
 		return
 	_clock += delta
 	_schedule(delta)
+	_schedule_raid(delta)
 	_defend_nests(delta)
 	_guard_nests(delta)
 	if count() == 0:
@@ -346,7 +396,10 @@ func _process(delta: float) -> void:
 	_crowd_attacks(people)
 	for m in _monsters.duplicate():
 		if m.state != St.HIDDEN:
+			m.burnt = maxf(m.burnt - delta, 0.0)
+			_shut = m.burnt > 0.0
 			_think(m, delta, people)
+			_shut = false
 			_animate(m, delta, _cam)
 	# Fog of war: only those in our people's sight are shown (still heard).
 	for m in _monsters:
@@ -393,6 +446,46 @@ func _schedule(delta: float) -> void:
 				m.timer += delta
 				if m.timer >= m.wait:
 					_wake(m)
+
+
+## The night's raid on the home village: always as many.
+func _schedule_raid(delta: float) -> void:
+	var many := gen.settings.stinger_raid
+	if many <= 0:
+		return
+	if not _raid_time():
+		_raided = false
+		_raiders.clear()
+		return
+	if not raids:
+		return
+	if not _raided:
+		_raided = true
+		for i in many:
+			_raiders.append(_rng.randf_range(0.0, RAID_SPREAD))
+	for i in range(_raiders.size() - 1, -1, -1):
+		_raiders[i] -= delta
+		if _raiders[i] <= 0.0:
+			_raiders.remove_at(i)
+			_raid_one()
+
+
+func _raid_time() -> bool:
+	return time_of_day >= RAID_AT or time_of_day < RAID_END
+
+
+## One more rises in a swamp near the village, bound for it.
+func _raid_one() -> void:
+	var cells := Array(_swamps())
+	if cells.is_empty():
+		return
+	var home := village.center # (the town: on Splintered Bog its fire is the circle's, away from it)
+	cells.sort_custom(func(a: int, b: int) -> bool:
+		return gen.cells[a].centroid.distance_squared_to(home) < gen.cells[b].centroid.distance_squared_to(home))
+	var m := _new_monster(_spot_in(cells[_rng.randi() % mini(RAID_FROM, cells.size())]))
+	m.raider = true
+	m.bound = _unlit(home + Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(RAID_ROUND.x, RAID_ROUND.y))
+	_start_rise(m, _px(SINK_PX), _px(HOVER_PX))
 
 
 ## How many monsters come out tonight: one per CELLS_PER_MONSTER dark swamp
@@ -537,6 +630,22 @@ func arrive(at: Vector2, rise := false) -> void:
 	m.height = _px(HOVER_PX)
 
 
+## A monster out at `from` that flies straight for `to`, whatever light is on
+## the way, till it is there or thrown back (Land.ward.repelled) - for a story.
+## Only by night: else it goes to hide.
+func send(from: Vector2, to: Vector2) -> Monster:
+	arrive(from)
+	var m: Monster = _monsters.back()
+	m.bound = to
+	return m
+
+
+## It is gone at once (a story's, once nobody sees it).
+func drop(m: Monster) -> void:
+	if _monsters.has(m):
+		_remove(m)
+
+
 ## Dev (the console's `npc monster`): one arrives at `at`.
 func dev_spawn(at: Vector2) -> void:
 	arrive(at)
@@ -613,6 +722,9 @@ func pick(p: Vector2, cam: Camera3D) -> Monster:
 func provoke(m: Monster, key: Object, at: Vector2) -> void:
 	if not alive(m) or m.state not in [St.IDLE, St.FLY, St.SCARED] or _fire_lit(at):
 		return
+	if m.flash >= 0:
+		m.flash = -1
+		_flash(m, false)
 	_play(m, "fly")
 	_attack(m, key, true, at)
 
@@ -645,9 +757,17 @@ func _think(m: Monster, delta: float, people: Dictionary) -> void:
 	m.cooldown -= delta
 	if m.guards:
 		_guard_watch(m, delta, people)
-	elif not _out(m.dawn) and not _defending(m) and m.state not in [St.HOME, St.LAND, St.HURT, St.DIE]:
+	elif m.thrown <= 0.0 and (not _out(m.dawn) or (m.raider and (not _raid_time() or m.meals >= MEALS))) and not _defending(m) and m.state not in [St.HOME, St.LAND, St.HURT, St.DIE] \
+			and not (m.raider and m.striking):
 		_go_hide(m)
-	if (m.state in [St.IDLE, St.FLY] or (m.state == St.ATTACK and not m.brave)) \
+	if m.bound != Vector2.INF and m.state in [St.IDLE, St.FLY]:
+		m.state = St.FLY
+		m.timer = 0.0
+		m.target = m.bound
+		m.cooldown = 1.0
+		if m.pos.distance_to(m.bound) < 1.0:
+			m.bound = Vector2.INF
+	elif (m.state in [St.IDLE, St.FLY] or (m.state == St.ATTACK and not m.brave)) \
 			and _light(m, m.pos) != Vector2.ZERO:
 		_scare(m)
 	match m.state:
@@ -663,7 +783,7 @@ func _think(m: Monster, delta: float, people: Dictionary) -> void:
 			if m.timer >= m.wait:
 				_fly(m, people)
 		St.FLY:
-			_steer(m, m.target, delta, SPEED)
+			_steer(m, m.target, delta, RAID_SPEED if m.raider and m.bound != Vector2.INF else SPEED, 3.0, m.bound == Vector2.INF or m.raider)
 			_hover(m, delta)
 			if _try_attack(m, people):
 				return
@@ -674,7 +794,14 @@ func _think(m: Monster, delta: float, people: Dictionary) -> void:
 		St.ATTACK:
 			_dive(m, delta, people)
 		St.SCARED:
-			_steer(m, m.target, delta, FLEE_SPEED, 8.0, false)
+			if m.flash >= 0 and m.timer > WARD_FLASH:
+				m.flash = -1
+				_flash(m, false)
+			if m.thrown > 0.0:
+				m.thrown -= delta
+				m.vel *= exp(-delta * 3.0)
+			else:
+				_steer(m, m.target, delta, FLEE_SPEED, 8.0, false)
 			_hover(m, delta)
 			if m.anim == "hurt" and m.anim_t * FPS >= _frames["hurt"]:
 				_play(m, "fly")
@@ -720,7 +847,10 @@ func _think(m: Monster, delta: float, people: Dictionary) -> void:
 				m.root.queue_free()
 				_monsters.erase(m)
 				return
-	_place(m, m.pos + m.vel * delta)
+	var to := m.pos + m.vel * delta
+	_place(m, ward.stop(m.pos, to) if _shut else to)
+	if not _shut and ward.has(m.pos, WARD.DEEP) and m.state not in [St.RISE, St.HURT, St.DIE]:
+		_throw_back(m)
 
 
 func _idle(m: Monster) -> void:
@@ -746,6 +876,28 @@ func _scare(m: Monster) -> void:
 	m.cooldown = maxf(m.cooldown, COOLDOWN.x)
 	m.target = _unlit(m.pos + _light(m, m.pos).normalized() * 2.0, not _fierce(m))
 	_play(m, "hurt")
+
+
+## In the circle no beast bears: thrown out of it, white for a moment, with a
+## cry, and off. Only hurt, not harmed.
+func _throw_back(m: Monster) -> void:
+	m.burnt = ward.strike(m, &"stinger", m.pos)
+	m.bound = Vector2.INF
+	m.victim = null
+	m.brave = false
+	m.striking = false
+	m.circling = null
+	m.cooldown = maxf(m.cooldown, COOLDOWN.y)
+	var out := ward.away(m.pos)
+	m.state = St.SCARED
+	m.timer = 0.0
+	m.thrown = WARD_THROW
+	m.vel = out * KNOCKBACK
+	m.target = ward.middle + out.rotated(_rng.randf_range(-0.35, 0.35)) * (ward.radius + _rng.randf_range(8.0, 12.0))
+	damaged.emit(m.pos)
+	_play(m, "hurt")
+	m.flash = Engine.get_process_frames()
+	_flash(m, true)
 
 
 ## Daybreak: off to a dark swamp nearby to hide in (any dive is off); with no
@@ -782,6 +934,9 @@ func _hide_spot(from: Vector2) -> Vector2:
 ## Sunk into the swamp: gone from sight (and silent) until dusk (_schedule);
 ## that swamp's nest is its nest now. (A guard: back inside its hive.)
 func _hide(m: Monster) -> void:
+	if m.raider:
+		_remove(m) # (a raid is made anew each night)
+		return
 	if m.guards == null:
 		m.nest = nests.at_cell(gen.cell_at(m.pos)) if nests else null
 	m.state = St.HIDDEN
@@ -802,6 +957,8 @@ func _next_target(m: Monster, people: Dictionary) -> Vector2:
 		var person: Vector2 = people[m.circling]
 		m.orbit += _rng.randf_range(0.6, 1.5) * m.spin
 		return _unlit(person + Vector2.from_angle(m.orbit) * _rng.randf_range(ORBIT.x, ORBIT.y), not _fierce(m))
+	if m.raider:
+		return _unlit(village.center + Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(RAID_ROUND.x, RAID_ROUND.y))
 	var places := _places()
 	if not places.is_empty() and _rng.randf() < LURK:
 		var at := places[_rng.randi() % places.size()]
@@ -812,13 +969,27 @@ func _next_target(m: Monster, people: Dictionary) -> Vector2:
 	return _unlit(p)
 
 
+## Whether the lord (`key`) is let be for one of his men within `r` of `from`
+## whom `ok` (map position -> bool) lets a monster go for (the user,
+## 2026-12-22: "target the other units in range and not the lord").
+func _men_first(key: Object, people: Dictionary, from: Vector2, r: float, ok: Callable) -> bool:
+	if not key is PlayerRider:
+		return false
+	for o: Object in people:
+		if o is Spearmen.Spearman and (people[o] as Vector2).distance_to(from) < r and ok.call(people[o]):
+			return true
+	return false
+
+
 ## The nearest person within NOTICE not yet circled by PER_PERSON others
 ## (null if none).
 func _person_for(m: Monster, people: Dictionary) -> Object:
 	var near := people.keys().filter(func(k: Object) -> bool:
-		return (people[k] as Vector2).distance_to(m.pos) < NOTICE)
+		return (people[k] as Vector2).distance_to(m.pos) < NOTICE and not _warded(people[k]))
 	near.sort_custom(func(a: Object, b: Object) -> bool:
 		return (people[a] as Vector2).distance_to(m.pos) < (people[b] as Vector2).distance_to(m.pos))
+	if near.any(func(k: Object) -> bool: return k is Spearmen.Spearman):
+		near = near.filter(func(k: Object) -> bool: return not k is PlayerRider)
 	for key: Object in near:
 		var crowd := 0
 		for o in _monsters:
@@ -845,6 +1016,13 @@ func _places() -> PackedVector2Array:
 func _try_attack(m: Monster, people: Dictionary) -> bool:
 	if m.cooldown > 0.0:
 		return false
+	if m.raider and people.has(_raid_prey):
+		var at: Vector2 = people[_raid_prey]
+		if at.distance_to(m.pos) < NOTICE and _light(m, at) == Vector2.ZERO:
+			if _clock < _person_ready.get(_raid_prey, 0.0):
+				return false
+			_attack(m, _raid_prey, false, at)
+			return true
 	var best: Object = null
 	var best_d := DEFEND_RANGE if _fierce(m) else ATTACK_RANGE
 	for key: Object in people:
@@ -852,7 +1030,9 @@ func _try_attack(m: Monster, people: Dictionary) -> bool:
 		if m.guards and p.distance_to(m.guards.pos) > GUARD_LEASH:
 			continue
 		if p.distance_to(m.pos) < best_d and _clock >= _person_ready.get(key, 0.0) \
-				and _light(m, p) == Vector2.ZERO:
+				and _light(m, p) == Vector2.ZERO \
+				and not _men_first(key, people, m.pos, DEFEND_RANGE if _fierce(m) else ATTACK_RANGE, func(q: Vector2) -> bool:
+					return _light(m, q) == Vector2.ZERO and (m.guards == null or q.distance_to(m.guards.pos) <= GUARD_LEASH)):
 			best = key
 			best_d = p.distance_to(m.pos)
 	if best == null:
@@ -870,13 +1050,14 @@ func _crowd_attacks(people: Dictionary) -> void:
 			continue
 		var at: Vector2 = people[key]
 		var guard := _guard(at)
-		if guard.x <= 0.0:
+		if guard.x <= 0.0 or _men_first(key, people, at, DEFEND_RANGE, func(q: Vector2) -> bool: return _guard(q).x > 0.0):
 			continue
 		var light := Vector2(guard.y, guard.z)
 		var close := 0
 		var pick: Monster = null
 		for m in _monsters:
-			if m.guards == null and m.state in [St.IDLE, St.FLY] and m.pos.distance_to(light) < guard.w:
+			if m.guards == null and m.state in [St.IDLE, St.FLY] and m.pos.distance_to(light) < guard.w \
+					and not (m.burnt > 0.0 and ward.has(at)):
 				close += 1
 				if m.cooldown <= 0.0 and (pick == null or m.pos.distance_to(at) < pick.pos.distance_to(at)):
 					pick = m
@@ -903,7 +1084,7 @@ func _attack(m: Monster, key: Object, brave: bool, at: Vector2) -> void:
 ## stinger tip touching them as the sting lands), following them while it
 ## strikes; then off again (fleeing if it ends up in light).
 func _dive(m: Monster, delta: float, people: Dictionary) -> void:
-	if not people.has(m.victim) or (not m.striking and m.timer > ATTACK_TIMEOUT) \
+	if not people.has(m.victim) or _warded(people[m.victim]) or (not m.striking and m.timer > ATTACK_TIMEOUT) \
 			or (m.guards and (people[m.victim] as Vector2).distance_to(m.guards.pos) > GUARD_LEASH + GUARD_GIVE_UP):
 		_end_dive(m, people) # gone home, out of reach, or (a guard's) got past
 		return
@@ -922,6 +1103,12 @@ func _dive(m: Monster, delta: float, people: Dictionary) -> void:
 	m.sprite.flip_h = m.side < 0.0
 	if not m.struck and int(m.anim_t * ATTACK_FPS) >= STING_FRAME:
 		m.struck = true
+		if ward.has(people[m.victim]):
+			_throw_back(m) # (reaching in is as bad)
+			return
+		m.meals += 1
+		if m.raider and m.victim is Villagers.Worker and not people.has(_raid_prey):
+			_raid_prey = m.victim
 		stung.emit(m.victim, DEFEND_STING if _fierce(m) else STING)
 	if m.anim_t * ATTACK_FPS >= _frames["attack"]:
 		_end_dive(m, people)
@@ -935,7 +1122,10 @@ func _strike_point(m: Monster, victim: Vector2) -> Vector3:
 	var px := CameraController.SPRITE_PIXEL
 	var right := _cam.global_basis.x if _cam else Vector3.RIGHT
 	var up := _cam.global_basis.y if _cam else Vector3.UP
-	var body := Vector3(victim.x, gen.surface_at(victim), victim.y) + up * VICTIM_PX * px
+	var feet := gen.surface_at(victim)
+	if m.victim is Spearmen.Spearman and (m.victim as Spearmen.Spearman).perch != null:
+		feet = (m.victim as Spearmen.Spearman).way_pos.y # (up on a huge rock)
+	var body := Vector3(victim.x, feet, victim.y) + up * VICTIM_PX * px
 	# The tip is left of the center in the art (facing left); mirrored when
 	# striking from the left.
 	var c := body - right * (_tip.x * m.side * px) - up * (_tip.y * px)
@@ -1171,7 +1361,7 @@ func _guard_target(m: Monster, people: Dictionary) -> Vector2:
 	var best := GUARD_LEASH
 	for key: Object in people:
 		var d := (people[key] as Vector2).distance_to(n.pos)
-		if d < best:
+		if d < best and not _men_first(key, people, n.pos, GUARD_LEASH, func(_q: Vector2) -> bool: return true):
 			best = d
 			m.circling = key
 	var p: Vector2
@@ -1213,8 +1403,10 @@ func nest_destroyed(n: Nests.Nest) -> void:
 ## (harder toward the flame) - unless not `torches`.
 func _repel(p: Vector2, torches := true) -> Vector2:
 	var out := Vector2.ZERO
-	if _fire_lit(p):
-		out += (p - village.fire_pos).normalized()
+	if _warded(p):
+		out += ward.away(p)
+	elif _fire_lit(p):
+		out += (p - village.fire_near(p)).normalized()
 	if not torches:
 		return out
 	for t in _torches:
@@ -1225,8 +1417,18 @@ func _repel(p: Vector2, torches := true) -> Vector2:
 	return out
 
 
-## In the fire's light (a heated cell)?
+## In the circle, to one burnt from it.
+func _warded(p: Vector2) -> bool:
+	return _shut and ward.has(p)
+
+
+## In the fire's light (a heated cell)? In the circle no beast bears that
+## does not count: there it is the circle that throws them back. Outside it
+## the light counts, right up to its edge (the user, 2026-12-21: a forward
+## fire just outside it keeps them off as anywhere).
 func _fire_lit(p: Vector2) -> bool:
+	if ward.has(p):
+		return _warded(p)
 	return village != null and village.hearth_cell >= 0 \
 			and gen.cells[gen.cell_at(p)].heat != FireHeat.Level.COLD
 

@@ -28,6 +28,8 @@ var map: Land
 ## 0 = day, 1 = night (for things like the fire).
 var night := 0.0
 
+const TOWN_LOOK := preload("res://scripts/core/village/town_look.gd")
+
 # Palette (sRGB).
 const SUN_LOW := Color(1.0, 0.74, 0.5)
 const SUN_HIGH := Color(1.0, 0.87, 0.7)
@@ -102,6 +104,8 @@ func _apply() -> void:
 
 	sun.light_energy = 1.55 * smoothstep(-0.04, 0.1, h)
 	sun.light_color = SUN_LOW.lerp(SUN_HIGH, smoothstep(0.1, 0.55, h))
+	if map != null:
+		TOWN_LOOK.daylight(smoothstep(-0.05, 0.4, h))
 	sun.visible = sun.light_energy > 0.001
 	if is_instance_valid(moon) and moon.is_inside_tree():
 		moon.light_energy = 0.8 * night
@@ -111,15 +115,28 @@ func _apply() -> void:
 	env.ambient_light_energy = lerpf(0.34, 0.52, day)
 	var dusk := low * (1.0 - night * 0.6)
 	env.fog_light_color = FOG_NIGHT.lerp(FOG_DAY, day).lerp(FOG_DUSK, dusk * 0.6)
+	# Exception to the shared map look (MapLook): the Splintered Bog lies under
+	# an overcast sky, the swamp's weather - a dimmer, greyer sun, fuller shade,
+	# grey fog and sky, faint sun shafts (TownLook's water follows it).
+	var overcast := map != null and map.settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS
+	if overcast:
+		sun.light_energy *= 0.67
+		sun.light_color = sun.light_color.lerp(Color(0.90, 0.92, 0.94), 0.7)
+		env.ambient_light_energy += day * 0.24
+		env.fog_light_color = env.fog_light_color.lerp(Color(0.49, 0.52, 0.55), day * 0.7)
 	if sky:
 		sky.sky_top_color = SKY_TOP_NIGHT.lerp(SKY_TOP_DAY, day)
 		var hz := HORIZON_NIGHT.lerp(HORIZON_DAY, day).lerp(HORIZON_DUSK, dusk * 0.7)
+		if overcast:
+			sky.sky_top_color = sky.sky_top_color.lerp(Color(0.35, 0.39, 0.43), day)
+			hz = hz.lerp(Color(0.55, 0.55, 0.54), day)
 		sky.sky_horizon_color = hz
 		sky.ground_horizon_color = hz
 	if map:
 		map.set_light_level(lerpf(0.15, 1.0, day), night, firelight)
 		# Shafts: strength over the day from the map's curve (only while the sun is up).
-		map.set_sun(sun_dir, map.shaft_amount_at(t) * smoothstep(-0.05, 0.05, h))
+		var shafts := map.shaft_amount_at(t) * smoothstep(-0.05, 0.05, h)
+		map.set_sun(sun_dir, shafts * (0.25 if overcast else 1.0))
 		# Ground fog over water, swamp and forest: each type sets its amount over
 		# the day with its own curve (FogEmitter.amount_curve).
 		var fog_tint := GROUND_FOG_NIGHT.lerp(GROUND_FOG_DAY, day).lerp(GROUND_FOG_DUSK, dusk * 0.5)

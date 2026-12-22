@@ -6,17 +6,25 @@ extends RefCounted
 ## Key into Buildings.DEFS ("hut", "clan_hall", ...) or "fire".
 var def_id := ""
 var cell_id := -1
+## Whose it is (Settlement.id; 0: the home village).
+var town := 0
 var node: Node3D
 ## Box to pick against, in `node`'s local space.
 var local_box := AABB()
 ## Ground footprint (map space).
 var footprint := PackedVector2Array()
+## Beasts can't harm it (BuildingDamage): the old tower.
+var unbreakable := false
 
 
 func _init(p_def: String, p_cell: int, p_node: Node3D, box: AABB, p_footprint: PackedVector2Array) -> void:
 	def_id = p_def
 	cell_id = p_cell
 	node = p_node
+	if p_def in ["storage", "food_storage"] and box.position.y < 0.0:
+		# (Not the posts' ends in the ground, BuildingGen.DECK_LEGS: a click
+		# before it would hit them.)
+		box = AABB(Vector3(box.position.x, 0.0, box.position.z), Vector3(box.size.x, box.end.y, box.size.z))
 	local_box = box
 	footprint = p_footprint
 

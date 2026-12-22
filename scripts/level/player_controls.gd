@@ -107,6 +107,12 @@ func show_walk(at: Vector3) -> void:
 		walk_marker.drop(at)
 
 
+## A boat was sent to point `at` (world space): the pennant drops there.
+func show_sail(at: Vector3) -> void:
+	if walk_marker and walk_marker.is_inside_tree():
+		walk_marker.drop(at, true)
+
+
 func setup(p_player: PlayerRider, p_rig: CameraController, p_view: PixelView, p_ground: LevelGround) -> void:
 	player = p_player
 	rig = p_rig

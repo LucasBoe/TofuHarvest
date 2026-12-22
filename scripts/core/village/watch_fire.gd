@@ -1,8 +1,9 @@
 class_name WatchFire
 extends Node3D
 ## A fire kept burning through the night out in the wild (Village.add_camp:
-## a camp's fire in its yard and those at its gaps): flames, sparks, a thin
-## smoke and a warm light over the ground round it - faint by day, the
+## a camp's fire in its yard and those at its gaps): flames, sparks, embers,
+## a thin smoke, a glow in the night air (their look: FireLook) and a warm
+## light over the ground round it - faint by day, the
 ## camp's light at night (set `night` as the village's fires are; no
 ## shadows: a cube shadow is six passes, the village's fire has them). Its
 ## stone ring and branches are a building's (BuildingGen campfire).
@@ -10,6 +11,15 @@ extends Node3D
 ## the embers glow on a while (EMBER_TIME s) and a puff of smoke goes up;
 ## kindle() lights it again. burn_low(): it burns on, small (a camp gone
 ## quiet). `size` 1 is about the village's campfire.
+
+## Its flipbooks' size (FireLook.pit_flames' k: CentralFire's) at size 1.
+const BOOK_K := 0.75
+## The smoke (FireLook.smoke's haze) starts in the flames' tips: this high
+## at size 1 (m).
+const SMOKE_Y := 1.6
+
+## No embers drift up off it burning less than this.
+const DRIFT_FROM := 0.6
 
 ## The light's reach (m, at size 1), its strength by day / at night.
 const LIGHT_RANGE := 8.0
@@ -36,12 +46,18 @@ var _light: OmniLight3D
 var _flames: CPUParticles3D
 var _sparks: CPUParticles3D
 var _smoke: CPUParticles3D
+var _drift: CPUParticles3D
+var _halo: MeshInstance3D
+var _book: Node3D
+var _book_step := 1.0
+var _beat := FireLook.Beat.new()
 var _flicker := FastNoiseLite.new()
 var _t := 0.0
 
 
-## Lays the fire at `at` (world space), `p_size` big.
-func build(at: Vector3, p_size: float, seed_of: int) -> void:
+## Lays the fire at `at` (world space), `p_size` big. `gen`: it burns on the
+## land, sooty round it; without (one up on a tower): no soot.
+func build(at: Vector3, p_size: float, seed_of: int, gen: LandGenerator = null) -> void:
 	for c in get_children():
 		c.queue_free()
 	position = at
@@ -58,12 +74,27 @@ func build(at: Vector3, p_size: float, seed_of: int) -> void:
 	_flicker.seed = seed_of
 	_flicker.frequency = 2.5
 	_flames = _make_flames(k)
+	FireLook.slim(_flames)
 	add_child(_flames)
+	_beat = FireLook.Beat.new()
+	_book_step = 1.0
+	_book = FireLook.pit_flames(BOOK_K * k)
+	add_child(_book)
+	_beat.sprites.assign(_book.get_children())
 	_sparks = _make_sparks(k)
+	FireLook.restyle_sparks(_sparks)
 	add_child(_sparks)
-	_smoke = ForgeFire.smoke_column(0.9 * k, 14)
-	_smoke.position.y = 1.0 * k
+	_beat.pops = FireLook.sparks(BOOK_K * k, true)
+	add_child(_beat.pops)
+	_smoke = FireLook.smoke(k, SMOKE_Y)
 	add_child(_smoke)
+	_drift = FireLook.drift(int(22 * k), 0.25 * k, clampf(sqrt(k), 0.5, 1.2))
+	_drift.position.y = 1.2 * k
+	add_child(_drift)
+	_halo = FireLook.halo(4.2 * k, 0.75 * k)
+	add_child(_halo)
+	if gen:
+		add_child(FireLook.scorch(gen, Vector2(at.x, at.z), FireLook.SCORCH_WATCH * k))
 	_apply()
 
 
@@ -116,30 +147,45 @@ func _process(delta: float) -> void:
 		_flames.emitting = false
 		_sparks.emitting = false
 		_smoke.emitting = false
-		var puff := ForgeFire.smoke_column(0.8 * size, 10)
+		# (A dying fire smokes: its puff a little thicker than the haze.)
+		var puff := FireLook.smoke(size, 0.3, FireLook.HAZE_OPACITY * 2.0)
+		puff.amount = 10
 		puff.one_shot = true
 		puff.explosiveness = 0.4
 		puff.preprocess = 0.0
-		puff.position.y = 0.3 * size
-		puff.color = ForgeFire.smoke_tint(night)
+		FireLook.smoke_night(puff, night)
 		puff.finished.connect(puff.queue_free)
 		add_child(puff)
 	if _ember > 0.0:
 		_ember = maxf(_ember - delta / EMBER_TIME, 0.0)
+	_beat.update(delta, lit and _burn >= 0.9)
 	_apply()
 
 
 func _apply() -> void:
 	var f := 0.84 + 0.16 * _flicker.get_noise_1d(_t * 9.0) + 0.05 * sin(_t * 19.0)
+	f *= 1.0 + FireLook.POP_FLARE * _beat.flare
 	var glow := maxf(_burn, _ember * EMBER_GLOW)
 	_light.light_energy = lerpf(LIGHT_DAY, LIGHT_NIGHT, night) * f * glow
 	_light.visible = glow > 0.01
+	FireLook.glow(_halo, night, f * glow)
+	_drift.emitting = _burn >= DRIFT_FROM
 	var k := size * clampf(_burn, 0.0, 1.0)
 	_flames.scale_amount_min = 0.6 * maxf(_burn, 0.25)
 	_flames.scale_amount_max = 1.3 * maxf(_burn, 0.25)
 	_flames.initial_velocity_min = 0.9 * maxf(k, 0.2)
 	_flames.initial_velocity_max = 2.0 * maxf(k, 0.2)
-	_smoke.color = ForgeFire.smoke_tint(night)
+	# (Burning low or going out: the soft flames go out under
+	# FireLook.SOFT_FROM, the flipbooks get smaller in steps.)
+	if lit or _burn > 0.0:
+		_flames.emitting = _burn >= FireLook.SOFT_FROM
+	var st := FireLook.step(_burn)
+	if st != _book_step:
+		_book_step = st
+		for sp in _beat.sprites:
+			FireLook.fit(sp, st)
+	_book.visible = _burn > 0.02
+	FireLook.smoke_night(_smoke, night)
 
 
 func _make_flames(k: float) -> CPUParticles3D:

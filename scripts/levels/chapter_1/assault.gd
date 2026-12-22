@@ -831,10 +831,10 @@ func _after_fight() -> void:
 	await story.talk.say(neskon.voice, "You beat them? Alone?" if alone else "You beat them? All of them?")
 	await _said(0, "Who are you?")
 	await story.talk.say(neskon.voice, "Neskon. From over the hills.")
-	await story.talk.say(neskon.voice, "Another valley. Burned, like this one.")
-	await story.talk.say(neskon.voice, "The beasts came down by the hundred.")
-	await story.talk.say(neskon.voice, "No lord came. No king.")
-	await story.talk.say(neskon.voice, "It's not just here.")
+	await story.talk.say(neskon.voice, "My father sent me for help.")
+	await story.talk.say(neskon.voice, "They caught me on the road.")
+	await story.talk.say(neskon.voice, "The beasts are in our valley too.")
+	await story.talk.say(neskon.voice, "My people are waiting.")
 	story.talk.end()
 	captive.follow()
 	captain.follow()
@@ -1566,7 +1566,7 @@ func _man_voice(s: Spearmen.Spearman, k: int) -> RoadHome.Voice:
 		v.process_priority = -10
 		v.set_meta("voice", 1.0)
 		v.set_meta("bubble", RoadHome.BUBBLES[k % RoadHome.BUBBLES.size()])
-		v.set_meta("portrait", RoadHome.SPEARMAN_PORTRAIT)
+		v.set_meta("portrait", map.spearmen().talk_face(s))
 		level.add_child(v)
 		_voices[s] = v
 	return _voices[s]

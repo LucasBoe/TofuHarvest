@@ -1,6 +1,6 @@
 shader_type spatial;
 // Wild grass clusters (Grass). Each blade starts in exactly the terrain's
-// own color at its base (terrain_albedo, same code as the ground) and turns
+// own color at its base (terrain_surface, same code as the ground) and turns
 // into the grass color toward the tip in flat, dithered bands - so the clumps
 // grow out of the ground instead of sitting on it.
 // Vertex color: r = height along the blade (0 base .. 1 tip),
@@ -42,7 +42,7 @@ void vertex() {
 }
 
 void fragment() {
-	vec3 ground = terrain_albedo(vec3(world_pos.x, ground_y, world_pos.z), vec3(0.0, 1.0, 0.0));
+	vec3 ground = terrain_surface(vec3(world_pos.x, ground_y, world_pos.z), vec3(0.0, 1.0, 0.0)).rgb;
 	float r = px_hash(vec3(floor(world_pos / PIXEL)) + vec3(5.0));
 	// Dry and green stands in patches, plus a little per-blade variation.
 	float dry = clamp(fbm(origin_xz * 0.06 + 17.0) * 1.6 - 0.45 + (vcol.g - 0.5) * 0.4 + dryness, 0.0, 1.0);
@@ -63,6 +63,9 @@ void fragment() {
 	vec4 wet = texture(biome2, (origin_xz - biome_origin) / biome_size);
 	float reed = max(wet.g, wet.a);
 	vec3 straw = mix(vec3(0.4, 0.37, 0.22), vec3(0.27, 0.3, 0.16), vcol.g);
+	if (highland) {
+		straw = mix(vec3(0.58, 0.40, 0.22), vec3(0.36, 0.32, 0.18), vcol.g);
+	}
 	body = mix(body, straw * mix(0.7, 1.05, px_band(smoothstep(0.3, 1.0, t), 3.0)), step(0.4, reed) * 0.85);
 	// Fade into the exact ground color over the lowest third of the blade.
 	float g = px_band(clamp(t * 3.2, 0.0, 1.0), 4.0);

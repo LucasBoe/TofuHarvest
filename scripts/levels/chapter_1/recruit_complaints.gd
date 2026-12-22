@@ -3,7 +3,7 @@ extends Node
 ## Recruits with nobody to train them say so (the user, 2026-12-15: "if
 ## there are recruits they should complain"). By day, recruits stand at a
 ## training camp's dummies while training there waits (Villagers.drill_rate
-## 0: no spearman at his place, none on his way): after GRACE s one of them
+## 0: no veteran of their arm at his place, none on his way): after GRACE s one of them
 ## shouts FIRST in a bark (LevelTalk.bark), then AGAIN_LINES now and then,
 ## at most every AGAIN s, until a man stands there. A complaint is saved
 ## until its speaker is on screen (the camp in view), and never covers a
@@ -102,17 +102,19 @@ func _process(delta: float) -> void:
 ## with no man on his way (empty: it doesn't, or nobody stands there).
 func _waiting(b: PlacedBuilding) -> Array[Villagers.Worker]:
 	var out: Array[Villagers.Worker] = []
-	var vg := level.map.villagers()
-	if float(vg.drill_rate.call(b)) > 0.0:
-		return out
+	var vg := level.map.folk_at(b)
 	var sp := level.map.spearmen()
-	for i in sp.count():
-		if sp.man(i).charge == b:
-			return out # (sent there: on his way, or off after a beast)
-	for r: Array in vg.training_info(b).recruits:
-		var w := vg.worker(int(r[0]))
-		if w and w.state == Villagers.St.CRAFT and w.sprite and is_instance_valid(w.sprite) and w.sprite.visible:
-			out.append(w)
+	# (Recruits wait for a veteran of their own arm.)
+	for arm: String in Villagers.KITS:
+		if vg._drill_rate(b, arm) > 0.0:
+			continue
+		var coming := not sp.veterans_at(b, arm).is_empty() # (sent there: on his way, or off after a beast)
+		if coming:
+			continue
+		for r: Array in vg.training_info(b, arm).recruits:
+			var w := vg.worker(int(r[0]))
+			if w and w.state == Villagers.St.CRAFT and w.sprite and is_instance_valid(w.sprite) and w.sprite.visible:
+				out.append(w)
 	return out
 
 
@@ -181,9 +183,8 @@ func _speaker(w: Villagers.Worker) -> Speaker:
 
 ## Speakers whose villager is gone or trained (a spearman now) go.
 func _tidy() -> void:
-	var vg := level.map.villagers()
 	for w: Object in _speakers.keys():
-		var gone: bool = not vg.has_worker(w) or (w as Villagers.Worker).job != Villagers.Job.TRAINEE
+		var gone: bool = not (w as Villagers.Worker).folk.has_worker(w) or (w as Villagers.Worker).job != Villagers.Job.TRAINEE
 		var s: Speaker = _speakers[w]
 		if gone and not (is_instance_valid(s) and _talk_on(s)):
 			if is_instance_valid(s):

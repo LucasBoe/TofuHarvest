@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="OxStationStyle" load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://scripts/core/village/styles/deco_entry.gd" id="1_oxdeco"]
+[ext_resource type="Script" path="res://scripts/core/village/styles/ox_station_style.gd" id="2_oxstyle"]
+
+[sub_resource type="Resource" id="Resource_ox1"]
+script = ExtResource("1_oxdeco")
+item = "bucket"
+chance = 0.9
+
+[sub_resource type="Resource" id="Resource_ox2"]
+script = ExtResource("1_oxdeco")
+item = "barrow"
+chance = 0.4
+
+[resource]
+script = ExtResource("2_oxstyle")
+deco = Array[ExtResource("1_oxdeco")]([SubResource("Resource_ox1"), SubResource("Resource_ox2")])

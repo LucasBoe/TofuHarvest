@@ -51,6 +51,12 @@ extends Level
 ##   --outlaws=n            dev: a band of n outlaws (Outlaws) some way off the
 ##                          lord, framed (with --time: by day awake, by night
 ##                          asleep); --warband=n: n more spearmen by him
+##   --skirmish[=n]         dev: n spearmen and n archers (3) against as many
+##                          of a rival faction, framed (0: none yet); 1-8 then
+##                          add one at the cursor: our spearman, our archer, a
+##                          rival spearman, a rival archer, our shield-bearer, a
+##                          rival shield-bearer, our axeman, a rival axeman
+##                          (Shift: game speed)
 @onready var map: Land = $Land
 
 var day_night: DayNightCycle
@@ -139,7 +145,7 @@ func show_settlement(on: bool) -> void:
 		wi.village_ours = on
 	if not on:
 		set_game_speed(1.0)
-		map.villagers().select_worker(-1)
+		map.drop_worker()
 		map.set_selected_building(null)
 
 
@@ -177,6 +183,12 @@ func _level_ready() -> void:
 			t.append([b.node, sel])
 			if b.node.has_meta("attached_part") and is_instance_valid(b.node.get_meta("attached_part")):
 				t.append([b.node.get_meta("attached_part"), sel])
+		# The transport boat picked / under the cursor (Boats).
+		var boats := map.boat_folk().boats
+		if boats:
+			for bt: Boats.Boat in [boats.selected, boats.hovered]:
+				if bt and is_instance_valid(bt.node) and not t.any(func(e: Array) -> bool: return e[0] == bt.node):
+					t.append([bt.node, bt == boats.selected])
 		# The spot peg a left click would take (selected look: the ring's).
 		var peg: Node3D = spots.focus_node() if spots else null
 		if peg:
@@ -184,6 +196,8 @@ func _level_ready() -> void:
 		pixel_view.set_outlines(t)
 	map.hovered_building_changed.connect(outline)
 	map.selected_building_changed.connect(outline)
+	_each_town(func(t: Settlement) -> void:
+		t.villagers.boat_selected.connect(func(_b: Object) -> void: outline.call(null)))
 	map.generated.connect(func(_s: Dictionary) -> void: outline.call(null))
 	# Grid outlines as depth-tested 1 px lines (covered by things standing on them).
 	var grid_lines := GridLines.new()
@@ -196,15 +210,17 @@ func _level_ready() -> void:
 	heat_shade.heat = map.heat()
 	pixel_view.add_camera_child(heat_shade)
 	heat_shade.torch = player
-	heat_shade.villagers = map.villagers()
+	heat_shade.villagers = map # (every settlement's: Land.torch_points)
+	heat_shade.view = rig
 	heat_shade.spearmen = map.spearmen()
 	_setup_fog_of_war(args.has("nofow"))
 	# Villagers' hearts: 2D over the low-res image (true colors, no tonemap).
 	var hearts := Node2D.new()
 	hearts.name = "Hearts"
 	pixel_view.add_overlay(hearts)
-	map.villagers().heart_layer = hearts
-	map.villagers().heart_camera = pixel_view.render_camera()
+	_each_town(func(t: Settlement) -> void:
+		t.villagers.heart_layer = hearts
+		t.villagers.heart_camera = pixel_view.render_camera())
 	# A new map: the player by its fire.
 	map.generated.connect(func(_s: Dictionary) -> void: player.setup(ground, spawn_point()))
 	# The starting spearmen guard the player (a new map brings new ones).
@@ -216,14 +232,42 @@ func _level_ready() -> void:
 	outlaws.name = "Outlaws"
 	map.add_child(outlaws)
 	outlaws.setup(map, player)
+	var con := get_node_or_null("/root/Console") as DevConsole
+	if con:
+		con.add_command("skirmish", func(a: PackedStringArray) -> String:
+			dev_skirmish(clampi(int(a[0]), 0, 10) if not a.is_empty() else 3)
+			return "Ours in crimson, the rivals in mustard. At the cursor: 1 our spearman, 2 our archer, 3 a rival spearman, 4 a rival archer, 5 our shield-bearer, 6 a rival shield-bearer, 7 our axeman, 8 a rival axeman (Shift: game speed).",
+			"A fight to look at: n spearmen and n archers (3) against as many of a rival faction (0: an empty field); then 1-8 add fighters at the cursor.",
+			"skirmish [n]", Callable(), self)
+		con.add_command("veteran", func(a: PackedStringArray) -> String:
+			var sp := map.spearmen()
+			var n := clampi(int(a[0]), 0, 9) if not a.is_empty() else Spearmen.VETERAN_NIGHTS
+			var who := sp.selection()
+			if who.is_empty():
+				who.assign(range(sp.count()))
+			for i in who:
+				sp.man(i).nights = n
+			return "%d of your men have fought on %d nights." % [who.size(), n],
+			"Sets the nights fought of the selected soldiers (all, if none is selected): n (3, a veteran).",
+			"veteran [n]", Callable(), self)
+		con.add_command("decay", func(a: PackedStringArray) -> String:
+			var days := clampf(float(a[0]), 0.0, 20.0) if not a.is_empty() else 1.0
+			map.spearmen().fx.age(days)
+			return "The dead lie %.1f days longer." % days,
+			"Dead bodies decay by so many days at once: n (1; after about %d nothing is left)." % int(FightFx.DECAY_DAYS),
+			"decay [n]", Callable(), self)
 	outlaws.seen = map.fog_of_war().seen
 	map.spearmen().outlaws = outlaws
+	map.beasts().setup(map, player, outlaws)
+	_add_beasts()
 	outlaws.damaged.connect(func(pos: Vector2) -> void: (audio as AudioManager).hit_at(pos))
 	map.generated.connect(func(_s: Dictionary) -> void: outlaws.clear())
 	# Swamp monsters are drawn to the people about: the player and villagers out.
 	map.monsters().prey = func() -> Dictionary:
-		var p := map.villagers().outdoor()
+		var p := map.outdoor()
 		p.merge(map.spearmen().people())
+		if map.ox_carts:
+			p.merge(map.ox_carts.people())
 		p[player] = player.map_position()
 		return p
 	# Their stings hurt the player, the villagers and the spearmen.
@@ -232,15 +276,17 @@ func _level_ready() -> void:
 			player.hurt(damage)
 		elif target is Spearmen.Spearman:
 			map.spearmen().hurt(target, damage)
+		elif target.has_meta("charge_name"): # (an ox before its cart)
+			map.ox_carts.harm(target, damage)
 		else:
-			map.villagers().hurt(target, damage))
+			map.hurt_villager(target, damage))
 	# ... but keep out of the light: the villagers' torches and the player's
 	# (the fire's light they read from the heated cells themselves).
 	# A villager's or spearman's own torch is braved by a crowd of 3, the
 	# player's (wider) light only by 7.
 	map.monsters().lights = func() -> PackedVector4Array:
 		var l := PackedVector4Array()
-		for t: Vector4 in map.villagers().torch_points() + map.spearmen().torch_points():
+		for t: Vector4 in map.torch_points() + map.spearmen().torch_points():
 			if t.w > 0.05:
 				l.append(Vector4(t.x, t.y, t.z, Monsters.CROWD_TORCH))
 		var vp := player.map_position()
@@ -264,6 +310,14 @@ func _level_ready() -> void:
 	storage_visit.name = "StorageVisit"
 	map.add_child(storage_visit)
 	storage_visit.setup(storage, player, pixel_view.render_camera(), rig, ui)
+	storage_visit.stores = func() -> Array[Storage]:
+		var out: Array[Storage] = []
+		for t in map.settlements:
+			out.append(t.storage)
+		if map.ox_carts:
+			out.append(map.ox_carts.loose)
+		return out
+	storage_visit.storage_near = func(p: Vector2) -> Storage: return map.town_near(p).storage
 	# Clicking an item in the lord's pack (under his portrait) puts it back.
 	(ui.get_node("PlayerPortrait") as PlayerPortrait).pack_item_clicked.connect(storage_visit.put_back)
 	world_input.setup_world(map, zones, spots, zone_ring, storage, storage_visit)
@@ -282,6 +336,29 @@ func _level_ready() -> void:
 	details.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	details.position += Vector2(6, -6)
 	map.selected_building_changed.connect(details.show_building)
+	# The selected transport boat (same corner): captain, aboard, cargo.
+	var boat_panel := BoatDetails.new()
+	boat_panel.name = "BoatDetails"
+	boat_panel.map = map
+	ui.add_child(boat_panel)
+	boat_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	boat_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	boat_panel.position += Vector2(6, -6)
+	_each_town(func(t: Settlement) -> void:
+		t.villagers.boat_selected.connect(func(_b: Object) -> void:
+			var bs := map.boat_folk().boats
+			boat_panel.show_boat(bs.selected if bs else null)))
+	# Anyone else picked lets go of the boat.
+	var drop_boat := func() -> void:
+		for f in map.folks():
+			if f.boats:
+				f.boats.select(null)
+	map.selected_building_changed.connect(func(b: PlacedBuilding) -> void:
+		if b:
+			drop_boat.call())
+	map.spearmen().selected_changed.connect(func(i: int) -> void:
+		if i >= 0:
+			drop_boat.call())
 	# The selected villager: what they are up to (same corner; selecting a
 	# villager clears the building selection and back).
 	var npc := NpcDetails.new()
@@ -291,7 +368,23 @@ func _level_ready() -> void:
 	npc.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	npc.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	npc.position += Vector2(6, -6)
-	map.villagers().selected_changed.connect(npc.show_worker)
+	# One villager at a time, in whichever settlement.
+	_each_town(func(t: Settlement) -> void:
+		t.villagers.selected_changed.connect(func(i: int) -> void:
+			if i >= 0:
+				for f in map.folks():
+					if f != t.villagers:
+						f.select_worker(-1)
+				npc.source = t.villagers
+				npc.show_worker(i)
+				drop_boat.call()
+				outlaws.select(-1)
+				player.selected = false
+			elif npc.source == t.villagers:
+				npc.show_worker(i)))
+	map.generated.connect(func(_s: Dictionary) -> void:
+		npc.source = map.villagers()
+		npc.show_worker(-1))
 	# The selected spearman (same corner, same panel style).
 	var guard := NpcDetails.new()
 	guard.name = "SpearmanDetails"
@@ -310,23 +403,19 @@ func _level_ready() -> void:
 	foe.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	foe.position += Vector2(6, -6)
 	outlaws.selected_changed.connect(foe.show_worker)
-	for sel: Signal in [map.spearmen().selected_changed, map.villagers().selected_changed]:
-		sel.connect(func(i: int) -> void:
-			if i >= 0:
-				outlaws.select(-1))
+	map.spearmen().selected_changed.connect(func(i: int) -> void:
+		if i >= 0:
+			outlaws.select(-1))
 	map.selected_building_changed.connect(func(b: PlacedBuilding) -> void:
 		if b:
 			outlaws.select(-1))
 	map.selected_building_changed.connect(func(b: PlacedBuilding) -> void:
 		if b:
-			map.villagers().select_worker(-1)
+			map.drop_worker()
 			map.spearmen().select(-1)
 			player.selected = false)
 	# The player is selected like the units: a villager (also picked from a
 	# building's panel) lets go of him. Spearmen can be selected with him.
-	map.villagers().selected_changed.connect(func(i: int) -> void:
-		if i >= 0:
-			player.selected = false)
 	map.generated.connect(func(_s: Dictionary) -> void: player.selected = false)
 	day_night = DayNightCycle.new()
 	day_night.name = "DayNight"
@@ -350,6 +439,7 @@ func _level_ready() -> void:
 		add_child(story)
 		story.setup(self)
 	_trainers()
+	_ox_carts()
 	# Out of view, the lord's pin on the edge of the screen, with Space.
 	var marker := FocusMarker.new()
 	if story:
@@ -359,18 +449,58 @@ func _level_ready() -> void:
 	add_child(marker)
 
 
-## Trainers: recruits at a training camp drill while a spearman stands
-## there - any the player sends (select him, right-click the camp), a man
-## trained there too, as he comes out (Villagers.drill_rate;
-## Spearmen.trains_at). With the story and without (--sandbox). With no
-## spearman left at all they drill on their own (no dead end). Recruits left
-## waiting say so, once the camp is in view (RecruitComplaints).
+## Trainers: recruits at a training camp drill while a veteran of their
+## arm stands there (Spearmen.Spearman.veteran: fought on three nights) -
+## one the player sends (select him, right-click the camp) (Villagers
+## .drill_rate, arm_rate; Spearmen.trains_at). With the story and without
+## (--sandbox). With no man of that arm at all they drill on their own (no
+## dead end: the first of an arm). Recruits left waiting say so, once the
+## camp is in view (RecruitComplaints).
 func _trainers() -> void:
-	map.villagers().drill_rate = func(camp: PlacedBuilding) -> float:
-		var sp := map.spearmen()
-		return 1.0 if sp.count() == 0 or sp.trains_at(camp) else 0.0
+	_each_town(func(t: Settlement) -> void:
+		t.villagers.drill_rate = func(camp: PlacedBuilding) -> float:
+			return _trained_by(camp, "spear", t.villagers)
+		t.villagers.archery = archery_on()
+		t.villagers.arm_rate = func(camp: PlacedBuilding, arm: String) -> float:
+			return _trained_by(camp, arm, t.villagers))
 	RecruitComplaints.add_to(self)
 	ShortageBarks.add_to(self) # (torches out, hunger: said in a bark)
+	var calls: Node = load("res://scripts/levels/chapter_1/carpenter_calls.gd").new()
+	calls.name = "CarpenterCalls" # (the last carpenter gone: said in a bark)
+	add_child(calls)
+	calls.setup(self)
+
+
+## 1 while a veteran of `arm` trains at `camp` - or nobody of `folk` carries
+## that arm yet; else 0 (they wait).
+func _trained_by(camp: PlacedBuilding, arm: String, folk: Villagers) -> float:
+	var sp := map.spearmen()
+	return 1.0 if sp.arm_count(arm, folk) == 0 or sp.trains_at(camp, arm) else 0.0
+
+
+## The ox carriers (OxCarts) and their trips' popout: only on a map with other
+## places to drive to (LandSettings.places).
+func _ox_carts() -> void:
+	if map.settings.places.is_empty():
+		return
+	var carts := Node3D.new()
+	carts.set_script(load("res://scripts/core/village/ox_carts.gd"))
+	carts.name = "OxCarts"
+	map.add_child(carts)
+	map.ox_carts = carts
+	carts.setup(map, day_night)
+	map.generated.connect(func(_s: Dictionary) -> void: carts.setup(map, day_night))
+	_each_town(func(t: Settlement) -> void: t.villagers.carts = carts)
+	carts.said.connect((get_node("ShortageBarks") as ShortageBarks).say)
+	var trips := PanelContainer.new()
+	trips.set_script(load("res://scripts/ui/trip_planner.gd"))
+	trips.name = "TripPlanner"
+	trips.map = map
+	var details := ui.get_node("BuildingDetails") as BuildingDetails
+	trips.beside = details
+	ui.add_child(trips)
+	details.trips = trips
+	map.selected_building_changed.connect(trips.show_building)
 
 
 ## Dev (--outlaws, --warband): a band this far off the lord.
@@ -379,6 +509,11 @@ const DEV_BAND_OFF := 22.0
 ## spots this far.
 const DEV_BAND_SLEEP := 1.6
 const DEV_BAND_GUARD := 3.6
+
+
+## The beasts on foot of this map (Land.beasts): none in Chapter I.
+func _add_beasts() -> void:
+	pass
 
 
 ## Dev: `men` more spearmen by the lord (guarding him), and a band of `n`
@@ -407,6 +542,64 @@ func dev_war(n: int, men := 0, at := Vector2.INF) -> Outlaws.Band:
 	return band
 
 
+## Dev (--skirmish, the console's `skirmish`): `n` spearmen and `n` archers of
+## ours against as many of a rival faction, drawn up facing each other across
+## the screen on open ground some way off the lord - framed. They go at each
+## other at once; ours guard nobody (give them a charge after).
+const SKIRMISH_OFF := 20.0
+const SKIRMISH_GAP := 11.0
+
+
+## The rivals of the test fight (dev_skirmish; null: none on): while they are
+## on the map, 1-8 put more fighters at the cursor (dev_fighter).
+var _rivals: Outlaws.Band
+
+
+## A test fight is on.
+func skirmish_on() -> bool:
+	return _rivals != null and outlaws.bands().has(_rivals)
+
+
+## Dev: one more fighter at map point `at` (keys 1-8 in a test fight:
+## FIGHTERS), [ours, arm]. He goes
+## for the nearest enemy; our men standing idle go for a new rival.
+const FIGHTERS := [[true, "spear"], [true, "bow"], [false, "spear"], [false, "bow"], [true, "shield"], [false, "shield"],
+	[true, "axe"], [false, "axe"]]
+
+
+func dev_fighter(kind: int, at: Vector2) -> void:
+	var arm: String = FIGHTERS[kind][1]
+	var sp := map.spearmen()
+	if FIGHTERS[kind][0]:
+		var s := sp.post(at, arm)
+		var foe := outlaws.next_near(null, s.pos, INF, sp._gone_for.bind(s))
+		if foe:
+			sp.attack(sp.index_of(s), foe)
+	else:
+		var right := rig.camera.global_basis.x
+		var o := outlaws.reinforce(_rivals, arm, at, -Vector2(right.x, right.z))
+		outlaws.alarm(_rivals)
+		for i in sp.count():
+			var s := sp.man(i)
+			if s.charge == null and s.prey == null:
+				sp.attack(i, o)
+	audio.play("plop_high")
+
+
+func dev_skirmish(n := 3) -> Outlaws.Band:
+	var mid := _open_spot(player.map_position(), SKIRMISH_OFF)
+	rig.set_view(Vector3(mid.x, 0.0, mid.y), deg_to_rad(START_YAW), float(args.get("zoom", "16")))
+	var right := rig.camera.global_basis.x
+	var across := Vector2(right.x, right.z).normalized()
+	var band := outlaws.spawn_troop(n, n, mid + across * SKIRMISH_GAP * 0.5, -across)
+	_rivals = band
+	outlaws.alarm(band)
+	for i in n * 2:
+		var s := map.spearmen().post(Outlaws.line_spot(mid - across * SKIRMISH_GAP * 0.5, across, i, n, n), "bow" if i >= n else "spear")
+		map.spearmen().attack(map.spearmen().index_of(s), band.men[n - 1 - i % n]) # (archers too: the spearmen come first)
+	return band
+
+
 ## Open, walkable ground `dist` from `from` that the lord can ride to, room
 ## round it for a camp (DEV_BAND_GUARD).
 func _open_spot(from: Vector2, dist: float) -> Vector2:
@@ -429,8 +622,14 @@ func _open_spot(from: Vector2, dist: float) -> Vector2:
 
 ## Dev checks and views from the command line (see the top).
 func _dev_args() -> void:
+	if args.has("join"): # (--join=all, --join=refuge: run from the start)
+		for i in map.village().places.size():
+			if String(args.join) == "all" or String(map.village().places[i].title).to_lower().contains(String(args.join)):
+				join_place(i)
 	if args.has("outlaws") or args.has("warband"):
 		dev_war(int(args.get("outlaws", "0")), int(args.get("warband", "0")))
+	if args.has("skirmish"):
+		dev_skirmish(int(args.skirmish) if str(args.skirmish).is_valid_int() else 3)
 	if args.has("hamlet"):
 		# Dev: the hamlet up close; --hamlet=talk puts the player by the one
 		# with something to say (the bubble opens), --hamlet=near a few steps off.
@@ -550,15 +749,19 @@ func _dev_args() -> void:
 			await get_tree().process_frame
 		var vc := map.village_center()
 		for bid in String(args.build).split(","):
-			var best := -1
-			for c in map.cells:
-				if (best < 0 or c.centroid.distance_to(vc) < map.cells[best].centroid.distance_to(vc)) \
-						and zones.options(c.id).any(func(o: Dictionary) -> bool: return o.ok and o.id == bid):
-					best = c.id
-			if best >= 0:
-				zones.plan(best, bid)
-				construction.finish_now(best)
-				print("BUILT %s in cell %d" % [bid, best])
+			# The nearest cell that offers it - and where it fits after all
+			# (zones.plan finds no spot in some: on to the next).
+			var cells: Array = map.cells.filter(func(c: Cell) -> bool:
+				return zones.options(c.id).any(func(o: Dictionary) -> bool: return o.ok and o.id == bid))
+			cells.sort_custom(func(p: Cell, q: Cell) -> bool: return p.centroid.distance_to(vc) < q.centroid.distance_to(vc))
+			for c: Cell in cells:
+				var had := construction.has_sites(c.id)
+				zones.plan(c.id, bid)
+				if not had and not construction.has_sites(c.id):
+					continue
+				construction.finish_now(c.id)
+				print("BUILT %s in cell %d" % [bid, c.id])
+				break
 	if args.has("stock"):
 		# Dev: N more wood and reed, lying by the village centre (e.g. to
 		# queue many boats).
@@ -628,6 +831,18 @@ func _dev_args() -> void:
 				print("BOATS %s stock boat %d" % [map.villagers().boat_info(b), map.economy.amount("boat")])
 			if b.def_id == "training_camp":
 				print("TRAIN %s spearmen %d" % [map.villagers().training_info(b), map.spearmen().count()])
+	if args.has("boattest"):
+		await _boat_test(String(args.boattest))
+	if args.has("boatcursor"):
+		await _boat_cursor_test(String(args.boatcursor))
+	if args.has("rowtest"):
+		await _row_test(String(args.rowtest))
+	if args.has("docktest"):
+		await _dock_test(String(args.docktest))
+	if args.has("stationtest"):
+		await _station_test(String(args.stationtest))
+	if args.has("lookshot"):
+		await _look_shot(String(args.lookshot))
 	if args.has("selnpc"):
 		map.villagers().select_worker(int(args.selnpc)) # dev: select player n
 	if args.has("selplayer"):
@@ -674,6 +889,531 @@ func _dev_args() -> void:
 		get_tree().quit()
 
 
+## Dev (--boattest[=men]): the first cargo (else war) boat gets its captain,
+## loads at the nearest storage, crosses the water and lands on the far
+## shore, unloading there (men: two spearmen board first and step off
+## there); prints each step and frames the boat for the shot.
+func _boat_test(what: String) -> void:
+	var vs := map.villagers()
+	var boats := vs.boats
+	boats.spearmen = map.spearmen()
+	var b: Boats.Boat = null
+	for k: StringName in [&"big"]:
+		if b == null and not boats.boats_of(k).is_empty():
+			b = boats.boats_of(k)[0]
+	if b == null:
+		print("BOATTEST no transport boat")
+		return
+	boats.select(b) # (its outline and panel, as the player sees it)
+	Engine.time_scale = 6.0
+	var wait := func(cond: Callable, secs: float) -> bool:
+		var t := 0.0
+		while not cond.call() and t < secs:
+			await get_tree().process_frame
+			t += get_process_delta_time()
+		return cond.call()
+	var aboard := func() -> bool: return b.captain != null and (b.captain as Villagers.Worker).aboard
+	print("BOATTEST captain aboard %s" % await wait.call(aboard, 400.0))
+	if what == "men":
+		var sp := map.spearmen()
+		for i in mini(2, sp.count()): # (near the landing: the camp may lie across a stream)
+			sp.put(i, boats.landing_of(b) + Vector2(1.5 + i, 1.0))
+		print("BOATTEST boarding %d" % boats.board_men(b, [0, 1]))
+		player.teleport(boats.landing_of(b) + Vector2(-2.0, 1.5))
+		print("BOATTEST lord boarding %s" % boats.board_lord(b, player))
+		print("BOATTEST lord aboard %s" % await wait.call(func() -> bool: return boats.lord_boat == b, 60.0))
+		print("BOATTEST riders %s (men at %s, landing %s)" % [await wait.call(func() -> bool: return b.riders.size() >= 2, 300.0),
+			[sp.man(0).pos, sp.man(1).pos] if sp.count() > 1 else [], boats.landing_of(b)])
+	if int(Boats.CARGO_CAP.get(b.kind, 0)) > 0:
+		# Load from the first place with goods the boat can reach.
+		var places: Array = []
+		for st in storage.storages():
+			places.append([Storage.door(st), st])
+		for r in ["wood", "reed"]:
+			var src := storage.source(r, b.pos, b.pos)
+			if not src.is_empty():
+				places.append(src)
+		var ok := false
+		for pl: Array in places:
+			if vs.boat_order(b, "load", pl[0], pl[1]):
+				print("BOATTEST load order at %s (%s)" % [pl[0], pl[1]])
+				ok = true
+				break
+		print("BOATTEST load ordered %s of %d places" % [ok, places.size()])
+		if ok:
+			await wait.call(func() -> bool: return boats.cargo_total(b) > 0, 200.0)
+			print("BOATTEST loading... %s" % b.cargo)
+			await wait.call(func() -> bool: return aboard.call() and b.order.is_empty() and not b.sailing, 200.0)
+			print("BOATTEST loaded %s" % b.cargo)
+	# Across the water: the open water farthest from here, then its shore.
+	var far := b.pos
+	for i in 40:
+		var p := boats.open_water_spot(b.pos, 20.0, 70.0)
+		if p.is_finite() and p.distance_to(b.pos) > far.distance_to(b.pos):
+			far = p
+	var shore := far
+	var d := (far - b.pos).normalized()
+	for i in 200:
+		shore = far + d * (i * 0.5)
+		if not map.generator.is_water(shore, 0.0):
+			break
+	var land_at := shore + d * 1.5
+	# --boatdeck: on the nearest town deck instead (RMB on its planks).
+	if args.has("boatdeck") and not map.generator.decks.is_empty():
+		var best := Vector2.INF
+		for dk: Dictionary in map.generator.decks:
+			var c := Vector2.ZERO
+			for q: Vector2 in dk.poly:
+				c += q
+			c /= float((dk.poly as PackedVector2Array).size())
+			if not best.is_finite() or c.distance_to(b.pos) < best.distance_to(b.pos):
+				best = c
+		land_at = best
+	print("BOATTEST land order %s at %s (deck %s)" % [vs.boat_order(b, "land", land_at), land_at, map.generator.on_deck(land_at)])
+	await wait.call(func() -> bool: return b.sailing, 10.0)
+	var half := func() -> bool: return b.pos.distance_to(far) < b.pos.distance_to(b.berth)
+	await wait.call(half, 120.0)
+	print("BOATTEST under way at %s cargo %s lord aboard %s at %s" % [b.pos, b.cargo, boats.lord_boat == b, player.map_position()])
+	if what == "men":
+		rig.follow(player)
+	rig.set_view(Vector3(b.pos.x, 0.0, b.pos.y), deg_to_rad(30.0), float(args.get("zoom", "14")))
+	if args.has("midshot"):
+		await take_shot(String(args.midshot), 10)
+	await wait.call(func() -> bool: return aboard.call() and not b.sailing and b.order.is_empty() \
+		and boats.cargo_total(b) == 0, 180.0)
+	print("BOATTEST landed %s cargo %s riders %d loose piles near: %s" % [b.landed, b.cargo, b.riders.size(), storage.available("wood")])
+	print("BOATTEST lord after landing: aboard %s riding %s at %s" % [boats.lord_boat != null, player.riding, player.map_position()])
+	Engine.time_scale = 1.0
+	rig.set_view(Vector3(b.pos.x, 0.0, b.pos.y), deg_to_rad(30.0), float(args.get("zoom", "14")))
+	if args.has("boatdeck"):
+		var pre := String(args.boatdeck)
+		var sp2 := map.spearmen()
+		var on := []
+		for i in mini(2, sp2.count()):
+			on.append(map.generator.on_deck(sp2.man(i).pos))
+		print("BOATTEST deck: lord on deck %s y %.2f, men on deck %s, landed on deck %s" % [map.generator.on_deck(player.map_position()),
+			player.global_position.y, on, map.generator.on_deck(b.landed)])
+		var hl := boats.hull_length(b) * 0.5
+		print("BOATTEST deck boat at %s dir %s y %.2f water %.2f; deck under bow %.2f mid %.2f stern %.2f; side %.2f / %.2f" % [b.pos, b.dir, b.node.position.y, boats.water_y(b.pos),
+			map.generator.deck_at(b.pos + b.dir * hl), map.generator.deck_at(b.pos), map.generator.deck_at(b.pos - b.dir * hl),
+			map.generator.deck_at(b.pos + b.dir.orthogonal() * boats.hull_beam(b) * 0.5), map.generator.deck_at(b.pos - b.dir.orthogonal() * boats.hull_beam(b) * 0.5)])
+		rig.set_view(Vector3(b.landed.x, 0.0, b.landed.y), deg_to_rad(30.0), float(args.get("zoom", "14")))
+		await take_shot("%s_landed.png" % pre, 20)
+		boats.select(null)
+		rig.set_view(Vector3(b.pos.x, 0.0, b.pos.y), deg_to_rad(210.0), 16.0)
+		await take_shot("%s_landed_other.png" % pre, 20)
+		boats.select(b)
+		# The lord walks about the deck a little, then aboard again.
+		var walk_to := b.landed + (b.landed - b.pos).normalized() * 4.0
+		player.walk_to(walk_to)
+		await wait.call(func() -> bool: return not player.is_moving(), 30.0)
+		print("BOATTEST lord walked on deck to %s (on deck %s, y %.2f deck %.2f; men y %s)" % [player.map_position(), map.generator.on_deck(player.map_position()),
+			player.global_position.y, map.generator.deck_at(player.map_position()), [sp2.man(0).sprite.global_position.y if sp2.count() > 0 else -99.0]])
+		print("BOATTEST lord boarding from deck %s" % boats.board_lord(b, player))
+		print("BOATTEST lord aboard again %s" % await wait.call(func() -> bool: return boats.lord_boat == b, 60.0))
+		Engine.time_scale = 6.0
+		print("BOATTEST back to shore %s" % vs.boat_order(b, "land", shore + d * 1.5 if not args.has("boatback") else b.landing))
+		await wait.call(func() -> bool: return b.sailing, 10.0)
+		await wait.call(func() -> bool: return b.pos.distance_to(land_at) > 12.0, 60.0)
+		Engine.time_scale = 1.0
+		rig.set_view(Vector3(b.pos.x, 0.0, b.pos.y), deg_to_rad(30.0), float(args.get("zoom", "14")))
+		await take_shot("%s_back.png" % pre, 10)
+		Engine.time_scale = 6.0
+		await wait.call(func() -> bool: return not b.sailing and b.order.is_empty(), 120.0)
+		Engine.time_scale = 1.0
+		print("BOATTEST back: landed %s lord aboard %s at %s" % [b.landed, boats.lord_boat != null, player.map_position()])
+		rig.set_view(Vector3(b.pos.x, 0.0, b.pos.y), deg_to_rad(30.0), float(args.get("zoom", "14")))
+		await take_shot("%s_ashore.png" % pre, 20)
+
+
+## Dev (--lookshot=<path>): every boat lined up side by side on open water
+## near the first one's berth, moored there, and a still of them (look
+## trials: --boatlook).
+func _look_shot(path: String) -> void:
+	var boats := map.villagers().boats
+	if boats.fleet.is_empty():
+		print("LOOKSHOT no boats")
+		return
+	var order := []
+	for k: StringName in Boats.KINDS:
+		order.append_array(boats.boats_of(k))
+	# Broadside to the camera (bows to the screen's right, a little turned),
+	# one under the other: their sides show.
+	rig.set_view(Vector3(order[0].pos.x, 0.0, order[0].pos.y), deg_to_rad(30.0), float(args.get("zoom", "14")))
+	await get_tree().process_frame
+	var right := rig.camera.global_basis.x
+	var dir := Vector2(right.x, right.z).normalized().rotated(-0.35)
+	var up := rig.camera.global_basis.y
+	var across := Vector2(up.x, up.z).normalized()
+	var gap := 4.6 * boats.size_scale
+	var spots: Array[Vector2] = []
+	for tries in 200:
+		var c := boats.open_water_spot(order[0].berth, 10.0, 60.0)
+		if not c.is_finite():
+			continue
+		spots.clear()
+		var ok := true
+		for i in order.size():
+			var p := c + across * (i - (order.size() - 1) * 0.5) * gap
+			for e in [-12.0, 0.0, 12.0]:
+				for f in [-6.0, 6.0]:
+					if not map.generator.is_water(p + dir * e + across * f, -0.3):
+						ok = false
+			spots.append(p)
+		if ok:
+			break
+	for i in order.size():
+		var b: Boats.Boat = order[i]
+		b.sailing = false
+		b.pos = spots[i]
+		b.berth = spots[i]
+		b.dir = dir
+		b.rest_dir = dir
+		b.home_dir = dir
+	var mid := (spots[0] + spots[spots.size() - 1]) * 0.5
+	rig.set_view(Vector3(mid.x, 0.0, mid.y), deg_to_rad(30.0), float(args.get("zoom", "14")))
+	Input.warp_mouse(Vector2(4, 4)) # (no hover outline)
+	await take_shot(path, 30)
+	# --lookburst=n: n more, 0.7 s apart (rings lapping at the hulls).
+	for i in int(args.get("lookburst", "0")):
+		await get_tree().create_timer(0.7, true, false, true).timeout
+		rig.set_view(Vector3(mid.x, 0.0, mid.y), deg_to_rad(30.0), float(args.get("zoom", "14")))
+		await take_shot(path.get_basename() + "_b%d.png" % i, 2)
+
+
+## Dev (--rowtest=<prefix>): each boat kind there (--fleet=war,punt...)
+## sails out behind it and back to its berth: the times, how far it turned
+## and whether it got home square, and bursts of stills of the war boat
+## rowing and the punt poling.
+func _row_test(prefix: String) -> void:
+	var boats := map.villagers().boats
+	for k: StringName in [&"big", &"small"]:
+		if boats.boats_of(k).is_empty():
+			continue
+		var b: Boats.Boat = boats.boats_of(k)[0]
+		var to := boats.open_water_spot(b.pos, 10.0, 18.0)
+		# --rowfar: a long run out across the open water instead.
+		if args.has("rowfar"):
+			for i in 40:
+				var p := boats.open_water_spot(b.pos, 25.0, 60.0)
+				if p.is_finite() and (not to.is_finite() or p.distance_to(b.pos) > to.distance_to(b.pos)):
+					to = p
+		# Behind it if there is such a spot: a full turn.
+		for i in (0 if args.has("rowfar") else 30):
+			var p := boats.open_water_spot(b.pos, 10.0, 18.0)
+			if p.is_finite() and (p - b.pos).normalized().dot(b.dir) < (to - b.pos).normalized().dot(b.dir):
+				to = p
+		rig.set_view(Vector3(b.pos.x, 0.0, b.pos.y), deg_to_rad(30.0), float(args.get("zoom", "14")))
+		await take_shot("%s_%s_rest.png" % [prefix, k], 10)
+		if not to.is_finite() or not boats.sail(b, to):
+			print("ROWTEST %s no water to sail" % k)
+			continue
+		var turned := 0.0
+		var last := b.dir
+		var t := 0.0
+		var shot := false
+		rig.set_view(Vector3(b.pos.x, 0.0, b.pos.y), deg_to_rad(30.0), float(args.get("zoom", "14")))
+		while b.sailing and t < 120.0:
+			await get_tree().process_frame
+			t += get_process_delta_time()
+			turned += absf(last.angle_to(b.dir))
+			last = b.dir
+			if not shot and t > float(args.get("rowat", "3")):
+				shot = true
+				rig.set_view(Vector3(b.pos.x, 0.0, b.pos.y), deg_to_rad(30.0), float(args.get("zoom", "14")))
+				for f in 5:
+					rig.set_view(Vector3(b.pos.x, 0.0, b.pos.y), deg_to_rad(30.0), float(args.get("zoom", "14")))
+					await take_shot("%s_%s_%d.png" % [prefix, k, f], 1)
+					print("ROWTEST %s shot %d steer %.2f rowing %.2f stroke %.2f" % [k, f, b.steer, b.rowing, b.stroke])
+					await get_tree().create_timer(0.35, true, false, true).timeout
+					t += 0.35
+		print("ROWTEST %s out: %.1fs for %.1f straight, turned %.0f deg, arrived %s, rowing %.2f" % [k, t, b.berth.distance_to(to), rad_to_deg(turned), b.arrived, b.rowing])
+		# A hard turn out on the open water (--turnshot): back the way it
+		# came, a burst while it swings round.
+		if args.has("turnshot"):
+			var back := b.pos - b.dir * 9.0 + Vector2(b.dir.y, -b.dir.x) * 3.0
+			if boats.sail(b, back):
+				await get_tree().create_timer(float(args.turnshot), true, false, true).timeout
+				for f in 6:
+					rig.set_view(Vector3(b.pos.x, 0.0, b.pos.y), deg_to_rad(30.0), float(args.get("zoom", "14")))
+					await take_shot("%s_%s_turn%d.png" % [prefix, k, f], 1)
+					print("ROWTEST %s turn shot %d steer %.2f rowing %.2f stroke %.2f" % [k, f, b.steer, b.rowing, b.stroke])
+					await get_tree().create_timer(0.3, true, false, true).timeout
+				while b.sailing:
+					await get_tree().process_frame
+		# Home again: to its berth, swung back to lie as it was.
+		boats.sail(b, b.berth)
+		t = 0.0
+		turned = 0.0
+		while (b.sailing or b.dir.dot(b.home_dir) < 0.99) and t < 150.0:
+			await get_tree().process_frame
+			t += get_process_delta_time()
+			turned += absf(last.angle_to(b.dir))
+			last = b.dir
+		print("ROWTEST %s home: %.1fs, turned %.0f deg, at berth %s (%.2f off), square %.3f, rowing %.2f" % [k, t, rad_to_deg(turned), boats.at_berth(b), b.pos.distance_to(b.berth), b.dir.dot(b.home_dir), b.rowing])
+		rig.set_view(Vector3(b.pos.x, 0.0, b.pos.y), deg_to_rad(30.0), float(args.get("zoom", "14")))
+		await take_shot("%s_%s_home.png" % [prefix, k], 10)
+
+
+## Dev (--stationtest=<prefix>): where the boats lie and what they do over
+## --stationsecs (default 90) at 4x: each boat's kind, home, beached, user,
+## printed every few seconds; then stills of each boat at rest.
+func _station_test(prefix: String) -> void:
+	var boats := map.villagers().boats
+	# --reedhire: someone (a fisher, else anyone) is made the reed camp's
+	# reedcutter (the village may have no free hand for it).
+	if args.has("reedhire"):
+		var vs := map.villagers()
+		for camp: PlacedBuilding in vs.village.buildings:
+			if camp.def_id != "reedcamp":
+				continue
+			for w in vs._workers:
+				if w.job == Villagers.Job.FISHER or w.job == Villagers.Job.HELPER:
+					var door: Vector2 = vs._door(camp)
+					vs._drop_task(w)
+					w.job = Villagers.Job.REEDCUTTER
+					w.work = door
+					w.workplace = camp
+					w.spots = vs._job_spots(Villagers.Job.REEDCUTTER, door, camp)
+					vs._next_cycle(w)
+					print("STATION reedcutter hired")
+					break
+			break
+	Engine.time_scale = float(args.get("stationspeed", "4"))
+	var secs := float(args.get("stationsecs", "90"))
+	var t := 0.0
+	var seen := {}
+	var last := -99.0
+	var early := false
+	while t < secs:
+		# Once all lie at their homes (delivered): a still of each there.
+		if not early and t > 4.0 and boats.fleet.all(func(x: Boats.Boat) -> bool: return not x.sailing):
+			early = true
+			Engine.time_scale = 1.0
+			for j in boats.fleet.size():
+				var b0: Boats.Boat = boats.fleet[j]
+				rig.set_view(Vector3(b0.pos.x, 0.0, b0.pos.y), deg_to_rad(30.0), float(args.get("zoom", "14")))
+				await take_shot("%s_home%d_%s_%s.png" % [prefix, j, b0.kind, b0.yard.def_id if b0.yard else "none"], 10)
+			Engine.time_scale = float(args.get("stationspeed", "4"))
+		await get_tree().process_frame
+		t += get_process_delta_time()
+		for b in boats.fleet:
+			var u := b.user != null
+			var k := "%s %s" % [b, u]
+			if not seen.has(k):
+				seen[k] = true
+				print("STATION t %.0f %s home %s beached %s user %s sailing %s" % [t, b.kind, b.yard.def_id if b.yard else "-", b.beached, u, b.sailing])
+		# The first trip out from each kind of place: a still, under way.
+		for b in boats.fleet:
+			var key := "trip_%s" % (b.yard.def_id if b.yard else "-")
+			if b.user != null and b.sailing and b.speed > 1.0 and not seen.has(key) and t > 8.0:
+				seen[key] = true
+				Engine.time_scale = 1.0
+				rig.set_view(Vector3(b.pos.x, 0.0, b.pos.y), deg_to_rad(30.0), float(args.get("zoom", "14")))
+				await take_shot("%s_%s.png" % [prefix, key], 3)
+				Engine.time_scale = float(args.get("stationspeed", "4"))
+		if t - last > 10.0:
+			last = t
+			var line := []
+			for b in boats.fleet:
+				line.append("%s@%s%s%s" % [b.kind, b.yard.def_id if b.yard else "-", "*" if b.user != null else "", "~" if b.sailing else ""])
+			print("STATION t %.0f: %s" % [t, " ".join(line)])
+	Engine.time_scale = 1.0
+	for bd: PlacedBuilding in map.villagers().village.buildings:
+		if bd.def_id in ["fishers", "boatyard", "reedcamp"]:
+			var r := Rect2(bd.footprint[0], Vector2.ZERO)
+			for q in bd.footprint:
+				r = r.expand(q)
+			print("STATION building %s(%d) at %s footprint %s pts %d" % [bd.def_id, bd.cell_id, Vector2(bd.node.global_position.x, bd.node.global_position.z), r, bd.footprint.size()])
+	for bd: PlacedBuilding in map.villagers().village.buildings:
+		var mi := bd.node as MeshInstance3D
+		if bd.def_id == "fishers" and mi and mi.mesh and mi.mesh.has_meta("moor"):
+			var sb: Boats.Boat = boats.boats_of(&"small")[0]
+			for m: Vector4 in mi.mesh.get_meta("moor"):
+				var w := mi.global_transform * Vector3(m.x, 0, m.y)
+				var at := Vector2(w.x, w.z)
+				var hv := mi.global_transform.basis * Vector3(m.z, 0, m.w)
+				var d := Vector2(hv.x, hv.z).normalized()
+				var hl := boats.hull_length(sb) * 0.45
+				print("STATION moor %d %s wet %s %s %s clear %s" % [bd.cell_id, at, map.generator.is_water(at - d * hl, -0.02), map.generator.is_water(at, -0.02), map.generator.is_water(at + d * hl, -0.02), boats._berth_clear(sb, at, d, bd)])
+	for b in boats.fleet:
+		print("STATION boat %s at %s berth %s clear %s clear_spot %s bdist %.2f need %.2f" % [b.kind, b.pos, b.berth, boats._berth_clear(b, b.berth, b.home_dir), boats.clear_spot(b, b.berth), boats.building_dist(b.berth), boats.hull_length(b) * 0.5 + 0.3])
+	for b in boats.fleet:
+		var h := boats.hull_length(b) * 0.45
+		var near := ""
+		var nd := INF
+		for bd: PlacedBuilding in map.villagers().village.buildings:
+			for q: Vector2 in [b.pos, b.pos + b.dir * h, b.pos - b.dir * h]:
+				var d := Boats._poly_dist(bd.footprint, q)
+				if d < nd:
+					nd = d
+					near = "%s(%d)" % [bd.def_id, bd.cell_id]
+		print("STATION hull %s home %s: nearest building %s at %.2f" % [b.kind, b.yard.def_id if b.yard else "-", near, nd])
+	var i := 0
+	for b in boats.fleet:
+		rig.set_view(Vector3(b.pos.x, 0.0, b.pos.y), deg_to_rad(30.0), float(args.get("zoom", "14")))
+		await take_shot("%s_%d_%s_%s.png" % [prefix, i, b.kind, b.yard.def_id if b.yard else "none"], 10)
+		i += 1
+
+
+## Dev (--docktest=<prefix>): a boat sent by "right clicks" (as MapControls
+## takes them: _yard_under, Boats.dock / clear_spot) onto a boatyard's pier,
+## its shed and its slip water (the last yard built - not the boat's own if
+## there are two), and onto the fishers hut's pier; a still where it lies.
+func _dock_test(prefix: String) -> void:
+	var boats := map.villagers().boats
+	var yards: Array = map.villagers().village.buildings.filter(func(x: PlacedBuilding) -> bool: return x.def_id == "boatyard")
+	var huts: Array = map.villagers().village.buildings.filter(func(x: PlacedBuilding) -> bool: return x.def_id == "fishers")
+	if yards.is_empty() or boats.fleet.is_empty():
+		print("DOCKTEST nothing to test")
+		return
+	var yard: PlacedBuilding = yards[-1]
+	var kind := Boats.kind_of(StringName(args.get("dockkind", "big")))
+	var b: Boats.Boat = boats.boats_of(kind)[0] if not boats.boats_of(kind).is_empty() else boats.fleet[0]
+	# --dockvisit: the boat counts as another yard's (the slip, if it lay in
+	# it, given up), so the yard is a stranger's to it.
+	if args.has("dockvisit"):
+		b.yard = null
+		b.slip = false
+		b.berth = Vector2(1e6, 1e6)
+	var c := Vector2.ZERO
+	for q in yard.footprint:
+		c += q
+	c /= maxf(yard.footprint.size(), 1.0)
+	var sl: Dictionary = boats._slip(yard)
+	var targets := []
+	# The pier: the footprint's corner farthest out on the water, a little in.
+	var far := c
+	for q in yard.footprint:
+		if map.generator.is_water(q, 0.0) and q.distance_to(c) > far.distance_to(c):
+			far = q
+	targets.append(["pier", far.lerp(c, 0.12)])
+	targets.append(["shed", Vector2(yard.node.global_position.x, yard.node.global_position.z)])
+	if not sl.is_empty():
+		targets.append(["slip", (sl.inner as Vector2).lerp(sl.mouth, 0.5)])
+	for h: PlacedBuilding in huts:
+		var hc := Vector2.ZERO
+		for q in h.footprint:
+			hc += q
+		hc /= maxf(h.footprint.size(), 1.0)
+		var wet := hc
+		for q in h.footprint:
+			if map.generator.is_water(q, 0.0):
+				wet = q.lerp(hc, 0.15)
+				break
+		targets.append(["fisherpier", wet])
+	for t: Array in targets:
+		var at: Vector2 = t[1]
+		# From out on the open water each time.
+		var out := boats.open_water_spot(Vector2(yard.node.global_position.x, yard.node.global_position.z), 14.0, 22.0)
+		if out.is_finite() and boats.sail(b, out):
+			while b.sailing:
+				await get_tree().process_frame
+		var y := map.generator.surface_at(at)
+		rig.set_view(Vector3(at.x, 0.0, at.y), deg_to_rad(30.0), float(args.get("zoom", "16")))
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var screen := rig.camera.unproject_position(Vector3(at.x, y, at.y))
+		var hit: Variant = world_input.ground_at(screen)
+		var under: PlacedBuilding = world_input._yard_under(screen, hit)
+		var picked := map.pick_building(rig.camera.project_ray_origin(screen), rig.camera.project_ray_normal(screen))
+		print("DOCKTEST %s at %s: picked %s, hit %s, yard footprint dist %.2f" % [t[0], at, picked.def_id if picked else "-", hit, boats._poly_dist(yard.footprint, at)])
+		var ok := false
+		var where := ""
+		if under:
+			ok = not boats.dock(b, under).is_empty()
+			where = "dock %s yard (%s)" % ["own" if under == b.yard else "other", "slip free" if boats._slip_free(under, boats._slip(under), b) else "slip taken"]
+		else:
+			var to := boats.clear_spot(b, at)
+			ok = boats.sail(b, to)
+			where = "sail %.1f off the click" % to.distance_to(at)
+		var tt := 0.0
+		while (b.sailing or (b.rest_dir != Vector2.ZERO and b.dir.dot(b.rest_dir) < 0.99)) and tt < 120.0:
+			await get_tree().process_frame
+			tt += get_process_delta_time()
+		var room := boats.building_dist(b.pos)
+		var ends := minf(boats.building_dist(b.pos + b.dir * boats.hull_length(b) * 0.45), boats.building_dist(b.pos - b.dir * boats.hull_length(b) * 0.45))
+		print("DOCKTEST %s: %s, ok %s, %.1fs, in slip %s, middle %.2f / ends %.2f from buildings" % [t[0], where, ok, tt, not b.lying_in.is_empty(), room, ends])
+		rig.set_view(Vector3(b.pos.x, 0.0, b.pos.y), deg_to_rad(30.0), float(args.get("zoom", "16")))
+		await take_shot("%s_%s.png" % [prefix, t[0]], 10)
+
+
+## Dev (--boatcursor=<prefix>): a captained boat selected, the cursor the
+## controls pick over water and over land (stills with the cursor image
+## pasted at the spot: the OS cursor is not in a screenshot), then a sail
+## order with its pennant dropping.
+func _boat_cursor_test(prefix: String) -> void:
+	var vs := map.villagers()
+	var boats := vs.boats
+	var b: Boats.Boat = null
+	for k: StringName in [&"big"]:
+		if b == null and not boats.boats_of(k).is_empty():
+			b = boats.boats_of(k)[0]
+	if b == null:
+		print("BOATCURSOR no transport boat")
+		return
+	player.selected = false
+	boats.select(b)
+	Engine.time_scale = 6.0
+	var t := 0.0
+	while not (b.captain != null and (b.captain as Villagers.Worker).aboard) and t < 400.0:
+		await get_tree().process_frame
+		t += get_process_delta_time()
+	Engine.time_scale = 1.0
+	var water := boats.open_water_spot(b.pos, 8.0, 14.0)
+	var land := boats.landing_of(b)
+	land += (land - b.pos).normalized() * 3.0
+	rig.set_view(Vector3((b.pos.x + water.x) * 0.5, 0.0, (b.pos.y + water.y) * 0.5), deg_to_rad(30.0), float(args.get("zoom", "14")))
+	for i in 10:
+		await get_tree().process_frame
+	# Screen points (as the controls get them) over water and over land
+	# near the boat's landing.
+	var rect := get_viewport().get_visible_rect()
+	var picks := {}
+	for y in range(40, int(rect.size.y) - 40, 6):
+		for x in range(40, int(rect.size.x) - 40, 6):
+			var hit: Variant = world_input.ground_at(Vector2(x, y))
+			if hit == null:
+				continue
+			var at := Vector2((hit as Vector3).x, (hit as Vector3).z)
+			var wet := map.generator.is_water(at, -0.05)
+			var name := "water" if wet else "land"
+			var aim := water if wet else land
+			if not picks.has(name) or at.distance_to(aim) < (picks[name][1] as Vector2).distance_to(aim):
+				picks[name] = [Vector2(x, y), at]
+	for spot: Array in [["water", picks.get("water", [Vector2.ZERO, water])], ["land", picks.get("land", [Vector2.ZERO, land])]]:
+		var screen: Vector2 = spot[1][0]
+		var at: Vector2 = spot[1][1]
+		var kind: StringName = world_input._cursor_at(screen)
+		print("BOATCURSOR %s at %s (screen %s) -> %s" % [spot[0], at, screen, kind])
+		for i in 3:
+			await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		var img := get_viewport().get_texture().get_image()
+		var f := 1
+		if img.get_width() < 800:
+			f = int(ceil(1280.0 / img.get_width()))
+			img.resize(img.get_width() * f, img.get_height() * f, Image.INTERPOLATE_NEAREST)
+		var k: Array = PixelCursor.KINDS.get(kind, PixelCursor.KINDS[&"pointer"])
+		var cur := (load(k[0]) as Texture2D).get_image()
+		cur.convert(img.get_format())
+		# Its size on screen: PixelCursor.SCALE logical points a pixel.
+		var logical := float(get_window().size.x) / DisplayServer.screen_get_scale()
+		var cs := maxi(1, roundi(PixelCursor.SCALE * img.get_width() / logical))
+		cur.resize(cur.get_width() * cs, cur.get_height() * cs, Image.INTERPOLATE_NEAREST)
+		var sc := float(img.get_width()) / rect.size.x
+		img.blend_rect(cur, Rect2i(Vector2i.ZERO, cur.get_size()), Vector2i(screen * sc) - (k[1] as Vector2i) * cs)
+		img.save_png("%s_%s.png" % [prefix, spot[0]])
+		print("SHOT %s_%s.png" % [prefix, spot[0]])
+	# Far inland (no bank in reach): no order, so the plain arrow.
+	var inland := land + (land - b.pos).normalized() * 40.0
+	print("BOATCURSOR far inland %s: order would be taken %s" % [inland, vs.can_order(b, "land", inland)])
+	if vs.boat_order(b, "sail", water):
+		world_input.show_sail(Vector3(water.x, boats.water_y(water), water.y))
+		await get_tree().create_timer(0.3, true, false, true).timeout
+		await take_shot("%s_drop.png" % prefix, 1)
+
+
 ## Fog of war: we see what our people see - the player, the villagers out,
 ## the spearmen, and a little around every building. Never-seen ground is
 ## dark, seen ground out of sight dimmed, and monsters show only in sight.
@@ -684,15 +1424,16 @@ func _setup_fog_of_war(off: bool) -> void:
 	fog.enabled = not off
 	fog.sources = func() -> Dictionary:
 		var s := {}
+		s.merge(map.lookouts)
 		var vp := player.map_position()
 		s[player] = Vector3(vp.x, vp.y, FogOfWar.SIGHT_PLAYER)
 		var men := map.spearmen().people()
 		for m: Object in men:
 			var p: Vector2 = men[m]
-			s[m] = Vector3(p.x, p.y, FogOfWar.SIGHT_SPEARMAN)
+			s[m] = Vector3(p.x, p.y, FogOfWar.SIGHT_SPEARMAN + (Spearmen.HIGH_SIGHT if map.spearmen().on_top(m) else 0.0))
 		if world_input is MapControls and not (world_input as MapControls).village_ours:
 			return s
-		var people := map.villagers().outdoor()
+		var people := map.outdoor()
 		for w: Object in people:
 			var p: Vector2 = people[w]
 			s[w] = Vector3(p.x, p.y, FogOfWar.SIGHT_VILLAGER)
@@ -728,9 +1469,16 @@ func _build_pause_menu() -> void:
 		func(on: bool) -> void: env.fog_enabled = on)
 
 
-## Palisades (Palisades, a prototype) can be ordered here: not in Chapter I
+## Palisades (Palisades) can be ordered here: not in Chapter I
 ## (Sandbox: yes).
 func palisades_on() -> bool:
+	return false
+
+
+## Bows and archers (carpenters switched to bows, master archers at the
+## training camp): not in Chapter I, whose story has no master archer
+## (Sandbox: yes).
+func archery_on() -> bool:
 	return false
 
 
@@ -745,7 +1493,7 @@ func _dev_palisade(n: int) -> void:
 		if zones.orderable(nb):
 			ids.append(nb)
 	for id: int in ids:
-		map.palisades().add_cell(id)
+		map.palisades().add_cell(id, 0)
 	if args.has("palisade-road") and ids.size() >= 2:
 		# A road along the border between the first two cells (inside the
 		# wall), then on out along the border of the second.
@@ -785,25 +1533,127 @@ func _build_hud() -> void:
 	ui.add_child(bar)
 	bar.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	bar.setup(map.economy)
+	resource_bar = bar
 	speed_control = SpeedControl.new()
 	speed_control.name = "SpeedControl"
 	speed_control.set_speed = set_game_speed
 	bar.add_right(speed_control)
-	bar.roster = map.villagers().roster
-	bar.crafts = map.villagers().craft_counts # the people strip (refreshed with the population)
-	bar.helpers = map.villagers().helper_names
-	bar.notes = map.villagers().shortage_notes # (wood kept for building, torches out, hunger)
 	var portrait := PlayerPortrait.new()
 	portrait.name = "PlayerPortrait"
 	portrait.player = player
 	portrait.spearmen = map.spearmen()
 	portrait.resource_bar = bar
 	ui.add_child(portrait)
-	var pop := func(_s: Dictionary = {}) -> void:
-		bar.set_population(map.villagers().population(), map.villagers().housing(), map.villagers().guard_count())
-	pop.call()
-	map.generated.connect(pop)
-	map.villagers().population_changed.connect(pop)
+	_show_town(map.settlements[0])
+	map.generated.connect(func(_s: Dictionary) -> void: _show_town(map.settlements[0]))
+	_each_town(func(t: Settlement) -> void:
+		t.villagers.population_changed.connect(func() -> void:
+			if t == shown_town:
+				_show_population()))
+
+
+## Whose stock and people the top bar shows: the settlement closest to the
+## middle of the view (true) - orders work everywhere, so it is the one being
+## looked at - or to the lord (false).
+const TOP_BAR_BY_VIEW := true
+## Another one takes the bar over once it is this much closer (share).
+const TOWN_SWAP := 0.9
+var resource_bar: ResourceBar
+var shown_town: Settlement
+
+
+## `what`(Settlement) for every settlement: the ones there are, and each that
+## joins later.
+func _each_town(what: Callable) -> void:
+	for t in map.settlements:
+		what.call(t)
+	map.town_joined.connect(what)
+
+
+func _show_town(t: Settlement) -> void:
+	shown_town = t
+	var v := t.villagers
+	resource_bar.show_economy(t.economy, t.title if map.settlements.size() > 1 else "")
+	resource_bar.roster = v.roster
+	resource_bar.crafts = v.craft_counts # the people strip (refreshed with the population)
+	resource_bar.helpers = v.helper_names
+	resource_bar.notes = v.shortage_notes # (wood kept for building, torches out, hunger)
+	_show_population()
+	for o in map.settlements: # (one fire's shadows at a time: they are dear)
+		if o.fire:
+			o.fire.shadows = o == t
+
+
+func _show_population() -> void:
+	var v := shown_town.villagers
+	resource_bar.set_population(v.population(), v.housing(), v.guard_count(), v.arm_count("bow"),
+		v.arm_count("shield"), v.arm_count("axe"))
+
+
+## The top bar goes over to the closest settlement.
+func _closest_town() -> void:
+	if map.settlements.size() < 2:
+		return
+	var p := Vector2(rig.global_position.x, rig.global_position.z) if TOP_BAR_BY_VIEW else player.map_position()
+	var near := map.town_near(p)
+	if near != shown_town and near.center.distance_to(p) < shown_town.center.distance_to(p) * TOWN_SWAP:
+		_show_town(near)
+
+
+# ---------------------------------------------------------------------------
+# The map's other places (Village.places) coming under the player's command
+# ---------------------------------------------------------------------------
+
+## A stand-in until the story says how: the lord rides up to one's middle,
+## this close, and it is his. (Or the console's `join`, --join=all.)
+const JOIN_NEAR := 9.0
+
+
+func _arrive() -> void:
+	if map.settlements.size() > map.village().places.size():
+		return
+	var p := player.map_position()
+	for i in map.village().places.size():
+		var pl := map.village().places[i]
+		if not pl.joined and p.distance_to(pl.center) < JOIN_NEAR:
+			join_place(i)
+
+
+## Place `i` is the player's from now on (Land.join_place); the folk seen
+## there before give way to villagers where they stood.
+func join_place(i: int) -> Settlement:
+	var pl := map.village().places[i]
+	if pl.joined:
+		return null
+	var spots := PackedVector2Array()
+	if bool(pl.get("hamlet", false)) and hamlet_folk:
+		spots = hamlet_folk.hand_over()
+	var t := map.join_place(i, spots)
+	audio.play("builder_placing")
+	if resource_bar:
+		_show_town(map.town_near(Vector2(rig.global_position.x, rig.global_position.z)) if TOP_BAR_BY_VIEW else t)
+	return t
+
+
+func _join_command() -> void:
+	var con := get_node_or_null("/root/Console") as DevConsole
+	if con == null or map.settings.places.is_empty():
+		return
+	con.add_command("join", func(a: PackedStringArray) -> String:
+		var want := " ".join(a).to_lower()
+		var out := PackedStringArray()
+		for i in map.village().places.size():
+			var pl := map.village().places[i]
+			if not pl.joined and want != "" and (want == "all" or String(pl.title).to_lower().contains(want)):
+				join_place(i)
+				out.append("%s is yours." % pl.title)
+		if out.is_empty():
+			for pl in map.village().places:
+				out.append("%s%s" % [pl.title, " (yours)" if pl.joined else ""])
+		return "\n".join(out),
+		"A place on the map becomes yours to run: its name, or all. Riding the lord there does it too.",
+		"join <place|all>", func(i: int, _a: PackedStringArray) -> PackedStringArray:
+			return PackedStringArray(["all", "refuge", "quarry", "watchtower"]) if i == 0 else PackedStringArray(), self)
 
 
 ## Zone orders (Zones) and their ring menu on the HUD layer (its clicks:
@@ -815,21 +1665,65 @@ func _build_zones() -> void:
 	zones.setup(map.generator, map.grid_overlay(), map.village())
 	zones.villagers = map.villagers() # who could build (carpenters, crafts' masters); kept across maps
 	zones.palisades = map.palisades() if palisades_on() else null # (the ring offers them)
-	# Construction: plans put sites down, the free villagers build them.
-	construction = Construction.new()
-	construction.name = "Construction"
-	map.add_child(construction)
-	construction.setup(map.village())
+	spots = BuildSpots.new()
+	spots.name = "Spots"
+	zone_ring = ZoneRing.new()
+	zone_ring.name = "ZoneRing"
+	_each_town(wire_town)
+	construction = map.settlements[0].construction
+	storage = map.settlements[0].storage
 	zones.construction = construction
-	map.villagers().construction = construction
-	construction.sites_changed.connect(map.villagers().refresh_paths)
-	map.villagers().hammered.connect(construction.hammer_puff)
-	storage = Storage.new()
-	storage.name = "Storage"
+	zones.map = map
+	map.add_child(spots)
+	spots.setup(zones)
+	spots.explored = map.fog_of_war().explored
+	map.generated.connect(func(_s: Dictionary) -> void:
+		world_input.close_ring()
+		construction.setup(map.village(), map.settlements[0])
+		storage.setup(map.village(), map.economy, map.generator, map.settlements[0])
+		# (The other places went with the old map: back to the home village's.)
+		zones.villagers = map.villagers()
+		zones.construction = construction
+		zone_ring.economy = map.economy
+		storage_visit.end()
+		storage_visit.home(storage)
+		zones.setup(map.generator, map.grid_overlay(), map.village())
+		spots.setup(zones))
+	map.town_joined.connect(func(_t: Settlement) -> void: spots.invalidate())
+	zones.chose.connect(func(t: Settlement) -> void: zone_ring.economy = t.economy)
+	zone_ring.camera = rig.camera
+	zone_ring.economy = map.economy
+	ui.add_child(zone_ring)
+	_join_command()
+
+
+## What a settlement `t` builds and stores with: its own Construction and
+## Storage, its people set to work on them.
+func wire_town(t: Settlement) -> void:
+	var folk := t.villagers
+	var suffix := str(t.id) if t.id > 0 else ""
+	# Construction: plans put sites down, the free villagers build them.
+	var construction := Construction.new()
+	construction.name = "Construction" + suffix
+	map.add_child(construction)
+	t.construction = construction
+	construction.setup(map.village(), t)
+	folk.construction = construction
+	# (Everyone's ways go round a site, whoever builds there.)
+	construction.sites_changed.connect(func(cell: int) -> void:
+		for f in map.folks():
+			f.refresh_paths(cell))
+	folk.hammered.connect(construction.hammer_puff)
+	var storage := Storage.new()
+	storage.name = "Storage" + suffix
 	map.add_child(storage)
-	storage.setup(map.village(), map.economy, map.generator)
-	map.villagers().storage = storage
-	storage.in_hands = map.villagers().hauled # (its count check)
+	t.storage = storage
+	storage.setup(map.village(), t.economy, map.generator, t)
+	if t.id > 0:
+		storage.stow_loose() # (a place that stood already: its goods are in)
+		t.nodes.append_array([construction, storage])
+	folk.storage = storage
+	storage.in_hands = folk.hauled # (its count check)
 	# Units set down at a site lie there (an icon each) for the carpenters;
 	# a cancelled site's go back into the stock where they lie.
 	construction.pile_icon = storage.site_unit
@@ -838,40 +1732,34 @@ func _build_zones() -> void:
 	construction.refund = func(res: String, at: Vector2) -> void:
 		storage.deposit(res, 1, at, null, true)
 	# Woodcutters fell the trees around their camp, gatherers pick mushrooms.
-	map.villagers().prop_finder = map.find_props
-	map.villagers().tree_feller = map.fell_tree_at
-	map.villagers().mushroom_picker = map.pick_mushroom_at
+	folk.prop_finder = map.find_props
+	folk.tree_feller = map.fell_tree_at
+	folk.mushroom_picker = map.pick_mushroom_at
 	# Trees where a site goes are felled first - only felled: they stay
 	# lying for the woodcutters to cut up and carry off (Timber).
 	construction.tree_finder = map.trees_to_fell
 	construction.tree_felled.connect(map.fell_tree)
-	map.villagers().timber = map.timber()
+	construction.wall_feller = map.fell_tree_at
+	construction.wall_finished.connect(func(_b: PlacedBuilding) -> void: audio.play("builder_placing"))
+	construction.repaired.connect(func(_b: PlacedBuilding) -> void: audio.play("builder_placing"))
+	construction.wall_changed.connect(func() -> void:
+		folk.reach_walls()
+		zones.mark_walls())
+	folk.timber = map.timber()
 	construction.site_started.connect(map.site_started)
 	construction.site_progress.connect(map.site_progress)
 	construction.site_cancelled.connect(map.site_cancelled)
 	construction.site_finished.connect(func(b: PlacedBuilding) -> void:
-		map.villagers().add_building(b)
+		folk.add_building(b)
 		map.building_added(b)
+		for f in map.folks():
+			if f != folk:
+				f.refresh_paths(b.cell_id)
 		storage.building_added(b)
 		audio.play("builder_placing"))
 	construction.cell_finished.connect(zones.finish_cell)
-	spots = BuildSpots.new()
-	spots.name = "Spots"
-	map.add_child(spots)
-	spots.setup(zones)
-	spots.explored = map.fog_of_war().explored
 	construction.sites_changed.connect(spots.invalidate_cell)
-	map.generated.connect(func(_s: Dictionary) -> void:
-		world_input.close_ring()
-		construction.setup(map.village())
-		storage.setup(map.village(), map.economy, map.generator)
-		zones.setup(map.generator, map.grid_overlay(), map.village())
-		spots.setup(zones))
-	zone_ring = ZoneRing.new()
-	zone_ring.name = "ZoneRing"
-	zone_ring.camera = rig.camera
-	zone_ring.economy = map.economy
-	ui.add_child(zone_ring)
+	construction.site_finished.connect(zones.on_site_finished)
 
 
 ## Game speed (1x / 2x / 4x / 8x, 0 = paused): scales the simulation, the
@@ -899,22 +1787,32 @@ func _process(delta: float) -> void:
 	zones.set_lord_position(player.map_position())
 	map.set_shaft_zoom(rig.regular_zoom_fraction(rig.camera.size))
 	if day_night:
-		map.villagers().time_of_day = day_night.time_of_day
+		for f in map.folks():
+			f.time_of_day = day_night.time_of_day
 		map.monsters().time_of_day = day_night.time_of_day
-	map.villagers().night = map.heat().night
+		if map.spearmen().fx:
+			map.spearmen().fx.time_of_day = day_night.time_of_day
+	for f in map.folks():
+		f.night = map.heat().night
+	_closest_town()
+	_arrive()
 	outlaws.night = map.heat().night
 	outlaws.time_of_day = day_night.time_of_day if day_night else -1.0
 	if day_night:
-		if hearth == null:
-			hearth = Hearth.new()
-			hearth.name = "Hearth"
-			hearth.economy = map.economy
-			hearth.burn = map.villagers().burn_wood # (builds first; from a storage)
-			hearth.fire = map.central_fire()
-			add_child(hearth)
-		hearth.active = _settlement_shown
-		hearth.update(day_night.time_of_day, day_night.night, delta)
-		storage.set_night(day_night.night)
+		for t in map.settlements:
+			if t.hearth == null:
+				t.hearth = Hearth.new()
+				t.hearth.name = "Hearth%s" % (str(t.id) if t.id > 0 else "")
+				t.hearth.economy = t.economy
+				t.hearth.burn = t.villagers.burn_wood # (builds first; from a storage)
+				t.hearth.fire = t.fire
+				add_child(t.hearth)
+				if t.id > 0:
+					t.nodes.append(t.hearth)
+			t.hearth.active = _settlement_shown
+			t.hearth.update(day_night.time_of_day, day_night.night, delta)
+			t.storage.set_night(day_night.night)
+		hearth = map.settlements[0].hearth
 		Vegetation.set_night(day_night.night)
 	_night_goal()
 	# Orthographic camera: view size drives the vegetation LOD.
@@ -954,8 +1852,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_N:
 			if story == null: # (the story is laid out on this map)
 				map.randomize_seed()
-		KEY_1, KEY_2, KEY_3, KEY_4:
-			if _settlement_shown:
+		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8:
+			if skirmish_on() and not k.shift_pressed:
+				var hit: Variant = world_input.ground_at(get_viewport().get_mouse_position())
+				if hit != null:
+					dev_fighter(k.physical_keycode - KEY_1, Vector2(hit.x, hit.z))
+			elif _settlement_shown and k.physical_keycode <= KEY_4:
 				set_game_speed(GAME_SPEEDS[k.physical_keycode - KEY_1])
 		KEY_P:
 			if _settlement_shown:
@@ -988,7 +1890,7 @@ func dev_items() -> Dictionary:
 ## Goods set down loose around `at`, as a villager drops them (a storage's
 ## carriers bring them in).
 func dev_spawn_item(id: String, count: int, at: Vector3) -> String:
-	storage.deposit(id, count, map.player_paths.walkable_position(Vector2(at.x, at.z)))
+	map.town_near(Vector2(at.x, at.z)).storage.deposit(id, count, map.player_paths.walkable_position(Vector2(at.x, at.z)))
 	return ""
 
 
@@ -996,6 +1898,9 @@ func dev_npcs() -> Dictionary:
 	return {
 		"villager": "a newcomer helper (at night: home in bed)",
 		"spearman": "guards the player",
+		"archer": "guards the player",
+		"shield_bearer": "guards the player",
+		"axeman": "guards the player",
 		"monster": "a swamp monster (by day it flies off to hide)",
 		"outlaw": "a band of outlaws, its leader among them (by night asleep)",
 	}
@@ -1010,9 +1915,13 @@ func dev_spawn_npc(id: String, count: int, at: Vector3) -> String:
 		var p := map.player_paths.walkable_position(dev_spread(Vector2(at.x, at.z), i, count))
 		match id:
 			"villager":
-				map.villagers().dev_spawn(p)
+				map.town_near(p).villagers.dev_spawn(p)
 			"spearman":
 				map.spearmen().recruit(player, p)
+			"shield_bearer", "axeman":
+				map.spearmen().recruit_arm(player, p, "axe" if id == "axeman" else "shield")
+			"archer":
+				map.spearmen().recruit_archer(player, p)
 			"monster":
 				map.monsters().dev_spawn(p)
 			_:

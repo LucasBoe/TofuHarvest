@@ -45,7 +45,7 @@ static var _mat: ShaderMaterial
 ## the outline pass.
 static func material() -> ShaderMaterial:
 	if _mat == null:
-		_mat = BuildingGen.material().duplicate() as ShaderMaterial
+		_mat = BuildingGen.plain_material().duplicate() as ShaderMaterial
 		_mat.next_pass = null
 		_mat.set_shader_parameter("timber", CHAR)
 		_mat.set_shader_parameter("soil", ASH)

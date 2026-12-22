@@ -358,6 +358,7 @@ func _die(t: Traveller) -> void:
 	t.sprite.frame = 0
 	t.sprite.offset = Vector2(-t.dead_tex.get_width() * 0.5, -1.0)
 	t.bar.visible = false
+	map.spearmen().fx.decay(t.sprite)
 	died.emit(t.name, t.pos)
 
 

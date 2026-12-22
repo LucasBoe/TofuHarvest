@@ -18,6 +18,8 @@ extends PlayerControls
 ##   the player; left-drag: box-select several, the player too); then right
 ##   click a building or someone (the player, a villager, a spearman): they
 ##   guard it. Selected with the player, they escort him where he rides.
+##   Double click a spearman: every man with his weapon, wherever they are; Shift:
+##   on top of those selected.
 ##   Right click an enemy - a monster or a nest - with the spearmen and/or
 ##   the player selected: they attack it (spearmen hunt a monster / poke a
 ##   nest; he charges and strikes with his torch: LordStrike).
@@ -55,6 +57,14 @@ var storage: Storage
 var storage_visit: StorageVisit
 ## The neighbouring hamlet's folk: the cursor talks over the one by the well.
 var hamlet_folk: HamletFolk
+## What lies about in a story's place to be taken (Neskon's village; null:
+## none): find_at(screen_pos), take_at(screen_pos), fetch_at(screen_pos,
+## spearmen) for the spearmen, and what a story has him
+## look at there: look_at_point(screen_pos) -> its key, "" for none.
+var finds: Node
+## Splintered Bog's great stone, with a choice by night (CircleRefuge; null:
+## none): find_at(screen_pos), take_at(screen_pos).
+var circle: Node
 ## The selection box (left-drag), on the level's HUD (screen pixels, like
 ## the mouse), under the UI layer and its ring.
 var box: SelectionBox
@@ -64,6 +74,10 @@ var box: SelectionBox
 ## player selected too) -> true if that took the order.
 var story_target: Callable
 var story_order: Callable
+## A story's right click on a villager with the lord selected (Splintered
+## Bog: a carpenter asked along to the Quarry): story_lead(worker, do) ->
+## true if the story takes it (`do` false: only asked, for the cursor).
+var story_lead: Callable
 ## The village is the player's to command (Chapter I: not until the lord is
 ## home): only then can its villagers and buildings be hovered and picked.
 var village_ours := true
@@ -77,6 +91,9 @@ var story_command: Callable
 var story_selected: Array[int] = []
 ## Dev (--spots=all): show every spot without holding Alt.
 var all_spots := false
+## The boat cursor's last answer (_boat_cursor): [key, kind] - a water path
+## is not looked for again until the cursor or the boat moves on a step.
+var _boat_cursor_memo := []
 ## The unit under the cursor: {kind: "spearman" / "villager" / "player",
 ## index, sprite}, or empty.
 var hover_unit := {}
@@ -92,6 +109,9 @@ var ring_spot := BuildSpots.NONE
 var settle := true
 ## Input prompts over the land (WorldPrompts; ours, made on first use).
 var prompts: WorldPrompts
+## The building sites' tags (SiteLabels sets itself): a click on one picks
+## its site.
+var site_tags: SiteLabels
 
 
 ## The world's parts these controls work on (after setup); the selection
@@ -108,6 +128,7 @@ func setup_world(p_map: Land, p_zones: Zones, p_spots: BuildSpots, p_zone_ring: 
 	lord.name = "LordStrike"
 	add_child(lord)
 	lord.setup(player, map.monsters(), map.nests())
+	lord.beasts = map.beasts()
 	box = SelectionBox.new()
 	box.name = "SelectionBox"
 	box.grid = rig.pixel_scale
@@ -137,6 +158,7 @@ func _process(delta: float) -> void:
 	# not a peg: the pegs stay up, without the focus outline.)
 	spots.unit_hovered = not hover_unit.is_empty()
 	_carry_prompt()
+	_climb_prompt()
 
 
 ## What a right click at `pos` would do (PlayerControls shows it as the
@@ -154,22 +176,36 @@ func _cursor_at(pos: Vector2) -> StringName:
 		return &"attack"
 	if _story_at(pos) != null and (not map.spearmen().selection().is_empty() or not story_selected.is_empty()):
 		return STORY_CURSOR
-	if _carry_index(hover_unit) >= 0:
+	if _lead_at(pos, false):
+		return &"talk"
+	if _carry_index(hover_unit) >= 0 or _down_man(hover_unit) >= 0:
 		return &"hand" # (carry home: no cursor of its own yet)
 	var target := _charge_at(pos)
 	if target != null:
 		return &"attack" if target is Nests.Nest else &"guard"
 	if _on_peg(pos):
 		return &"build_down" if _lmb_down.x >= 0.0 else &"build"
+	var boat_kind := _boat_cursor(pos)
+	if boat_kind != &"":
+		return boat_kind
+	if finds and not map.spearmen().selection().is_empty() and finds.fetch_under(pos):
+		return &"hand"
 	if not player.selected:
-		return &"walk" if not story_selected.is_empty() and ground_at(pos) != null else &"pointer"
+		return &"walk" if (not story_selected.is_empty() or not map.spearmen().selection().is_empty()) \
+			and ground_at(pos) != null else &"pointer"
 	var talker := hamlet_folk.talker_sprite() if hamlet_folk else null
 	if talker and UnitPicking.nearest(pos, [talker], rig.camera, PICK_SLACK) >= 0:
 		return &"talk"
-	if village_ours and not storage.pile_stack_at(pos, rig.camera).is_empty():
+	if circle and circle.find_at(pos):
+		return &"guard"
+	if finds and finds.find_at(pos) != null:
+		return &"hand"
+	if finds and finds.look_at_point(pos) != "":
+		return &"look"
+	if village_ours and not _pile_at(pos).is_empty():
 		return &"hand" # (pick a loose pile up: StorageVisit.pick_up)
 	var b := pick_building(pos)
-	if b and storage.storages().has(b):
+	if _stores(b):
 		return &"look"
 	if hover_unit.get("kind", "") == "player" or ground_at(pos) == null:
 		return &"pointer"
@@ -181,7 +217,7 @@ func _cursor_at(pos: Vector2) -> StringName:
 ## spearman lets go of him again.
 func select_player() -> void:
 	map.set_selected_building(null)
-	map.villagers().select_worker(-1)
+	map.drop_worker()
 	map.spearmen().select(-1)
 	story_selected.clear()
 	_let_go_outlaw()
@@ -208,8 +244,8 @@ func _escape() -> void:
 		player.selected = false
 		map.spearmen().select(-1)
 		story_selected.clear()
-	elif map.villagers().selected_worker() >= 0:
-		map.villagers().select_worker(-1)
+	elif map.picked_folk().selected_worker() >= 0:
+		map.drop_worker()
 	elif outlaws and outlaws.selected() >= 0:
 		outlaws.select(-1)
 	elif map.selected_building or map.selected:
@@ -234,9 +270,16 @@ func _mouse_moved(pos: Vector2) -> void:
 		map.set_hovered(map.cells[b.cell_id] if b else _cell_at(hit))
 
 
+## The man the last left click was on (null: none), and whether the press
+## under way is the second of a double click (_select_kind).
+var _clicked_man: Spearmen.Spearman
+var _double := false
+
+
 ## A left press beside the open ring only closes it; with the road tool it
 ## builds (Shift: removes).
 func _left_pressed(mb: InputEventMouseButton) -> bool:
+	_double = mb.double_click
 	if zone_ring.is_open():
 		close_ring()
 		return true
@@ -271,17 +314,48 @@ func _left_drag_end(_from: Vector2, _to: Vector2, shift: bool) -> void:
 ## the cell is selected and everyone let go of.
 func _left_click(pos: Vector2, shift: bool) -> void:
 	var sp := map.spearmen()
+	# The second click on a man: all of his kind (he may have walked on from
+	# under the cursor since the first).
+	var twice := _clicked_man if _double else null
+	_clicked_man = null
+	_double = false
+	if twice != null and sp.index_of(twice) >= 0:
+		sp.select_many(sp.of_arm(twice.arm, twice), shift)
+		sound.emit("plop_high")
+		return
 	# Units first: they stand in front of buildings and ground - but right
 	# on a building peg's post, the peg (_peg_at).
 	var on_peg := _peg_at(pos)
 	var u := {} if on_peg else pick_unit(pos)
 	var b := pick_building(pos) if u.is_empty() and not on_peg else null
+	if b == null and u.is_empty() and not on_peg and village_ours and site_tags != null:
+		b = site_tags.site_at(pos) # (a palisade's site has no building to click)
+	# A transport boat (Boats.CAPTAINED) under the cursor, units and
+	# buildings first: it is selected alone.
+	var fleet := _boats_at(pos) if u.is_empty() and b == null and not on_peg else null
+	var bt: Boats.Boat = fleet.pick(pos, rig.camera) if fleet else null
+	if bt != null:
+		_let_go_outlaw()
+		map.set_selected_building(null)
+		map.drop_worker()
+		map.spearmen().select(-1)
+		story_selected.clear()
+		player.selected = false
+		for f in map.folks(): # (one boat at a time, whosever)
+			if f.boats and f.boats != fleet:
+				f.boats.select(null)
+		fleet.select(bt)
+		sound.emit("plop_high")
+		return
+	for f in map.folks():
+		if f.boats:
+			f.boats.select(null)
 	if u.is_empty() and b == null and not on_peg:
 		u = _near_player(pos) # (a miss beside him: he was meant)
 	if u.get("kind", "") != "outlaw":
 		_let_go_outlaw()
 	if u.is_empty() and b == null:
-		map.villagers().select_worker(-1)
+		map.drop_worker()
 		story_selected.clear()
 		map.set_selected(_pick(pos))
 		if not (settle and _zone_click(pos)): # (the ring plops itself)
@@ -296,13 +370,14 @@ func _left_click(pos: Vector2, shift: bool) -> void:
 		"player":
 			if shift:
 				map.set_selected_building(null)
-				map.villagers().select_worker(-1)
+				map.drop_worker()
 				player.selected = not player.selected
 			else:
 				select_player()
 		"spearman":
 			map.set_selected_building(null)
-			map.villagers().select_worker(-1)
+			map.drop_worker()
+			_clicked_man = sp.man(u["index"])
 			if shift:
 				sp.toggle(u["index"])
 			else:
@@ -311,7 +386,7 @@ func _left_click(pos: Vector2, shift: bool) -> void:
 				sp.select(u["index"])
 		"story":
 			map.set_selected_building(null)
-			map.villagers().select_worker(-1)
+			map.drop_worker()
 			var k: int = u["index"]
 			if shift:
 				if story_selected.has(k):
@@ -326,11 +401,21 @@ func _left_click(pos: Vector2, shift: bool) -> void:
 			map.set_selected_building(null)
 			sp.select(-1)
 			story_selected.clear()
-			map.villagers().select_worker(u["index"]) # (lets go of the player)
+			(u["folk"] as Villagers).select_worker(u["index"]) # (lets go of the player)
+		"cart":
+			# An ox cart: its driver, or the station while nobody drives it.
+			story_selected.clear()
+			var w: Villagers.Worker = u["cart"].driver
+			if w != null and w.cart == u["cart"]:
+				map.set_selected_building(null)
+				sp.select(-1)
+				w.folk.select_worker(w.folk.index_of_worker(w))
+			else:
+				map.set_selected_building(u["cart"].station)
 		"outlaw":
 			# (Who he is, what he does: lets go of everyone else.)
 			map.set_selected_building(null)
-			map.villagers().select_worker(-1)
+			map.drop_worker()
 			sp.select(-1)
 			story_selected.clear()
 			player.selected = false
@@ -344,10 +429,15 @@ func _left_click(pos: Vector2, shift: bool) -> void:
 ## a nest) all of them attack it (_attack_click); else the spearmen guard
 ## what is under the cursor (_assign_click; Shift: every spearman), the
 ## player rides there (ride_click). Spearmen selected with him, given
-## nothing to guard, escort him.
+## nothing to guard, escort him; without him, they go there (_send_click).
 func _right_click(pos: Vector2, shift: bool) -> void:
 	close_ring()
+	if _boat_click(pos) or _trip_click(pos):
+		return
 	if _attack_click(pos, shift):
+		return
+	if _lead_at(pos, true):
+		sound.emit("plop_high")
 		return
 	# A story's own people selected: their order first (they go along with
 	# the spearmen's and his).
@@ -358,17 +448,223 @@ func _right_click(pos: Vector2, shift: bool) -> void:
 	if told and map.spearmen().selection().is_empty() and not player.selected:
 		sound.emit("plop_high")
 		return
+	# A story place's find (Neskon's village): the spearmen fetch it home,
+	# he rides along and packs what he can.
+	if finds and not map.spearmen().selection().is_empty() and finds.fetch_at(pos, map.spearmen().selection()):
+		if player.selected:
+			ride_click(pos)
+		sound.emit("plop_high")
+		return
 	var guarding := _assign_click(pos, shift)
 	if not player.selected:
+		if not guarding:
+			_send_click(pos, shift)
 		return
 	if not guarding:
 		var sp := map.spearmen()
 		for i in sp.selection():
-			if sp.man(i).charge != player:
-				sp.assign(i, player)
+			sp.assign(i, player, true) # (a new order each time: off with him, whatever they fight)
 	ride_click(pos)
 	if not guarding: # (else _assign_click plopped)
 		sound.emit("plop_high")
+
+
+## `b` is a storage of one of the settlements.
+func _stores(b: PlacedBuilding) -> bool:
+	return b != null and map.town_of(b).storage.storages().has(b)
+
+
+## The loose pile's stack at `pos`, whichever settlement's (Storage.pile_stack_at).
+func _pile_at(pos: Vector2) -> Array:
+	for t in map.settlements:
+		var stack := t.storage.pile_stack_at(pos, rig.camera)
+		if not stack.is_empty():
+			return stack
+	if map.ox_carts: # (an ox cart's load, spilled on the road)
+		return map.ox_carts.loose.pile_stack_at(pos, rig.camera)
+	return []
+
+
+## An ox carriers' station selected, a right click on another place's fire or
+## building: its cart drives there, or no more (OxCarts).
+func _trip_click(pos: Vector2) -> bool:
+	if map.ox_carts == null or map.selected_building == null:
+		return false
+	var c: Node3D = map.ox_carts.cart_at(map.selected_building)
+	var to := pick_building(pos) if c != null else null
+	if to == null or to.town == c.town or map.town_of(to).id != to.town:
+		return false
+	map.ox_carts.toggle_place(c, to.town)
+	sound.emit("plop_high")
+	return true
+
+
+## The settlement's boats one of which is under the cursor (else null).
+func _boats_at(pos: Vector2) -> Boats:
+	for f in map.folks():
+		if f.boats and f.boats.pick(pos, rig.camera) != null:
+			return f.boats
+	return null
+
+
+## Right clicks for boats (Boats, Villagers.boat_order): spearmen selected
+## and a transport boat under the cursor - they walk to it and go aboard;
+## a boat selected - on a storage or a loose pile by the water it lands
+## there and its captain loads the goods aboard, on open water it sails
+## there, on the ground it lands at the bank nearest (whoever is aboard
+## steps off, the goods are set down on the bank). False: not for boats.
+func _boat_click(pos: Vector2) -> bool:
+	var boats := map.boat_folk().boats
+	if boats == null:
+		return false
+	for f in map.folks():
+		if f.boats:
+			f.boats.spearmen = map.spearmen()
+			f.boats.lord = player
+			if f.boats.lord_boat != null:
+				boats = f.boats
+	# The lord aboard: a right click ashore, with the boat lying at a bank,
+	# takes him off there and on to it; out on the water he stays aboard.
+	if player.selected and boats.lord_boat != null:
+		var lb := boats.lord_boat
+		var at := boats.landing_of(lb)
+		var hit: Variant = ground_at(pos)
+		if at.is_finite() and hit != null and not map.generator.is_water(Vector2((hit as Vector3).x, (hit as Vector3).z), 0.05):
+			boats.lord_off(at)
+			return false # (on to ride_click: he rides there)
+		if map.spearmen().selection().is_empty():
+			return true
+	var men := map.spearmen().selection()
+	if not men.is_empty() or player.selected:
+		var aboard := boats.lord_boat != null
+		boats = _boats_at(pos)
+		if boats == null:
+			return false
+		var target := boats.pick(pos, rig.camera)
+		var went := boats.board_men(target, men) if not men.is_empty() else 0
+		if player.selected and not aboard and boats.board_lord(target, player):
+			went += 1
+		if went > 0:
+			sound.emit("plop_high")
+			show_walk(Vector3(boats.landing_of(target).x, 0.0, boats.landing_of(target).y))
+		return true
+	var vs := map.boat_folk()
+	boats = vs.boats
+	var b := boats.selected
+	if b == null or not boats.fleet.has(b):
+		return false
+	var hit: Variant = ground_at(pos)
+	# Goods to load: a storage, or a loose pile's stack.
+	var store := pick_building(pos)
+	if store and vs.storage.storages().has(store) and int(Boats.CARGO_CAP.get(b.kind, 0)) > 0:
+		var door := Storage.door(store)
+		if vs.boat_order(b, "load", door, store):
+			sound.emit("plop_high")
+			show_sail(Vector3(door.x, map.generator.surface_at(door), door.y))
+		return true
+	var stack := vs.storage.pile_stack_at(pos, rig.camera) if int(Boats.CARGO_CAP.get(b.kind, 0)) > 0 else []
+	if not stack.is_empty():
+		var pile: Storage.Pile = stack[0]
+		if vs.boat_order(b, "load", pile.pos, pile):
+			sound.emit("plop_high")
+			show_sail(stack[2])
+		return true
+	# A boatyard (any: its piers, shed, slip): there, into the slip or
+	# alongside.
+	var yard := _yard_under(pos, hit)
+	if yard:
+		var spot := boats.dock(b, yard, false)
+		if vs.boat_order(b, "dock", _yard_point(yard), yard):
+			sound.emit("plop_high")
+			if not spot.is_empty():
+				show_sail(Vector3(spot[0].x, boats.water_y(spot[0]), spot[0].y))
+		return true
+	if hit == null:
+		return true
+	var p: Vector3 = hit
+	var at := Vector2(p.x, p.z)
+	var kind := "sail" if map.generator.is_water(at, -0.05) else "land"
+	if kind == "sail":
+		var to := boats.clear_spot(b, at)
+		if to != at:
+			at = to
+			p = Vector3(at.x, p.y, at.y)
+	if vs.boat_order(b, kind, at):
+		sound.emit("plop_high")
+		show_sail(Vector3(p.x, boats.water_y(at) if kind == "sail" else p.y, p.z))
+	return true
+
+
+## What a right click at `pos` would have the selected boat do, as a
+## PixelCursor kind (as _boat_click takes it): the hand over goods it can
+## load, the pennant over water it can sail to or a bank it can land at,
+## the plain arrow where its captain could not go (no captain, no way
+## there). &"": no boat selected - the other rules decide.
+func _boat_cursor(pos: Vector2) -> StringName:
+	var boats := map.boat_folk().boats
+	if boats == null or player.selected or not map.spearmen().selection().is_empty():
+		return &""
+	var b := boats.selected
+	if b == null or not boats.fleet.has(b):
+		return &""
+	if not Boats.captained(b) or b.captain == null:
+		return &"pointer"
+	var vs := map.boat_folk()
+	var loads := int(Boats.CARGO_CAP.get(b.kind, 0)) > 0
+	var store := pick_building(pos)
+	if store and vs.storage.storages().has(store) and loads:
+		return _boat_cursor_for(b, "load", Storage.door(store), &"hand")
+	var stack := vs.storage.pile_stack_at(pos, rig.camera) if loads else []
+	if not stack.is_empty():
+		return _boat_cursor_for(b, "load", (stack[0] as Storage.Pile).pos, &"hand")
+	var hit: Variant = ground_at(pos)
+	var yard := _yard_under(pos, hit)
+	if yard:
+		return _boat_cursor_for(b, "dock", _yard_point(yard), &"sail")
+	if hit == null:
+		return &"pointer"
+	var at := Vector2((hit as Vector3).x, (hit as Vector3).z)
+	var kind := "sail" if map.generator.is_water(at, -0.05) else "land"
+	return _boat_cursor_for(b, kind, at, &"sail")
+
+
+## The boatyard under the cursor: picked (its shed, piers) or its footprint
+## holding the ground or water there (its slip). Any yard, ours or not.
+func _yard_under(pos: Vector2, hit: Variant) -> PlacedBuilding:
+	var cam := rig.camera
+	var boats := map.boat_folk().boats
+	var at := Vector2((hit as Vector3).x, (hit as Vector3).z) if hit != null else Vector2.INF
+	# (On another building's ground - a fishers hut's pier beside the yard,
+	# whose box the yard's reaches over - that one, not the yard.)
+	if at.is_finite():
+		var on := boats.building_at(at)
+		if on and on.def_id != "boatyard":
+			return null
+	var bd := map.pick_building(cam.project_ray_origin(pos), cam.project_ray_normal(pos))
+	if bd and bd.def_id == "boatyard":
+		return bd
+	if at.is_finite():
+		return boats.yard_at(at)
+	return null
+
+
+## A point inside `yard`'s footprint (Boats.yard_at finds it by this).
+func _yard_point(yard: PlacedBuilding) -> Vector2:
+	var c := Vector2.ZERO
+	for q in yard.footprint:
+		c += q
+	return c / maxf(yard.footprint.size(), 1.0) if not yard.footprint.is_empty() else Vector2(yard.node.global_position.x, yard.node.global_position.z)
+
+
+## `shows` if the boat would take the order (Villagers.can_order), else the
+## plain arrow - remembered while the spot and the boat stay on one step.
+func _boat_cursor_for(b: Boats.Boat, kind: String, to: Vector2, shows: StringName) -> StringName:
+	var key := [b, kind, Vector2i((to / 0.8).round()), Vector2i((b.pos / 2.0).round()), map.boat_folk().boats.cargo_total(b)]
+	if _boat_cursor_memo.size() == 2 and _boat_cursor_memo[0] == key:
+		return _boat_cursor_memo[1]
+	var kind_shown := shows if map.boat_folk().can_order(b, kind, to) else &"pointer"
+	_boat_cursor_memo = [key, kind_shown]
+	return kind_shown
 
 
 ## A story's target under the cursor (story_target), or null.
@@ -387,27 +683,54 @@ func _story_click(pos: Vector2) -> bool:
 	return true
 
 
+## The lord selected, a villager under the cursor the story asks along
+## (story_lead; `do`: the click itself).
+func _lead_at(pos: Vector2, do: bool) -> bool:
+	if not story_lead.is_valid() or not player.selected or map == null:
+		return false
+	var u := pick_unit(pos, ["villager"])
+	if u.get("kind", "") != "villager":
+		return false
+	return bool(story_lead.call((u["folk"] as Villagers).worker(u["index"]), do))
+
+
 ## The player rides to the spot - onto a storage, to its door to look in
 ## (its bubble opens there); onto a loose pile, to pack its good; onto a
 ## fallen villager, to carry them home.
 func ride_click(screen_pos: Vector2) -> void:
-	var fallen := _carry_index(pick_unit(screen_pos))
-	if fallen >= 0 and map.villagers().carry_home(fallen, player):
+	var under := pick_unit(screen_pos)
+	var fallen := _carry_index(under)
+	var folk: Villagers = under.get("folk")
+	if fallen < 0 and _down_man(under) >= 0 and map.spearmen().carry_back(_down_man(under), player):
 		storage_visit.end()
-		show_walk(map.villagers().worker(fallen).sprite.global_position)
+		_let_go_lord_attack()
+		show_walk(under.sprite.global_position)
+		return
+	if fallen >= 0 and folk.carry_home(fallen, player):
+		storage_visit.end()
+		show_walk(folk.worker(fallen).sprite.global_position)
+		return
+	if circle and circle.take_at(screen_pos):
+		_let_go_lord_attack()
+		return
+	if finds and finds.take_at(screen_pos):
+		_let_go_lord_attack()
 		return
 	# A loose pile's stack: he rides over and packs that good (no list).
-	var stack := storage.pile_stack_at(screen_pos, rig.camera) if village_ours else []
+	var stack := _pile_at(screen_pos) if village_ours else []
 	if not stack.is_empty():
 		_let_go_lord_attack()
 		storage_visit.pick_up(stack)
 		show_walk(stack[2])
 		return
 	var b := pick_building(screen_pos)
-	if b and storage.storages().has(b):
+	if _stores(b):
 		storage_visit.visit(b)
 		return
 	var hit: Variant = ground_at(screen_pos)
+	var rock := _rock_at(screen_pos)
+	if rock != null:
+		hit = rock.ways[0][0] # (no horse climbs: he waits at its foot)
 	if hit == null:
 		return
 	var p: Vector3 = hit
@@ -424,14 +747,28 @@ func _carry_index(u: Dictionary) -> int:
 	if not player.selected or u.get("kind", "") != "villager":
 		return -1
 	var i: int = u["index"]
-	return i if map.villagers().is_down(i) else -1
+	return i if (u["folk"] as Villagers).is_down(i) else -1
+
+
+## As _carry_index, for one of his own men lying unconscious
+## (Spearmen.is_down: Harl, Odo, Neskon).
+func _down_man(u: Dictionary) -> int:
+	if not player.selected or u.get("kind", "") != "spearman":
+		return -1
+	return u["index"] if map.spearmen().is_down(u["index"]) else -1
 
 
 ## "[RMB] Carry home" over the fallen villager under the cursor while the
 ## player is selected.
 func _carry_prompt() -> void:
 	var i := _carry_index(hover_unit) if enabled else -1
-	if i < 0:
+	var man := _down_man(hover_unit) if enabled and i < 0 else -1
+	var nurse := false # (soldiers alone selected: they stay by him, _assign_click)
+	if enabled and i < 0 and man < 0 and hover_unit.get("kind", "") == "spearman" \
+			and not map.spearmen().selection().is_empty() and map.spearmen().is_down(hover_unit["index"]):
+		man = hover_unit["index"]
+		nurse = true
+	if i < 0 and man < 0:
 		if prompts:
 			prompts.remove("carry_home")
 		return
@@ -439,7 +776,10 @@ func _carry_prompt() -> void:
 		prompts = WorldPrompts.new()
 		prompts.setup(get_parent() as Level)
 		get_parent().add_child(prompts)
-	prompts.put("carry_home", "[RMB] Carry home", map.villagers().worker(i).sprite, CARRY_LIFT)
+	if man >= 0:
+		prompts.put("carry_home", "[RMB] Look after him" if nurse else "[RMB] Carry him back", map.spearmen().man(man).sprite, CARRY_LIFT)
+		return
+	prompts.put("carry_home", "[RMB] Carry home", (hover_unit["folk"] as Villagers).worker(i).sprite, CARRY_LIFT)
 
 
 ## A selection box was dragged: the spearmen and the player in it are
@@ -454,7 +794,7 @@ func _finish_box(add: bool) -> void:
 		return
 	if not picked.is_empty() or with_player or not stories.is_empty():
 		map.set_selected_building(null)
-		map.villagers().select_worker(-1)
+		map.drop_worker()
 		_let_go_outlaw()
 		sound.emit("plop_high")
 	map.spearmen().select_many(picked, add)
@@ -493,7 +833,7 @@ func spearmen_in(r: Rect2) -> Array[int]:
 	var out: Array[int] = []
 	var sp := map.spearmen()
 	for i in sp.count():
-		if in_box(sp.man(i).sprite, r):
+		if in_box(sp.man(i).sprite, r) and not sp.not_ours.has(sp.man(i)):
 			out.append(i)
 	return out
 
@@ -566,6 +906,10 @@ func pick_unit(p: Vector2, kinds: Array = UNIT_KINDS) -> Dictionary:
 	var list := units_of(kinds)
 	var slack := PICK_SLACK if pick_building(p) == null else 0.0
 	var i := UnitPicking.nearest(p, list.map(func(u: Dictionary) -> Sprite3D: return u.sprite), rig.camera, slack)
+	if i < 0 and village_ours and map.ox_carts and slack > 0.0 and kinds.has("villager"):
+		var c: Node3D = map.ox_carts.pick(p, rig.camera)
+		if c != null:
+			return {"kind": "cart", "index": -1, "sprite": c.sprite, "cart": c}
 	return list[i] if i >= 0 else {}
 
 
@@ -575,13 +919,15 @@ func units_of(kinds: Array) -> Array[Dictionary]:
 	if kinds.has("spearman"):
 		var sp := map.spearmen()
 		for i in sp.count():
+			if sp.not_ours.has(sp.man(i)) or not sp.man(i).sprite.visible: # (or carried)
+				continue
 			out.append({"kind": "spearman", "index": i, "sprite": sp.man(i).sprite})
 	if kinds.has("villager") and village_ours:
-		var vs := map.villagers()
-		for i in vs.villager_count():
-			var w := vs.worker(i)
-			if w and w.sprite.visible:
-				out.append({"kind": "villager", "index": i, "sprite": w.sprite})
+		for vs in map.folks():
+			for i in vs.villager_count():
+				var w := vs.worker(i)
+				if w and w.sprite.visible:
+					out.append({"kind": "villager", "index": i, "sprite": w.sprite, "folk": vs})
 	if kinds.has("player") and player.sprite():
 		out.append({"kind": "player", "index": -1, "sprite": player.sprite()})
 	if kinds.has("story") and story_units.is_valid():
@@ -620,7 +966,7 @@ func _update_outlines() -> void:
 	for i in sp.selection():
 		targets.append([sp.man(i).sprite, true])
 		shown[sp.man(i).sprite] = true
-	var w := map.villagers().worker(map.villagers().selected_worker())
+	var w := map.picked_folk().worker(map.picked_folk().selected_worker())
 	if w and w.sprite.visible:
 		targets.append([w.sprite, true])
 		shown[w.sprite] = true
@@ -646,6 +992,14 @@ func _update_outlines() -> void:
 	elif not hover_unit.is_empty() and not shown.has(hover_unit.sprite):
 		targets.append([hover_unit.sprite, false])
 	view.set_sprite_outlines(targets)
+	# A transport boat under the cursor (nothing else there): its outline.
+	for f in map.folks():
+		var boats := f.boats
+		if boats == null:
+			continue
+		var over := hover_unit.is_empty() and map.hovered_building == null and not _mouse_over_ui \
+			and not _dragging and not zone_ring.is_open() and not map.road_tool
+		boats.set_hovered(boats.pick(_mouse_pos, rig.camera) if over else null)
 
 
 func _cell_at(hit: Variant) -> Cell:
@@ -654,6 +1008,21 @@ func _cell_at(hit: Variant) -> Cell:
 	var p: Vector3 = hit
 	var id := map.generator.cell_at(Vector2(p.x, p.z))
 	return map.cells[id] if id >= 0 and map.cells[id].playable else null
+
+
+## A right click on the ground with spearmen selected, not the player: they go
+## and stand there (Spearmen.send; Shift: every spearman). False if it was no
+## ground, or no one is selected.
+func _send_click(pos: Vector2, all := false) -> bool:
+	var sp := map.spearmen()
+	var hit: Variant = ground_at(pos)
+	if sp.selection().is_empty() or hit == null:
+		return false
+	var at := Vector2((hit as Vector3).x, (hit as Vector3).z)
+	sp.send(range(sp.count()) if all else Array(sp.selection()), at, true) # (held there: Spearman.hold)
+	show_walk(hit)
+	sound.emit("plop_high")
+	return true
 
 
 ## With spearmen selected: right-clicking a building or someone (another
@@ -669,9 +1038,12 @@ func _assign_click(screen_pos: Vector2, all := false) -> bool:
 	if target == null:
 		return false
 	var given := false
-	for i: int in (range(sp.count()) if all else chosen):
+	var men: Array = range(sp.count()) if all else Array(chosen)
+	if target is Spearmen.HUGE_ROCK: # (room on top for few: the archers first)
+		men = men.filter(func(i: int) -> bool: return sp.man(i).archer) + men.filter(func(i: int) -> bool: return not sp.man(i).archer)
+	for i: int in men:
 		if sp.man(i) != target: # (not the one it is)
-			sp.assign(i, target)
+			sp.assign(i, target, not (target is Nests.Nest))
 			given = true
 	if not given:
 		return false
@@ -687,6 +1059,9 @@ func _enemy_at(screen_pos: Vector2) -> Object:
 		return null
 	var cam := rig.camera
 	var m: Object = map.monsters().pick(screen_pos, cam)
+	if m != null:
+		return m
+	m = map.beasts().pick(screen_pos, cam)
 	if m != null:
 		return m
 	var o: Object = outlaws.pick(screen_pos, cam) if outlaws else null
@@ -753,7 +1128,7 @@ func _unit_feet(t: Object) -> Variant:
 		return (t as Spearmen.Spearman).sprite.global_position if map.spearmen().index_of(t) >= 0 else null
 	if t is Villagers.Worker:
 		var w := t as Villagers.Worker
-		return w.sprite.global_position if map.villagers().has_worker(w) and w.sprite.visible else null
+		return w.sprite.global_position if w.folk.has_worker(w) and w.sprite.visible else null
 	return null
 
 
@@ -766,12 +1141,59 @@ func _guardable_at(screen_pos: Vector2) -> Object:
 		"spearman":
 			return sp.man(u["index"])
 		"villager":
-			return map.villagers().worker(u["index"])
+			return (u["folk"] as Villagers).worker(u["index"])
 		"player":
 			return player
+		"cart":
+			return u["cart"]
 	var cam := rig.camera
 	var nest: Object = map.nests().pick(cam.project_ray_origin(screen_pos), cam.project_ray_normal(screen_pos))
-	return nest if nest != null else pick_building(screen_pos)
+	if nest != null:
+		return nest
+	var b := pick_building(screen_pos)
+	var rock := _rock_at(screen_pos)
+	if rock == null:
+		return b
+	# (A house standing before the rock is the house.)
+	var origin := cam.project_ray_origin(screen_pos)
+	var before := b != null and (b.node.global_position - origin).dot(cam.project_ray_normal(screen_pos)) \
+		< rock.ray_distance(origin, cam.project_ray_normal(screen_pos))
+	return b if before else rock
+
+
+## The huge rock under the cursor that soldiers can climb (else null).
+func _rock_at(screen_pos: Vector2) -> Spearmen.HUGE_ROCK:
+	var cam := rig.camera
+	var origin := cam.project_ray_origin(screen_pos)
+	var dir := cam.project_ray_normal(screen_pos)
+	var best: Spearmen.HUGE_ROCK = null
+	var best_d := INF
+	for rock: Spearmen.HUGE_ROCK in map.generator.rocks:
+		var d := rock.ray_distance(origin, dir)
+		if d < best_d:
+			best = rock
+			best_d = d
+	if best == null or not map.spearmen().climbable(best):
+		return null
+	var fog := map.fog_of_war()
+	return best if not fog.enabled or fog.explored(best.pos) else null
+
+
+## "[RMB] Climb" over the huge rock under the cursor while soldiers are
+## selected.
+func _climb_prompt() -> void:
+	var rock: Spearmen.HUGE_ROCK = null
+	if enabled and not map.generator.rocks.is_empty() and not _mouse_over_ui and not map.spearmen().selection().is_empty():
+		rock = _charge_at(_mouse_pos) as Spearmen.HUGE_ROCK
+	if rock == null:
+		if prompts:
+			prompts.remove("climb")
+		return
+	if prompts == null:
+		prompts = WorldPrompts.new()
+		prompts.setup(get_parent() as Level)
+		get_parent().add_child(prompts)
+	prompts.put("climb", "[RMB] Climb", rock.node, rock.node.mesh.get_aabb().end.y + 0.8)
 
 
 ## What a right click at the cursor would give the selected spearmen to
@@ -811,6 +1233,7 @@ func open_ring(id: int, spot := BuildSpots.NONE) -> bool:
 	spots.chosen = spot
 	zones.active = true
 	var at := c.centroid if spot == BuildSpots.NONE else Vector2(spot.x, spot.y)
+	zone_ring.notes = {"gatherers": Villagers.forage_note(map.find_props, at, map.generator.settings.cell_size)}
 	zone_ring.open(Vector3(at.x, map.generator.surface_at(at), at.y), opts, c.terrain_name())
 	sound.emit("plop_high")
 	return true

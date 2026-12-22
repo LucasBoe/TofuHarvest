@@ -40,6 +40,10 @@ extends Node3D
 ## turns on whoever struck him. Spearmen go for them on their own
 ## (Spearmen: an outlaw fighting within FOE_REACT) or sent (Spearmen.attack).
 ##
+## Soldiers of a rival faction (spawn_troop) fight here too: spearmen and
+## archers armed, drawn and as strong as our own (Spearmen.rival_sheet), no
+## leader among them - they fight to the last man and never sleep.
+##
 ## Look: Folk's sheet (Villagers.folk_sheet) in their dark cloth (LOOKS, as
 ## RoadHome.OUTLAWS - the leader's LEADER_LOOK), plus a row lying down (the
 ## standing frame on its back, head to the right): asleep (with the
@@ -73,6 +77,10 @@ const NAMES := ["Outlaw", "Cutthroat", "Deserter", "Raider", "Brigand", "Footman
 ## leader's.
 const WEAPONS := ["axe", "spear"]
 const LEADER_WEAPON := "axe"
+const SOLDIER_NAME := "Rival spearman"
+const ARCHER_NAME := "Rival archer"
+const SHIELD_NAME := "Rival shield-bearer"
+const AXE_NAME := "Rival axeman"
 
 ## Health: a man's, the leader's (a spearman has 20, the lord 40).
 const HEALTH := 30.0
@@ -104,6 +112,9 @@ const SIGHT_DARK := 3.5
 ## other outlaws already go for counts SPREAD farther per one of them.
 const ENGAGE := 14.0
 const LEASH := 18.0
+## Hit by an arrow he goes for the archer, this far off at most - past the
+## LEASH too.
+const SHOOTER := 22.0
 const RETARGET := 0.4
 const SPREAD := 1.4
 ## The roused band calms down after CALM s with no enemy within ENGAGE of
@@ -129,6 +140,8 @@ const FLEE_TIME := 6.0
 const YIELD_LEAVE := 40.0
 ## Too close to another of them: pushed apart (map units; per second).
 const ROOM := 0.5
+## The same in a fight, as the screen shows it (FightMotion.apart).
+const FIGHT_ROOM := 0.95
 const PUSH := 1.2
 ## After the man he went at fell or ran: the next of the band within FOLLOW_ON
 ## of the lord (lord_attack) - see also Spearmen.attack.
@@ -175,6 +188,19 @@ class Outlaw:
 	var sentry := false
 	## His weapon (a Villagers.WORK_KINDS row).
 	var kind := "axe"
+	## A rival faction's soldier (spawn_troop), one with a bow; his thrust's
+	## sheet row.
+	var soldier := false
+	var archer := false
+	## A soldier's arm (Villagers.KITS, as Spearman.arm); "": an outlaw.
+	var arm := ""
+	var shield: bool:
+		get: return arm == "shield" and not bare
+	## His shield smashed (Spearman.bare, dents).
+	var bare := false
+	var dents := 0
+	var aim := 1
+	var motion: FightMotion
 	var sprite: Sprite3D
 	var bar: Sprite3D
 	var zz: Sprite3D
@@ -210,6 +236,9 @@ class Outlaw:
 	var flee_left := 0.0
 	## The leader, beaten down and taken alive.
 	var taken := false
+	## Dead on the ground, decaying (FightFx.decay); nothing left of him.
+	var laid := false
+	var rotted := false
 
 
 var map: Land
@@ -317,6 +346,7 @@ func spawn_band(n: int, leader_at: Vector2, guard: Array = [], sleep: Array = []
 		var sh: Array = _sheet(look[0], look[1])
 		o.sprite = _make_sprite(sh)
 		o.bar_lift = sh[5]
+		o.motion = FightMotion.new(o.sprite)
 		add_child(o.sprite)
 		o.bar = Villagers.health_bar()
 		add_child(o.bar)
@@ -331,6 +361,61 @@ func spawn_band(n: int, leader_at: Vector2, guard: Array = [], sleep: Array = []
 	b.leader = b.men[0]
 	_bands.append(b)
 	return b
+
+
+## A rival faction's troop round `at`, facing map direction `ahead`: `spears`
+## men in a line, `bows` archers in a line behind them.
+func spawn_troop(spears: int, bows: int, at: Vector2, ahead: Vector2) -> Band:
+	var b := Band.new()
+	b.center = at
+	var front := ahead.normalized()
+	for i in spears + bows:
+		reinforce(b, "bow" if i >= spears else "spear", line_spot(at, front, i, spears, bows), front)
+	_bands.append(b)
+	return b
+
+
+## One more soldier with `arm` (Villagers.KITS) for troop `b` at `at`, facing `front`.
+func reinforce(b: Band, arm: String, at: Vector2, front: Vector2) -> Outlaw:
+	var o := Outlaw.new()
+	o.band = b
+	o.soldier = true
+	o.sentry = true
+	o.archer = arm == "bow"
+	o.arm = arm
+	o.name = {"bow": ARCHER_NAME, "shield": SHIELD_NAME, "axe": AXE_NAME}.get(arm, SOLDIER_NAME)
+	o.kind = "spear" if o.shield else arm
+	o.max_health = float(Spearmen.HEALTH.get(arm, Spearmen.MAX_HEALTH))
+	o.health = o.max_health
+	o.damage = Spearmen.ARROW_DAMAGE if o.archer else Spearmen.FOE_DAMAGE
+	o.home = paths.walkable_position(at)
+	o.bed = o.home
+	o.look = front
+	var sh := spearmen.rival_sheet(arm)
+	o.sprite = _make_sprite(sh)
+	o.sprite.offset.y = -float(sh[6])
+	o.sprite.modulate = Villagers.SPEC_LIGHT
+	o.motion = FightMotion.new(o.sprite)
+	o.bar_lift = sh[5]
+	add_child(o.sprite)
+	o.bar = Villagers.health_bar()
+	add_child(o.bar)
+	o.zz = Villagers.sleep_mark()
+	o.sprite.add_child(o.zz)
+	o.pos = o.home
+	_place(o)
+	b.men.append(o)
+	_all.append(o)
+	return o
+
+
+## Man i's place in a troop drawn up round `at`, facing `front`: the spears
+## in a line, the bows in one behind.
+static func line_spot(at: Vector2, front: Vector2, i: int, spears: int, bows: int) -> Vector2:
+	var bow := i >= spears
+	var n := bows if bow else spears
+	var k := i - spears if bow else i
+	return at + front.orthogonal() * (k - (n - 1) * 0.5) * 1.6 - front * (2.6 if bow else 0.0)
 
 
 ## `n` spots: those given, then more spread round them (none given: round
@@ -458,6 +543,11 @@ func fighting(o: Object) -> bool:
 	return targetable(o) and (o as Outlaw).state in [St.FIGHT, St.STRIKE]
 
 
+## Those fighting (going for someone, striking).
+func fighters() -> Array[Outlaw]:
+	return _all.filter(func(o: Outlaw) -> bool: return o.state in [St.FIGHT, St.STRIKE])
+
+
 ## The nearest outlaw fighting within `r` of `p`, else null (Spearmen: go
 ## for him).
 func fighter_near(p: Vector2, r: float) -> Outlaw:
@@ -474,14 +564,19 @@ func fighter_near(p: Vector2, r: float) -> Outlaw:
 
 ## The nearest of `o`'s band (else of any band) to go for within `r` of
 ## `p` - asleep or not (the fight goes on: Spearmen.attack, lord_attack).
-func next_near(o: Object, p: Vector2, r: float) -> Outlaw:
+## (`extra`: -> how much farther one counts.)
+func next_near(o: Object, p: Vector2, r: float, extra := Callable()) -> Outlaw:
 	var band: Band = (o as Outlaw).band if o is Outlaw else null
 	var best: Outlaw = null
-	var best_d := r
+	var best_d := INF
 	for x in _all:
 		if not targetable(x) or (band != null and x.band != band):
 			continue
 		var d := x.pos.distance_to(p)
+		if d > r:
+			continue
+		if extra.is_valid():
+			d += float(extra.call(x))
 		if d < best_d:
 			best = x
 			best_d = d
@@ -505,14 +600,33 @@ func hurt(o: Object, amount: float, from := Vector2.INF, by: Object = null) -> v
 	if amount <= 0.0 or not targetable(o):
 		return
 	var x := o as Outlaw
-	x.health -= amount
 	x.hit_by = by
+	var caught := false
+	if x.shield and by is Spearmen.Spearman and (by as Spearmen.Spearman).archer:
+		caught = from.is_finite() and x.state != St.SLEEP
+	var smashed := x.shield and Spearmen.arm_of(by) == "axe"
+	x.health -= amount * Spearmen.factor(by, x)
 	damaged.emit(x.pos)
-	if from.is_finite() and x.state != St.SLEEP:
+	if from.is_finite() and x.state != St.SLEEP and not caught:
 		# Knocked back a little (never off walkable ground).
 		var to := x.pos + (x.pos - from).normalized() * 0.12
 		if paths.walkable_position(to) == to:
 			x.pos = to
+	if from.is_finite():
+		var dir := x.pos - from
+		if caught:
+			spearmen._stops(x.motion, x.sprite.position, dir)
+		else:
+			x.motion.hit(dir, get_viewport().get_camera_3d())
+			spearmen.fx.blood(x.sprite.position, dir)
+		if x.health <= 0.0 and x.state != St.SLEEP:
+			x.motion.topple(dir, get_viewport().get_camera_3d())
+	if smashed and x.health > 0.0:
+		x.dents += 1
+		if x.dents >= Spearmen.SMASH:
+			x.bare = true
+			x.sprite.texture = spearmen.rival_sheet("sword")[0]
+			spearmen.shatter(x.sprite.position, x.pos - from if from.is_finite() else Vector2.ZERO)
 	_rouse(x.band)
 	if x.state == St.SLEEP:
 		var t := _rng.randf_range(WAKE_HIT.x, WAKE_HIT.y)
@@ -629,7 +743,7 @@ func _process(delta: float) -> void:
 	for b in _bands:
 		_band_tick(b, delta, foes)
 	for o in _all:
-		if o.state == St.GONE:
+		if o.state == St.GONE or o.rotted:
 			continue
 		_think(o, delta, foes)
 		_separate(o, delta)
@@ -653,7 +767,7 @@ func _foes() -> Array:
 	if player and player.sprite() and player.health > 0.0:
 		out.append([player, player.map_position(), true, true])
 	if villagers:
-		var vs := villagers.outdoor()
+		var vs := map.outdoor()
 		for w: Object in vs:
 			out.append([w, vs[w], false, false])
 	return out
@@ -679,6 +793,11 @@ func _band_tick(b: Band, delta: float, foes: Array) -> void:
 	if b.calm_t > CALM:
 		b.alarm = false
 		b.calm_t = 0.0
+
+
+## Rouses `band` now (it goes for any enemy in reach).
+func alarm(band: Band) -> void:
+	_rouse(band)
 
 
 func _rouse(b: Band) -> void:
@@ -753,7 +872,7 @@ func _guard(o: Outlaw, delta: float, foes: Array) -> void:
 	if not o.band.alarm and _sees(o, foes):
 		_rouse(o.band)
 	if o.band.alarm:
-		var t: Variant = _nearest(o, foes, ENGAGE, false)
+		var t: Variant = _pick(o, foes)
 		if t != null:
 			o.target = t
 			o.retarget = RETARGET
@@ -790,10 +909,14 @@ func _sees(o: Outlaw, foes: Array) -> bool:
 
 ## The nearest enemy within `r` of him (`armed` only: no villagers), within
 ## LEASH of his guard spot; spread: one others go for counts SPREAD farther
-## per one of them. Null if none.
+## per one of them. Null if none. The lord only with none of his men in
+## reach (the user, 2026-12-22: "enemy units should target the other units in
+## range and not the lord").
 func _nearest(o: Outlaw, foes: Array, r: float, armed: bool) -> Variant:
 	var best: Variant = null
 	var best_d := INF
+	var lord_d := INF
+	var men := false
 	for f: Array in foes:
 		if armed and not f[2]:
 			continue
@@ -805,12 +928,31 @@ func _nearest(o: Outlaw, foes: Array, r: float, armed: bool) -> Variant:
 		for x in o.band.men:
 			if x != o and x.target == f[0] and x.state in [St.FIGHT, St.STRIKE]:
 				score += SPREAD
+		if o.archer and f[0] is Spearmen.Spearman and (f[0] as Spearmen.Spearman).shield:
+			score += Spearmen.SHIELD_SHY # (the arrow would do little)
 		if f[0] == o.hit_by:
 			score -= SPREAD * 1.5 # (whoever struck him first)
-		if score < best_d:
+		if f[0] == player:
+			lord_d = score
+		elif score < best_d:
 			best = f[0]
 			best_d = score
-	return best
+		if f[0] is Spearmen.Spearman:
+			men = true
+	return player if lord_d < best_d and not men else best
+
+
+## Whom he goes for: the archer whose arrow hit him (within SHOOTER), if he
+## fights hand to hand and has no one at hand (Spearmen.AT_HAND) - else the
+## nearest (_nearest).
+func _pick(o: Outlaw, foes: Array) -> Variant:
+	var by := o.hit_by as Spearmen.Spearman
+	if by != null and by.archer and not o.archer:
+		var at := _foe_pos(by, foes)
+		if at.is_finite() and o.pos.distance_to(at) <= SHOOTER \
+				and not foes.any(func(f: Array) -> bool: return o.pos.distance_to(f[1]) <= Spearmen.AT_HAND):
+			return by
+	return _nearest(o, foes, ENGAGE, false)
 
 
 ## Where enemy `t` stands (INF: gone - dead, carried, home).
@@ -831,7 +973,7 @@ func _fight(o: Outlaw, delta: float, foes: Array) -> void:
 	var at := _foe_pos(o.target, foes) if o.target != null else Vector2.INF
 	if o.retarget <= 0.0 or not at.is_finite():
 		o.retarget = RETARGET
-		var t: Variant = _nearest(o, foes, ENGAGE, false)
+		var t: Variant = _pick(o, foes)
 		if t == null:
 			o.target = null
 			o.state = St.GUARD
@@ -839,8 +981,9 @@ func _fight(o: Outlaw, delta: float, foes: Array) -> void:
 			return
 		o.target = t
 		at = _foe_pos(t, foes)
+	at = _in_reach(o, at)
 	var d := o.pos.distance_to(at)
-	if d <= START:
+	if d <= (Spearmen.BOW_RANGE if o.archer else (Spearmen.start_of(o.arm, Spearmen.arm_of(o.target)) if o.soldier else START)):
 		_face(o, at - o.pos)
 		if o.cooldown <= 0.0:
 			o.state = St.STRIKE
@@ -849,15 +992,18 @@ func _fight(o: Outlaw, delta: float, foes: Array) -> void:
 		return
 	if at.distance_to(o.goal) > REPLAN or o.path_i >= o.path.size():
 		_set_out(o, paths.walkable_position(at))
-	_walk(o, RUN, delta)
+	_walk(o, Spearmen.RUN if o.soldier else RUN, delta) # (soldiers: as our men)
 
 
 ## A blow under way (the work row of his weapon); it lands on its hit frame
 ## if his man is still within REACH.
 func _strike(o: Outlaw, delta: float) -> void:
 	o.act_t += delta
+	if o.soldier:
+		_soldier_strike(o)
+		return
 	var w: Array = villagers.work_frame_at(o.kind, o.act_t)
-	var at := _target_pos(o.target)
+	var at := _in_reach(o, _target_pos(o.target))
 	if at.is_finite():
 		_face(o, at - o.pos)
 	if not o.hit and int(w[1]) >= Villagers.work_hit_frame(o.kind):
@@ -869,6 +1015,101 @@ func _strike(o: Outlaw, delta: float) -> void:
 		o.cooldown = COOLDOWN + _rng.randf() * COOLDOWN_JITTER
 
 
+## A soldier's thrust or shot, timed and aimed as our own men's (Spearmen).
+func _soldier_strike(o: Outlaw) -> void:
+	var at := _in_reach(o, _target_pos(o.target))
+	var cam := get_viewport().get_camera_3d()
+	var fps := Spearmen.BOW_FPS if o.archer else Spearmen.STAB_FPS
+	if at.is_finite() and not o.hit:
+		_face(o, at - o.pos)
+		if cam:
+			o.aim = spearmen.aim_row(o.sprite.position, _body_of(o.target, at), cam)
+	if at.is_finite() and not o.hit and not o.archer \
+			and o.pos.distance_to(at) > Spearmen.room_of(o.arm, Spearmen.arm_of(o.target)):
+		# The last step in, as our men take it (Spearmen._stab).
+		var next := o.pos + (at - o.pos).limit_length(Spearmen.RUN * Spearmen.pace_of(o) * get_process_delta_time())
+		if paths.walkable_position(next) == next:
+			o.pos = next
+			_place(o)
+	if not o.hit and int(o.act_t * fps) >= Spearmen.FRAMES - 1:
+		o.hit = true
+		if at.is_finite() and o.archer:
+			_loose(o, at, cam)
+		elif at.is_finite() and o.pos.distance_to(at) <= Spearmen.reach_of(o.arm, Spearmen.arm_of(o.target)):
+			if o.arm == "axe":
+				_swing(o)
+			else:
+				_deal(o, o.target)
+	if o.act_t >= Spearmen.FRAMES / fps + Spearmen.STAB_HOLD:
+		o.state = St.FIGHT
+		o.cooldown = Spearmen.BOW_COOLDOWN + (_rng.randf() - 0.5) * Spearmen.BOW_JITTER if o.archer \
+			else Spearmen.FOE_COOLDOWN + _rng.randf() * Spearmen.SOLDIER_JITTER
+
+
+## A rival axeman's swing, all round him: our men within reach, the lord too,
+## and whoever he went for.
+func _swing(o: Outlaw) -> void:
+	o.motion.spin()
+	spearmen.fx.swing(o.sprite.position, Spearmen.SWING, o.sprite.flip_h)
+	if not (o.target is Spearmen.Spearman):
+		_deal(o, o.target)
+	if o.target != player and player.map_position().distance_to(o.pos) <= Spearmen.SWING:
+		_deal(o, player)
+	spearmen.swept(o, Spearmen.SWING)
+
+
+## Our archer s's arrow (loosed at `foe` from `from`), now at `at` (world):
+## whether a rival shield-bearer catches it (as Spearmen.catch_arrow).
+func catch_arrow(at: Vector3, foe: Object, from: Vector2, s: Spearmen.Spearman) -> bool:
+	for x in _all:
+		if x != foe and x.shield and targetable(x) and x.state != St.SLEEP and Spearmen.catches(x.sprite.position, at):
+			hurt(x, Spearmen.ARROW_DAMAGE, from, s)
+			return true
+	return false
+
+
+## Our axeman s swings: everyone within `r` of him that can be gone for.
+func swept(s: Spearmen.Spearman, r: float) -> void:
+	for x: Outlaw in _all.duplicate():
+		if targetable(x) and x.pos.distance_to(s.pos) <= r:
+			hurt(x, Spearmen.FOE_DAMAGE, s.pos, s)
+
+
+## The middle of a man standing at map point `p` (world).
+func _body_at(p: Vector2) -> Vector3:
+	return Vector3(p.x, map.generator.walk_at(p) + 6.0 * CameraController.SPRITE_PIXEL, p.y)
+
+
+## Where o has to stand at to strike his man: one up on a huge rock he strikes
+## at from its foot (an archer shoots him where he is).
+func _in_reach(o: Outlaw, at: Vector2) -> Vector2:
+	if o.archer or not at.is_finite() or not (o.target is Spearmen.Spearman) or (o.target as Spearmen.Spearman).perch == null:
+		return at
+	return spearmen.foot_of(o.target)
+
+
+## The middle of enemy `t`, standing at map point `p` - or up on a huge rock.
+func _body_of(t: Object, p: Vector2) -> Vector3:
+	if t is Spearmen.Spearman and (t as Spearmen.Spearman).perch != null:
+		return (t as Spearmen.Spearman).way_pos + Vector3.UP * 6.0 * CameraController.SPRITE_PIXEL
+	return _body_at(p)
+
+
+## A rival archer's arrow at his man standing at `at`: it follows him, and
+## strikes if he is still there.
+func _loose(o: Outlaw, at: Vector2, cam: Camera3D) -> void:
+	var foe := o.target
+	var from := o.pos
+	var up := cam.global_basis.y if cam else Vector3.UP
+	spearmen.arrows.shoot(o.sprite.position + up * Spearmen.BODY_PX * CameraController.SPRITE_PIXEL, _body_of(foe, at),
+		func() -> Variant:
+			var p := _target_pos(foe)
+			return _body_of(foe, p) if p.is_finite() else null,
+		func() -> void: _deal(o, foe),
+		func(p: Vector3) -> bool: return spearmen.catch_arrow(p, foe, from, o))
+	spearmen.struck.emit("snap", o.pos)
+
+
 ## Where enemy `t` is now (INF: gone).
 func _target_pos(t: Object) -> Vector2:
 	if t == null or not is_instance_valid(t):
@@ -876,10 +1117,10 @@ func _target_pos(t: Object) -> Vector2:
 	if t == player:
 		return player.map_position()
 	if t is Spearmen.Spearman:
-		return (t as Spearmen.Spearman).pos if spearmen.index_of(t) >= 0 else Vector2.INF
+		return (t as Spearmen.Spearman).pos if spearmen.index_of(t) >= 0 and not (t as Spearmen.Spearman).down else Vector2.INF
 	if t is Villagers.Worker:
 		var w := t as Villagers.Worker
-		return w.pos if villagers.outdoor().has(w) else Vector2.INF
+		return w.pos if map.outdoor().has(w) else Vector2.INF
 	return Vector2.INF
 
 
@@ -892,9 +1133,9 @@ func _deal(o: Outlaw, t: Object) -> void:
 		if lord_target == null and not busy and not player.is_moving() and not player.is_striking():
 			lord_attack(o)
 	elif t is Spearmen.Spearman:
-		spearmen.hurt(t, o.damage)
+		spearmen.hurt(t, o.damage, o.pos, o)
 	elif t is Villagers.Worker:
-		villagers.hurt(t, o.damage)
+		map.hurt_villager(t, o.damage)
 
 
 ## Seconds of one blow (its tool's work cycle: Villagers.WORK_TIMES).
@@ -1018,6 +1259,7 @@ func _walk(o: Outlaw, speed: float, delta: float) -> bool:
 	if o.path_i >= o.path.size():
 		return true
 	var here := o.pos
+	speed *= Spearmen.pace_of(o)
 	var step := speed * delta * map.overlay.walk_factor(here)
 	var allowed := step
 	while o.path_i < o.path.size():
@@ -1040,15 +1282,22 @@ func _walk(o: Outlaw, speed: float, delta: float) -> bool:
 ## Those standing (not walking a path) step apart from another of them too
 ## close.
 func _separate(o: Outlaw, delta: float) -> void:
-	if o.state not in [St.FIGHT, St.STRIKE, St.GUARD] or o.moving:
+	if o.state not in [St.FIGHT, St.STRIKE, St.GUARD] or (o.moving and not o.soldier):
 		return
 	var push := Vector2.ZERO
+	var cam := get_viewport().get_camera_3d()
 	for x in _all:
 		if x == o or x.state in [St.DOWN, St.GONE, St.SLEEP]:
 			continue
 		var d := o.pos - x.pos
-		if d.length() < ROOM:
+		if d.length() < ROOM or (o.state != St.GUARD and FightMotion.apart(d, cam) < (Spearmen.ASIDE_WALK if o.moving else FIGHT_ROOM)):
 			push += d.normalized() if d.length() > 0.01 else Vector2.from_angle(_all.find(o) * 2.4)
+	if o.soldier and not o.moving and o.state != St.GUARD:
+		# (From our men too, as they do from him: Spearmen._keep_room.)
+		for s: Spearmen.Spearman in map.spearmen().people():
+			var d := o.pos - s.pos
+			if d.length() < 2.0 and d.length() > 0.01 and FightMotion.apart(d, cam) < Spearmen.FOE_APART:
+				push += d.normalized()
 	if push == Vector2.ZERO:
 		return
 	var to := o.pos + push.normalized() * PUSH * delta
@@ -1076,7 +1325,31 @@ func _face(o: Outlaw, dir: Vector2) -> void:
 		o.sprite.flip_h = sx < 0.0
 
 
-func _animate(o: Outlaw, _delta: float, cam: Camera3D) -> void:
+func _animate(o: Outlaw, delta: float, cam: Camera3D) -> void:
+	if o.state == St.STRIKE:
+		var at := _target_pos(o.target)
+		if at.is_finite():
+			var k := 0.0
+			if o.soldier:
+				k = Spearmen.strike_part(o.act_t, Spearmen.BOW_FPS if o.archer else Spearmen.STAB_FPS)
+			elif o.hit:
+				k = 1.5
+			o.motion.strike(at - o.pos, k, cam, o.archer)
+	var was_falling := o.motion.falling()
+	o.motion.tick(delta)
+	if o.motion.falling():
+		return # (off his feet: not down yet)
+	var blood: MeshInstance3D = null
+	if was_falling and o.sprite.visible:
+		spearmen.fx.dust(o.sprite.position)
+		if not o.taken:
+			blood = spearmen.fx.stain(o.sprite.position)
+	if o.state == St.DOWN and not o.taken and not o.laid:
+		o.laid = true
+		spearmen.fx.decay(o.sprite, blood, func() -> void:
+			o.rotted = true
+			if _sel == o:
+				select(-1))
 	var sh: Array = o.sprite.get_meta("sheet")
 	var lie_row: int = sh[2]
 	var lying := o.state in [St.SLEEP, St.DOWN]
@@ -1091,6 +1364,9 @@ func _animate(o: Outlaw, _delta: float, cam: Camera3D) -> void:
 		# Getting up: bent, then up (the put-down row, played back).
 		var k := clampi(int((1.0 - o.rise_t / RISE_TIME) * Villagers.FRAMES), 0, Villagers.FRAMES - 1)
 		o.sprite.frame = Villagers.ROW_PUT * Villagers.FRAMES + (Villagers.FRAMES - 1 - k)
+	elif o.state == St.STRIKE and o.soldier:
+		o.sprite.frame = o.aim * Spearmen.FRAMES \
+			+ mini(int(o.act_t * (Spearmen.BOW_FPS if o.archer else Spearmen.STAB_FPS)), Spearmen.FRAMES - 1)
 	elif o.state == St.STRIKE:
 		o.sprite.frame = int(villagers.work_frame_at(o.kind, o.act_t)[0])
 	elif o.moving:
@@ -1210,7 +1486,7 @@ func describe(index: int) -> Dictionary:
 			text = "Beaten down. Taken alive." if o.taken else "Fallen."
 		_:
 			text = "On watch." if not o.band.alarm else "Looking for the enemy."
-	var job := "Outlaw leader" if o.leader else "Outlaw"
+	var job := "Outlaw leader" if o.leader else ("Soldier of a rival lord" if o.soldier else "Outlaw")
 	if targetable(o):
 		job += " · [RMB] with your men: attack"
 	return {"name": o.name, "job": job, "text": text}

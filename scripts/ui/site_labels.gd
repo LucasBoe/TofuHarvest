@@ -1,13 +1,21 @@
 class_name SiteLabels
 extends Control
 ## A tag over every building site (Construction.sites): what is being built
-## there - its name - and, while the cursor is on the site (its footprint,
+## there - its name - or mended (a palisade's breach, a building beasts have
+## damaged) and, while the cursor is on the site (its footprint,
 ## flag or tag), how far along it is under it: a thin bar (the units
 ## hammered in, gold; set down and still to hammer in, brown) and what it is
 ## waiting on ("Needs 2 wood", "Waiting for a carpenter", ...). It hangs
-## LIFT m over the site and follows it as the camera moves; hidden while the
+## LIFT m over the site (a damaged building's over its health bar) and
+## follows it as the camera moves. A site that can't be finished because the
+## store has none of something it still needs (and none is on the way) says so
+## unasked, over its name: a red popup with the material's icon, "No reed" (the
+## user, 2026-12-22: "strong visible popups"). Hidden while the
 ## site is behind the camera, in a cutscene or a talk, and while the build
-## ring is open (it would sit on it).
+## ring is open (it would sit on it). The site put first
+## (Construction.put_first) - a mend too - wears a small gold mark before its
+## name; a left click on a tag picks its site (site_at: a palisade's has no
+## building to click - its stretch in the middle picks it too).
 ##   SiteLabels.add_to(level)   # (the level has `construction`)
 
 const LIFT := 2.6
@@ -22,6 +30,15 @@ const DELIVERED := Color("7a5634")
 ## from the tag down to its foot (px).
 const HOVER_PAD := 4.0
 const HOVER_POLE := 8.0
+## The red popup: shown once a material has been missing this long (s, so a
+## store that dips to none for a moment doesn't flash it), hopping HOP px
+## every HOP_EVERY s.
+const SHORT_AFTER := 1.5
+const HOP := 3.0
+const HOP_EVERY := 1.6
+const HOP_TIME := 0.35
+const SHORT_BG := Color("a8322c")
+const SHORT_RIM := Color("f0a03c")
 
 var level: Level
 var _tags := {} # PlacedBuilding -> Tag
@@ -33,6 +50,11 @@ class Tag:
 	var status: Label
 	## The bar as drawn: [built px, delivered px].
 	var drawn := Vector2i(-1, -1)
+	var broken := false # (badly damaged when it was made)
+	var first := false # (put first when it was made)
+	var popup: PanelContainer # what the store has none of (red)
+	var short_said := "" # the materials the popup names
+	var short_since := -1.0 # missing since (s; -1: nothing is)
 
 
 static func add_to(p_level: Level) -> SiteLabels:
@@ -46,13 +68,19 @@ static func add_to(p_level: Level) -> SiteLabels:
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if level.world_input is MapControls:
+		(level.world_input as MapControls).site_tags = self
 	# After the pixel view has snapped its camera: no lag behind the image.
 	process_priority = level.pixel_view.process_priority + 5
 
 
 func _process(_delta: float) -> void:
-	var c := level.get("construction") as Construction
-	var sites: Array[PlacedBuilding] = c.sites() if c else ([] as Array[PlacedBuilding])
+	var sites: Array[PlacedBuilding] = []
+	if level.map:
+		for town: Settlement in level.map.settlements:
+			if town.construction:
+				sites.append_array(town.construction.sites())
+				sites.append_array(town.construction.repairs())
 	for b: PlacedBuilding in _tags.keys():
 		if not sites.has(b) or not is_instance_valid(b.node):
 			(_tags[b] as Tag).box.queue_free()
@@ -71,10 +99,20 @@ func _process(_delta: float) -> void:
 		if not is_instance_valid(b.node):
 			continue
 		var t: Tag = _tags.get(b)
+		var broken: bool = level.map.damage.broken(b)
+		var first: bool = level.map.town_of(b).construction.is_first(b)
+		if t != null and (t.broken != broken or t.first != first): # (worse now: another name; put first or not)
+			t.box.queue_free()
+			t = null
 		if t == null:
 			t = _make(b)
+			t.broken = broken
+			t.first = first
 			_tags[b] = t
 		var at := b.node.global_position + Vector3.UP * LIFT
+		var over: Vector3 = level.map.damage.bar_top(b) # (a damaged one's: over its health bar)
+		if over != Vector3.INF:
+			at = over
 		t.box.visible = not hide and not cam.is_position_behind(at)
 		if not t.box.visible:
 			continue
@@ -85,7 +123,11 @@ func _process(_delta: float) -> void:
 				or (absf(mouse.x - foot.x) <= HOVER_POLE and mouse.y >= top.y and mouse.y <= foot.y + HOVER_PAD))
 		t.bar.visible = on
 		t.status.visible = on
-		var info := c.site_info(b)
+		var town: Settlement = level.map.town_of(b)
+		var info: Dictionary = town.construction.site_info(b)
+		var work_site := not info.is_empty() # (not a damaged building's mending)
+		if not work_site:
+			info = town.construction.repair_info(b)
 		var total := maxi(int(info.get("total", 0)), 1)
 		var fill := BAR_W - 2
 		var built := roundi(fill * float(info.get("built", 0)) / total)
@@ -95,11 +137,17 @@ func _process(_delta: float) -> void:
 			t.drawn = drawn
 			t.bar.texture = _bar(drawn.x, drawn.y)
 		if on:
-			t.status.text = _status(info)
+			t.status.text = status(info, town)
+		_show_short(t, short_of(info, town) if work_site else {})
 		t.box.reset_size()
 		var size := t.box.get_combined_minimum_size()
-		# (The name keeps its place: the bar hangs under it when shown.)
-		var name_h := (t.box.get_child(0) as Control).get_combined_minimum_size().y
+		# (The name keeps its place: the bar hangs under it, the popup sits over
+		# it when shown.)
+		var name_h := (t.box.get_child(1) as Control).get_combined_minimum_size().y
+		if t.popup.visible:
+			name_h += t.popup.get_combined_minimum_size().y + t.box.get_theme_constant("separation")
+			var hop := fmod(Time.get_ticks_msec() / 1000.0, HOP_EVERY) / HOP_TIME
+			name_h += roundf(sin(hop * PI) * HOP) if hop < 1.0 else 0.0
 		t.box.position = (top - Vector2(size.x * 0.5, name_h)).round()
 
 
@@ -109,9 +157,43 @@ func _make(b: PlacedBuilding) -> Tag:
 	t.box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	t.box.add_theme_constant_override("separation", 1)
 	t.box.alignment = BoxContainer.ALIGNMENT_CENTER
-	var name_label := HudGlyphs.text_label(Buildings.building_name(b.def_id))
+	t.popup = PanelContainer.new()
+	t.popup.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	t.popup.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var back := StyleBoxFlat.new()
+	back.bg_color = SHORT_BG
+	back.border_color = SHORT_RIM
+	back.set_border_width_all(1)
+	back.set_content_margin_all(2)
+	back.content_margin_left = 4
+	back.content_margin_right = 4
+	back.anti_aliasing = false
+	t.popup.add_theme_stylebox_override("panel", back)
+	t.popup.visible = false
+	t.box.add_child(t.popup)
+	var work: Construction = level.map.town_of(b).construction
+	var title := Buildings.building_name(b.def_id)
+	if work.repairs().has(b):
+		title = ("Broken " if level.map.damage.broken(b) else "Damaged ") + b.display_name()
+	elif work.site_info(b).get("mends", false):
+		title = "Broken Palisade"
+	var name_label := HudGlyphs.text_label(title)
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	t.box.add_child(name_label)
+	if work.is_first(b):
+		# (Put first: a small gold mark before the name.)
+		var row := HBoxContainer.new()
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_theme_constant_override("separation", 2)
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		var mark := TextureRect.new()
+		mark.texture = HudGlyphs.ahead()
+		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		mark.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(mark)
+		row.add_child(name_label)
+		t.box.add_child(row)
+	else:
+		t.box.add_child(name_label)
 	t.bar = TextureRect.new()
 	t.bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	t.bar.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -127,28 +209,91 @@ func _make(b: PlacedBuilding) -> Tag:
 	return t
 
 
-## What site `info` (Construction.site_info) is waiting on, in a few words.
-func _status(info: Dictionary) -> String:
+## The popup of tag `t` for the materials in `short` (short_of; {}: gone).
+func _show_short(t: Tag, short: Dictionary) -> void:
+	var now := Time.get_ticks_msec() / 1000.0
+	if short.is_empty():
+		t.short_since = -1.0
+		t.popup.visible = false
+		return
+	if t.short_since < 0.0:
+		t.short_since = now
+	t.popup.visible = now - t.short_since >= SHORT_AFTER
+	var said := ",".join(short.keys())
+	if said == t.short_said:
+		return
+	t.short_said = said
+	for c in t.popup.get_children():
+		t.popup.remove_child(c)
+		c.queue_free()
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 3)
+	for r: String in short:
+		var tex := UIPalette.icon(ResourceBar.ICON_DIR % ResourceBar.ICON_FILE.get(r, r))
+		if tex != null:
+			var icon := TextureRect.new()
+			icon.texture = tex
+			icon.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+			icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			row.add_child(icon)
+		row.add_child(HudGlyphs.text_label("No %s" % r))
+	t.popup.add_child(row)
+
+
+## The building site whose tag is under `screen` (viewport px), null if
+## none (the damaged buildings' tags are left out: their buildings stand). A
+## palisade's site (a breach's too) also by its stakes at its mark.
+func site_at(screen: Vector2) -> PlacedBuilding:
+	var cam := level.rig.camera if level.rig else null
+	for b: PlacedBuilding in _tags:
+		var t: Tag = _tags[b]
+		if not t.box.visible or not is_instance_valid(b.node) or level.map.town_of(b).construction.repairs().has(b):
+			continue
+		if Rect2(t.box.position, t.box.size).grow(HOVER_PAD).has_point(screen):
+			return b
+		if cam and Zones.is_palisade(b.def_id) \
+				and b.ray_distance(cam.project_ray_origin(screen), cam.project_ray_normal(screen)) >= 0.0:
+			return b
+	return null
+
+
+## What site `info` still needs that settlement `town` has none of, and
+## nobody is carrying there: material -> how many.
+static func short_of(info: Dictionary, town: Settlement) -> Dictionary:
+	var short := {}
+	if info.get("kept", false):
+		return short # (a story's own crew brings its own)
+	for r: String in info.get("todo", []): # (what is on its way is no longer in it)
+		if town.economy == null or town.economy.amount(r) <= 0:
+			short[r] = int(short.get(r, 0)) + 1
+	return short
+
+
+## What site `info` (Construction.site_info) of settlement `town` is waiting
+## on, in a few words.
+static func status(info: Dictionary, town: Settlement) -> String:
 	if int(info.get("trees", 0)) > 0:
 		return "Clearing trees"
 	if int(info.get("taken", 0)) > 0 or info.get("kept", false):
-		return "Being built" # (kept: a story's own crew builds it - no carpenter waited for)
+		return "Being mended" if info.get("mends", false) else "Being built" # (kept: a story's own crew builds it - no carpenter waited for)
 	var built := int(info.get("built", 0))
 	var delivered := int(info.get("delivered", 0))
 	if delivered > built:
+		if info.get("mends", false):
+			return "Waiting for free hands" # (the helpers mend: no carpenter waited for)
+		var vg := town.villagers
+		if vg != null and vg.carpenter_count() == 0 and vg.bowyer_count() == 0:
+			return "No carpenter left" # (the folk say it too: carpenter_calls.gd)
 		return "Waiting for a carpenter"
 	var todo: Array = info.get("todo", [])
-	var land := level.get("map") as Land
-	var economy: Economy = land.economy if land else null
-	var short := {}
-	for r: String in todo:
-		if economy == null or economy.amount(r) <= 0:
-			short[r] = int(short.get(r, 0)) + 1
+	var economy := town.economy
+	var short := short_of(info, town)
 	if not short.is_empty():
 		var r: String = short.keys()[0]
 		return "Needs %d %s - none in store" % [short[r], r]
 	# Counted in the store but none to pick up yet (in a hauler's hands).
-	var construction := level.get("construction") as Construction
+	var construction := town.construction
 	if construction:
 		for r: String in todo:
 			if not construction.in_stock(economy, r):

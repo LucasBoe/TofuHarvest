@@ -2,10 +2,16 @@ class_name PlayerPortrait
 extends VBoxContainer
 ## Portraits of whoever is selected, top right under the resource bar, as
 ## clean cards (the art on a dark rect, no frame): the lord's on the right,
-## and to its left one card for the spearmen selected - with more than one,
-## cards stacked behind it to the left and their count left of those.
-## Spearmen selected without the lord sit at the right edge on their own.
-## Under each card its health bars: the lord's, one per spearman selected.
+## and to its left those of the soldiers selected (_by_card), never mixed on
+## one card (the user, 2026-12-22): each character has his own (Harl, Odo,
+## Neskon), the empire's soldiers and the reed folk's one per arm (ARMS). A
+## card's face is Spearmen.face_of; the arm shows only as its icon over the
+## card's corner (ARM_ICON); with more than
+## one man, cards stacked behind it to the left and their count left of
+## those. Soldiers selected without the lord sit at the right edge on their
+## own. Under each card its health bars: the lord's, one per man on it.
+## A left click on a soldiers' card keeps only its men selected (Shift: they
+## leave the selection).
 ## Under the lord's, while he is selected and carries something: his horse's
 ## pack, a slot per item he can carry (PlayerRider.CARRY_MAX), filled with what
 ## he carries. Clicking an item puts it back into a storage (pack_item_clicked:
@@ -23,6 +29,18 @@ extends VBoxContainer
 
 const PORTRAIT := preload("res://sprites/characters/player_portrait.png")
 const SPEARMAN := preload("res://sprites/characters/spearman_portrait.png")
+## The soldiers' arms (Spearman.arm), a card each, left to right; any other
+## arm goes with the first.
+const ARMS := ["spear", "shield", "axe", "bow"]
+## Each arm's icon over its card (the training camp's queue icons).
+static var ARM_ICON := {
+	"spear": ZoneRing.spears_icon(),
+	"shield": ZoneRing.shield_icon(),
+	"axe": ZoneRing.axe_icon(),
+	"bow": ZoneRing.bow_icon(),
+}
+const ARM_NAME := {"spear": ["spearman", "spearmen"], "shield": ["shield-bearer", "shield-bearers"],
+	"axe": ["axeman", "axemen"], "bow": ["archer", "archers"]}
 const MARGIN := 6
 ## From the top of the view when there is no resource bar.
 const TOP_ALONE := 9
@@ -48,10 +66,12 @@ var hide_when: Callable
 ## The portraits (right-aligned), and the pack under them.
 var _row: HBoxContainer
 var _lord: Card
-## The spearmen's card and their count beside it.
+## The soldiers' cards (one HBoxContainer per group of _by_card: its count, its
+## card), and the key -> [group, count Label, Card] of each.
 var _men: HBoxContainer
-var _men_card: Card
-var _men_count: Label
+var _cards := {}
+## _by_card, as shown now.
+var _shown := {}
 var _pack: PanelContainer
 ## The pack's slots (IconSlot panel > TextureRect "Icon"), left to right.
 var _slots: Array[PanelContainer] = []
@@ -91,6 +111,11 @@ class Card extends Control:
 	var badge: Texture2D:
 		set(value):
 			badge = value
+			queue_redraw()
+	## Drawn in the front card's bottom right corner, ink-rimmed (the arm).
+	var icon: Texture2D:
+		set(value):
+			icon = value
 			queue_redraw()
 	## Health bars under the front card, one per entry: its filled pixels
 	## (0 .. the art's width - 2) - the lord's, or each selected spearman's,
@@ -158,6 +183,11 @@ class Card extends Control:
 				if n > 0:
 					var col := UIPalette.HP if f > 0.5 else (UIPalette.GOLD if f > 0.25 else UIPalette.XP)
 					draw_rect(Rect2(at, Vector2(n, 2)), col)
+		if icon:
+			var at := front + s - icon.get_size() + Vector2(1, 1)
+			for d: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+				draw_texture(icon, at + d, UIPalette.INK)
+			draw_texture(icon, at)
 		if badge:
 			draw_texture(badge, front + Vector2(-3, s.y - badge.get_height() + 2))
 
@@ -174,28 +204,13 @@ func _ready() -> void:
 	_row.name = "Portraits"
 	_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_row.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_row.add_theme_constant_override("separation", 6) # (his padlock clear of the next card's icon)
 	add_child(_row)
 	_men = HBoxContainer.new()
-	_men.name = "Spearmen"
+	_men.name = "Soldiers"
 	_men.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_men.size_flags_vertical = Control.SIZE_SHRINK_END
 	_row.add_child(_men)
-	_men_count = Label.new()
-	_men_count.name = "Count"
-	_men_count.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# Level with the card's art's foot (the health bars hang under it).
-	_men_count.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	_men_count.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	_men_count.custom_minimum_size.y = SPEARMAN.get_height()
-	_men_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_men.add_child(_men_count)
-	# A fixed width, whole pixels, so the count's text never shifts the cards.
-	var font := _men_count.get_theme_font("font")
-	var w := font.get_string_size("x00", HORIZONTAL_ALIGNMENT_LEFT, -1, _men_count.get_theme_font_size("font_size")).x
-	_men_count.custom_minimum_size.x = ceilf(w)
-	_men_card = Card.new(SPEARMAN)
-	_men_card.name = "Card"
-	_men.add_child(_men_card)
 	_lord = Card.new(lord_art)
 	_lord.name = "Lord"
 	_lord.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND # (PixelCursor's hand)
@@ -229,21 +244,110 @@ func _ready() -> void:
 	_refresh()
 
 
-## Shows the lord's card if he is selected, the spearmen's if any are (with
-## their count and a card behind per extra man), and the pack with the lord.
+## A card's group (`key`: _by_card's): its count, then its card (clicked:
+## _on_card_clicked).
+func _card_group(key: String) -> Array:
+	var group := HBoxContainer.new()
+	group.name = key.replace("/", "_").to_pascal_case()
+	group.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	group.size_flags_vertical = Control.SIZE_SHRINK_END
+	group.visible = false
+	_men.add_child(group)
+	var count := Label.new()
+	count.name = "Count"
+	count.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# Level with the card's art's foot (the health bars hang under it).
+	count.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	count.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	count.custom_minimum_size.y = SPEARMAN.get_height()
+	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	group.add_child(count)
+	# A fixed width, whole pixels, so the count's text never shifts the cards.
+	var font := count.get_theme_font("font")
+	var w := font.get_string_size("x00", HORIZONTAL_ALIGNMENT_LEFT, -1, count.get_theme_font_size("font_size")).x
+	count.custom_minimum_size.x = ceilf(w)
+	var card := Card.new(Spearmen.REEDFOLK_FACE)
+	card.name = "Card"
+	card.clicked.connect(_on_card_clicked.bind(key))
+	group.add_child(card)
+	return [group, count, card]
+
+
+## The selected soldiers by card: key -> their indices, in the order
+## selected. Never mixed on one card (the user, 2026-12-22): each character
+## has his own (Spearmen.kind_of), the empire's soldiers and the reed folk's
+## one per arm ("military/spear"). In the order shown: the reed folk's, the
+## empire's, then the characters, next to the lord.
+func _by_card() -> Dictionary:
+	var found := {}
+	if spearmen == null:
+		return found
+	var unique: Array[String] = []
+	for i: int in spearmen.selection():
+		var m := spearmen.man(i)
+		if m == null:
+			continue
+		var key := spearmen.kind_of(m)
+		if key == Spearmen.MILITARY or key == Spearmen.REEDFOLK:
+			key += "/" + _arm_of(m)
+		elif not unique.has(key):
+			unique.append(key)
+		if not found.has(key):
+			found[key] = []
+		(found[key] as Array).append(i)
+	var order: Array[String] = []
+	for kind: String in [Spearmen.REEDFOLK, Spearmen.MILITARY]:
+		for arm: String in ARMS:
+			order.append(kind + "/" + arm)
+	unique.sort()
+	order.append_array(unique)
+	var out := {}
+	for key in order:
+		if found.has(key):
+			out[key] = found[key]
+	return out
+
+
+## His arm among ARMS (any other: the first).
+static func _arm_of(m: Spearmen.Spearman) -> String:
+	return m.arm if ARMS.has(m.arm) else ARMS[0]
+
+
+## Shows the lord's card if he is selected, the cards of the soldiers
+## selected (_by_card; with their count and a card behind per extra man), and
+## the pack with the lord.
 func _refresh() -> void:
 	var lord := player != null and player.selected
 	_lord.visible = lord
 	_pack.visible = lord and show_pack and player.carried() > 0
-	var n := spearmen.selection().size() if spearmen else 0
-	_men.visible = n > 0
-	# The first one's own face (Harl, Odo: Spearmen.portrait), else the spearmen's.
-	var face := spearmen.portrait(spearmen.selection()[0]) if n > 0 else null
-	if (face if face else SPEARMAN) != _men_card.art:
-		_men_card.art = face if face else SPEARMAN
-	_men_card.behind = n - 1
-	_men_count.visible = n > 1
-	_men_count.text = "x%d" % n
+	_shown = _by_card()
+	_men.visible = not _shown.is_empty()
+	for key: String in _cards:
+		(_cards[key][0] as Control).visible = _shown.has(key)
+	for key: String in _shown:
+		if not _cards.has(key):
+			_cards[key] = _card_group(key)
+		var g: Array = _cards[key]
+		_men.move_child(g[0] as Control, -1) # (in _by_card's order)
+		var men: Array = _shown[key]
+		var n := men.size()
+		(g[0] as Control).visible = true
+		var card := g[2] as Card
+		var first := spearmen.man(men[0])
+		var arm := _arm_of(first)
+		var face := spearmen.face_of(first)
+		if face != card.art:
+			card.art = face
+		card.icon = ARM_ICON[arm]
+		card.behind = n - 1
+		(g[1] as Label).visible = n > 1
+		(g[1] as Label).text = "x%d" % n
+		# A click keeps only them selected: worth it with anyone else selected.
+		var narrows := lord or _shown.size() > 1
+		card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if narrows else Control.CURSOR_ARROW
+		var folk := "reed folk" if key.begins_with(Spearmen.REEDFOLK) else "empire"
+		var who: String = ("%d %s %s" % [n, folk, ARM_NAME[arm][1]]) if n > 1 else first.name
+		card.tooltip_text = who + (" - click: only them" if narrows and n > 1 else (" - click: only him" if narrows else ""))
 	_update_shown()
 	_refresh_pack()
 
@@ -310,30 +414,54 @@ func _hint_for(secs: float) -> void:
 	_place.call_deferred()
 
 
-## The health bars under the cards: the lord's, and each selected
-## spearman's (weakest first, the first Card.MAX_BARS). Both cards keep room
-## for as many as either shows.
+## The health bars under the cards: the lord's, and under each arm's card
+## its men's (weakest first, the first Card.MAX_BARS). Every card keeps room
+## for as many as any shows.
 func _refresh_health() -> void:
 	var lord := PackedInt32Array()
 	if _lord.visible and player:
 		lord.append(_lord.bar_px(player.health / PlayerRider.MAX_HEALTH))
-	var men := PackedInt32Array()
-	if _men.visible and spearmen:
+	_lord.bars = lord
+	var rows := lord.size()
+	if _men.visible and _by_card() != _shown: # (one changed his arm, or died)
+		_refresh()
+	for key: String in _cards:
+		var card := (_cards[key] as Array)[2] as Card
+		var bars := PackedInt32Array()
 		var shares: Array[float] = []
-		for i: int in spearmen.selection():
+		for i: int in _shown.get(key, []):
 			var m := spearmen.man(i)
-			if m:
-				shares.append(m.health / m.max_health)
+			shares.append(m.health / m.max_health)
 		shares.sort()
 		for f: float in shares.slice(0, Card.MAX_BARS):
-			men.append(_men_card.bar_px(f))
-	_lord.bars = lord
-	_men_card.bars = men
-	var rows := maxi(lord.size(), men.size())
+			bars.append(card.bar_px(f))
+		card.bars = bars
+		rows = maxi(rows, bars.size())
+	for key: String in _cards:
+		((_cards[key] as Array)[2] as Card).bar_rows = rows
 	if rows != _lord.bar_rows:
 		_lord.bar_rows = rows
-		_men_card.bar_rows = rows
 		_place.call_deferred()
+
+
+## A soldiers' card clicked (left): only its men stay selected - the lord and
+## the others let go of (Shift: they leave the selection, the rest stay).
+func _on_card_clicked(key: String) -> void:
+	if spearmen == null or (_level != null and not _level.controls.enabled):
+		return
+	var men: Array = _by_card().get(key, [])
+	if men.is_empty():
+		return
+	if Input.is_key_pressed(KEY_SHIFT):
+		var rest: Array = spearmen.selection().filter(func(i: int) -> bool: return not men.has(i))
+		spearmen.select_many(rest)
+		return
+	if player and player.selected:
+		player.selected = false
+	var c := _level.controls if _level else null
+	if c and "story_selected" in c:
+		(c.get("story_selected") as Array).clear()
+	spearmen.select_many(men)
 
 
 ## His card clicked: what Space does - the camera back on him, following.

@@ -1,16 +1,20 @@
 @tool
 class_name CentralFire
 extends Node3D
-## The big fire on the central cell: a ring of stones with crossed logs,
-## particle flames, sparks and smoke, and a flickering warm light. Its light
-## matters most at night: set `night` (0 = day, 1 = night) from the day/night
-## cycle to boost it. build()'s `size` makes a smaller one (a campfire).
+## The big fire on the central cell: a ring of stones round charred logs
+## on an ash bed, its flames, sparks, embers and smoke, its glow in the
+## night air and the soot round it (their look: FireLook), and a flickering
+## warm light. Its light matters most at night: set `night`
+## (0 = day, 1 = night) from the day/night cycle to boost it. build()'s
+## `size` makes a smaller one (a campfire).
 
 const STONE := "res://meshes/foliage/rocks/2_rock.glb"
-const LOG := "res://meshes/decoration/1_plank.glb"
 
 ## 0 = full day, 1 = deep night (set by DayNightCycle).
 var night := 0.0
+## Whether it casts shadows at night (the dearest thing in a frame: of
+## several settlements' fires only the nearest does, Chapter1).
+var shadows := true
 ## 0 = burning, 1 = down to embers (Hearth: no wood): less light, small flames.
 var low := 0.0
 var _low_shown := 0.0
@@ -23,6 +27,23 @@ const SHADOW_FULL := 0.5
 var _light: OmniLight3D
 var _flicker := FastNoiseLite.new()
 var _t := 0.0
+## The flipbooks' frames, the logs settling (FireLook.Beat); its smoke
+## (lit by night: FireLook.smoke_night) and its logs' and bed's char
+## (cooling as it burns out).
+var _beat := FireLook.Beat.new()
+var _smoke: CPUParticles3D
+var _chars: Array[ShaderMaterial] = []
+var _halo: MeshInstance3D
+var _drift: CPUParticles3D
+## A burning building's roof frame, beside this node (RoofFrame): its light
+## jumps by FRAME_FLASH (by day, by night) as a rafter comes down.
+var _frame: RoofFrame
+const FRAME_FLASH := Vector2(1.6, 4.0)
+## The flipbooks' size step shown (FireLook.step); a burning building's
+## scale they were fitted to (being put out, it shrinks: Village.ruins).
+var _book_step := 1.0
+var _blazing := false
+var _fit_scale := 1.0
 
 ## A burning building (build's `area`): flames in BLAZE_CLUMPS clumps of
 ## BLAZE_CLUMP particles at random spots on the ash - the beams still
@@ -34,11 +55,10 @@ const BLAZE_SHARE := 0.8
 const BLAZE_LOW := 90
 ## A burning building is a disaster, a fire pit is home (the user: the fires
 ## to put out must not look like the one to keep): its flames redder, their
-## tips going to soot; a thick black column of smoke; a red light.
+## tips going to soot; dark billows of smoke (FireLook.blaze_smoke); a red
+## light.
 const BLAZE_FLAMES := [[0.0, Color(1.0, 0.74, 0.32, 1.0)], [0.18, Color(0.98, 0.42, 0.08, 1.0)],
 	[0.45, Color(0.78, 0.16, 0.04, 0.95)], [0.72, Color(0.3, 0.07, 0.03, 0.8)], [1.0, Color(0.06, 0.05, 0.05, 0.0)]]
-const BLAZE_SMOKE := [[0.0, Color(0.06, 0.05, 0.05, 0.0)], [0.1, Color(0.08, 0.07, 0.07, 0.5)],
-	[0.5, Color(0.14, 0.13, 0.13, 0.32)], [1.0, Color(0.26, 0.25, 0.25, 0.0)]]
 const BLAZE_LIGHT := Color(1.0, 0.4, 0.16)
 
 
@@ -51,6 +71,17 @@ func build(gen: LandGenerator, cell_id: int, at: Vector2, size := 1.0, bare := f
 	for c in get_children():
 		c.queue_free()
 	_light = null
+	_beat = FireLook.Beat.new()
+	_smoke = null
+	_chars.clear()
+	_halo = null
+	_drift = null
+	if is_instance_valid(_frame):
+		_frame.queue_free()
+	_frame = null
+	_book_step = 1.0
+	_blazing = area != Vector2.ZERO
+	_fit_scale = 1.0
 	if cell_id < 0:
 		return
 	var s := gen.settings
@@ -80,17 +111,14 @@ func build(gen: LandGenerator, cell_id: int, at: Vector2, size := 1.0, bare := f
 		mi.transform = Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc * 1.2, sc)), Vector3(p.x, y, p.y))
 		add_child(mi)
 
-	# Crossed logs (a small tipi).
-	var log_mesh := Vegetation.model_mesh(LOG)
-	for i in 0 if bare else 5:
-		var a := TAU * i / 5.0 + rng.randf() * 0.3
-		var mi := MeshInstance3D.new()
-		mi.mesh = log_mesh
-		var b := Basis(Vector3.UP, a) * Basis(Vector3.FORWARD, deg_to_rad(55)) * Basis.from_scale(Vector3(1.0, 1.0, 1.0) * 1.1 * k)
-		mi.transform = Transform3D(b, Vector3(cos(a), 0.0, sin(a)) * 0.35 * k + Vector3(0, 0.15, 0))
-		add_child(mi)
+	# Charred logs, a low star of them.
+	if not bare:
+		var wood := FireLook.wood(k)
+		_chars.append(wood)
+		for mi in FireLook.logs(k, wood):
+			add_child(mi)
 
-	# Glowing embers bed.
+	# The ash bed, red embers in it.
 	var bed := MeshInstance3D.new()
 	var disc := CylinderMesh.new()
 	disc.top_radius = 0.9 * k
@@ -98,19 +126,32 @@ func build(gen: LandGenerator, cell_id: int, at: Vector2, size := 1.0, bare := f
 	disc.height = 0.12
 	disc.radial_segments = 12
 	bed.mesh = disc
-	var bed_mat := StandardMaterial3D.new()
-	bed_mat.albedo_color = Color(0.25, 0.08, 0.02)
-	bed_mat.emission_enabled = true
-	bed_mat.emission = Color(1.0, 0.35, 0.08)
-	bed_mat.emission_energy_multiplier = 1.5
-	bed.mesh.surface_set_material(0, bed_mat)
 	bed.position.y = 0.02
+	var ash := FireLook.ash(k, bed.position.y)
+	_chars.append(ash)
+	bed.material_override = ash
 	bed.name = "Embers"
 	add_child(bed)
 
-	add_child(_flames(k))
-	add_child(_sparks(k))
-	add_child(_smoke(k))
+	# The soft flames, the flipbooks over them, sparks, a log settling now
+	# and then, smoke.
+	var flames := _flames(k)
+	FireLook.slim(flames)
+	add_child(flames)
+	var book := FireLook.pit_flames(k)
+	add_child(book)
+	_beat.sprites.assign(book.get_children())
+	add_child(FireLook.sparks(k))
+	_beat.pops = FireLook.sparks(k, true)
+	add_child(_beat.pops)
+	_smoke = FireLook.smoke(k)
+	add_child(_smoke)
+	_drift = FireLook.drift(int(34 * k), 0.35 * k, clampf(sqrt(k), 0.5, 1.2))
+	_drift.position.y = 1.7 * k
+	add_child(_drift)
+	_halo = FireLook.halo(5.5 * k, 1.0 * k)
+	add_child(_halo)
+	add_child(FireLook.scorch(gen, at, FireLook.SCORCH_PIT * k, 0.78))
 	_add_light(s, size, k)
 
 
@@ -136,12 +177,27 @@ func _process(delta: float) -> void:
 	if _light == null:
 		return
 	_t += delta
+	_beat.update(delta, low < 0.5 and _glow >= 1.0)
 	var f := 0.85 + 0.15 * _flicker.get_noise_1d(_t * 10.0) + 0.06 * sin(_t * 23.0)
+	f *= 1.0 + FireLook.POP_FLARE * _beat.flare
+	f *= lerpf(1.0, 0.22, low) * _glow
+	var flash := 0.0
+	if is_instance_valid(_frame):
+		_frame.burn = scale.x
+		flash = _frame.flash
 	# Barely noticeable by day, the main light source at night.
-	_light.light_energy = lerpf(0.9, 4.0, night) * f * lerpf(1.0, 0.22, low) * _glow
+	_light.light_energy = lerpf(0.9, 4.0, night) * f + lerpf(FRAME_FLASH.x, FRAME_FLASH.y, night) * flash
+	FireLook.glow(_halo, night, f + flash)
+	_drift.emitting = low < 0.5 and _glow >= 1.0 and scale.x > 0.6
+	if _smoke:
+		# (A burning building's black smoke is not dimmed: it is lit by the
+		# fire, fully.)
+		FireLook.smoke_night(_smoke, night, 1.0 if _blazing else FireLook.HAZE_GLOW, not _blazing)
 	if absf(low - _low_shown) > 0.01 or (low == 0.0 and _low_shown != 0.0):
 		_low_shown = low
-		# (Embers: the flames and sparks shrink and stay low.)
+		# (Embers: the flames, their flipbooks and the sparks shrink and stay
+		# low; the soft flames go out (FireLook.SOFT_FROM), the flipbooks'
+		# small licks are left.)
 		var k := lerpf(1.0, 0.3, low)
 		for n: String in ["Flames", "Sparks"]:
 			var p := get_node_or_null(n) as CPUParticles3D
@@ -154,10 +210,25 @@ func _process(delta: float) -> void:
 				p.scale_amount_max = b.y * k
 				p.initial_velocity_min = b.z * k
 				p.initial_velocity_max = b.w * k
+				if n == "Flames":
+					p.emitting = 1.0 - low >= FireLook.SOFT_FROM
+		var st := FireLook.step(1.0 - low)
+		if st != _book_step:
+			_book_step = st
+			for sp in _beat.sprites:
+				FireLook.fit(sp, st)
+	if _blazing and absf(scale.x - _fit_scale) > 0.01:
+		# (Being put out: smaller frames, the texels kept the view's; gone
+		# before the last of it.)
+		_fit_scale = scale.x
+		var st := FireLook.step(scale.x)
+		for sp in _beat.sprites:
+			FireLook.fit(sp, st, scale.x)
+			sp.visible = scale.x >= 0.2
 	# By day the sun's shadows rule and the fire's are lost in them: fade them
 	# in with the evening, off (no shadow passes at all) in daylight.
 	_light.shadow_opacity = smoothstep(SHADOW_FROM, SHADOW_FULL, night)
-	_light.shadow_enabled = night > SHADOW_FROM
+	_light.shadow_enabled = shadows and night > SHADOW_FROM
 	_light.position.x = _flicker.get_noise_1d(_t * 6.0 + 50.0) * 0.12
 
 
@@ -173,22 +244,31 @@ func burn_out(after: float, secs: float) -> void:
 		for n: String in ["Flames", "Sparks"]:
 			var p := get_node_or_null(n) as CPUParticles3D
 			if p:
-				p.emitting = false)
+				p.emitting = false
+		var book := get_node_or_null("FlameBook") as Node3D
+		if book:
+			var out := create_tween()
+			out.tween_property(book, "scale", Vector3.ONE * 0.01, 0.8)
+			out.tween_callback(book.hide))
 	tw.tween_property(self, "_glow", 0.0, secs)
-	var bed := get_node_or_null("Embers") as MeshInstance3D
-	if bed and bed.mesh and bed.mesh.surface_get_material(0) is StandardMaterial3D:
-		tw.parallel().tween_property(bed.mesh.surface_get_material(0), "emission_energy_multiplier", 0.0, secs)
+	for m in _chars:
+		tw.parallel().tween_property(m, "shader_parameter/strength", 0.0, secs)
 	tw.tween_callback(func() -> void:
 		var smoke := get_node_or_null("Smoke") as CPUParticles3D
 		if smoke:
 			smoke.emitting = false)
-	tw.tween_interval(5.0) # (the last of the smoke drifts off)
+	# (The last of the smoke drifts off, the soot goes with it.)
+	tw.tween_interval(5.0)
+	var soot := get_node_or_null("Scorch") as MeshInstance3D
+	if soot:
+		tw.parallel().tween_method(func(v: float) -> void: FireLook.scorch_fade(soot, v), 1.0, 0.0, 5.0)
 	tw.tween_callback(queue_free)
 
 
 ## A burning building over `area` (turned `yaw`): clumps of flame where
-## the beams burn, low flames over the ash between, sparks, a dark column of
-## smoke - all on a turned holder, the ruin's way.
+## the beams burn, low flames over the ash between, sparks, embers, a dark
+## column of smoke - all on a turned holder, the ruin's way; its roof frame
+## over them (the soot round it is the ruin's: Village._build_ruins).
 func _blaze(k: float, area: Vector2, yaw: float, rng: RandomNumberGenerator) -> void:
 	var holder := Node3D.new()
 	holder.name = "Blaze"
@@ -213,19 +293,25 @@ func _blaze(k: float, area: Vector2, yaw: float, rng: RandomNumberGenerator) -> 
 		c.position = Vector3(rng.randf_range(-half.x, half.x), 0.15 * k, rng.randf_range(-half.z, half.z))
 		c.color_ramp = _ramp(BLAZE_FLAMES)
 		holder.add_child(c)
+	_beat.sprites = FireLook.blaze_flames(holder, rng)
 	var sp := _sparks(k)
+	FireLook.restyle_sparks(sp)
 	sp.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	sp.emission_box_extents = half + Vector3(0.0, 0.2, 0.0)
 	holder.add_child(sp)
-	var sm := _smoke(k * 1.2)
-	sm.amount = 44
-	sm.lifetime = 6.5
-	sm.preprocess = 6.5
-	sm.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	sm.emission_box_extents = half * 0.7 + Vector3(0.0, 0.2, 0.0)
-	sm.color_ramp = _ramp(BLAZE_SMOKE)
-	sm.position.y = 1.6 * k
-	holder.add_child(sm)
+	_smoke = FireLook.blaze_smoke(k * 1.2, half * 0.7 + Vector3(0.0, 0.2, 0.0), 1.6 * k)
+	holder.add_child(_smoke)
+	_drift = FireLook.drift(40, 0.0)
+	_drift.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_drift.emission_box_extents = Vector3(area.x * 0.4, 0.3, area.y * 0.4)
+	_drift.position.y = 1.0 * k
+	holder.add_child(_drift)
+	_halo = FireLook.halo(maxf(area.x, area.y) * 1.5 + 3.0, 1.0 * k, FireLook.HALO_BLAZE)
+	add_child(_halo)
+	_frame = RoofFrame.new()
+	_frame.name = "RoofFrame"
+	add_sibling(_frame)
+	_frame.build(self, area, yaw, k)
 
 
 ## Square, unshaded particles - they read as chunky pixels in the low-res view.
@@ -305,31 +391,4 @@ func _sparks(k: float) -> CPUParticles3D:
 	p.color_ramp = _ramp([[0.0, Color(1.0, 0.85, 0.4, 1.0)], [0.7, Color(1.0, 0.45, 0.1, 0.9)],
 		[1.0, Color(0.8, 0.2, 0.05, 0.0)]])
 	p.position.y = 0.8 * k
-	return p
-
-
-func _smoke(k: float) -> CPUParticles3D:
-	var p := CPUParticles3D.new()
-	p.name = "Smoke"
-	p.amount = 28
-	p.lifetime = 5.0
-	p.preprocess = 5.0
-	var q := QuadMesh.new()
-	q.size = Vector2(1.2, 1.2) * k
-	q.material = _particle_mat(false)
-	p.mesh = q
-	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-	p.emission_sphere_radius = 0.4 * k
-	p.direction = Vector3.UP
-	p.spread = 15.0
-	p.gravity = Vector3(0.5, 0.6, 0.15)
-	p.initial_velocity_min = 1.0 * k
-	p.initial_velocity_max = 1.8 * k
-	var curve := Curve.new()
-	curve.add_point(Vector2(0, 0.5))
-	curve.add_point(Vector2(1, 2.2))
-	p.scale_amount_curve = curve
-	p.color_ramp = _ramp([[0.0, Color(0.3, 0.27, 0.25, 0.0)], [0.15, Color(0.32, 0.29, 0.27, 0.28)],
-		[1.0, Color(0.45, 0.44, 0.44, 0.0)]])
-	p.position.y = 2.2 * k
 	return p

@@ -128,6 +128,10 @@ var _horse: AudioStreamPlayer3D
 var _flicker := FastNoiseLite.new()
 var _t := 0.0
 var health := MAX_HEALTH
+## Thrown into the mud by a beast (Mireworm): this long (s) his horse only
+## struggles on, at STAGGER_PACE.
+var stagger := 0.0
+const STAGGER_PACE := 0.25
 ## The health bar steps aside (in cutscenes: Level.cutscene).
 var health_hidden := false
 var _bar: Sprite3D
@@ -176,6 +180,9 @@ var _person: Sprite3D
 ## How many walks he has been sent on (walk_to): a scene that sends him
 ## itself can tell its own orders from the player's.
 var walk_orders := 0
+## Aboard a boat (Boats.board_lord): the boat sets where he is each frame
+## (ride_at); he goes nowhere himself till he steps off (step_off).
+var riding := false
 
 
 func setup(p_ground: LevelGround, start: Vector2) -> void:
@@ -329,6 +336,19 @@ func feet_player() -> AudioStreamPlayer3D:
 
 ## Ride to map point p - around obstacles, or as close as he can get. Ends
 ## following.
+## Aboard a boat: where he stands on it now (Boats, each frame).
+func ride_at(at: Vector3) -> void:
+	riding = true
+	position = at
+	halt()
+
+
+## Off the boat, onto the bank at `p`.
+func step_off(p: Vector2) -> void:
+	riding = false
+	teleport(p)
+
+
 func walk_to(p: Vector2) -> void:
 	walk_orders += 1
 	follow_target = null
@@ -469,6 +489,7 @@ func hurt(amount: float) -> void:
 	health -= amount
 	if health <= 0.0:
 		health = MAX_HEALTH
+		stagger = 0.0
 		fell.emit()
 		if respawn:
 			teleport(_home)
@@ -517,11 +538,15 @@ func _process(delta: float) -> void:
 	if ground == null:
 		return
 	_t += delta
-	_follow_step()
+	stagger = maxf(stagger - delta, 0.0)
+	if riding:
+		_moving = false # (the boat carries him: Boats places him)
+	else:
+		_follow_step()
 	var here := map_position()
 	_learn_way(here)
-	if _moving:
-		var step := speed * delta * ground.speed_factor(here)
+	if _moving and not riding:
+		var step := speed * delta * ground.speed_factor(here) * (STAGGER_PACE if stagger > 0.0 else 1.0)
 		_walk_t += step / _step_len
 		while _path_i < _path.size():
 			var to := _path[_path_i] - here
@@ -535,7 +560,8 @@ func _process(delta: float) -> void:
 			_path_i += 1
 		if _path_i >= _path.size():
 			_moving = false
-	position = Vector3(here.x, ground.height_at(here) + 0.05, here.y)
+	if not riding:
+		position = Vector3(here.x, ground.height_at(here) + 0.05, here.y)
 	# Trot frames while riding (the torch rides up and down with him).
 	var f := int(_walk_t) % TROT.size() if _moving else -1
 	var torch := Vector2(TORCH_PX.x, TORCH_PX.y + (TROT[f][4] as int if f >= 0 else 0))

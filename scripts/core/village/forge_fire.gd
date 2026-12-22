@@ -3,7 +3,7 @@ extends Node3D
 ## A smithy's fire (BuildingGen "forge", placed by Village.add_outpost): the
 ## coals' warm light over the yard (faint by day, the yard's light at
 ## night: set `night` as the village's fires are), a few embers lifting off
-## the coals and a thin smoke out of its chimney. blow(): the bellows
+## the coals and a thin haze of smoke out of its chimney. blow(): the bellows
 ## worked - the coals flare up a moment. strike(at): the smith's hammer on
 ## the anvil - a spray of sparks there. Positions are world space.
 
@@ -83,32 +83,11 @@ static func smoke_tint(v: float) -> Color:
 	return Color.WHITE.lerp(SMOKE_NIGHT, clampf(v, 0.0, 1.0))
 
 
-## A thin column of grey smoke rising and drifting off (a chimney, a
-## charcoal clamp's vents): `size` m puffs, `amount` of them at a time.
+## A thin haze of smoke out of a chimney or a vent, rising and drifting off
+## (FireLook.chimney_smoke): `size` m puffs, `amount` of them at a time;
+## tint it by night (smoke_tint).
 static func smoke_column(size: float, amount: int) -> CPUParticles3D:
-	var p := CPUParticles3D.new()
-	p.name = "Smoke"
-	p.amount = amount
-	p.lifetime = 5.5
-	p.preprocess = 5.5
-	var q := QuadMesh.new()
-	q.size = Vector2(size, size)
-	q.material = CentralFire._particle_mat(false)
-	p.mesh = q
-	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-	p.emission_sphere_radius = 0.08
-	p.direction = Vector3.UP
-	p.spread = 10.0
-	p.gravity = Vector3(0.3, 0.25, 0.1)
-	p.initial_velocity_min = 0.45
-	p.initial_velocity_max = 0.8
-	var curve := Curve.new()
-	curve.add_point(Vector2(0, 0.35))
-	curve.add_point(Vector2(1, 2.0))
-	p.scale_amount_curve = curve
-	p.color_ramp = CentralFire._ramp([[0.0, Color(0.32, 0.3, 0.28, 0.0)], [0.12, Color(0.36, 0.34, 0.32, 0.34)],
-		[0.6, Color(0.44, 0.43, 0.42, 0.2)], [1.0, Color(0.5, 0.5, 0.5, 0.0)]])
-	return p
+	return FireLook.chimney_smoke(size, amount)
 
 
 ## A few sparks of the coals, lifting and gone.

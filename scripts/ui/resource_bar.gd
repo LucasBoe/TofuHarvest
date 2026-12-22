@@ -132,6 +132,9 @@ const OUT := {
 	"wood": "the torches go out, then the fire burns down (wood for building is kept)",
 	"tools": "tool work at half speed",
 	"ore": "the smith makes no tools",
+	"bows": "no new archers",
+	"shields": "no new shield-bearers",
+	"battle_axes": "no new axemen",
 }
 const OUT_OTHER := "building sites that need it wait"
 ## The specialists for the people strip: returns craft id -> {masters,
@@ -152,6 +155,10 @@ var _right: HBoxContainer
 ## [[game day, delta, activity, construction], ...] within FLOW_WINDOW,
 ## since: game day of the reset, producers}
 var _entries := {}
+## What each economy shown so far has made and used: economy -> {resource ->
+## {flows, since}} (show_economy: each settlement keeps its own history).
+var _books := {}
+var _name: Label
 ## In-game days passed (the clock's time of day, accumulated).
 var _days := 0.0
 var _last_tod := -1.0
@@ -170,6 +177,11 @@ func _ready() -> void:
 	_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_name = Label.new()
+	_name.theme_type_variation = "GoldLabel"
+	_name.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_name.visible = false
+	split.add_child(_name)
 	split.add_child(_row)
 	_right = HBoxContainer.new()
 	_right.alignment = BoxContainer.ALIGNMENT_END
@@ -190,10 +202,36 @@ func setup(p_economy: Economy) -> void:
 		_entries[r] = entry
 		_add_flows(entry)
 		entry.producers = Villagers.resource_producers(r)
-		_on_changed(r, economy.amount(r), 0)
-	economy.changed.connect(_on_changed)
-	economy.flowed.connect(_on_flowed)
-	economy.goods_changed.connect(_show_goods)
+	show_economy(economy)
+
+
+## Shows settlement stock `e` from now on, its place called `place` ("": no
+## name - there is only one).
+func show_economy(e: Economy, place := "") -> void:
+	economy = e
+	_name.text = place
+	_name.visible = place != ""
+	if not _books.has(e):
+		var book := {}
+		for r: String in Economy.START:
+			book[r] = {"flows": [], "since": _days}
+		_books[e] = book
+		e.changed.connect(_on_changed.bind(e))
+		e.flowed.connect(_on_flowed.bind(e))
+		e.goods_changed.connect(_show_goods)
+	for r: String in Economy.START:
+		var entry: Dictionary = _entries[r]
+		entry.flows = _books[e][r].flows
+		entry.since = _books[e][r].since
+		entry.day_use = 0.0
+		var tween: Tween = entry.get("tween")
+		if tween:
+			tween.kill()
+		(entry.label as Label).text = str(e.amount(r))
+		entry.erase("base")
+		_tint(entry, _level(r, e.amount(r), 0.0))
+	if _entries.has("population"):
+		_entries.population.erase("count") # (no flash: other people)
 	_show_goods()
 	_update_flows()
 
@@ -221,24 +259,28 @@ func _process(_delta: float) -> void:
 		_update_crafts()
 
 
-func _on_changed(resource: String, amount: int, delta: int) -> void:
-	var e: Dictionary = _entries.get(resource, {})
-	if e.is_empty():
+func _on_changed(resource: String, amount: int, delta: int, whose: Economy) -> void:
+	var book: Dictionary = _books[whose].get(resource, {})
+	if book.is_empty():
 		return
+	if delta == 0:
+		# Set anew (the start, Economy.reset): no history.
+		(book.flows as Array).clear()
+		book.since = _days
+	if whose != economy:
+		return
+	var e: Dictionary = _entries[resource]
+	e.since = book.since
 	(e.label as Label).text = str(amount)
 	# Low or none left (_level): amber or red at once; a flash fades back
 	# to it.
 	_tint(e, _level(resource, amount, float(e.get("day_use", 0.0))))
 	if delta != 0:
 		_flash(e, delta)
-	else:
-		# Set anew (the start, Economy.reset): no history.
-		e.flows.clear()
-		e.since = _days
 
 
-func _on_flowed(resource: String, delta: int, activity: String, construction: bool) -> void:
-	var e: Dictionary = _entries.get(resource, {})
+func _on_flowed(resource: String, delta: int, activity: String, construction: bool, whose: Economy) -> void:
+	var e: Dictionary = _books[whose].get(resource, {})
 	# (Goods put in with no activity named - a dev spawn, a gift - are
 	# neither production nor upkeep: left out of the rates.)
 	if not e.is_empty() and delta != 0 and not activity.is_empty():
@@ -324,6 +366,7 @@ func _update_flows() -> void:
 		var now: Array = notes.call(r) if notes.is_valid() else []
 		for n: Array in now:
 			tip += "\n" + _colored(String(n[0]), {"info": UIPalette.TEXT_DIM, "warn": UIPalette.GOLD}.get(n[1], UIPalette.XP))
+		_alarm(e, now.any(func(n: Array) -> bool: return n[1] == "bad"))
 		if lvl == 2:
 			tip += "\n" + _colored("None left: " + String(OUT.get(r, OUT_OTHER)), UIPalette.XP)
 		elif lvl == 1:
@@ -331,6 +374,30 @@ func _update_flows() -> void:
 		var box: Control = e.box
 		if box.tooltip_text != tip:
 			box.tooltip_text = tip
+
+
+## A small red "!" blinking after the good while something bad goes on with
+## it (a "bad" note: hunger, torches out - the user, 2026-12-21: hunger
+## needs hints).
+func _alarm(e: Dictionary, on: bool) -> void:
+	var mark: Label = e.get("alarm")
+	if mark == null:
+		if not on:
+			return
+		mark = Label.new()
+		mark.text = "!"
+		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		mark.add_theme_color_override("font_color", UIPalette.XP)
+		var box: Control = e.box
+		box.add_child(mark)
+		box.move_child(mark, 1) # (right after the icon, before the amount)
+		var blink := mark.create_tween().set_loops().set_ignore_time_scale(true)
+		blink.tween_interval(0.6)
+		blink.tween_property(mark, "modulate:a", 0.0, 0.1)
+		blink.tween_interval(0.3)
+		blink.tween_property(mark, "modulate:a", 1.0, 0.1)
+		e.alarm = mark
+	mark.visible = on
 
 
 ## How short good `r` is: 0 enough, 1 low (under a day's use left - tools:
@@ -384,8 +451,10 @@ static func _activity_lines(activities: Dictionary, span := 0.0, color := UIPale
 
 
 ## Population as "people/beds" after the resources (red when no bed is
-## free): `count` everyone, `spearmen` of them spearmen (each takes a bed).
-func set_population(count: int, beds: int, spearmen := 0) -> void:
+## free): `count` everyone, `spearmen` of them on guard (each takes a bed),
+## `archers` of those with a bow, `shields` with a shield, `axes`
+## with an axe.
+func set_population(count: int, beds: int, spearmen := 0, archers := 0, shields := 0, axes := 0) -> void:
 	if not _entries.has("population"):
 		var sep := VSeparator.new()
 		_row.add_child(sep)
@@ -396,8 +465,13 @@ func set_population(count: int, beds: int, spearmen := 0) -> void:
 	label.text = "%d/%d" % [count, beds]
 	e.beds = beds
 	e.spearmen = spearmen
+	e.archers = archers
+	e.shields = shields
+	e.axes = axes
 	e.base = UIPalette.XP if count >= beds else UIPalette.TEXT
 	label.add_theme_color_override("font_color", e.base)
+	if not e.has("count"):
+		e.count = count
 	if count != e.count:
 		_flash(e, count - e.count)
 		e.count = count
@@ -542,7 +616,18 @@ func _update_population_tip() -> void:
 	var guards: int = e.get("spearmen", 0)
 	var text := "Population: %d villagers" % (int(e.count) - guards)
 	if guards > 0:
-		text += " + %d %s" % [guards, "spearman" if guards == 1 else "spearmen"]
+		var archers: int = e.get("archers", 0)
+		var shields: int = e.get("shields", 0)
+		var spears := guards - archers - shields - int(e.get("axes", 0))
+		if spears > 0:
+			text += " + %d %s" % [spears, "spearman" if spears == 1 else "spearmen"]
+		if shields > 0:
+			text += " + %d %s" % [shields, "shield-bearer" if shields == 1 else "shield-bearers"]
+		var axes: int = e.get("axes", 0)
+		if axes > 0:
+			text += " + %d %s" % [axes, "axeman" if axes == 1 else "axemen"]
+		if archers > 0:
+			text += " + %d %s" % [archers, "archer" if archers == 1 else "archers"]
 	text += ", %d beds" % e.get("beds", 0)
 	if roster.is_valid():
 		var rows: Array = roster.call()

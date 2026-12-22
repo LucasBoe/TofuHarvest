@@ -4,14 +4,17 @@ extends RefCounted
 ## workshop, standing or still a site (the user, 2026-12-15: the carpenters
 ## define the range - a second workshop widens it). A workshop may also go
 ## within it of the village's fire (where the first one goes). Not bound
-## by it: a story's own pegs (Zones.story_spots, extra_spots), wild
-## buildings (the road's campfire) and palisades (a cell's, not a peg's).
+## by it: a story's own pegs (Zones.story_spots, extra_spots) and wild
+## buildings (the road's campfire). A palisade (round a whole cell): the
+## cell's middle lies in it (Zones.options).
 ##   BuildRange.allows(zones, building, map_point)
 ##   BuildRange.anchors(zones, building)   the points it is measured from
+##   BuildRange.all_anchors(zones, building)   those of every settlement
 ##   BuildRange.mesh(zones, anchors)       its edge as soft bands on the ground
 
 ## The range: this many cells (LandSettings.cell_size) round each workshop.
 const CELLS := 3.0
+## A place high up builds only up there.
 ## Why a building can't go on a peg out of it (the ring's locked reason).
 const REASON := "Too far from a carpenter's workshop"
 ## The edge on the ground (mesh): a circle of SEGMENTS round each anchor,
@@ -48,28 +51,47 @@ static func binds(building: String) -> bool:
 
 ## The points `building`'s range is measured from: every carpenter's
 ## workshop, standing or a site - for a workshop also the village's fire.
-static func anchors(zones: Zones, building := "") -> PackedVector2Array:
+## Those of settlement `town` (null: the one in hand, Zones.take).
+static func anchors(zones: Zones, building := "", town: Settlement = null) -> PackedVector2Array:
 	var out := PackedVector2Array()
 	if zones == null or zones.village == null:
 		return out
+	if town == null:
+		town = zones.town()
+	var builders := town.construction if town else zones.construction
 	var shops: Array[PlacedBuilding] = []
 	for b: PlacedBuilding in zones.village.buildings:
-		if b.def_id == "carpenter":
+		if b.def_id == "carpenter" and (town == null or b.town == town.id):
 			shops.append(b)
-	if zones.construction:
-		for b: PlacedBuilding in zones.construction.sites():
+	if builders:
+		for b: PlacedBuilding in builders.sites():
 			if b.def_id == "carpenter":
 				shops.append(b)
 	for b in shops:
 		if is_instance_valid(b.node):
 			out.append(Vector2(b.node.global_position.x, b.node.global_position.z))
 	if building == "carpenter":
-		out.append(fire(zones))
+		out.append(fire(zones, town))
+		if town == null or town.id == 0:
+			out.append_array(zones.village.first_shop_from)
 	return out
 
 
-## The village's fire (map point).
-static func fire(zones: Zones) -> Vector2:
+## Every settlement's: its workshops, or where it has none yet (and any
+## building is asked for) its fire - the first one goes there.
+static func all_anchors(zones: Zones, building := "") -> PackedVector2Array:
+	var towns: Array = zones.towns() if zones.towns().size() > 0 else [null]
+	var out := PackedVector2Array()
+	for t: Settlement in towns:
+		var own := anchors(zones, building, t)
+		out.append_array(anchors(zones, "carpenter", t) if own.is_empty() and building == "" else own)
+	return out
+
+
+## The village's fire (map point), or settlement `town`'s.
+static func fire(zones: Zones, town: Settlement = null) -> Vector2:
+	if town and town.id > 0:
+		return town.fire_pos
 	var v := zones.village
 	if v.fire_pos.is_finite():
 		return v.fire_pos

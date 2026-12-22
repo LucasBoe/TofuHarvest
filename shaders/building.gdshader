@@ -17,6 +17,8 @@ uniform vec3 thatch : source_color = vec3(0.68, 0.57, 0.35);
 uniform vec3 shingles : source_color = vec3(0.52, 0.43, 0.33);
 uniform vec3 turf : source_color = vec3(0.36, 0.40, 0.20);
 uniform vec3 stone : source_color = vec3(0.52, 0.51, 0.47);
+// Dressed stone (mat 22: the stone tower): pale, big blocks, bed joints.
+uniform vec3 ashlar : source_color = vec3(0.6, 0.58, 0.53);
 uniform vec3 timber : source_color = vec3(0.32, 0.23, 0.16);
 uniform vec3 dark : source_color = vec3(0.10, 0.08, 0.07);
 uniform vec3 glass : source_color = vec3(0.14, 0.12, 0.10);
@@ -34,6 +36,29 @@ uniform float glow = 0.0;
 uniform float foot_shade = 0.62;
 // Wrap lighting: walls turned away from the sun stay readable.
 uniform float wrap = 0.65;
+// The lake town's look (TownLook's own copy of the material; off on every
+// other map): big rows of shingles and thatch, boards with gaps.
+uniform bool town = false;
+// How much lighter slate-tinted (bluish) shingles get there.
+uniform vec2 town_shingle = vec2(0.36, 0.36); // row height, width
+uniform vec2 town_thatch = vec2(0.45, 0.27);
+uniform float town_moss = 0.5;
+uniform float town_shaggy = 0.0; // 1: thatch hangs in strands, rows broken
+// How strong the pattern within a roof is (1: full, 0: one plain colour).
+// The plain colour it fades to: thatch / shingles times these.
+uniform float town_contrast = 1.0;
+uniform float town_brown = 1.0; // how saturated wood and shingles are (thatch: half as much off)
+uniform float town_edge = 1.26;  // how bright the loose ends and ridge caps are
+uniform float town_wave = 0.0;   // rows sag and climb
+uniform float town_patch = 0.0;  // mended places, newer or older
+uniform float town_slope = 0.0;  // bleached at the ridge, dark at the eaves
+uniform float town_bands = 0.0;  // rods tied across, a ridge roll
+uniform float town_thatch_mean = 0.72;
+uniform float town_shingle_mean = 0.8;
+uniform vec3 town_slate = vec3(1.1, 1.3, 1.28);
+// Deck boards and ropes there (vertex tints stop at 1: no lightening timber).
+uniform vec2 town_gap = vec2(0.06, 0.55); // between deck boards: width, brightness
+uniform vec3 town_board : source_color = vec3(0.58, 0.435, 0.32);
 
 varying float scale;
 varying float model_y;
@@ -53,6 +78,23 @@ void vertex() {
 
 float h21(vec2 p) {
 	return px_hash(vec3(p, 11.0));
+}
+
+// The lake town's roofs: staggered rows `rh` high of pieces about `cw` wide,
+// ragged at the foot; shade only under each row, the joints barely there.
+// Returns the brightness.
+float town_rows(vec2 U, float rh, float cw, float vary, out vec2 piece) {
+	float row = floor(U.y / rh);
+	float x = U.x + (mod(row, 2.0) * 0.5 + h21(vec2(row, 9.0)) * 0.35) * cw;
+	piece = vec2(floor(x / cw), row);
+	float r = h21(piece);
+	float f = U.y - row * rh;
+	float drop = r > 0.55 ? PIXEL : 0.0;
+	float k = 1.0 - vary * 0.5 + r * vary;
+	if (f < drop || f > rh - PIXEL) return k * 0.56;
+	if (f < drop + PIXEL) k *= 1.14;
+	if (mod(x, cw) < PIXEL) k *= 0.77;
+	return k;
 }
 
 void fragment() {
@@ -92,6 +134,40 @@ void fragment() {
 		float t = mod(across, lw) / lw;
 		col = logs * (0.9 + h21(vec2(id, 4.0)) * 0.16) * (0.7 + 0.36 * sin(t * PI));
 		if (h21(vec2(id, floor(along / 0.12))) > 0.88) col *= 0.84;
+	} else if (town && (mat == 3 || mat == 4)) {
+		vec2 piece;
+		vec3 plain = mat == 3 ? thatch * town_thatch_mean : shingles * town_shingle_mean;
+		if (mat == 4 && COLOR.b > COLOR.r) plain *= town_slate;
+		vec2 W = U;
+		W.y += floor((sin(U.x * 1.9 + COLOR.r * 40.0) + sin(U.x * 0.83 + 2.0)) * 0.24 * town_wave / PIXEL + 0.5) * PIXEL;
+		if (mat == 3) {
+			vec2 V = W;
+			V.y += (h21(vec2(T.x, 6.0)) - 0.5) * 0.4 * town_shaggy;
+			float k = town_rows(V, town_thatch.x, town_thatch.y, 0.3, piece);
+			k *= 1.0 - town_shaggy * 0.3 * h21(vec2(T.x, floor(U.y / 0.36)));
+			col = thatch * k * (0.94 + h21(T) * 0.12);
+		} else {
+			col = shingles * town_rows(W, town_shingle.x, town_shingle.y, 0.32, piece);
+			if (COLOR.b > COLOR.r) col *= town_slate;
+		}
+		// Moss in patches, more of it on thatch.
+		float moss = h21(floor(piece / vec2(4.0, 2.0)) + 31.0) * 0.6 + h21(piece + 17.0) * 0.4;
+		if (moss > (mat == 3 ? 0.76 : 0.88) - town_moss * 0.2) col = mix(col, turf * 1.1, (mat == 3 ? 0.16 : 0.1) + town_moss * 0.22);
+		plain = mix(plain, turf * 1.1, (mat == 3 ? 0.2 : 0.1) * town_moss);
+		// By ratio, so darks and lights draw in evenly (and the tonemapper's
+		// steep middle does not bring the lines back).
+		col = plain * pow(max(col, vec3(0.001)) / plain, vec3(town_contrast));
+		// The loose ends along eaves and ridge (TownHouses._ragged): lit.
+		if (S.y < 0.31) {
+			col *= town_edge * mix(vec3(1.0), vec3(1.06, 0.95, 0.74), clamp((town_edge - 1.26) * 4.0, 0.0, 1.0));
+		} else {
+			float mend = h21(floor((piece + vec2(1.0, 0.0)) / vec2(3.0, 2.0)) + 57.0 + floor(COLOR.r * 23.0));
+			if (mend > 0.72) col *= 1.0 + (mend > 0.85 ? 0.3 : -0.26) * town_patch;
+			col *= mix(1.0, mix(0.55, 1.5, U.y / S.y), town_slope);
+			float down = S.y - U.y; // from the ridge
+			if (down < 0.4) col *= 1.0 + 0.3 * town_bands;
+			if (abs(down - 0.4) < PIXEL * 0.5 || (down > 0.5 && mod(down, 0.99) < PIXEL)) col *= 1.0 - 0.42 * town_bands;
+		}
 	} else if (mat == 3) {
 		// Reed thatch: strands down the slope, courses, ragged eave.
 		if (U.y < rag * 0.15) discard;
@@ -124,6 +200,15 @@ void fragment() {
 		float x = U.x + h21(vec2(row, 8.0)) * bw;
 		col = stone * (0.78 + h21(vec2(floor(x / bw), row)) * 0.32);
 		if (mod(U.y, 0.16) < PIXEL || mod(x, bw) < PIXEL) col *= 0.6;
+	} else if (mat == 22) {
+		// Dressed stone: big calm blocks in courses, the bed joints dark, the
+		// head joints faint, a little lighter or darker block to block.
+		float row = floor(U.y / 0.3);
+		float bw = 0.42 + h21(vec2(row, 3.0)) * 0.2;
+		float x = U.x + h21(vec2(row, 9.0)) * bw;
+		col = ashlar * (0.9 + h21(vec2(floor(x / bw), row)) * 0.14);
+		if (mod(U.y, 0.3) < PIXEL) col *= 0.7;
+		else if (mod(x, bw) < PIXEL) col *= 0.86;
 	} else if (mat == 7) {
 		// Rough timber: grain along the length.
 		col = timber * (0.84 + h21(vec2(T.x, floor(U.y / 0.25))) * 0.26);
@@ -132,6 +217,7 @@ void fragment() {
 	} else if (mat == 9) {
 		// Window / opening: timber frame, glows warm in the evening.
 		bool frame = U.x < PIXEL * 1.5 || U.y < PIXEL * 1.5 || U.x > S.x - PIXEL * 1.5 || U.y > S.y - PIXEL * 1.5;
+		if (town && S.x < 0.45) frame = false; // (small panes, framed by beams)
 		col = frame ? timber : glass;
 		if (!frame) emit = vec3(1.0, 0.6, 0.24) * glow * 1.6;
 	} else if (mat == 11) {
@@ -182,7 +268,15 @@ void fragment() {
 		// on a board lying at a slant breaks up into a checker - a little
 		// lighter and darker along its length, its ends darker.
 		col = timber * (0.93 + h21(vec2(floor(U.y / 0.7), 2.0)) * 0.1);
-		if (U.y < PIXEL || U.y > S.y - PIXEL) col *= 0.72;
+		if (!town && (U.y < PIXEL || U.y > S.y - PIXEL)) col *= 0.72;
+		if (town) {
+			col = town_board * (0.9 + h21(vec2(floor(S.y * 9.0), 7.0)) * 0.2);
+			// A dark gap along one edge, butt joints: whole lines, off the
+			// texel grid (boards lie at any slant).
+			vec2 at = UV * scale;
+			float joint = mod(at.y + h21(vec2(floor(S.y * 9.0), 4.0)) * 2.6, 2.6);
+			if (S.x > 0.2 && (at.x < town_gap.x || (joint < town_gap.x * 0.75 && S.y > 1.6))) col *= town_gap.y;
+		}
 	}
 	// Contact darkening at the foot of walls and posts (near model y = 0).
 	float foot = smoothstep(0.0, 0.22, model_y);
@@ -190,6 +284,9 @@ void fragment() {
 		col *= mix(foot_shade, 1.0, foot);
 	}
 	ALBEDO = col * COLOR.rgb;
+	if (town && (mat <= 4 || mat == 7 || mat == 10 || mat == 13 || mat == 14 || mat == 21)) {
+		ALBEDO = mix(vec3(dot(ALBEDO, vec3(0.3, 0.59, 0.11))), ALBEDO, mat == 3 ? mix(1.0, town_brown, 0.5) : town_brown);
+	}
 	EMISSION = emit;
 	if (!FRONT_FACING) {
 		ALBEDO *= 0.38; // the shaded inside of a half-built wall or roof

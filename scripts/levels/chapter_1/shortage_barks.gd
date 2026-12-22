@@ -3,7 +3,9 @@ extends Node
 ## Folk say it when the village runs short (the user, 2026-12-15: show what
 ## running low does): the torches out for want of spare wood
 ## (Villagers.torches_lit: builds first) while it is dark, and hunger
-## (Villagers.hungry: food gone, everyone loses health). One of the folk in
+## (Villagers.hungry: food gone, everyone loses health), and once ahead of
+## it, when less than a day's food is left (the user, 2026-12-21: hunger
+## needs hints). One of the folk in
 ## view shouts the first line in a bark (LevelTalk.bark) once it starts,
 ## then another now and then (AGAIN s) while it lasts. Saved until someone
 ## is in view; never over a talk or another shout. The resource bar's
@@ -14,8 +16,12 @@ extends Node
 
 const LINES := {
 	"torches": ["No wood for torches.", "Dark tonight. No torches.", "Wood for the sites, none for us."],
-	"hunger": ["No food left?", "I'm starving.", "My belly's empty."],
+	"hunger": ["Nothing left to eat?", "I'm so hungry.", "My belly's empty.", "I'm starving."],
+	# (Less than a day's food left, not hungry yet: once each time.)
+	"low": ["Food's running low.", "Not much left to eat."],
 }
+## Said once each time it starts, not again while it lasts.
+const ONCE := ["low"]
 ## Between two shouts of one shortage while it lasts (s), and between any
 ## two (both at once).
 const AGAIN := 75.0
@@ -47,21 +53,32 @@ func _process(delta: float) -> void:
 		return
 	var dt := _tick
 	_tick = 0.0
-	var vg := level.map.villagers() if level.map else null
+	if level.map == null:
+		return
+	for t in level.map.settlements:
+		_look(t.id, t.villagers, dt)
+
+
+## One settlement's folk: what they lack, said by one of them.
+func _look(town: int, vg: Villagers, dt: float) -> void:
 	if vg == null:
 		return
 	var now := {
 		"torches": not vg.torches_lit and vg.night > Villagers.TORCH_ON,
 		"hunger": vg.hungry,
+		"low": not vg.hungry and vg.population() > 0 and vg.economy != null \
+			and vg.economy.amount("food") < vg.population() * Villagers.FOOD_PER_DAY \
+				* (1.5 if _on.has("low%d" % town) else 1.0), # (not again for every crumb)
 	}
-	for k: String in now:
-		if not now[k]:
+	for kind: String in now:
+		var k := "%s%d" % [kind, town]
+		if not now[kind]:
 			_on.erase(k)
 			continue
 		var s: Dictionary = _on.get_or_add(k, {"since": AGAIN, "said": 0, "last": ""})
 		s.since = float(s.since) + dt
-		if int(s.said) == 0 or float(s.since) >= AGAIN:
-			_shout(k, s, vg)
+		if int(s.said) == 0 or (float(s.since) >= AGAIN and kind not in ONCE):
+			_shout(kind, s, vg)
 
 
 ## One of the folk in view says it, if nothing else is said now.
@@ -80,7 +97,7 @@ func _shout(kind: String, s: Dictionary, vg: Villagers) -> void:
 		return
 	# The first line first, then any other than the last one said.
 	var lines: Array = LINES[kind]
-	var line: String = lines[0]
+	var line: String = lines[0] if kind not in ONCE else lines[_rng.randi() % lines.size()]
 	if int(s.said) > 0:
 		var pick := lines.filter(func(l: String) -> bool: return l != s.last)
 		line = pick[_rng.randi() % pick.size()]
@@ -90,6 +107,15 @@ func _shout(kind: String, s: Dictionary, vg: Villagers) -> void:
 	s.since = 0.0
 	s.last = line
 	_gap = GAP
+
+
+## One of the folk says `line` (an ox driver: OxCarts), if they are in view and
+## nothing else is said now.
+func say(w: Villagers.Worker, line: String) -> void:
+	var t := _talk()
+	if t != null and _gap <= 0.0 and not t.busy() and not t.shouting() and w.sprite.visible and _helper()._in_view(w.sprite):
+		t.bark(_speaker(w), line, RoadHome.BARK_HOLD + RoadHome.BARK_PER_CHAR * line.length())
+		_gap = GAP
 
 
 ## The view test and the story's talk, as the recruits' complaints have them.
@@ -116,7 +142,7 @@ func _speaker(w: Villagers.Worker) -> RecruitComplaints.Speaker:
 		_speakers[w] = s
 	s.figure = w.sprite
 	for x: Object in _speakers.keys():
-		if not level.map.villagers().has_worker(x):
+		if not (x as Villagers.Worker).folk.has_worker(x):
 			var gone: Node = _speakers[x]
 			if is_instance_valid(gone) and not (_talk().shouting() and _talk().shouter() == gone):
 				gone.queue_free()

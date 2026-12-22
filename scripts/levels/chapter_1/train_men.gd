@@ -3,8 +3,8 @@ extends Node
 ## Chapter I (RoadHome): "They're still near" - the war band's first quest.
 ## Once the smiths' tools are home (Smiths.Stage.HOME), Harl and Odo have a
 ## word with the lord in the village (called over for it if they aren't by
-## him): Ulf was right, they'll come - a training camp, one of them teaching
-## there. The quest's goal (StoryHud.goal "train"): a training camp
+## him): Ulf was right, they'll come - a training camp, Odo teaching there
+## (Harl has a bow: no spearman to learn from). The quest's goal (StoryHud.goal "train"): a training camp
 ## standing, a spearman at it to teach (any spearman: the camp's trainer,
 ## Villagers.drill_rate, set by the war band's trainers; until those exist,
 ## one standing by it), FIRST spearmen trained there. Its hint is
@@ -16,12 +16,12 @@ extends Node
 const OWNER := "train"
 const GOAL := "Train men for a war band"
 const CAMP_STEP := "A training camp"
-const TRAINER_STEP := "A spearman at the camp, to teach"
+const TRAINER_STEP := "A veteran spearman at the camp, to teach"
 const MEN_STEP := "Spearmen trained %d/%d"
 ## Spearmen trained before the goal is met.
 const FIRST := 3
 const CAMP_HINT := "A training camp: [LMB] a free peg"
-const TRAINER_HINT := "[LMB] A spearman [SEP] [RMB] The training camp: he teaches there"
+const TRAINER_HINT := "[LMB] Odo, a veteran [SEP] [RMB] The training camp: he teaches there"
 const QUEUE_HINT := "[LMB] The training camp: queue spearmen"
 ## Queued, but training waits (Villagers.training_info waiting).
 const NOBODY_HINT := "Nobody is free to train: build huts for newcomers, or stop a workplace"
@@ -73,7 +73,7 @@ func _word() -> void:
 	await smiths.guard_line(0, "Ulf was right, my lord.")
 	await smiths.guard_line(1, "They'll come for us too.")
 	await smiths.guard_line(0, "We need a training camp.")
-	await smiths.guard_line(1, "One of us teaches there.")
+	await smiths.guard_line(1, "I'll teach there.")
 	await smiths.guard_line(0, "Each man cuts his own spear.")
 	await smiths.guard_line(1, "And word spreads. Folk will come.")
 	story.talk.end()

@@ -26,7 +26,7 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	visible = fog != null and fog.enabled and fog.tex_now != null
+	visible = fog != null and fog.shading() and fog.tex_now != null
 	if not visible:
 		return
 	_mat.set_shader_parameter("vision_prev", fog.tex_prev)

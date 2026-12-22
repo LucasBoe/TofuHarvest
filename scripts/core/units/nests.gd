@@ -120,14 +120,16 @@ func list() -> Array[Nest]:
 	return _nests
 
 
-## `area` without its cells nearer the village's fire than _quiet (fed by
-## no nest).
+## `area` without its cells nearer the village's fire than _quiet and the
+## small swamps laid by hand (LandSettings.small_swamps): fed by no nest.
 func _fed(area: PackedInt32Array) -> PackedInt32Array:
-	if _quiet <= 0.0 or _hearth == Vector2.INF:
+	var near := _quiet > 0.0 and _hearth != Vector2.INF
+	if not near and gen.settings.small_swamps.is_empty():
 		return area
 	var out := PackedInt32Array()
 	for id in area:
-		if gen.cells[id].centroid.distance_to(_hearth) >= _quiet:
+		var at := gen.cells[id].centroid
+		if not (near and at.distance_to(_hearth) < _quiet) and not gen.in_small_swamp(at / gen.settings.cell_size):
 			out.append(id)
 	return out
 
@@ -284,7 +286,7 @@ func _area(start: int, seen: Dictionary) -> PackedInt32Array:
 func _split(area: PackedInt32Array, village: Village) -> void:
 	var cands := PackedInt32Array()
 	for id in area:
-		if gen.cells[id].playable and not (village and village.cells.has(id)) \
+		if gen.cells[id].playable and not gen.cells[id].rock and not (village and village.cells.has(id)) \
 				and (_hearth == Vector2.INF or gen.cells[id].centroid.distance_to(_hearth) >= _clear):
 			cands.append(id)
 	if cands.is_empty():

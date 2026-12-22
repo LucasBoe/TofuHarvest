@@ -14,10 +14,14 @@ const STORY_TINT := Color("e8cf9a")
 ## selection panel); its text wraps inside the panel's margins.
 const WIDTH := BuildingDetails.WIDTH
 
-## Anything with describe(index) -> {name, job, text}.
+## Anything with describe(index) -> {name, job, text} (and a soldier's
+## badge: nights fought, Spearmen.badge_texture, beside his name).
+## The badge's scale on the card (its pixels are tiny).
+const BADGE_SCALE := 2
 var source: Object
 var _index := -1
 var _title: Label
+var _badge: TextureRect
 var _subtitle: Label
 var _story: Label
 var _timer := 0.0
@@ -29,10 +33,22 @@ func _ready() -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 2)
 	add_child(box)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 6)
+	box.add_child(head)
 	_title = Label.new()
 	_title.theme_type_variation = "TitleLabel"
 	_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	box.add_child(_title)
+	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(_title)
+	_badge = TextureRect.new()
+	_badge.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_badge.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_badge.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_badge.custom_minimum_size = Vector2(Spearmen.BADGE_W, Spearmen.BADGE_H) * BADGE_SCALE
+	_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_badge.mouse_filter = Control.MOUSE_FILTER_STOP
+	head.add_child(_badge)
 	_subtitle = Label.new()
 	_subtitle.theme_type_variation = "DimLabel"
 	_subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -68,6 +84,10 @@ func _refresh() -> void:
 		show_worker(-1)
 		return
 	_title.text = d.name
+	_badge.visible = d.has("badge")
+	if _badge.visible:
+		_badge.texture = Spearmen.badge_texture(int(d.badge))
+		_badge.tooltip_text = Spearmen.badge_words(int(d.badge))
 	_subtitle.text = _job_line(d.job)
 	_story.text = d.text
 

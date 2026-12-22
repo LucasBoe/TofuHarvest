@@ -107,6 +107,26 @@ static func diamond() -> ImageTexture:
 	return tex
 
 
+## A building site put first (SiteLabels, Construction.put_first): a small
+## gold arrow pointing up, outlined, 7 x 7.
+static func ahead() -> ImageTexture:
+	if _cache.has("ahead"):
+		return _cache["ahead"]
+	var rows := [
+		"...I...",
+		"..IlI..",
+		".IlgdI.",
+		"IlgggdI",
+		"IIIgIII",
+		"..IgI..",
+		"..III..",
+	]
+	var tex := _from_rows(rows, {"I": UIPalette.INK, "l": UIPalette.FRAME_LIGHT,
+		"g": UIPalette.GOLD, "d": UIPalette.GOLD.darkened(0.3)})
+	_cache["ahead"] = tex
+	return tex
+
+
 ## A goal's fold mark (StoryHud: a click on the goal folds its steps away):
 ## open, a small triangle pointing down (7 x 5); folded, pointing right
 ## (5 x 7). Frame colour, ink round it.

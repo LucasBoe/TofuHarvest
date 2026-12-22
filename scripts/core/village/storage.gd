@@ -69,6 +69,8 @@ class Pile:
 
 
 var village: Village
+## Whose goods these are.
+var town: Settlement
 var economy: Economy
 var gen: LandGenerator
 ## Units of a good haulers have in hand right now: Callable(res: String) ->
@@ -99,15 +101,16 @@ static var _icons: Dictionary = {}
 
 
 ## New map: no storage yet, the starting stock in piles in front of the hall.
-func setup(p_village: Village, p_economy: Economy, p_gen: LandGenerator) -> void:
+func setup(p_village: Village, p_economy: Economy, p_gen: LandGenerator, p_town: Settlement) -> void:
 	village = p_village
+	town = p_town
 	economy = p_economy
 	gen = p_gen
 	_held.clear()
 	_piles.clear()
 	_incoming.clear()
 	_gap.clear()
-	for b in village.buildings:
+	for b in town.buildings():
 		if Buildings.is_storage(b.def_id):
 			_held[b] = {}
 	_start_piles()
@@ -202,7 +205,11 @@ func stored(b: PlacedBuilding) -> int:
 	return n
 
 
+## (A badly damaged one takes nothing in until it is mended; what it holds can
+## be fetched.)
 func room(b: PlacedBuilding) -> int:
+	if town and town.villagers and town.villagers.broken.has(b):
+		return 0
 	return CAPACITY - stored(b) if _held.has(b) else 0
 
 
@@ -407,14 +414,15 @@ func can_haul() -> bool:
 
 ## A haul for a villager at `from`, reserved for them: the nearest loose
 ## goods and the storage with room nearest to them, [Pile, resource, units,
-## storage], or [] if there is none.
-func take_haul(from: Vector2) -> Array:
+## storage], or [] if there is none. Only those lying within `reach` of
+## `near`, if given (a quarry's face: Villagers._face_haul).
+func take_haul(from: Vector2, near := Vector2.INF, reach := INF) -> Array:
 	var best: Pile = null
 	var best_res := ""
 	var best_d := INF
 	for pile in _piles:
 		var d := from.distance_to(pile.pos)
-		if d >= best_d:
+		if d >= best_d or (near.is_finite() and pile.pos.distance_to(near) > reach):
 			continue
 		for r: String in Buildings.STORED:
 			if pile.available(r) > 0 and storage_with_room(pile.pos, r) != null:
@@ -549,7 +557,7 @@ func _pile_at(at: Vector2) -> Pile:
 
 
 func _hall() -> PlacedBuilding:
-	for b in village.buildings:
+	for b in town.buildings():
 		if b.def_id == "clan_hall":
 			return b
 	return null
@@ -561,12 +569,14 @@ func _hall() -> PlacedBuilding:
 func _start_piles() -> void:
 	var hall := _hall()
 	if hall == null:
+		if town.id > 0:
+			_pile_up(_round_fire())
 		return
 	var front := door(hall)
 	var c := Vector2(hall.node.global_position.x, hall.node.global_position.z)
 	var fwd := (front - c).normalized()
 	var side := Vector2(-fwd.y, fwd.x)
-	if (village.fire_pos - front).dot(side) > 0.0:
+	if (town.fire_pos - front).dot(side) > 0.0:
 		side = -side
 	var spots: Array[Vector2] = []
 	for sides: Array in [[1.4, 2.6, 3.8], [-1.4, -2.6, -3.8]]:
@@ -575,6 +585,22 @@ func _start_piles() -> void:
 				var p := front + fwd * row + side * s
 				if _clear(p):
 					spots.append(p)
+	_pile_up(spots)
+
+
+## Clear spots round the fire, nearest first (a place without a hall).
+func _round_fire() -> Array[Vector2]:
+	var spots: Array[Vector2] = []
+	for ring in 5:
+		for a in 12:
+			var p := town.fire_pos + Vector2.from_angle(TAU * a / 12.0) * (FIRE_CLEAR + 0.3 + ring * 1.2)
+			if _clear(p) and spots.all(func(q: Vector2) -> bool: return q.distance_to(p) > PILE_RADIUS):
+				spots.append(p)
+	return spots
+
+
+## One pile of each good in the stock, on `spots` in turn.
+func _pile_up(spots: Array[Vector2]) -> void:
 	var k := 0
 	for r: String in Buildings.STORED:
 		var n := economy.amount(r)
@@ -589,7 +615,7 @@ func _start_piles() -> void:
 
 ## Open ground for a pile: dry, off the buildings and away from the fire.
 func _clear(p: Vector2) -> bool:
-	if gen.water_at(p) > -INF or p.distance_to(village.fire_pos) < FIRE_CLEAR:
+	if gen.water_at(p) > -INF or p.distance_to(town.fire_pos) < FIRE_CLEAR:
 		return false
 	for b in village.buildings:
 		var grown := Geometry2D.offset_polygon(b.footprint, 0.5)

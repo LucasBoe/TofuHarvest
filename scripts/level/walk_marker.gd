@@ -11,6 +11,7 @@ extends Node3D
 ##   var m := WalkMarker.new()
 ##   level.add_child(m)
 ##   m.drop(ground_point)
+##   m.drop(water_point, true)   # a boat sent there: a pennant on a pole
 
 const MESH := preload("res://meshes/arrow.glb")
 ## The arrow's size (the model is 1.7 units long), the height it falls from
@@ -60,6 +61,9 @@ void fragment() {
 const INK := Color(0.11, 0.07, 0.05)
 
 var _arrow: MeshInstance3D
+## The two shapes it drops as: the arrow, the pennant (made on first use).
+var _arrow_shape: Mesh
+var _flag_shape: Mesh
 var _tween: Tween
 var _at := Vector3.ZERO
 ## The tip's height over the spot.
@@ -69,7 +73,8 @@ var _h := 0.0
 func _ready() -> void:
 	_arrow = MeshInstance3D.new()
 	_arrow.name = "Arrow"
-	_arrow.mesh = _arrow_mesh()
+	_arrow_shape = _arrow_mesh()
+	_arrow.mesh = _arrow_shape
 	var sh := Shader.new()
 	sh.code = SHADER
 	var mat := ShaderMaterial.new()
@@ -92,9 +97,13 @@ func _ready() -> void:
 	visible = false
 
 
-## The arrow drops onto `at` (a ground point, world space).
-func drop(at: Vector3) -> void:
+## The arrow drops onto `at` (a ground point, world space); `flag`: the
+## pennant instead (a boat's order), its pole's foot where the tip goes.
+func drop(at: Vector3, flag := false) -> void:
 	_at = at
+	if flag and _flag_shape == null:
+		_flag_shape = _flag_mesh()
+	_arrow.mesh = _flag_shape if flag else _arrow_shape
 	if _tween:
 		_tween.kill()
 	visible = true
@@ -143,3 +152,44 @@ static func _arrow_mesh() -> Mesh:
 	var mesh := mi.mesh
 	root.free()
 	return mesh
+
+
+## The pennant, in the arrow model's frame (foot of the pole at its tip,
+## -Z = down the screen, -X = right, +Y = toward the camera): a pole and a
+## swallow-tailed cloth to its right, flat slabs with square sides.
+static func _flag_mesh() -> Mesh:
+	var foot := -TIP
+	var top := foot + 1.75
+	var pole := PackedVector2Array([
+		Vector2(0.07, foot), Vector2(-0.07, foot), Vector2(-0.07, top), Vector2(0.07, top)])
+	var cloth := PackedVector2Array([
+		Vector2(-0.07, top), Vector2(-0.07, top - 0.62), Vector2(-0.82, top - 0.62),
+		Vector2(-0.58, top - 0.31), Vector2(-0.82, top)])
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_slab(st, pole, 0.07)
+	_slab(st, cloth, 0.05)
+	st.generate_normals()
+	return st.commit()
+
+
+## Polygon `poly` (X, Z; counter-clockwise seen from +Y) as a slab
+## `h` thick about Y = 0: both faces and its sides.
+static func _slab(st: SurfaceTool, poly: PackedVector2Array, h: float) -> void:
+	var tris := Geometry2D.triangulate_polygon(poly)
+	var p3 := func(q: Vector2, y: float) -> Vector3: return Vector3(q.x, y, q.y)
+	for i in range(0, tris.size(), 3):
+		var a := poly[tris[i]]
+		var b := poly[tris[i + 1]]
+		var c := poly[tris[i + 2]]
+		# Front (+Y) and back (-Y): opposite windings.
+		for v: Vector2 in [a, b, c]:
+			st.add_vertex(p3.call(v, h))
+		for v: Vector2 in [a, c, b]:
+			st.add_vertex(p3.call(v, -h))
+	for i in poly.size():
+		var a := poly[i]
+		var b := poly[(i + 1) % poly.size()]
+		var quad := [p3.call(a, h), p3.call(b, h), p3.call(b, -h), p3.call(a, -h)]
+		for j: int in [0, 1, 2, 0, 2, 3]:
+			st.add_vertex(quad[j])

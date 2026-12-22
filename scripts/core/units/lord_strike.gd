@@ -28,6 +28,8 @@ const REPLAN := 0.8
 var player: PlayerRider
 var monsters: Monsters
 var nests: Nests
+## The beasts on foot (beasts.gd): he strikes them too, Outlaws.LORD_BLOW a blow.
+var beasts: Node
 ## The monster (Monsters.Monster) or Nests.Nest he goes at (null:
 ## none).
 var target: Object = null
@@ -78,7 +80,7 @@ func _step() -> void:
 		return
 	var at := _where(target)
 	var here := player.map_position()
-	var reach := NEST_REACH if target is Nests.Nest else REACH
+	var reach := NEST_REACH if target is Nests.Nest else REACH + _girth(target)
 	if target is Monsters.Monster and here.distance_to(at) <= PROVOKE:
 		monsters.provoke(target, player, here)
 	if here.distance_to(at) <= reach:
@@ -106,13 +108,18 @@ func _on_struck() -> void:
 	var here := player.map_position()
 	if target is Nests.Nest:
 		nests.poke(target, here)
-	elif here.distance_to(_where(target)) <= REACH * 1.25:
-		monsters.spear(target, here)
+	elif here.distance_to(_where(target)) <= REACH * 1.25 + _girth(target):
+		if beasts != null and beasts.owns(target):
+			beasts.hurt(target, Outlaws.LORD_BLOW, here, player)
+		else:
+			monsters.spear(target, here)
 
 
 func _alive(t: Object) -> bool:
 	if t is Nests.Nest:
 		return (t as Nests.Nest).alive
+	if beasts != null and beasts.owns(t):
+		return beasts.alive(t)
 	return monsters != null and monsters.alive(t)
 
 
@@ -120,5 +127,12 @@ func _alive(t: Object) -> bool:
 func _where(t: Object) -> Vector2:
 	if t is Nests.Nest:
 		return (t as Nests.Nest).pos
+	if beasts != null and beasts.owns(t):
+		return beasts.ground(t, player.map_position())
 	var b := monsters.body_position(t)
 	return Vector2(b.x, b.z)
+
+
+## How much farther off a big beast's body is reached.
+func _girth(t: Object) -> float:
+	return beasts.girth(t) if beasts != null and beasts.owns(t) else 0.0

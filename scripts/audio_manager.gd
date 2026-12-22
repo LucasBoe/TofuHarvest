@@ -37,13 +37,29 @@ var _forest_mix := 0.0
 const DAMAGE_POOL := 6
 var _damage_players: Dictionary = {}
 ## The clan hall's bells ring the night in, once it is dark (night this far
-## up, DayNightCycle.night); again the next night once it was day again
-## (night under BELLS_DAY).
+## up, DayNightCycle.night); again the next night once it was morning again
+## (night under BELLS_DAY, before noon).
 const BELLS_DB := -4.0
 const BELLS_DARK := 0.98
 const BELLS_DAY := 0.5
 var _bells: AudioStreamPlayer3D
 var _dark := false
+## The lake: a 2D loop by how much water the view holds (sampled like the
+## forest share); quieter at night, as the meadow's day sounds are.
+const LAKE_DB := -3.0
+const LAKE_NIGHT := 0.6
+var _lake: AudioStreamPlayer
+var _lake_mix := 0.0
+## Each boat's own sounds (Boats.fleet; made as boats are launched, freed
+## with them): the lap of the water on its hull at rest, the rush of water
+## along it under way (by its speed), and the oars (by how hard it rows; the
+## punt has none). Boat -> [lap, rush, oars]. dB at full; a big hull is
+## louder (BOAT_SIZE_DB per unit of length over the punt's).
+const BOAT_LAP_DB := -12.0
+const BOAT_RUSH_DB := -8.0
+const BOAT_ROW_DB := -9.0
+const BOAT_SIZE_DB := 0.5
+var _boat_sounds: Dictionary = {}
 
 
 ## The world's ambience and sounds (after LevelAudio.setup).
@@ -54,6 +70,7 @@ func setup_world(p_map: Land, p_day_night: DayNightCycle) -> void:
 	_forest = add_loop("ambient_forest_loop", -60.0)
 	_open_night = add_loop("ambient_open_night_loop", -60.0)
 	_wind = add_loop("ambient_far_wind_loop", -INF)
+	_lake = add_loop("lake_ambient", -60.0)
 	_sfx.builder_placing = add_loop("builder_placing", -6.0, false)
 	_fire_sound = AudioStreamPlayer3D.new()
 	_fire_sound.name = "FireSound"
@@ -71,7 +88,6 @@ func setup_world(p_map: Land, p_day_night: DayNightCycle) -> void:
 		map.add_child(p)
 		register_3d(p)
 		_chops.append(p)
-	map.villagers().chop.connect(_on_chop)
 	for i in HAMMER_POOL:
 		var p := AudioStreamPlayer3D.new()
 		p.stream = load(DIR + "tree-chop.wav")
@@ -80,9 +96,6 @@ func setup_world(p_map: Land, p_day_night: DayNightCycle) -> void:
 		register_3d(p)
 		_hammers.append(p)
 		_hammer_stop.append(0)
-	map.villagers().hammered.connect(_on_hammer)
-	map.villagers().dug.connect(_on_dug)
-	map.villagers().forged.connect(clang) # (the smith's strokes at the anvil)
 	map.spearmen().struck.connect(_on_struck)
 	for sound: String in ["npc_hit", "monster_shreak", "monster_hit"]:
 		var players: Array[AudioStreamPlayer3D] = []
@@ -94,7 +107,9 @@ func setup_world(p_map: Land, p_day_night: DayNightCycle) -> void:
 			register_3d(p)
 			players.append(p)
 		_damage_players[sound] = players
-	map.villagers().damaged.connect(func(pos: Vector2) -> void: _on_damage("npc_hit", pos))
+	for f in map.folks():
+		_hear_folk(f)
+	map.town_joined.connect(func(t: Settlement) -> void: _hear_folk(t.villagers))
 	map.spearmen().damaged.connect(func(pos: Vector2) -> void: _on_damage("npc_hit", pos))
 	map.monsters().damaged.connect(func(pos: Vector2) -> void:
 		_on_damage("monster_shreak", pos)
@@ -115,6 +130,15 @@ func setup_world(p_map: Land, p_day_night: DayNightCycle) -> void:
 	map.add_child(_bells)
 	register_3d(_bells)
 	_dark = _day_night.night >= BELLS_DARK # (a game begun at night: no bells)
+
+
+## A settlement's people at work, and hurt.
+func _hear_folk(folk: Villagers) -> void:
+	folk.chop.connect(_on_chop)
+	folk.hammered.connect(_on_hammer)
+	folk.dug.connect(_on_dug)
+	folk.forged.connect(clang) # (the smith's strokes at the anvil)
+	folk.damaged.connect(func(pos: Vector2) -> void: _on_damage("npc_hit", pos))
 
 
 func _sync_fire() -> void:
@@ -143,6 +167,14 @@ func _process(delta: float) -> void:
 		f += map.overlay.sample_biome(center + o).r
 	f /= 5.0
 	_forest_mix = lerpf(_forest_mix, f, 1.0 - exp(-1.5 * delta))
+	# Water share round the view center (the same samples, a little wider).
+	var gen := map.generator
+	var w := 0.0
+	for o in [Vector2.ZERO, Vector2(r, 0), Vector2(-r, 0), Vector2(0, r), Vector2(0, -r),
+			Vector2(r, r) * 0.7, Vector2(-r, r) * 0.7, Vector2(r, -r) * 0.7, Vector2(-r, -r) * 0.7]:
+		if gen.is_water(center + o * 1.3, 0.0):
+			w += 1.0
+	_lake_mix = lerpf(_lake_mix, w / 9.0, 1.0 - exp(-1.5 * delta))
 	# Zoomed far out -> quieter ambience.
 	var near := 1.0 - rig.regular_zoom_fraction(rig.camera.size)
 	var amb := lerpf(0.35, 0.8, near) * db_to_linear(-6.0)
@@ -153,16 +185,74 @@ func _process(delta: float) -> void:
 	_meadow.volume_linear = day_gain * (1.0 - _forest_mix)
 	_forest.volume_linear = day_gain * _forest_mix
 	_open_night.volume_linear = amb * night * open_land
+	# The lake under the land's sounds: more of it, the more water in view.
+	_lake.volume_linear = amb * db_to_linear(LAKE_DB) * smoothstep(0.0, 0.7, _lake_mix) \
+		* lerpf(1.0, LAKE_NIGHT, night)
+	_sync_boats(rig.far_zoom_blend())
 	if night >= BELLS_DARK and not _dark:
 		_dark = true
 		_ring_bells()
-	elif night < BELLS_DAY:
-		_dark = false
+	elif night < BELLS_DAY and _day_night.time_of_day < 0.5: # (morning, not dusk: a level may
+		_dark = false # ring them before full dark - raid_shelter.gd - and they ring once a night)
 	var far_zoom := rig.far_zoom_blend()
 	_wind.volume_linear = db_to_linear(-15.0) * far_zoom
 	var fire_db := lerpf(-19.0, -13.0, map.heat().night)
+	if map.settlements.size() > 1: # (the settlements' fires: the nearest is heard)
+		_fire_sound.global_position = map.town_near(center).fire.global_position + Vector3.UP
 	_fire_sound.volume_linear = db_to_linear(fire_db) * (1.0 - far_zoom)
 	set_music_night(music_night(_day_night.time_of_day))
+
+
+## Each boat's sounds at its hull, made for a new boat and freed with a
+## gone one; their loudness follows its way and its oars (Boats.Boat).
+func _sync_boats(far_zoom: float) -> void:
+	# The clan's boats, and another town's (Aremol).
+	var whose := {}
+	for bs: Variant in map.folks().map(func(f: Villagers) -> Boats: return f.boats) + [map.village().town_boats]:
+		if is_instance_valid(bs):
+			for b in (bs as Boats).fleet:
+				whose[b] = bs
+	for b: Variant in _boat_sounds.keys():
+		if not whose.has(b) or not is_instance_valid((b as Boats.Boat).node):
+			for p: AudioStreamPlayer3D in _boat_sounds[b]:
+				_spatial.erase(p)
+				p.queue_free()
+			_boat_sounds.erase(b)
+	for b: Boats.Boat in whose:
+		var boats: Boats = whose[b]
+		if b.node == null or not is_instance_valid(b.node):
+			continue
+		if not _boat_sounds.has(b):
+			var made: Array[AudioStreamPlayer3D] = []
+			for n: String in ["waves_on_boat", "waves_on_boat_moving", "rowing"]:
+				var p := AudioStreamPlayer3D.new()
+				p.stream = load(DIR + n + ".wav")
+				p.volume_linear = 0.0
+				p.max_db = 0.0
+				map.add_child(p)
+				register_3d(p)
+				# (each boat from its own place in the loop: no two in phase)
+				p.play(randf() * maxf(p.stream.get_length() - 0.1, 0.0))
+				made.append(p)
+			_boat_sounds[b] = made
+		var ps: Array = _boat_sounds[b]
+		var at := b.node.global_position + Vector3.UP * 0.3
+		var size_db := BOAT_SIZE_DB * maxf(boats.hull_length(b) - 6.0, 0.0)
+		var top := float(Boats.SPECS[b.kind].speed)
+		var way := clampf(b.speed / maxf(top, 0.01), 0.0, 1.0)
+		var near := 1.0 - far_zoom
+		var lap := ps[0] as AudioStreamPlayer3D
+		var rush := ps[1] as AudioStreamPlayer3D
+		var row := ps[2] as AudioStreamPlayer3D
+		for p: AudioStreamPlayer3D in ps:
+			p.global_position = at
+		lap.volume_linear = db_to_linear(BOAT_LAP_DB + size_db) * (1.0 - 0.6 * way) * near
+		rush.volume_linear = db_to_linear(BOAT_RUSH_DB + size_db) * smoothstep(0.05, 0.7, way) * near
+		rush.pitch_scale = lerpf(0.9, 1.08, way)
+		var oars := 0.0 if Boats.model_of(b.kind) == &"punt" or b.oars.is_empty() else b.rowing
+		row.volume_linear = db_to_linear(BOAT_ROW_DB + size_db) * oars * near
+		# (the strokes on screen: Boats.STROKE_RATE a second at full way)
+		row.pitch_scale = lerpf(0.92, 1.06, way)
 
 
 ## Dark has come: the bells ring from the clan hall (none standing: none).

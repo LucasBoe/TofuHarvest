@@ -21,6 +21,9 @@ const KINDS := {
 	&"look": ["res://sprites/ui/cursor-look.png", Vector2i(4, 5)],
 	&"no": ["res://sprites/ui/cursor-no.png", Vector2i(6, 6)],
 	&"guard": ["res://sprites/ui/cursor-guard.png", Vector2i(5, 6)],
+	# A boat selected (Chapter I): sail there - the pennant, aimed with the
+	# pole's foot (as the shoe aims with its sole).
+	&"sail": ["res://sprites/ui/cursor-sail.png", Vector2i(2, 13)],
 	# Over a building peg (Chapter I): the mallet raised; striking while the
 	# left button is down. Both aim with the head's face.
 	&"build": ["res://sprites/ui/cursor-build.png", Vector2i(1, 8)],

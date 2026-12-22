@@ -38,7 +38,13 @@ const HAND_LIFT := 0.5
 ## What taking out shows as in the resource bar's tooltip.
 const ACTIVITY := "Lord's pack"
 
+## The storage system of the settlement he is at (Storage) - and all of them
+## (`stores`, () -> Array[Storage]): the pack carries from one to another.
 var _storage: Storage
+var stores: Callable
+## The storage system of the place nearest a point ((Vector2) -> Storage):
+## what no storage takes is set down there, in that place's stock.
+var storage_near: Callable
 var _lord: PlayerRider
 var _render_cam: Camera3D
 var _rig: CameraController
@@ -91,7 +97,19 @@ func setup(storage: Storage, lord: PlayerRider, render_cam: Camera3D, rig: Camer
 func visit(b: PlacedBuilding) -> void:
 	end()
 	_target = b
+	for s in _all():
+		if s.storages().has(b):
+			_storage = s
 	_lord.walk_to(Storage.door(b))
+
+
+func _all() -> Array[Storage]:
+	return stores.call() if stores.is_valid() else ([_storage] as Array[Storage])
+
+
+## Back to the home village's storages (a new map).
+func home(s: Storage) -> void:
+	_storage = s
 
 
 ## No more looking (he was sent elsewhere): the bubble closes.
@@ -114,6 +132,8 @@ func _process(delta: float) -> void:
 		return
 	var d := _lord.map_position().distance_to(Storage.door(_target))
 	var held := _storage.contents(_target)
+	if _bubble.closing():
+		return # (the last one's list: it is not about this storage)
 	if _bubble.visible:
 		if d > FAR:
 			end()
@@ -139,6 +159,9 @@ func pick_up(stack: Array) -> void:
 	if stack.size() < 3:
 		return
 	_pick = stack
+	for s in _all():
+		if s.has_pile(stack[0]):
+			_storage = s
 	_pick_t = 0.0
 	_lord.walk_to(Storage.approach(stack[0], _lord.map_position()))
 
@@ -193,7 +216,7 @@ func _fly_on(res: String, from: Vector3, delay: float) -> void:
 
 ## The storage whose list is open (null: none).
 func open_storage() -> PlacedBuilding:
-	return _target if _target != null and _bubble.visible else null
+	return _target if _target != null and _bubble.visible and not _bubble.closing() else null
 
 
 ## The open list's row for `res` on screen (empty: no list open, or no such
@@ -216,8 +239,14 @@ func put_back(res: String) -> void:
 		else:
 			_pending.append(res) # on his way there already
 		return
-	var b := _storage.storage_for(_lord.map_position(), res)
+	var b: PlacedBuilding = null
+	for s in _all():
+		var o := s.storage_for(_lord.map_position(), res)
+		if o and (b == null or Storage.door(o).distance_to(_lord.map_position()) \
+				< Storage.door(b).distance_to(_lord.map_position())):
+			b = o
 	if b == null:
+		_set_down(res)
 		return
 	var queued := _pending.duplicate()
 	visit(b)
@@ -289,6 +318,37 @@ func receive(res: String, n: int, from: Node3D) -> int:
 	return maxi(count, 0)
 
 
+## Set down this far (m) from him, toward the bottom of the screen.
+const SET_DOWN := 1.2
+
+
+## No storage takes `res` (none built yet): one comes off the horse right
+## where he stands, a loose pile in the nearest place's stock that carriers
+## bring in once a store is built (the user, 2026-12-21).
+func _set_down(res: String) -> void:
+	var p := _lord.map_position()
+	var store: Storage = storage_near.call(p) if storage_near.is_valid() else _storage
+	if store == null or not _lord.unpack(res):
+		return
+	# (a step in front of the horse on the screen, not hidden under it)
+	var fwd := -_view_cam.global_basis.z if _view_cam else Vector3.FORWARD
+	var down := -Vector2(fwd.x, fwd.z).normalized()
+	var at := p + down * SET_DOWN + Vector2(randf_range(-0.2, 0.2), randf_range(-0.2, 0.2))
+	var flyer := store.item_sprite(res)
+	var from := _lord.back_position()
+	var to := Vector3(at.x, _lord.global_position.y, at.y)
+	var tw := create_tween()
+	tw.tween_method(func(k: float) -> void:
+		if is_instance_valid(flyer):
+			flyer.global_position = from.lerp(to, k * k * (3.0 - 2.0 * k)) + Vector3.UP * sin(k * PI) * FLY_ARC * 0.5,
+		0.0, 1.0, FLY_TIME)
+	tw.tween_callback(func() -> void:
+		if is_instance_valid(flyer):
+			flyer.queue_free()
+		if is_instance_valid(store):
+			store.deposit(res, 1, at, null, false, ACTIVITY))
+
+
 ## Storage b takes `res` and has room for one more (counting what is on its
 ## way in from the pack).
 func _fits(b: PlacedBuilding, res: String) -> bool:
@@ -300,6 +360,7 @@ func _fits(b: PlacedBuilding, res: String) -> bool:
 ## (back in the settlement's stock).
 func _put(res: String) -> void:
 	var into := _target
+	var store := _storage # (he may be off to another place before it lands)
 	if into == null or not Buildings.storage_accepts(into.def_id, res) or not _lord.unpack(res):
 		return
 	var flyer := _storage.item_sprite(res)
@@ -323,8 +384,10 @@ func _put(res: String) -> void:
 		if is_instance_valid(flyer):
 			flyer.queue_free()
 		# Into the storage if it still stands, else set down by the lord.
-		var there := is_instance_valid(into.node) and _storage.storages().has(into)
-		_storage.deposit(res, 1, Storage.door(into) if there else _lord.map_position(),
+		if not is_instance_valid(store):
+			return # (a new map)
+		var there := is_instance_valid(into.node) and store.storages().has(into)
+		store.deposit(res, 1, Storage.door(into) if there else _lord.map_position(),
 			into if there else null, false, ACTIVITY))
 
 

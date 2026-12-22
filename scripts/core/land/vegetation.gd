@@ -39,6 +39,10 @@ const ROCKS_LARGE := [
 	"res://meshes/foliage/rocks/large_3_rock.glb",
 ]
 const ROCKS_SMALL := ["res://meshes/foliage/rocks/1_rock.glb", "res://meshes/foliage/rocks/2_rock.glb"]
+## How far these rocks' speckled texture is drawn toward its mean color
+## (0 as painted .. 1 flat; the user's pick, 2026-12-19).
+const ROCK_CALM := 0.75
+const HIGHLAND_ROCKS := preload("res://scripts/core/land/highland_rocks.gd")
 ## Mushrooms on the forest floor: billboards of the sprite (one world texel
 ## per pixel), picked by the gatherers (pick_mushroom) and grown back after
 ## MUSHROOM_REGROW seconds.
@@ -132,8 +136,13 @@ func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
 	var fir := []
 	for row: Dictionary in _rows:
 		for path: String in row:
+			var xforms: Array = row[path]
+			if not gen.cliff_footprints.is_empty():
+				xforms = xforms.filter(func(xf: Transform3D) -> bool:
+					var p := Vector2(xf.origin.x, xf.origin.z)
+					return not gen.cliff_at(p, gen.cell_at(p)) and not Land.HUGE_ROCKS.hides(gen, p))
 			if solo.x < INF:
-				for sxf: Transform3D in row[path]:
+				for sxf: Transform3D in xforms:
 					var d := Vector2(sxf.origin.x, sxf.origin.z).distance_to(solo)
 					if solo_fir:
 						if TREES_SLIM.has(path) and d < fir_d:
@@ -144,9 +153,9 @@ func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
 						chunks.get_or_add(key0, {}).get_or_add(path, []).append(sxf)
 				continue
 			if not (TREES_LARGE.has(path) or TREES_SLIM.has(path)):
-				cheap.get_or_add(path, []).append_array(row[path])
+				cheap.get_or_add(path, []).append_array(xforms)
 				continue
-			for xf: Transform3D in row[path]:
+			for xf: Transform3D in xforms:
 				if low_trees and _keep_hash(xf.origin) > TEST_TREE_KEEP:
 					continue
 				var key := Vector2i(floori(xf.origin.x / CHUNK), floori(xf.origin.z / CHUNK))
@@ -162,7 +171,11 @@ func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
 		c.queue_free()
 	_chunks.clear()
 	_lod_state.clear()
+	var highland := s.map_type == LandSettings.MapType.ROCKY_HIGHLANDS
 	for path: String in cheap:
+		if highland and (ROCKS_LARGE.has(path) or ROCKS_SMALL.has(path)):
+			_build_highland_rocks(path, cheap[path])
+			continue
 		if path == DEAD_GEN or path == LOG_GEN:
 			# Procedural dead trees / logs: one MultiMesh per variant.
 			var dead := path == DEAD_GEN
@@ -194,6 +207,45 @@ func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
 		_build_chunk(key, chunks[key])
 	# Trees and rocks cast no shadow from the fire light (Land.LAYER_PROPS).
 	_set_layers(self, Land.LAYER_PROPS)
+
+
+## The open banks carry embedded slabs and boulders. Keep the cliff faces
+## exposed and let the largest stones sit well back from the boardwalk.
+func _build_highland_rocks(path: String, scattered: Array) -> void:
+	var variant := ROCKS_LARGE.find(path)
+	var large := variant >= 0
+	if not large:
+		variant = ROCKS_LARGE.size() + ROCKS_SMALL.find(path)
+	var mesh := HIGHLAND_ROCKS.mesh(variant)
+	# The construction clearing pass treats props above this height as trees.
+	var max_y_scale := (InstanceFader.TALL - 0.02) / mesh.get_aabb().end.y
+	var rocks: Array = []
+	for xf: Transform3D in scattered:
+		var p := Vector2(xf.origin.x, xf.origin.z)
+		var slope := Vector2(_gen.surface_at(p + Vector2.RIGHT) - _gen.surface_at(p - Vector2.RIGHT),
+			_gen.surface_at(p + Vector2.DOWN) - _gen.surface_at(p - Vector2.DOWN)) * 0.5
+		var grade := slope.length()
+		var roll := _keep_hash(xf.origin + Vector3(8.7, 0.0, 12.6))
+		var talus := grade > 0.34 and xf.origin.y > _gen.settings.water_level + 1.8
+		if grade > (0.82 if talus else 0.62) or (large and roll > 0.70 and not talus):
+			continue
+		var size := xf.basis.x.length() * (lerpf(1.8, 3.25, roll) if large else 0.72)
+		if talus:
+			size *= 0.75
+		if not _gen.roads.is_empty() and _gen.road_distance(p) < _gen.settings.road_width * 0.5 + size * 0.55:
+			continue
+		var yaw := lerpf(-0.48, 0.44, roll) if large else xf.basis.get_euler().y
+		var basis := Basis(Vector3.UP, yaw)
+		if talus:
+			var up := Vector3(-slope.x, 1.0, -slope.y).normalized()
+			var across := Vector3(slope.y, 0.0, -slope.x).normalized()
+			basis = Basis(across, up, across.cross(up)) * basis
+		rocks.append(Transform3D(basis.scaled_local(Vector3(size, minf(size, max_y_scale), size)), xf.origin))
+	if rocks.is_empty():
+		return
+	var mmi := _mmi(mesh, rocks, [])
+	mmi.name = "HighlandRock_%d" % variant
+	add_child(mmi)
 
 
 static func _set_layers(n: Node, layers: int) -> void:
@@ -438,6 +490,7 @@ func _build_chunk(key: Vector2i, models: Dictionary) -> void:
 	var lo_items := {} # lo mesh -> [[Transform3D, Color]]
 	var hi_nodes := []
 	var lo_nodes := []
+	var highland := _gen.settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS
 	for path: String in models:
 		var xforms: Array = models[path]
 		var is_tree := TREES_LARGE.has(path) or TREES_SLIM.has(path)
@@ -478,19 +531,25 @@ func _build_chunk(key: Vector2i, models: Dictionary) -> void:
 				if _keep_hash(xf.origin + Vector3(4.4, 0, 6.6)) < STAND_SHARE:
 					pick = int(_stand(xf.origin) * pool.size()) % pool.size()
 				vi = pool[pick]
+				if highland:
+					vi = TreeCards.VARIANTS.find("young" if h < 0.65 else "oval")
 			var mesh: Mesh = variants[vi]
 			var col: Color = lo[2]
 			var bark := Color(0, 0, 0, 0)
 			if cards:
-				var sp := _species_colors(_species(conifer, TreeCards.VARIANTS[vi] if not conifer else "", xf.origin), xf.origin)
+				var species := "birch" if highland and not conifer else _species(
+					conifer, TreeCards.VARIANTS[vi] if not conifer else "", xf.origin)
+				var sp := _species_colors(species, xf.origin)
 				col = sp[0]
 				bark = sp[1]
+				if highland and not conifer:
+					col = col.lerp(Color(0.54, 0.39, 0.16), 0.55 + h * 0.35)
 			elif stylized:
 				col = _tree_tint(lo[2], xf.origin, conifer)
 			if stylized:
 				# Lush forest: lighter, fresher greens (each tree keeps its own hue).
 				var lush := _overlay.sample_biome2(Vector2(xf.origin.x, xf.origin.z)).r
-				col = col.lerp(col * Color(1.32, 1.67, 1.31), 0.55 * lush)
+				col = col.lerp(col * Color(1.32, 1.67, 1.31), 0.25 * lush if highland else 0.55 * lush)
 			lo_items.get_or_add(mesh, []).append([xf * Transform3D(Basis.from_scale(lo_scale), Vector3.ZERO), col, bark])
 	for mesh: Mesh in lo_items:
 		var items: Array = lo_items[mesh]
@@ -935,6 +994,7 @@ func _scatter_row(zi: int) -> void:
 	var gen := _gen
 	var s := gen.settings
 	var sc := s.cell_size / 6.0
+	var highland := s.map_type == LandSettings.MapType.ROCKY_HIGHLANDS
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(Vector2i(s.world_seed, zi))
 	var out := {}
@@ -943,11 +1003,18 @@ func _scatter_row(zi: int) -> void:
 	var road_clear := TerrainBuilder.ROAD_TRACK_HALF + 0.45
 	var big_clear := 1.8 * sc
 	var r2 := pow(_side * _step * 0.5, 2.0)
+	# (Looked up once, as in Grass. Past big_clear a road's distance is all one.)
+	var strip := gen.roads_by_strip(_origin.y + zi * _step, _origin.y + (zi + 1) * _step, big_clear + 0.01)
+	var road_boxes: Array[Rect2] = strip[0]
+	var road_lines: Array[PackedVector2Array] = strip[1]
+	var decked := not gen.deck_cells.is_empty()
 	for xi in _side:
 		var p := _origin + (Vector2(xi, zi) + Vector2(rng.randf(), rng.randf())) * _step
 		if p.length_squared() > r2:
 			continue
 		var b := _overlay.sample_biome(p)
+		if decked and gen.near_deck(p, 1.2):
+			continue # the lake town's planks (LandGenerator decks)
 		var y := gen.surface_at(p)
 		if y < s.water_level + 0.05:
 			continue
@@ -958,7 +1025,12 @@ func _scatter_row(zi: int) -> void:
 		# Steep ground stays bare.
 		var slope := absf(gen.surface_at(p + Vector2(0.6, 0)) - y) + absf(gen.surface_at(p + Vector2(0, 0.6)) - y)
 		var roll := rng.randf()
-		var road_d := gen.road_distance(p) if not gen.roads.is_empty() else INF
+		var road_d := INF
+		for k in road_boxes.size():
+			if road_boxes[k].has_point(p):
+				var line := road_lines[k]
+				for j in line.size() - 1:
+					road_d = minf(road_d, Geometry2D.get_closest_point_to_segment(p, line[j], line[j + 1]).distance_to(p))
 		if road_d < road_clear:
 			continue
 		var blocked := false
@@ -984,14 +1056,19 @@ func _scatter_row(zi: int) -> void:
 			if gen.water_at(p) > -INF:
 				if roll < 0.35:
 					_add(out, _pick(ROCKS_SMALL, rng), yaw, pos, SCALE_ROCK_SMALL * sc * rng.randf_range(0.5, 1.0))
-			elif roll < 0.18 * b.a:
-				_add(out, _pick(ROCKS_LARGE, rng), yaw, pos - Vector3(0, 0.2, 0), SCALE_ROCK_LARGE * sc * rng.randf_range(0.6, 1.1))
+			elif roll < (0.28 if highland else 0.18) * b.a:
+				var k := SCALE_ROCK_LARGE * sc * rng.randf_range(0.6, 1.1)
+				if highland:
+					k *= 1.35
+				_add(out, _pick(ROCKS_LARGE, rng), yaw, pos - Vector3(0, 0.2, 0), k)
 			elif roll < 0.5 * b.a:
 				_add(out, _pick(ROCKS_SMALL, rng), yaw, pos, SCALE_ROCK_SMALL * sc * rng.randf_range(0.8, 1.6))
 		elif _overlay.sample_biome2(p).g > 0.35:
 			# Swampland: reeds come from the grass; dead trees, the odd bush.
 			var core := _overlay.sample_biome2(p).g
-			if roll < 0.1 * core:
+			if highland and roll < 0.065 * core and slope < 0.8 and road_d > big_clear:
+				_add(out, _pick(TREES_LARGE, rng), yaw, pos, SCALE_TREE_LARGE * sc * rng.randf_range(0.58, 0.86))
+			elif roll < 0.1 * core:
 				# Bare dead trees standing in the bog (unit mesh: scale = size).
 				_add(out, DEAD_GEN, yaw, pos - Vector3(0, 0.15, 0), sc * rng.randf_range(2.2, 3.4))
 			elif roll < 0.11 * core:
@@ -1004,7 +1081,7 @@ func _scatter_row(zi: int) -> void:
 				_add_mushrooms(out, pos, rng)
 		elif _overlay.sample_biome2(p).r > 0.35 and slope < 1.2:
 			# Lush forest: a looser broadleaf canopy over thick undergrowth.
-			if roll < 0.14:
+			if roll < (0.09 if highland else 0.14):
 				if road_d >= big_clear:
 					_add(out, _pick(TREES_LARGE, rng), yaw, pos, SCALE_TREE_LARGE * sc * rng.randf_range(0.85, 1.2))
 			elif roll < 0.5:
@@ -1013,10 +1090,10 @@ func _scatter_row(zi: int) -> void:
 				_add_mushrooms(out, pos, rng)
 		elif b.r > 0.35 and slope < 1.2:
 			# Woodland: big crowns with slim trees in between, a little undergrowth.
-			if roll < 0.24 * b.r:
+			if roll < (0.20 if highland else 0.24) * b.r:
 				if road_d >= big_clear:
 					_add(out, _pick(TREES_LARGE, rng), yaw, pos, SCALE_TREE_LARGE * sc * rng.randf_range(0.8, 1.15))
-			elif roll < 0.64 * b.r:
+			elif roll < (0.37 if highland else 0.64) * b.r:
 				_add(out, _pick(TREES_SLIM, rng), yaw, pos, SCALE_TREE_SLIM * sc * rng.randf_range(0.8, 1.25))
 			elif roll < 0.8:
 				_add(out, _pick(BUSHES, rng), yaw, pos, SCALE_BUSH * sc * rng.randf_range(0.8, 1.4))
@@ -1058,7 +1135,7 @@ func _scatter_row(zi: int) -> void:
 func _add_mushrooms(out: Dictionary, pos: Vector3, rng: RandomNumberGenerator) -> void:
 	for j in rng.randi_range(1, 3):
 		var p := Vector2(pos.x, pos.z) + Vector2(rng.randf_range(-0.45, 0.45), rng.randf_range(-0.45, 0.45))
-		if _gen.surface_at(p) > _gen.settings.water_level + 0.05:
+		if _gen.surface_at(p) > _gen.settings.water_level + 0.05 and not _gen.on_deck(p):
 			_add(out, MUSHROOM, Basis(), Vector3(p.x, _gen.surface_at(p) - 0.02, p.y), 1.0)
 
 
@@ -1155,7 +1232,7 @@ static func model_mesh(path: String) -> Mesh:
 			# texture itself is brightened, once).
 			var bm := mat as BaseMaterial3D
 			if bm.albedo_texture:
-				bm.albedo_texture = _brightened(bm.albedo_texture, 2.2, 0.13)
+				bm.albedo_texture = _brightened(bm.albedo_texture, 2.2, 0.13, ROCK_CALM)
 		if root == null and mat is BaseMaterial3D:
 			# Their winding is mixed: draw both sides (back faces are lit
 			# with the flipped normal, so walls read correctly from outside).
@@ -1170,19 +1247,29 @@ static func model_mesh(path: String) -> Mesh:
 static var _bright_cache: Dictionary = {}
 
 
-## Copy of a texture with its colors lifted: lift + c * k (cached).
-static func _brightened(tex: Texture2D, k: float, lift := 0.0) -> Texture2D:
-	var key := "%s|%.2f|%.2f" % [tex.resource_path, k, lift]
+## Copy of a texture with its colors lifted: lift + c * k, then drawn toward
+## their mean by calm (cached).
+static func _brightened(tex: Texture2D, k: float, lift := 0.0, calm := 0.0) -> Texture2D:
+	var key := "%s|%.2f|%.2f|%.2f" % [tex.resource_path, k, lift, calm]
 	if _bright_cache.has(key):
 		return _bright_cache[key]
 	var img := tex.get_image()
 	if img.is_compressed():
 		img.decompress()
 	img.convert(Image.FORMAT_RGBA8)
+	var sum := Color(0, 0, 0, 0)
 	for y in img.get_height():
 		for x in img.get_width():
 			var c := img.get_pixel(x, y)
-			img.set_pixel(x, y, Color(minf(lift + c.r * k, 1.0), minf(lift + c.g * k, 1.0), minf(lift * 0.97 + c.b * k, 1.0), c.a))
+			c = Color(minf(lift + c.r * k, 1.0), minf(lift + c.g * k, 1.0), minf(lift * 0.97 + c.b * k, 1.0), c.a)
+			sum += c
+			img.set_pixel(x, y, c)
+	if calm > 0.0:
+		var mean := sum / float(img.get_width() * img.get_height())
+		for y in img.get_height():
+			for x in img.get_width():
+				var c := img.get_pixel(x, y)
+				img.set_pixel(x, y, Color(c.lerp(mean, calm), c.a))
 	var out := ImageTexture.create_from_image(img)
 	_bright_cache[key] = out
 	return out

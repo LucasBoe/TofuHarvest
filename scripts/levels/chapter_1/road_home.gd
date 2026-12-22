@@ -48,10 +48,10 @@ extends Node
 ##                them, and he stays until they are safe); Bram, if he
 ##                lived, turns out to be a carpenter.
 ##                The travellers and the keeper join at the fire, the clock
-##                runs again; the carpenter's workshop goes up first (no
-##                carpenter: one has to come down the road first,
-##                Villagers' wanderers), then the rest of the rebuild is
-##                laid out (_rebuild_village).
+##                runs again; the carpenter's workshop goes up first (Bram
+##                lost: she sends him for her brother Jon at once - the
+##                errand's ride comes first), then the rest of the rebuild
+##                is laid out (_rebuild_village).
 ##   errand       While it is built: the keeper asks him to fetch her
 ##                brother Jon, a carpenter, from the hamlet up the old road
 ##                (Village.hamlet_ids) - his first ride to another village.
@@ -75,6 +75,9 @@ const BEATS := ["journey", "travellers", "homecoming", "errand"]
 ## The two spearmen riding with him (Spearmen's first two): their names,
 ## their voices (mumble pitch) and bubble tints.
 const COMPANIONS := ["Harl", "Odo"]
+## What they carry (Spearman.arm): Harl took up the bow on the road home (in
+## the Prologue, on watch at the court, he still has a spear).
+const COMPANION_ARMS := ["bow", "spear"]
 ## Click tutorials (ClickGuide; the first time only): their keys, and how
 ## high a prompt sits over a burning ruin (m; over a figure: FIGURE_LIFT).
 const FIRE_LESSON := "fire"
@@ -437,8 +440,6 @@ var _crew_at := Vector2.ZERO
 var _helped := false
 var _party_sent := false
 var _dreaming := false
-## Harl (0) or Odo (1) felled - the fall his, not the lord's (-1).
-var _fallen := -1
 ## Nests struck at, last look (_watch_nests); the last warning's time; the
 ## first nest destroyed spoken of.
 var _nests_at := {}
@@ -457,7 +458,8 @@ class Voice extends Node3D:
 
 	func sprite() -> Sprite3D:
 		if man:
-			return man.sprite if is_instance_valid(man.sprite) else null
+			# (Unconscious: he says nothing, as one not there.)
+			return man.sprite if is_instance_valid(man.sprite) and not man.down else null
 		return figure if figure and is_instance_valid(figure) else null
 
 	func _process(_delta: float) -> void:
@@ -591,9 +593,8 @@ func setup(p_level: Chapter1) -> void:
 			_party.hurt(target, damage))
 	if map.village().ruined:
 		_lost_in_fire()
-	# No wandering masters: the story brings its specialists (a carpenter
-	# only comes down the road if Bram is lost - _homecoming).
-	map.villagers().wanderers = false
+	# The story brings its specialists (no master walks in from the map's
+	# edge: Villagers).
 	# Felled on the way, it was a bad dream (_fell).
 	level.player.respawn = false
 	level.player.fell.connect(_fell)
@@ -616,15 +617,18 @@ func _clear_road_nests() -> void:
 
 ## Harl and Odo: the first two spearmen, named, voiced, speakers for talks.
 ## The lord's own men, not the village's: no bed, not counted in its
-## population. They must live, as he must: felled, they fall as he does
-## (_companion_fell).
+## population. They don't die: they go down, and he carries them back
+## (Spearmen.carry_back).
 func _meet_companions() -> void:
 	var sp := map.spearmen()
-	sp.felled.connect(_companion_fell)
+	sp.came_to.connect(func(index: int) -> void:
+		if not _dreaming and _men().has(index) and _with_lord(_men().find(index)):
+			_bark(_men().find(index), "They had me, my lord."))
 	for i in mini(COMPANIONS.size(), sp.count()):
 		var s := sp.man(i)
 		s.name = COMPANIONS[i]
 		s.spared = true
+		s.arm = COMPANION_ARMS[i]
 		s.max_health = Spearmen.SPARED_HEALTH
 		s.health = s.max_health
 		map.villagers().unhouse_guard(s)
@@ -634,9 +638,9 @@ func _meet_companions() -> void:
 		v.process_priority = -10 # (in place before the talk frames it)
 		v.set_meta("voice", VOICES[i])
 		v.set_meta("bubble", BUBBLES[i])
-		# The lord's own men: their own looks and faces (Spearmen.dress).
+		# The lord's own men: their own looks (Spearmen.dress), the soldiers' face.
 		sp.dress(i, COMPANIONS[i].to_lower())
-		v.set_meta("portrait", sp.portrait(i) if sp.portrait(i) else SPEARMAN_PORTRAIT)
+		v.set_meta("portrait", sp.portrait(i))
 		level.add_child(v)
 		_voices.append(v)
 
@@ -1263,8 +1267,6 @@ func _homecoming() -> void:
 		await _travellers_up()
 		await talk.say(bram.voice, "I'm a carpenter, my lord.")
 		await talk.say(bram.voice, "Give me wood. I'll rebuild.")
-	else:
-		await talk.say(keeper, "Maybe a carpenter will come by.")
 	# Harl and Odo take sides (both by him only): round the outlaws and on
 	# home, or stay. Staying is the chapter, not a pick - they only argue.
 	if _with_lord(0) and _with_lord(1):
@@ -1277,6 +1279,18 @@ func _homecoming() -> void:
 	await talk.say(keeper, "Please, lead us!")
 	await talk.say(keeper, "Will you stay, my lord?")
 	await talk.say(level.player, "We stay. Until you are safe.")
+	# Bram lost: nobody to build, and no master walks in any more
+	# (Villagers). She sends him for her brother at once (the user,
+	# 2026-12-21: "Fetch Jon"; the errand's ride, _fetch_brother).
+	var ask_jon := not (bram and bram.alive)
+	if ask_jon:
+		await talk.say(keeper, "My brother Jon is a carpenter.")
+		await talk.say(keeper, "He lives with the reed folk. Up the old road.")
+		await talk.say(keeper, "Will you bring him home?")
+		if _companion(0):
+			await _say(0, "We'll fetch him.")
+		else:
+			await talk.say(level.player, "I'll fetch him.")
 	talk.end()
 	# The newcomers and the keeper join the village at the fire.
 	_keeper.home_open = true
@@ -1284,15 +1298,14 @@ func _homecoming() -> void:
 	if _party:
 		_command_party(false)
 		_party.home_open = true
-	# Bram walks up to the fire and joins; without him, a carpenter has to
-	# come down the road (Villagers' wanderers).
+	# Bram walks up to the fire and joins. Without him: Jon is fetched now,
+	# before the workshop (the errand's ride and Hedda's thanks; _errand
+	# skips them then).
 	while bram and bram.alive and not bram.gone:
 		await get_tree().process_frame
 	if map.villagers().carpenter_count() == 0:
-		map.villagers().wanderers = true
-		hud.objective("Wait for a carpenter")
-		while map.villagers().carpenter_count() == 0:
-			await get_tree().process_frame
+		await _fetch_brother(ask_jon)
+		await _brother_home()
 	await _rebuild_workshop()
 	_bark(0, "Now homes, food, a storage.")
 	await _rebuild_village(true)
@@ -2024,12 +2037,13 @@ func _errand() -> void:
 	train_men.run()
 	flee.run()
 	assault.run()
-	await get_tree().create_timer(ERRAND_BEAT).timeout
-	if level.args.get("beat", "") == "errand" and level.args.has("jon"):
-		await _dev_brother()
-	else:
-		await _fetch_brother()
-	await _brother_home()
+	if not brother_home(): # (fetched at the homecoming if Bram was lost)
+		await get_tree().create_timer(ERRAND_BEAT).timeout
+		if level.args.get("beat", "") == "errand" and level.args.has("jon"):
+			await _dev_brother()
+		else:
+			await _fetch_brother()
+		await _brother_home()
 	await _apprentice()
 	await _rebuild_village()
 	# Not the end: the quests go on (the end comes with the outlaws).
@@ -2055,8 +2069,9 @@ func _errand() -> void:
 ## The keeper comes up to him and asks for her brother; he rides up the
 ## old road to the hamlet (Jon waits there, aside from its well), they
 ## talk, and Jon follows him home on foot and joins at the fire (a master
-## carpenter: a second builder).
-func _fetch_brother() -> void:
+## carpenter: a second builder). `asked`: Hedda asked already (Bram lost:
+## _homecoming); with no carpenter at all she asks for one, not a second.
+func _fetch_brother(asked := false) -> void:
 	var v := map.village()
 	if v.hamlet_ids.is_empty():
 		_brother_back = true
@@ -2072,19 +2087,26 @@ func _fetch_brother() -> void:
 	var jon: Travellers.Traveller = _brother.people_list[0]
 	# The ask: the keeper walks up to him first (the scene, then the words) -
 	# in the village, by day (an errand: not into the night).
-	var keeper := await _meet(KEEPER.name, keeper_voice(), true)
-	if keeper:
-		await talk.say(keeper, "My lord, a word.")
-		await talk.say(keeper, "One carpenter alone? This will take forever.")
-		await talk.say(keeper, "My brother Jon is a carpenter too.")
-		await talk.say(keeper, "He lives with the reed folk. Up the old road.")
-		await talk.say(keeper, "Will you bring him home?")
-	else:
-		await _say(0, "One carpenter alone? This will take forever.")
-		await _say(0, "Hedda's brother is a carpenter too.")
-	await _say(0, "We'll fetch him.")
-	talk.end()
-	_let_go(KEEPER.name)
+	if not asked:
+		var none := map.villagers().carpenter_count() == 0
+		var keeper := await _meet(KEEPER.name, keeper_voice(), true)
+		if keeper:
+			await talk.say(keeper, "My lord, a word.")
+			if none:
+				await talk.say(keeper, "My brother Jon is a carpenter.")
+			else:
+				await talk.say(keeper, "One carpenter alone? This will take forever.")
+				await talk.say(keeper, "My brother Jon is a carpenter too.")
+			await talk.say(keeper, "He lives with the reed folk. Up the old road.")
+			await talk.say(keeper, "Will you bring him home?")
+		elif none:
+			await _say(0, "Hedda's brother is a carpenter.")
+		else:
+			await _say(0, "One carpenter alone? This will take forever.")
+			await _say(0, "Hedda's brother is a carpenter too.")
+		await _say(0, "We'll fetch him.")
+		talk.end()
+		_let_go(KEEPER.name)
 	# The ride: up the old road (the arrow along the way there) - a quest of
 	# its own among the goals; the rebuild stays the story's goal.
 	goal("jon", JON_GOAL, [[JON_RIDE, false], [JON_LEAD, false]])
@@ -2628,19 +2650,6 @@ func _lost_in_fire() -> void:
 # A bad dream
 # ---------------------------------------------------------------------------
 
-## Harl or Odo felled (Spearmen.felled: they can't die): it is the lord's
-## fall - the bad dream on the way, carried home once home (_fell, and
-## Assault's) - only the words change (_fallen).
-func _companion_fell(index: int) -> void:
-	if _dreaming:
-		return
-	for k in _voices.size():
-		if map.spearmen().index_of(_man(k)) == index:
-			_fallen = k
-			level.player.hurt(level.player.health + 1.0) # (PlayerRider.fell)
-			return
-
-
 ## He fell on the way: to black, and the chapter again from his last
 ## morning by the camp's fire (he wakes from a bad dream: _wake) - or,
 ## before there was a camp, from the start of the road. Once home, he
@@ -2683,22 +2692,13 @@ func _fell_home() -> void:
 		if s:
 			map.spearmen().put(map.spearmen().index_of(s), me + Vector2.from_angle(0.8 + k * 2.2) * WAKE_OFF)
 	_follow_me(_men())
-	# The one felled (_fallen) up again, weak; the fire heals him.
-	var who := _fallen
-	_fallen = -1
-	if who >= 0 and _man(who):
-		_man(who).health = maxf(_man(who).health, _man(who).max_health * 0.5)
 	await get_tree().create_timer(0.6).timeout
 	await hud.fade(false, 1.6)
 	level.cutscene(false)
 	_dreaming = false
 	await talk.take_floor()
-	if who >= 0:
-		await _say(who, "They had me, my lord.")
-		await _say(1 - who, "We carried him home.")
-	else:
-		await _say(0, "You fell, my lord.")
-		await _say(1, "We carried you home.")
+	await _say(0, "You fell, my lord.")
+	await _say(1, "We carried you home.")
 	talk.end()
 
 

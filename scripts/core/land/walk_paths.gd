@@ -52,6 +52,21 @@ const FILE_FORGET := 240
 ## asked], pos: [where], left: [how far from him along the way]}.
 static var _files := {}
 
+## The beasts' grids (Land.beast_paths): a palisade's gates are shut to them;
+## with a wall_cost its stakes are passable at that many times open ground -
+## the way through a wall for one that breaks it down (0: no way through).
+## Set before build().
+var gates_shut := false
+var wall_cost := 0.0
+## A palisade's wickets shut on this grid, its gates open: a cart's (one
+## person wide, Palisades.WICKET_W). Set before build() / mirror().
+var wickets_shut := false
+
+## A knowing grid (mirror) on which open ground counts this many times as
+## much: the way of a cart, which keeps to the roads even where that is
+## longer (Land.cart_paths). Set before mirror().
+var dear := 1.0
+
 var _grid := AStarGrid2D.new()
 var _origin := Vector2.ZERO
 var _size := Vector2i.ZERO
@@ -156,6 +171,7 @@ func refresh(area: Rect2) -> void:
 		for x in range(r.position.x, r.end.x):
 			if _hidden[y * _size.x + x] == 0:
 				_copy(Vector2i(x, y))
+	_shut_wickets(area)
 
 
 ## Classifies every grid point in `r` (grid coords): ground, water, forest,
@@ -166,18 +182,22 @@ func _stamp(r: Rect2i) -> void:
 		return
 	var gen := _gen
 	var village := _village
+	var highland := gen.settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS
 	_grid.fill_solid_region(r, false)
 	_grid.fill_weight_scale_region(r, GROUND_COST)
 	for y in range(r.position.y, r.end.y):
 		for x in range(r.position.x, r.end.x):
 			var p := _world(Vector2i(x, y))
-			# Only actual water: river banks stay walkable.
-			var solid := gen.is_water(p, 0.09)
-			if not solid and _playable_only:
+			var solid := false
+			if _playable_only:
 				var id := gen.cell_at(p)
 				solid = id < 0 or not gen.cells[id].playable
-			if not solid and _overlay and _block_forest and _overlay.sample_biome(p).r > 0.45 \
-					and _overlay.sample_biome2(p).r < 0.3:
+			# River banks stay walkable, but dry escarpment faces are walls.
+			solid = solid or gen.is_water(p, 0.09) or (highland and gen.is_terrace_wall(p))
+			var slow := Color(0, 0, 0, 0)
+			if not solid and _overlay:
+				slow = _overlay.sample_biome2(p)
+			if not solid and _overlay and _block_forest and slow.r < 0.3 and _overlay.sample_biome(p).r > 0.45:
 				solid = true
 				for cs: Array in village.clear_spots:
 					if p.distance_to(cs[0]) < cs[1]:
@@ -187,7 +207,7 @@ func _stamp(r: Rect2i) -> void:
 			elif _overlay:
 				# Lush forest and swamp: crossable but slow, so paths go
 				# around them when that is quicker.
-				var f := _overlay.walk_factor(p)
+				var f := _overlay.walk_factor_on(p, slow)
 				if f < 0.98:
 					_grid.set_point_weight_scale(Vector2i(x, y), GROUND_COST / f)
 	for b in village.buildings:
@@ -209,8 +229,7 @@ func _stamp(r: Rect2i) -> void:
 		var k := maxi(1, ceili(p.a.distance_to(p.b) / (_step * 0.5)))
 		for i in k + 1:
 			_mark_fence(p.a.lerp(p.b, float(i) / k), reach, r)
-	# Roads: cheaper (and never blocked) - but for a burned bridge's water
-	# (LandGenerator.burned_bridges: no way over).
+	# Roads are cheaper to walk. Burned crossings and terrace walls are blocked.
 	var half := gen.settings.road_width * 0.5
 	var area := Rect2(_world(r.position) - Vector2.ONE * (_step + half),
 		Vector2(r.size) * _step + Vector2.ONE * (_step + half) * 2.0)
@@ -227,16 +246,29 @@ func _stamp(r: Rect2i) -> void:
 				if area.has_point(q) and not (gen.burned_at(q) and gen.is_water(q, 0.09)):
 					_mark_road(q, half, r)
 	# Palisades: no way through but by the gates. (Last: a road under the
-	# wall doesn't open it.)
+	# wall doesn't open it.) A wicket, one person wide, gets a way through
+	# whatever the step (Palisades.wicket_ways) - but not where it is shut.
 	if village.palisades != null:
-		var wall := village.palisades.blocking_in(Rect2(_world(r.position), Vector2(r.size) * _step).grow(_step * 3.0))
+		var box := Rect2(_world(r.position), Vector2(r.size) * _step).grow(_step * 3.0)
+		var wall := village.palisades.blocking_in(box)
 		var wr := _step * 0.8
+		var ways := PackedVector2Array() if gates_shut or wickets_shut else village.palisades.wicket_ways(box)
 		for i in range(0, wall.size(), 2):
 			var a := wall[i]
 			var bb := wall[i + 1]
 			var k := maxi(1, ceili(a.distance_to(bb) / (_step * 0.5)))
 			for j in k + 1:
-				_mark_wall(a.lerp(bb, float(j) / k), wr, r)
+				if wall_cost > 0.0:
+					_mark_fence(a.lerp(bb, float(j) / k), wr, r, wall_cost)
+				else:
+					_mark_wall(a.lerp(bb, float(j) / k), wr, r, ways)
+		if gates_shut:
+			var shut := village.palisades.gates_in(box)
+			for i in range(0, shut.size(), 2):
+				for j in 9:
+					_mark_wall(shut[i].lerp(shut[i + 1], j / 8.0), wr, r)
+		elif wickets_shut:
+			_shut_wickets(box)
 
 
 ## The land in `area` (map space) became known: its points not known till
@@ -267,13 +299,15 @@ func _show(area: Rect2, learn: bool) -> void:
 				learned = true
 				revision += 1
 			_learned[i] = revision
+	_shut_wickets(area)
 
 
 ## Point c as the full grid has it; whether it is blocked.
 func _copy(c: Vector2i) -> bool:
 	var solid := _truth._grid.is_point_solid(c)
 	_grid.set_point_solid(c, solid)
-	_grid.set_point_weight_scale(c, _truth._grid.get_point_weight_scale(c))
+	var cost := _truth._grid.get_point_weight_scale(c)
+	_grid.set_point_weight_scale(c, cost if cost < 1.01 else cost * dear)
 	return solid
 
 
@@ -401,10 +435,14 @@ func _world(c: Vector2i) -> Vector2:
 	return _origin + (Vector2(c) + Vector2(0.5, 0.5)) * _step
 
 
-## Nearest walkable cell (doors sit right next to blocked footprints).
+## Nearest walkable cell (doors sit right next to blocked footprints): on
+## the same side of a palisade if there is one (a door close by the wall led
+## people home to its outside).
 func _free_near(c: Vector2i, max_r := 8) -> Vector2i:
 	if not _grid.is_point_solid(c):
 		return c
+	var walls: Palisades = null if strict or _village == null else _village.palisades
+	var over := Vector2i(-1, -1) # (the nearest beyond the wall)
 	for r in range(1, max_r):
 		for dy in range(-r, r + 1):
 			for dx in range(-r, r + 1):
@@ -412,8 +450,11 @@ func _free_near(c: Vector2i, max_r := 8) -> Vector2i:
 					continue
 				var q := c + Vector2i(dx, dy)
 				if _grid.is_in_boundsv(q) and not _grid.is_point_solid(q):
-					return q
-	return Vector2i(-1, -1)
+					if walls == null or r > 5 or not walls.bars(_world(c), _world(q)):
+						return over if r > 5 and over.x >= 0 else q
+					if over.x < 0:
+						over = q
+	return over
 
 
 ## The farthest point of the route after i that a straight walk from i
@@ -484,27 +525,54 @@ func _fill_poly(poly: PackedVector2Array, r: Rect2i) -> void:
 				_grid.set_point_solid(Vector2i(x, y))
 
 
-## Grid points within `reach` of p on a field fence: FENCE_COST times
-## slower to cross than open ground.
-func _mark_fence(p: Vector2, reach: float, r: Rect2i) -> void:
+## Grid points within `reach` of p on a field fence: `cost` times slower to
+## cross than open ground.
+func _mark_fence(p: Vector2, reach: float, r: Rect2i, cost := FENCE_COST) -> void:
 	var n := ceili(reach / _step)
 	var c := _cell(p)
 	for dy in range(-n, n + 1):
 		for dx in range(-n, n + 1):
 			var q := c + Vector2i(dx, dy)
 			if r.has_point(q) and not _grid.is_point_solid(q) and _world(q).distance_to(p) <= reach:
-				_grid.set_point_weight_scale(q, maxf(_grid.get_point_weight_scale(q), GROUND_COST * FENCE_COST))
+				_grid.set_point_weight_scale(q, maxf(_grid.get_point_weight_scale(q), GROUND_COST * cost))
 
 
-## Grid points within `reach` of p on a palisade: blocked.
-func _mark_wall(p: Vector2, reach: float, r: Rect2i) -> void:
+## Grid points within `reach` of p on a palisade: blocked - but for those
+## on a wicket's way through (`ways`: pairs of points, Palisades.wicket_ways).
+func _mark_wall(p: Vector2, reach: float, r: Rect2i, ways := PackedVector2Array()) -> void:
 	var n := ceili(reach / _step)
 	var c := _cell(p)
+	var by_way := false
+	for i in range(0, ways.size(), 2):
+		if p.distance_to((ways[i] + ways[i + 1]) * 0.5) < Palisades.WICKET_WAY + reach + _step:
+			by_way = true
 	for dy in range(-n, n + 1):
 		for dx in range(-n, n + 1):
 			var q := c + Vector2i(dx, dy)
 			if r.has_point(q) and _world(q).distance_to(p) <= reach:
+				if by_way and _on_way(_world(q), ways):
+					continue
 				_grid.set_point_solid(q)
+
+
+## Point q lies on a wicket's way through (a grid point wide, whatever the
+## step: so it joins up).
+func _on_way(q: Vector2, ways: PackedVector2Array) -> bool:
+	for i in range(0, ways.size(), 2):
+		var on := Geometry2D.get_closest_point_to_segment(q, ways[i], ways[i + 1])
+		if on.distance_to(q) <= _step * 0.75:
+			return true
+	return false
+
+
+## The wickets in `area` shut (wickets_shut: a cart's grid).
+func _shut_wickets(area: Rect2) -> void:
+	if not wickets_shut or _village == null or _village.palisades == null:
+		return
+	var shut := _village.palisades.wickets_in(area.grow(_step * 3.0))
+	for i in range(0, shut.size(), 2):
+		for j in 9:
+			_mark_wall(shut[i].lerp(shut[i + 1], j / 8.0), _step * 0.8, _grid.region)
 
 
 func _mark_road(p: Vector2, half: float, r: Rect2i) -> void:
@@ -513,6 +581,8 @@ func _mark_road(p: Vector2, half: float, r: Rect2i) -> void:
 	for dy in range(-n, n + 1):
 		for dx in range(-n, n + 1):
 			var q := c + Vector2i(dx, dy)
-			if r.has_point(q) and _world(q).distance_to(p) <= half:
+			var at := _world(q)
+			if r.has_point(q) and at.distance_to(p) <= half and not _gen.is_terrace_wall(at):
 				_grid.set_point_solid(q, false)
-				_grid.set_point_weight_scale(q, 1.0)
+				if not _gen.road_broken(at):
+					_grid.set_point_weight_scale(q, 1.0)

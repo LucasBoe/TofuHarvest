@@ -4,11 +4,18 @@
 // CUSTOM1.x = that axis (0 up, 1 x, 2 z: flat pieces are laid along their
 // longer side). `build_progress` above 1 (the default) means finished:
 // everything shows.
+// Only a building going up has that parameter (BuildingGen.site_material
+// defines BUILDING_SITE): the GL renderer has room for 256 objects with
+// instance parameters on a whole map, and any past that vanish.
 //   not started: collapsed (nothing drawn)
 //   long enough along its axis: built course by course (fragments past
 //     build_clip are cut, see build_cut)
 //   too small for that: drops in and settles
+#ifdef BUILDING_SITE
 instance uniform float build_progress = 2.0;
+#else
+const float build_progress = 2.0;
+#endif
 // World units: one course (a log, a plank, a row of thatch), and how far
 // small pieces fall.
 const float BUILD_COURSE = 0.14;
