@@ -56,6 +56,8 @@ var elsewhere: Callable
 ## (screen point) -> PlacedBuilding: someone else's there, for a ram (null:
 ## none; Neighbours.building_at).
 var others_building: Callable
+## (map point) -> bool: the palisade there is someone else's.
+var others_wall: Callable
 var map: Land
 var zones: Zones
 ## Ghost markers on the free building spots (near the cursor; all with Alt).
@@ -169,6 +171,7 @@ func _process(delta: float) -> void:
 	_carry_prompt()
 	_climb_prompt()
 	_attack_prompt()
+	_batter_prompt()
 	_ram_prompt()
 
 
@@ -456,6 +459,8 @@ func _right_click(pos: Vector2, shift: bool) -> void:
 	if _attack_click(pos, shift):
 		return
 	if _ram_click(pos):
+		return
+	if _batter_click(pos, shift):
 		return
 	if _lead_at(pos, true):
 		sound.emit("plop_high")
@@ -1359,6 +1364,55 @@ func _ram_prompt() -> void:
 		at = Vector2(b.node.global_position.x, b.node.global_position.z)
 	_ram_mark.position = Vector3(at.x, map.generator.surface_at(at), at.y)
 	prompts.put("ram", "[RMB] Ram it", _ram_mark, 2.6)
+
+
+## What the selected soldiers would break down with their own weapons at `pos`:
+## [building, place in a palisade] (someone else's), [] if nothing. With goods
+## on the lord's saddle they only ride along: he brings a gift.
+func _batter_at(pos: Vector2) -> Array:
+	if not others_building.is_valid() or map.spearmen().selection().is_empty() \
+			or (player.selected and player.carried() > 0):
+		return []
+	var b: PlacedBuilding = others_building.call(pos)
+	if b != null:
+		return [b, Vector2.INF] if map.damage.can_strike(b, true) else []
+	var p := _ram_wall_at(pos) if rams != null else Vector2.INF
+	return [null, p] if p.is_finite() and bool(others_wall.call(p)) else []
+
+
+func _batter_click(pos: Vector2, all := false) -> bool:
+	var what := _batter_at(pos)
+	if what.is_empty():
+		return false
+	var sp := map.spearmen()
+	sp.batter(range(sp.count()) if all else Array(sp.selection()), what[0], what[1])
+	if player.selected:
+		var to: Vector2 = map.damage.wall_point(what[0], player.map_position()) if what[0] else what[1]
+		storage_visit.end()
+		_let_go_lord_attack()
+		player.walk_to(to - (to - player.map_position()).limit_length(6.0))
+	sound.emit("plop_high")
+	return true
+
+
+var _batter_mark: Node3D
+
+
+## "[RMB] Attack" over someone else's building or palisade under the cursor.
+func _batter_prompt() -> void:
+	var what := _batter_at(_mouse_pos) if enabled and not _mouse_over_ui and _enemy_at(_mouse_pos) == null \
+		and _ram_does(_mouse_pos) == "" else []
+	if what.is_empty():
+		if prompts and prompts.has("batter"):
+			prompts.remove("batter")
+		return
+	_make_prompts()
+	if _batter_mark == null:
+		_batter_mark = Node3D.new()
+		map.add_child(_batter_mark)
+	var at: Vector2 = Vector2(what[0].node.global_position.x, what[0].node.global_position.z) if what[0] else what[1]
+	_batter_mark.position = Vector3(at.x, map.generator.surface_at(at), at.y)
+	prompts.put("batter", "[RMB] Attack", _batter_mark, 2.6)
 
 
 ## "[RMB] Attack" over another player's people under the cursor, with whom

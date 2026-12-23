@@ -37,6 +37,8 @@ func _process(_d: float) -> void:
 	if _args.has("probe-leave") and int(_args["probe-leave"]) == Net.my_slot and now - _t0 > 16000:
 		print("MP %s goes" % Net.my_name)
 		get_tree().quit()
+	if _args.has("probe-siege"):
+		_siege(now)
 	if _args.has("probe-war"):
 		_war(now)
 	if _args.has("probe-slow"):
@@ -151,6 +153,74 @@ func _slow(now: int) -> void:
 				seen.append("boat %s" % b.pos.snappedf(0.1))
 		print("MP slow %s t%d own %.2f boats %s | %s" % [Net.my_name, (now - _t0) / 1000, _raised,
 			boats.fleet.map(func(b: Boats.Boat) -> Vector2: return b.pos.snappedf(0.1)), seen])
+
+
+## The soldiers posted selected, a right click on player 0's palisade / hall.
+func _click(wall: bool) -> void:
+	var map := level.map
+	var sp := map.spearmen()
+	var hall: PlacedBuilding = map.village().starts[0].buildings[0]
+	var ada: Vector2 = map.village().starts[0].center
+	map.fog_of_war().polo = true
+	level.player.selected = false
+	sp.select_many(range(sp.count()).filter(func(i: int) -> bool: return not sp.man(i).companion))
+	level.rig.follow(null)
+	level.rig.set_view(Vector3(ada.x, 0.0, ada.y), deg_to_rad(30.0), 26.0)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var at := hall.node.global_position + Vector3.UP * hall.local_box.get_center().y * hall.node.scale.y
+	if wall:
+		var s := map.palisades().stake_near(ada + Vector2(8, 4), 20.0)
+		at = Vector3(s.p.x, map.generator.surface_at(s.p), s.p.y)
+	var p := level.rig.camera.unproject_position(at)
+	var what := level.world_input._batter_at(p)
+	level.world_input._right_click(p, false)
+	print("MP clicked %s: %s, sent %d" % ["wall" if wall else "hall", what, range(sp.count()).filter(func(i: int) -> bool:
+		return sp.man(i).work != null).size()])
+
+
+## (--probe-siege: player 1's soldiers break player 0's hall behind a
+## palisade by hand; with =one a single spearman, with =bows archers, without
+## a palisade; with =click by right clicks, the palisade first.)
+func _siege(now: int) -> void:
+	var map := level.map
+	var sp := map.spearmen()
+	var t := now - _t0
+	var hall: PlacedBuilding = map.village().starts[0].buildings[0]
+	var ada: Vector2 = map.village().starts[0].center
+	var how: String = _args["probe-siege"]
+	if _war_step == 0 and t > 1500:
+		_war_step = 1
+		if Net.my_slot == 0 and how in ["", "click"]:
+			map.palisades().add_cell(map.village().hearth_cell, 0)
+			map.palisades().finish_now()
+		if Net.my_slot == 1:
+			level.set_game_speed(4.0)
+			for arm: String in {"one": ["spear"], "bows": ["bow", "bow", "bow"]}.get(how, ["spear", "shield", "axe", "spear", "shield", "axe", "bow", "bow"]):
+				sp.post(map.player_paths.walkable_position(ada + Vector2(16, 2.0 + randf() * 5.0)), arm)
+	elif _war_step == 1 and t > 3500:
+		_war_step = 2
+		if Net.my_slot == 1 and how == "click":
+			_click(true)
+		elif Net.my_slot == 1:
+			sp.batter(range(sp.count()).filter(func(i: int) -> bool: return not sp.man(i).companion), hall)
+	elif _war_step == 2 and how == "click" and t > 12000:
+		_war_step = 3
+		if Net.my_slot == 1:
+			_click(false)
+	if now > _war_next:
+		_war_next = now + 3000
+		var down := 0
+		for loop: Array in map.palisades()._loops:
+			for x: Palisades.Stake in loop:
+				down += int(x.down)
+		var men := []
+		for i in sp.count():
+			var s := sp.man(i)
+			men.append("%s%d/%s%s %.1f" % [s.arm.left(2), roundi(s.health), "work" if s.prey is Spearmen.Work else "foe" if s.prey else "-",
+				"+wall" if s.work and s.work.through.is_finite() else "", s.pos.distance_to(map.damage.wall_point(hall, s.pos))])
+		print("MP siege %s t%d hall gone %.2f broken %s stakes down %d | %s | %s" % [Net.my_name, t / 1000, map.damage.hurt(hall),
+			map.damage.broken(hall), down, ", ".join(men), sp.describe(sp.count() - 1).get("text", "")])
 
 
 var _war_step := 0

@@ -442,6 +442,18 @@ var fx: FightFx
 var outlaws: Outlaws
 ## The battering rams (set by the level; null: none).
 var rams: Rams
+## What a soldier's own weapon takes off a building at a blow (a ram's: 9,
+## Rams.BLOW), and how much more off a palisade's stake (the user, 2026-12-23:
+## "Any soldier can strike buildings, weakly; rams stay the fast way").
+const BATTER := {"axe": 0.2, "bow": 0.05}
+const BATTER_ELSE := 0.1
+const BATTER_STAKE := 12.0
+## An enemy so near and he leaves the building for him.
+const WORK_REACT := 4.0
+## Buildings' damage, the palisades (set by a level where soldiers go at them:
+## batter; a game with others).
+var damage: Node
+var walls: Palisades
 ## Ground speed factor at a map point (like the player's).
 var slow: Callable
 ## Firelight / night amount (0..1, from the day / night cycle): torches burn
@@ -489,11 +501,24 @@ var _night := 0
 var _last_tod := -1.0
 
 
+## What a soldier breaks down: his place at a building's wall (`at`), or in a
+## palisade; `through`: the palisade in his way, broken first.
+class Work:
+	var building: PlacedBuilding
+	var at := Vector2.INF
+	var out := Vector2.ZERO
+	var through := Vector2.INF
+	var lost := 0.0
+
+
 class Spearman:
 	var sprite: Sprite3D
 	## Aboard a boat (Boats): where he stands on it now (world, his feet);
 	## while valid he goes where the boat goes and does nothing else.
 	var ride: Callable
+	## The building or palisade he was sent to break (batter); he comes back to
+	## it after a fight.
+	var work: Work
 	## The battering ram he helps carry (Rams: it moves him, he does nothing
 	## else); null: none. Any order to him alone and it is laid down.
 	var haul: Rams.Ram
@@ -1183,6 +1208,7 @@ func unhitch(s: Spearman) -> void:
 
 
 func _let_go(s: Spearman) -> void:
+	s.work = null
 	if s.haul != null and rams != null:
 		rams.lay_down(s.haul)
 
@@ -1289,6 +1315,8 @@ func _think(s: Spearman, delta: float, cam: Camera3D) -> void:
 			_stand(s)
 		return
 	_answer_hit(s)
+	if s.work != null and _batter_on(s, delta, cam):
+		return
 	# A monster diving close by - else an outlaw fighting: go for it
 	# (badly hurt: only one right at him).
 	# Not while an order of the player's takes him elsewhere.
@@ -1655,6 +1683,8 @@ func _still_after(s: Spearman) -> bool:
 func _prey_alive(o: Object) -> bool:
 	if o is Outlaws.Outlaw:
 		return outlaws != null and outlaws.targetable(o)
+	if o is Work:
+		return _stands(o)
 	if _is_beast(o):
 		return true
 	return o is Monsters.Monster and monsters != null and monsters.alive(o)
@@ -1665,6 +1695,9 @@ func _prey_alive(o: Object) -> bool:
 func _prey_body(o: Object, from := Vector2.INF) -> Vector3:
 	if o is Outlaws.Outlaw:
 		return outlaws.body_position(o)
+	if o is Work:
+		var p := _work_point(o)
+		return Vector3(p.x, gen.walk_at(p) + 0.6, p.y)
 	if not (o is Monsters.Monster):
 		return beasts.body_position(o, from)
 	return monsters.body_position(o)
@@ -1749,8 +1782,13 @@ func _stab(s: Spearman, delta: float, cam: Camera3D) -> void:
 			if alive:
 				_shoot(s, cam)
 		elif alive and s.pos.distance_to(_ground(_prey_body(s.prey, s.pos))) - _girth(s.prey) <= reach_of(s.arm, _arm_vs(s)):
-			_fought(s)
-			if s.prey is Outlaws.Outlaw:
+			if s.prey is Work:
+				_batter_blow(s, s.prey)
+			else:
+				_fought(s)
+			if s.prey is Work:
+				pass
+			elif s.prey is Outlaws.Outlaw:
 				if s.axe:
 					s.motion.spin()
 					fx.swing(s.sprite.position, SWING, s.sprite.flip_h)
@@ -1785,6 +1823,154 @@ func _stab(s: Spearman, delta: float, cam: Camera3D) -> void:
 			s.hunted = false
 
 
+# ---------------------------------------------------------------------------
+# Breaking down buildings and palisades with their own weapons (a ram is the
+# fast way: Rams)
+# ---------------------------------------------------------------------------
+
+## Sends these men at building `b` (null: at the palisade at `p`), each to his
+## own place along its walls; done, they stay there.
+func batter(indices: Array, b: PlacedBuilding, p := Vector2.INF) -> void:
+	var men: Array = indices.map(man).filter(func(s: Spearman) -> bool:
+		return s != null and not s.down and s.haul == null and not s.ride.is_valid())
+	if men.is_empty() or damage == null or walls == null:
+		return
+	var spots := _work_spots(b, p)
+	if spots.is_empty():
+		return
+	var mid := Vector2.ZERO
+	for s: Spearman in men:
+		mid += s.pos / men.size()
+	spots.sort_custom(func(x: Array, y: Array) -> bool:
+		return mid.distance_squared_to(x[0]) < mid.distance_squared_to(y[0]))
+	send(men.map(index_of), spots[0][0] + spots[0][1] * 3.0, true)
+	for i in men.size():
+		var s: Spearman = men[i]
+		var w := Work.new()
+		w.building = b
+		w.at = spots[i % spots.size()][0]
+		w.out = spots[i % spots.size()][1]
+		s.firm = false
+		s.work = w
+
+
+## The places for a man each: [point on the wall, the way out from it].
+func _work_spots(b: PlacedBuilding, p: Vector2) -> Array:
+	var out := []
+	if b == null:
+		for loop: Array in walls._loops:
+			for s: Palisades.Stake in loop:
+				if not s.gate and not s.down and s.p.distance_to(p) < 2.5 \
+						and out.all(func(x: Array) -> bool: return (x[0] as Vector2).distance_to(s.p) > 0.7):
+					out.append([s.p, -s.inward])
+		return out
+	var foot := b.footprint
+	for i in foot.size():
+		var from := foot[i]
+		var to := foot[(i + 1) % foot.size()]
+		var n := int(from.distance_to(to) / 0.8)
+		var off := (to - from).normalized().orthogonal()
+		if Geometry2D.is_point_in_polygon((from + to) * 0.5 + off * 0.1, foot):
+			off = -off
+		for k in n:
+			var at := from.lerp(to, (k + 0.5) / n)
+			if paths == null or paths.walkable_position(at + off * 0.9).distance_to(at) < REACH:
+				out.append([at, off])
+	return out
+
+
+## Whether there is something left to break.
+func _stands(w: Work) -> bool:
+	if damage == null or walls == null:
+		return false
+	return damage.can_strike(w.building, true) if w.building != null else walls.stake_near(w.at, Rams.GAP) != null
+
+
+## Where he strikes now.
+func _work_point(w: Work) -> Vector2:
+	var p := w.through if w.through.is_finite() else w.at
+	if w.building != null and not w.through.is_finite():
+		return p
+	var s := walls.stake_near(p, Rams.GAP)
+	return s.p if s != null else p
+
+
+## Sent at a building: he goes there and strikes, a palisade in the way first.
+## False: he is in a fight (or it is over).
+func _batter_on(s: Spearman, delta: float, cam: Camera3D) -> bool:
+	var w := s.work
+	if s.prey != null and s.prey != w and s.state == St.CHASE:
+		return false # (first the man who came at him)
+	if not _stands(w):
+		s.work = null
+		s.prey = null
+		s.hunted = false
+		s.goal = Vector2.INF
+		_stand(s)
+		return false
+	var foe: Object = _foe_for(s, WORK_REACT) if outlaws else null
+	if foe == null and monsters:
+		foe = _diver_near(s, START)
+	if foe != null and s.cooldown <= 0.0 and _in_hold(s, foe):
+		s.prey = foe
+		s.hunted = false
+		s.state = St.CHASE
+		s.goal = Vector2.INF
+		return false
+	if s.prey != w:
+		s.prey = w
+		s.goal = Vector2.INF
+	s.hunted = true
+	s.state = St.CHASE
+	if w.through.is_finite() and walls.stake_near(w.through, Rams.GAP) == null:
+		w.through = Vector2.INF
+		s.goal = Vector2.INF
+	var at := _work_point(w)
+	if s.pos.distance_to(at) <= (BOW_RANGE * 0.8 if s.archer else REACH * 0.95):
+		w.lost = 0.0
+		if s.cooldown <= 0.0:
+			_start_stab(s, cam)
+		else:
+			_face(s, at - s.pos)
+		return true
+	var to := at if w.through.is_finite() else at + w.out * 0.9
+	to = paths.walkable_position(to) if paths else to
+	if to.distance_to(s.goal) > 0.3:
+		_set_out(s, to)
+	if not _follow(s, RUN, delta):
+		return true
+	# No nearer on foot: the palisade between, else he gives it up.
+	w.lost += delta
+	if w.lost > 0.5 and not w.through.is_finite():
+		var n := maxi(1, ceili(s.pos.distance_to(at) / 0.2))
+		for k in n + 1:
+			var st := walls.stake_near(s.pos.lerp(at, float(k) / n), 0.4)
+			if st != null:
+				w.through = st.p
+				w.lost = 0.0
+				s.goal = Vector2.INF
+				return true
+	if w.lost > 4.0:
+		s.work = null
+	elif s.stuck_t > STUCK:
+		s.goal = Vector2.INF # (held up: another way)
+	return true
+
+
+## His blow (an archer's arrow) lands on it.
+func _batter_blow(s: Spearman, w: Work) -> void:
+	if not _stands(w):
+		return
+	var much: float = BATTER.get(arm_of(s), BATTER_ELSE)
+	var at := _work_point(w)
+	if w.building != null and not w.through.is_finite():
+		damage.strike(w.building, much, s.pos, true)
+	else:
+		walls.butt(at, much * BATTER_STAKE, s.pos)
+	fx.splinters(Vector3(at.x, gen.walk_at(at) + 0.5, at.y), s.pos - at)
+	struck.emit("put" if s.archer else "hammer", at)
+
+
 ## Hit, he goes for whoever did it, however far off: an archer's arrows
 ## don't find him standing there. Not while he has a man at hand (AT_HAND) or
 ## one he was sent at (then next), nor badly hurt (WOUNDED) - unless it is
@@ -1799,10 +1985,11 @@ func _answer_hit(s: Spearman) -> void:
 			or (_wounded(s) and (s.spared or not s.hit_by.archer)):
 		s.hit_by = null
 		return
-	if s.hunted or (s.state == St.CHASE and _prey_alive(s.prey) \
+	if (s.hunted and not s.prey is Work) or (s.state == St.CHASE and not s.prey is Work and _prey_alive(s.prey) \
 			and s.pos.distance_to(_ground(_prey_body(s.prey, s.pos))) <= AT_HAND):
 		return
 	s.prey = s.hit_by
+	s.hunted = false
 	s.hit_by = null
 	s.state = St.CHASE
 	s.goal = Vector2.INF
@@ -2072,6 +2259,9 @@ func _shoot(s: Spearman, cam: Camera3D) -> void:
 	_loose(s, cam, _arrow_mark(foe),
 		func() -> Variant: return _arrow_mark(foe) if _prey_alive(foe) else null,
 		func() -> void:
+			if foe is Work:
+				_batter_blow(s, foe)
+				return
 			_fought(s)
 			if foe is Outlaws.Outlaw:
 				outlaws.hurt(foe, ARROW_DAMAGE, from, s)
@@ -3136,7 +3326,9 @@ func describe(index: int) -> Dictionary:
 			else "Swinging the ram!" if s.haul.state == Rams.St.RAMMING \
 			else "Carrying the ram, his hands full. Right-click a building or a palisade to ram it, the trunk to lay it down."
 	elif s.state in [St.CHASE, St.STAB] and s.prey is Outlaws.Outlaw:
-		text = "Fighting an outlaw!"
+		text = "Fighting!" if (s.prey as Outlaws.Outlaw).far else "Fighting an outlaw!"
+	elif s.work != null and (s.prey is Work or s.prey == null):
+		text = "Breaking down %s." % ("a palisade" if s.work.building == null or s.work.through.is_finite() else "a building")
 	elif s.state in [St.CHASE, St.STAB]:
 		text = "Shooting at a monster!" if s.archer else "Going for a diving monster with his %s!" % {"shield": "sword", "axe": "axe"}.get(s.arm, "spear")
 	elif _camp_trainer(s):

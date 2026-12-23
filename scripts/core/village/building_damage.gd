@@ -69,11 +69,19 @@ var _hurt := {} # PlacedBuilding -> Harm
 ## Other players' buildings (a game with others): PlacedBuilding -> true.
 var theirs := {}
 var _in := 0.0
+## Nobody mends a building within so many (game) seconds of men striking at it
+## (0: they do; a game with others: 8, as at a rammed wall, Palisades.RAM_HOLDS).
+var hold_mending := 0.0
+var _clock := 0.0
+## A blow this strong makes the whole building lean (a ram's), a weaker one
+## only shake.
+const HEAVY := 5.0
 
 
 class Harm:
 	var share := 0.0
 	var broken := false
+	var struck_at := -INF
 	## Where the first blow came from (the building's own direction).
 	var side := Vector2.ZERO
 	## Shown now (0 whole, 1 damaged, 2 badly) and its own meshes.
@@ -130,6 +138,11 @@ func strike(b: PlacedBuilding, amount: float, from: Vector2, by_men := false) ->
 	if h.stage == 0:
 		var at := b.node.to_local(Vector3(from.x, b.node.global_position.y, from.y))
 		h.side = Vector2(at.x, at.z).normalized()
+	if by_men and hold_mending > 0.0:
+		h.struck_at = _clock
+		if h.site and land.town_of(b).construction:
+			land.town_of(b).construction.drop_repair(h.site)
+			h.site = null
 	h.share = minf(h.share + amount / stands(b) + 1e-6, 1.0) # (so many blows of a share add up to all)
 	struck.emit(b, from)
 	if h.share >= 1.0 and not h.broken:
@@ -138,7 +151,7 @@ func strike(b: PlacedBuilding, amount: float, from: Vector2, by_men := false) ->
 		broke.emit(b)
 	_show(b, h)
 	_bar(b, h)
-	if by_men:
+	if by_men and amount >= HEAVY:
 		_shove(b, h, from)
 	else:
 		_shake(b, h)
@@ -165,6 +178,7 @@ func mirror(b: PlacedBuilding, share: float, from: Vector2) -> void:
 	if h.stage == 0 and from.is_finite():
 		var at := b.node.to_local(Vector3(from.x, b.node.global_position.y, from.y))
 		h.side = Vector2(at.x, at.z).normalized()
+	var more := (share - h.share) * stands(b)
 	h.share = clampf(share, 0.0, 1.0)
 	h.broken = h.share >= 1.0 or (h.broken and h.share > 0.0)
 	_show(b, h)
@@ -173,7 +187,7 @@ func mirror(b: PlacedBuilding, share: float, from: Vector2) -> void:
 		_hurt.erase(b)
 		return
 	_bar(b, h)
-	if from.is_finite():
+	if from.is_finite() and more >= HEAVY:
 		_shove(b, h, from)
 	else:
 		_shake(b, h)
@@ -249,6 +263,7 @@ static func material_of(def_id: String) -> String:
 
 ## By day: the damaged buildings ordered mended. Their bars kept over them.
 func _process(delta: float) -> void:
+	_clock += delta
 	if _hurt.is_empty():
 		return
 	_place_bars()
@@ -267,7 +282,7 @@ func _process(delta: float) -> void:
 			_hurt.erase(b)
 		elif theirs.has(b):
 			pass # (their people's to mend)
-		elif day and work:
+		elif day and work and (hold_mending <= 0.0 or _clock - h.struck_at > hold_mending):
 			if h.site == null:
 				h.site = work.start_repair(b, units_for(b), _worked_in.bind(b), not h.broken, material_of(b.def_id))
 			else:

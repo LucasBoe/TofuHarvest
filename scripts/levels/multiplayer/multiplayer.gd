@@ -41,6 +41,7 @@ func _level_ready() -> void:
 	game_hud.setup(self)
 	world_input.elsewhere = neighbours.ride_to
 	world_input.others_building = neighbours.building_at
+	world_input.others_wall = neighbours.wall_theirs
 	Net.told.connect(_on_told)
 	Net.left.connect(func(_slot: int, who: String) -> void: game_hud.say("%s has left the game." % who))
 	Net.closed.connect(_on_closed)

@@ -27,7 +27,7 @@ func _init() -> void:
 	panel.mouse_filter = MOUSE_FILTER_IGNORE
 	panel.set_anchors_preset(PRESET_TOP_RIGHT)
 	panel.grow_horizontal = GROW_DIRECTION_BEGIN
-	panel.offset_top = 56 # (under the camera hint)
+	panel.offset_top = 74 # (under the soldiers' icons)
 	panel.offset_right = -6
 	add_child(panel)
 	_list = VBoxContainer.new()

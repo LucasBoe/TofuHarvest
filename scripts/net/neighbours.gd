@@ -23,7 +23,8 @@ extends Node3D
 ## each other unasked within their usual reach, villagers are struck only when
 ## told to - until no blow has fallen between them for WAR s. A blow is told
 ## to whoever was struck, whose machine reckons it (wounds, death, who answers).
-## Buildings and palisades are broken with a ram, as everywhere (Rams), and
+## Buildings and palisades are broken with a ram, as everywhere (Rams), or
+## slowly by any soldier (Spearmen.batter), and
 ## mended by their own people; how damaged they are is told to all.
 ##
 ## Goods can be given: the lord selected, a right click on a neighbour's
@@ -65,6 +66,8 @@ const WAR := 60.0
 ## No single blow told by another machine counts for more.
 const BLOW_MOST := 40.0
 const RAM_BYTES := 30
+## A blow at a building or a palisade from here on is a ram's.
+const HEAVY := 5.0
 ## A puppet follows this quickly (1/s), and jumps if it lags this far (m); not
 ## told of for this long (ms, while its machine still talks) it is gone.
 const EASE := 12.0
@@ -249,6 +252,9 @@ func _fights() -> void:
 		if not _applying:
 			Net.tell(&"mend", [p]))
 	var men := map.spearmen()
+	men.damage = map.damage # (every soldier can go at buildings: Spearmen.batter)
+	men.walls = walls
+	map.damage.hold_mending = 8.0
 	men.arrows.loosed.connect(func(from: Vector3, to: Vector3) -> void:
 		if not _applying:
 			Net.tell(&"arrow", [from, to]))
@@ -887,7 +893,7 @@ func _on_told(slot: int, kind: StringName, d: Array) -> void:
 				var b := _building(Net.my_slot, d[0])
 				if b and map.damage.strike(b, clampf(d[1], 0.0, BLOW_MOST), d[2], true):
 					_at_war(a, false)
-					_crash(map.damage.wall_point(b, d[2]))
+					_crash(map.damage.wall_point(b, d[2]), d[1])
 		&"harm":
 			if _is(d, [TYPE_INT, TYPE_FLOAT, TYPE_VECTOR2]):
 				var b := _building(slot, d[0])
@@ -898,12 +904,13 @@ func _on_told(slot: int, kind: StringName, d: Array) -> void:
 				var walls := map.palisades()
 				var ours := walls.stake_near(d[0], Palisades.BUTT_REACH) != null and _walls.has(walls._cell_by(d[0]))
 				walls.butt(d[0], clampf(d[1], 0.0, BLOW_MOST), d[2])
-				walls.jar(d[0], d[0] - d[2])
+				if d[1] >= HEAVY:
+					walls.jar(d[0], d[0] - d[2])
 				walls.rammed = d[0]
 				walls.rammed_at = walls._clock
 				if ours:
 					_at_war(a, false)
-				_crash(d[0])
+				_crash(d[0], d[1])
 		&"mend":
 			if _is(d, [TYPE_VECTOR2]):
 				map.palisades().mend_at(d[0])
@@ -1056,10 +1063,13 @@ func _hit_in(a: Apart, id: int, amount: float, from: Vector2, by: Outlaws.Outlaw
 		map.spearmen().fx.blood(who.sprite.global_position, who.pos - from)
 
 
-## A ram struck at `at`.
-func _crash(at: Vector2) -> void:
+## A ram struck at `at`, or (a weak blow) a soldier.
+func _crash(at: Vector2, much: float) -> void:
 	if map.fog_of_war().seen(at):
 		var men := map.spearmen()
+		if much < HEAVY:
+			men.struck.emit("hammer", at)
+			return
 		men.fx.dust(Vector3(at.x, map.generator.walk_at(at), at.y))
 		men.struck.emit("ram", at)
 
@@ -1119,6 +1129,11 @@ func pick(origin: Vector3, dir: Vector3) -> Dictionary:
 				best_d = d
 				best = {"slot": a.slot, "wb": wb}
 	return best
+
+
+## Whether the palisade at `p` is a neighbour's.
+func wall_theirs(p: Vector2) -> bool:
+	return _wall_of(p) != null
 
 
 ## The neighbour's building on screen at `screen_pos` (null: none).
