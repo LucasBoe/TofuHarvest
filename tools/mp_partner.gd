@@ -4,7 +4,7 @@ extends Node
 ## a line on how things stand every 10 s; the host (Claude) also settles by
 ## itself: buildings, a gift for player 1, a palisade. It strikes nobody unless
 ## told to. Orders, a line each, are read from <file><slot>:
-##   build <kind> | walls | gift | arm [n] | ram | attack | siege | home | speed <n> | quit
+##   build <kind> | walls | gift | arm [n] | ram | attack | siege | home | speed <n> | food <n> | quit
 
 const ARMS := ["spear", "shield", "axe", "bow"]
 ## When the host does what (s after the start).
@@ -109,6 +109,10 @@ func _do(order: String) -> void:
 			level.player.walk_to(home)
 		"speed":
 			level.set_game_speed(float(w[1]))
+		"food": # (so much in the stock)
+			while map.economy.amount("food") > int(w[1]) and map.villagers()._take_one("food", home, ""):
+				pass
+			said = "%d left" % map.economy.amount("food")
 		"quit":
 			get_tree().quit()
 		_:
@@ -120,8 +124,9 @@ func _status() -> void:
 	var map := level.map
 	var sp := map.spearmen()
 	var v := map.village()
-	print("PARTNER %s t%d fps %d x%.0f wood %d people %d men %d hp %s lord %.0f sites %d walls %d | war %s hall0 %.2f hall1 %.2f | sees %s differ %s" % [
-		Net.my_name, _t, Engine.get_frames_per_second(), Engine.time_scale, map.economy.amount("wood"), map.villagers().villager_count(),
+	print("PARTNER %s t%d fps %d x%.0f wood %d food %d people %d/%d men %d hp %s lord %.0f sites %d walls %d | war %s hall0 %.2f hall1 %.2f | sees %s differ %s" % [
+		Net.my_name, _t, Engine.get_frames_per_second(), Engine.time_scale, map.economy.amount("wood"), map.economy.amount("food"),
+		map.villagers().villager_count(), map.villagers().housing(),
 		sp.count(), range(sp.count()).map(func(i: int) -> int: return roundi(sp.man(i).health)), level.player.health,
 		level.construction.sites().size(), map.palisades().cells().size(), level.neighbours.at_war(_them()),
 		map.damage.hurt(v.starts[0].buildings[0]), map.damage.hurt(v.starts[1].buildings[0]),

@@ -539,6 +539,13 @@ var work_end_of: Callable
 ## daily rate (4 free beds: one newcomer a day); they come during work hours,
 ## out of a couple's house (or their new home while there is no couple).
 const ARRIVALS_PER_BED := 0.25
+## Much faster while the settlement can feed and house them (the user,
+## 2026-12-23: the early game grew too slowly): a free bed, and food in the
+## stock for WELL_FED days of everyone's meals, the next one's too. Then so
+## many a day come whatever the beds, and so many more for each free one.
+const ARRIVALS_WELL := 4.0
+const ARRIVALS_WELL_PER_BED := 0.5
+const WELL_FED := 3.0
 ## Love: two villagers meet when they come within MEET_RADIUS of each other
 ## outdoors - again only after parting (beyond MEET_APART, or one going in).
 const MEET_RADIUS := 1.2
@@ -1254,7 +1261,8 @@ func dev_spawn(at: Vector2) -> void:
 
 
 ## Newcomers move in over time, the faster the more beds are free (`days`:
-## in-game days since the last frame; ARRIVALS_PER_BED): each takes an open
+## in-game days since the last frame; ARRIVALS_PER_BED), and much faster with
+## food in plenty (well_fed; ARRIVALS_WELL): each takes an open
 ## job of a new building first, else becomes a helper. They step out of a
 ## couple's house (_birthplace). One due at night comes in the morning.
 ## Beds a story keeps (beds_kept) don't count.
@@ -1262,7 +1270,7 @@ func _arrivals(days: float) -> void:
 	var open := _free_beds.size() - beds_kept
 	if open <= 0 or not arrivals:
 		return
-	_arrival += days * open * ARRIVALS_PER_BED
+	_arrival += days * (ARRIVALS_WELL + open * ARRIVALS_WELL_PER_BED if well_fed() else open * ARRIVALS_PER_BED)
 	if hungry:
 		# Nobody moves in while the store has no food (the user, 2026-12-21,
 		# every map); the one waiting comes once there is some again.
@@ -1277,6 +1285,11 @@ func _arrivals(days: float) -> void:
 		_spawn(Job.HELPER, _hall(), PackedVector2Array(), true, null, born_at)
 	else:
 		_spawn(j[0], j[1], j[2], true, j[3], born_at)
+
+
+## Food enough in the stock for one more to come (WELL_FED).
+func well_fed() -> bool:
+	return not hungry and economy.amount("food") >= (mouths() + 1) * FOOD_PER_DAY * WELL_FED
 
 
 func _hall() -> Vector2:
