@@ -41,6 +41,9 @@ func _process(_d: float) -> void:
 		_siege(now)
 	if _args.has("probe-war"):
 		_war(now)
+	if _args.has("probe-gone") and not _built and now - _t0 > 4000 and Net.my_slot == 1:
+		_built = true
+		_gone()
 	if _args.has("probe-slow"):
 		_slow(now)
 	if now > _next:
@@ -153,6 +156,21 @@ func _slow(now: int) -> void:
 				seen.append("boat %s" % b.pos.snappedf(0.1))
 		print("MP slow %s t%d own %.2f boats %s | %s" % [Net.my_name, (now - _t0) / 1000, _raised,
 			boats.fleet.map(func(b: Boats.Boat) -> Vector2: return b.pos.snappedf(0.1)), seen])
+
+
+## (--probe-gone, player 1: a man held in place is hit by a neighbour's who is
+## gone the same moment - he must let it be.)
+func _gone() -> void:
+	var sp := level.map.spearmen()
+	sp.post(level.map.player_paths.walkable_position(level.map.village().center + Vector2(5, 2)), "spear")
+	var s := sp.man(sp.count() - 1)
+	var a: Neighbours.Apart = level.neighbours._others()[0]
+	var id: int = a.foes.keys()[0]
+	s.hold = true
+	s.hit_by = a.foes[id]
+	level.neighbours._drop_puppet(a, id)
+	await get_tree().create_timer(1.0).timeout
+	print("MP gone: hit_by %s" % s.hit_by)
 
 
 ## The soldiers posted selected, a right click on player 0's palisade / hall.

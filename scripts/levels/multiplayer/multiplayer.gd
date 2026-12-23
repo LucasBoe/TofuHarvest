@@ -52,6 +52,8 @@ func _level_ready() -> void:
 		Net.loaded.call_deferred(fingerprint())
 	if OS.get_cmdline_user_args().has("--mp-probe"):
 		add_child((load("res://tools/mp_probe.gd") as GDScript).new())
+	if Level.user_args().has("mp-partner"):
+		add_child((load("res://tools/mp_partner.gd") as GDScript).new())
 
 
 func _exit_tree() -> void:

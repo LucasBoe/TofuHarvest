@@ -1977,6 +1977,8 @@ func _batter_blow(s: Spearman, w: Work) -> void:
 ## an archer: standing there would be the end of him. An archer shoots at
 ## whom he likes.
 func _answer_hit(s: Spearman) -> void:
+	if s.hit_by != null and (outlaws == null or not outlaws.targetable(s.hit_by)):
+		s.hit_by = null # (fallen or gone since)
 	if s.firm or (s.hold and s.hit_by != null and not _in_hold(s, s.hit_by)):
 		s.hit_by = null # (on his way, or held: not after one beyond his reach)
 	if s.hit_by == null:
