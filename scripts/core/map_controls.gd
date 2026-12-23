@@ -50,6 +50,9 @@ const CARRY_LIFT := 1.0
 ## The cursor over a story's own target (story_target) with men selected.
 const STORY_CURSOR := &"hand"
 
+## (screen point) -> bool: a ride somewhere else's business (a game with others:
+## Neighbours.ride_to, to a neighbour's building).
+var elsewhere: Callable
 var map: Land
 var zones: Zones
 ## Ghost markers on the free building spots (near the cursor; all with Alt).
@@ -773,6 +776,9 @@ func ride_click(screen_pos: Vector2) -> void:
 		_let_go_lord_attack()
 		storage_visit.pick_up(stack)
 		show_walk(stack[2])
+		return
+	if elsewhere.is_valid() and elsewhere.call(screen_pos):
+		_let_go_lord_attack()
 		return
 	var b := pick_building(screen_pos)
 	if _stores(b):

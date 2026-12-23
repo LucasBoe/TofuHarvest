@@ -39,6 +39,8 @@ class Felled:
 	var radius := 0.1
 	var bark := Color(0, 0, 0, 0)
 	var cut := false
+	## Another player's: not for our woodcutters.
+	var theirs := false
 	## Until cut: the lying tree ([MultiMesh, index] - every LOD copy).
 	var lying: Array = []
 	## After the cut: the logs still lying.
@@ -117,7 +119,7 @@ func alive(f: Felled) -> bool:
 func find(center: Vector2, radius: float) -> Array[Felled]:
 	var out: Array[Felled] = []
 	for f in _felled:
-		if f.base.distance_to(center) <= radius:
+		if not f.theirs and f.base.distance_to(center) <= radius:
 			out.append(f)
 	out.sort_custom(func(a: Felled, b: Felled) -> bool:
 		return a.base.distance_squared_to(center) < b.base.distance_squared_to(center))
@@ -212,6 +214,17 @@ func take_log(f: Felled, p: Vector2) -> bool:
 			_refill()
 			return true
 	return false
+
+
+## The felled tree is carried off whole (another player's): the stump stays.
+func carry_off(f: Felled) -> void:
+	if not alive(f):
+		return
+	var mid := _ground3(f.along(0.45))
+	for it: Array in f.lying:
+		fader.sink(it[0], it[1], mid)
+	_felled.erase(f)
+	_refill()
 
 
 ## A building went up on `poly` (map space): the felled trees, logs and

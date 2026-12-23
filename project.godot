@@ -18,6 +18,7 @@ config/icon="uid://5a1wr0ve3fad"
 [autoload]
 
 Console="*res://scripts/ui/dev_console.gd"
+Net="*res://scripts/net/net_session.gd"
 
 [display]
 

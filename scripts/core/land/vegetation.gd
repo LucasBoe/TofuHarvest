@@ -120,6 +120,9 @@ const OVERRIDES_PATH := "res://meshes/material_overrides.json"
 ## A tree is gone from `pos` (felled, cleared away): the fog of war's
 ## forests thin.
 signal tree_removed(pos: Vector2)
+## A tree was felled away from `from`; a mushroom picked.
+signal felled(pos: Vector2, from: Vector2)
+signal mushroom_picked(pos: Vector2)
 ## All the props were built (anew).
 signal built
 ## Where the trees stood when built (map positions; see tree_spots).
@@ -359,6 +362,7 @@ func fell(pos: Vector2, from: Vector2) -> Timber.Felled:
 	if lying.is_empty():
 		return null
 	tree_removed.emit(pos)
+	felled.emit(pos, from)
 	return timber.add(pos, dir, height, bark, lying)
 
 
@@ -397,6 +401,7 @@ func pick_mushroom(pos: Vector2) -> void:
 		var i: int = it[1]
 		var xf := mm.get_instance_transform(i)
 		fader.fade(mm, i, 0.0, InstanceFader.SINK)
+		mushroom_picked.emit(pos)
 		get_tree().create_timer(MUSHROOM_REGROW, false).timeout.connect(func() -> void:
 			fader.restore(mm, i, xf))
 		return

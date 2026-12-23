@@ -130,6 +130,11 @@ enum CliffTexture { CLASSIC, FISSURED, LAYERED, WEATHERED, LAYERED_WEATHERED, MO
 ## Other places the player can come to run, each a settlement of its own:
 ## see Places for what goes in one.
 @export var places: Array[Dictionary] = []
+## Players with a settlement each (multiplayer): so many starting places, laid
+## out alike on every machine; `player_slot` is the one that is ours
+## (Village.starts). 0: one player, in the middle.
+@export_range(0, 4) var player_starts: int = 0
+@export_range(0, 3) var player_slot: int = 0
 
 @export_group("Lake (LAKE_TOWN)")
 ## The great lake's middle, in cells from the map's center (+x east).

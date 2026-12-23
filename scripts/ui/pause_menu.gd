@@ -17,6 +17,8 @@ var _toggles: VBoxContainer
 var _dim: ColorRect
 var _title: Label
 var _config := ConfigFile.new()
+## Off: the game runs on behind it (others are playing too).
+var pauses := true
 
 
 func _init() -> void:
@@ -68,7 +70,7 @@ func is_open() -> bool:
 func open() -> void:
 	_show_settings(false)
 	visible = true
-	get_tree().paused = true
+	get_tree().paused = pauses
 	# (Paused, the controls don't set the cursor: hidden in a cutscene, it
 	# comes back here; they hide it again once play goes on.)
 	PixelCursor.show(&"pointer")
@@ -205,7 +207,7 @@ func _show_settings(on: bool) -> void:
 	_settings_page.visible = on
 	_dim.color = DIM
 	_main_page.visible = not on
-	_title.text = "Settings" if on else "Paused"
+	_title.text = "Settings" if on else ("Paused" if pauses else "Menu")
 
 
 func _add_button(page: Control, text: String, pressed: Callable) -> void:

@@ -104,6 +104,15 @@ func _ready() -> void:
 	quit.position -= Vector2(10, 8)
 	quit.pressed.connect(func() -> void: get_tree().quit())
 	add_child(quit)
+	var others := Button.new()
+	others.text = "Multiplayer"
+	others.focus_mode = FOCUS_NONE
+	others.mouse_default_cursor_shape = CURSOR_POINTING_HAND
+	others.set_anchors_and_offsets_preset(PRESET_TOP_RIGHT)
+	others.grow_horizontal = GROW_DIRECTION_BEGIN
+	others.position += Vector2(-10, 8)
+	others.pressed.connect(func() -> void: _leave(Campaign.open.bind(Net.LOBBY)))
+	add_child(others)
 
 	_black = ColorRect.new()
 	_black.color = Color.BLACK

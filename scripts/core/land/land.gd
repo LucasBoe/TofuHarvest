@@ -10,6 +10,8 @@ signal hovered_cell_changed(cell: Cell)
 signal selected_cell_changed(cell: Cell)
 signal road_tool_changed(active: bool)
 signal road_built
+## The player built (or took away) these roads (road graph edges).
+signal roads_changed(edges: PackedInt32Array, built: bool)
 signal hovered_building_changed(building: PlacedBuilding)
 signal selected_building_changed(building: PlacedBuilding)
 ## A place joined the player's (join_place): the level wires it up.
@@ -217,6 +219,7 @@ func regenerate() -> void:
 	_fire.build(generator, _village.hearth_cell, _village.fire_pos)
 	_heat.build(generator, _village.hearth_cell)
 	_village.fires = PackedVector2Array([_village.fire_pos])
+	_light_neighbours()
 	_monsters.build(generator, _village)
 	# (The starting spearmen come with the player, see Main.)
 	_spearmen.build(generator, player_paths, _monsters, _villagers)
@@ -240,7 +243,7 @@ func regenerate() -> void:
 		_palisades.finish_now()
 	worn.setup(self, player_paths.bounds(), [_terrain_mat, _grass.material])
 	snow_tracks.setup(self, player_paths.bounds(), [_terrain_mat, _grass.material])
-	_fog.build(generator, overlay, settings, _village.cells)
+	_fog.build(generator, overlay, settings, _own_cells())
 	_build_shafts()
 	var t2 := Time.get_ticks_usec()
 
@@ -264,6 +267,36 @@ func regenerate() -> void:
 	# Old building objects are gone: clear their outlines / cards too.
 	hovered_building_changed.emit(null)
 	selected_building_changed.emit(null)
+
+
+## The other players' fires (Village.starts), nobody's to click, and the
+## torches of their people (() -> Array, as torch_points).
+var neighbour_fires: Array[CentralFire] = []
+var neighbour_torches: Callable
+
+
+## The village's cells that are ours (known land from the start).
+func _own_cells() -> Dictionary:
+	if _village.starts.is_empty():
+		return _village.cells
+	return {_village.hearth_cell: true}
+
+
+func _light_neighbours() -> void:
+	for f in neighbour_fires:
+		f.queue_free()
+	neighbour_fires.clear()
+	for k in _village.starts.size():
+		if k == settings.player_slot:
+			continue
+		var st := _village.starts[k]
+		var fire := CentralFire.new()
+		fire.name = "NeighbourFire%d" % k
+		add_child(fire)
+		fire.build(generator, st.cell, st.fire)
+		neighbour_fires.append(fire)
+		_heat.add_source(generator, st.cell)
+		_village.fires.append(st.fire)
 
 
 ## The fire is selectable like a building.
@@ -425,6 +458,8 @@ func torch_points() -> Array:
 	var out := []
 	for f in folks():
 		out.append_array(f.torch_points())
+	if neighbour_torches.is_valid():
+		out.append_array(neighbour_torches.call())
 	return out
 
 
@@ -867,6 +902,8 @@ func set_light_level(level: float, night: float, firelight: float = -1.0) -> voi
 		_fire.night = firelight
 	for t in settlements.slice(1):
 		t.fire.night = firelight
+	for f in neighbour_fires:
+		f.night = firelight
 	if _village:
 		_village.set_ruin_night(firelight)
 		_village.set_outpost_night(firelight)
@@ -1294,12 +1331,8 @@ func road_click(remove: bool) -> void:
 		else:
 			generator.build_roads(_road_preview)
 			road_built.emit()
-		_rebuild_roads()
-		_props.build(generator, overlay) # clear trees off the new road
-		_villagers.rebuild_paths()
-		_rebuild_player_paths()
-		_grass.build(generator, overlay, _village)
-		_reclear_palisades()
+		_roads_laid()
+		roads_changed.emit(_road_preview, not remove)
 	# Keep drawing from where this segment ended.
 	_road_start = _road_hover
 	_road_preview = PackedInt32Array()
@@ -1323,6 +1356,16 @@ func road_drawing() -> bool:
 func build_road(edges: PackedInt32Array, burned := PackedVector2Array()) -> void:
 	generator.build_roads(edges)
 	generator.burned_bridges.append_array(burned)
+	_roads_laid()
+
+
+## Roads taken away (road graph `edges`).
+func remove_road(edges: PackedInt32Array) -> void:
+	generator.remove_roads(edges)
+	_roads_laid()
+
+
+func _roads_laid() -> void:
 	_rebuild_roads()
 	_props.build(generator, overlay) # clear trees off the new road
 	_villagers.rebuild_paths()

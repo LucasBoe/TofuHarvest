@@ -326,6 +326,197 @@ func _by_the_lake(c: Cell) -> bool:
 	return false
 
 
+## The players' settlements (LandSettings.player_starts), the same on every
+## machine whichever is ours: slot -> {cell, center, fire, spawn, buildings}.
+## Ours is the home village as ever; the others' are solid ground, closed to
+## us, their buildings nobody's here (Neighbours keeps them).
+var starts: Array[Dictionary] = []
+## How far out they lie (share of the map's radius), and the least between two
+## of them (cells).
+const STARTS_OUT := 0.55
+const STARTS_APART := 6.0
+
+
+## Everything is chosen and changed in slot order, nothing by whose it is: the
+## maps must come out alike.
+func _plan_starts(taken: Dictionary) -> void:
+	var s := gen.settings
+	var turn := fmod(s.world_seed * 0.61803, 1.0) * TAU
+	var hearths: Array[int] = []
+	for k in s.player_starts:
+		var at := Vector2.from_angle(turn + TAU * k / s.player_starts) * s.map_radius * s.cell_size * STARTS_OUT
+		var best := -1
+		for apart: float in [STARTS_APART, 3.0]:
+			var best_score := INF
+			for c in gen.cells:
+				if taken.has(c.id) or c.rim or c.has_river or c.land_share < 0.999 or not _suitable(c, false) \
+						or hearths.any(func(h: int) -> bool:
+							return gen.cells[h].centroid.distance_to(c.centroid) < apart * s.cell_size):
+					continue
+				var room := 0
+				for nb in c.neighbors:
+					if _suitable(gen.cells[nb], true):
+						room += 1
+				var score := c.centroid.distance_to(at) + maxi(0, 4 - room) * s.cell_size * 2.0
+				if score < best_score:
+					best_score = score
+					best = c.id
+			if best >= 0:
+				break
+		if best < 0:
+			push_error("Village: no room for player %d's settlement" % (k + 1))
+			return
+		hearths.append(best)
+		taken[best] = true
+	if s.swamp_amount > 0.0:
+		for h in hearths:
+			gen.shape_starting_wetland(gen.cells[h])
+	gen.trodden = PackedVector2Array()
+	gen.trodden_yards.clear()
+	for k in hearths.size():
+		var c := gen.cells[hearths[k]]
+		if s.swamp_amount <= 0.0:
+			c.terrain = Cell.Terrain.MEADOW
+		c.cell_type = Buildings.CellType.SETTLEMENT
+		c.buildings.append("clan_hall")
+		cells[c.id] = true
+		starts.append({"cell": c.id, "center": c.centroid, "fire": c.centroid, "spawn": c.centroid,
+			"buildings": [] as Array[PlacedBuilding]})
+		gen.trodden_yards.append(Vector3(c.centroid.x, c.centroid.y, s.cell_size * 0.52))
+		if s.swamp_amount > 0.0:
+			settlement_cells = PackedInt32Array([c.id])
+			_add_meadow_clearings(taken)
+		if k != s.player_slot:
+			closed_ids[c.id] = true
+	hearth_cell = hearths[clampi(s.player_slot, 0, hearths.size() - 1)]
+	plan_ids = PackedInt32Array([hearth_cell])
+	settlement_cells = PackedInt32Array([hearth_cell])
+	center = gen.cells[hearth_cell].centroid
+	fire_pos = center
+	gen._build_type_borders()
+
+
+## Every player's hall and fire, each on its own dice.
+func _build_starts(sc: float) -> void:
+	var mine := gen.settings.player_slot
+	var home := hearth_cell
+	for k in starts.size():
+		var st := starts[k]
+		var rng := RandomNumberGenerator.new()
+		rng.seed = gen.settings.world_seed + 4242 + k * 101
+		hearth_cell = st.cell # (the hall and the fire are laid as in the home cell)
+		center = st.center
+		fire_pos = Vector2.INF
+		var into: Array[PlacedBuilding] = []
+		_build_cell(st.cell, rng, [], sc, into)
+		if not fire_pos.is_finite():
+			fire_pos = center
+			spawn_pos = center
+		st.fire = fire_pos
+		st.spawn = spawn_pos
+		st.buildings = into
+		if k == mine:
+			buildings.append_array(into)
+			continue
+		for b in into:
+			_keep_off(b)
+	hearth_cell = home
+	center = starts[mine].center
+	fire_pos = starts[mine].fire
+	spawn_pos = starts[mine].spawn
+
+
+## A building that is not ours is solid all the same.
+func _keep_off(b: PlacedBuilding) -> void:
+	var grown := Geometry2D.offset_polygon(b.footprint, 0.3)
+	if not grown.is_empty():
+		deco_footprints.append(grown[0])
+
+
+## Another player's site, as their machine placed it: `path`, `at` (x, z, yaw)
+## and `sc` as they are there. Its cell is closed to us from now on (unless we
+## build in it ourselves).
+func mirror_site(cell_id: int, b: String, path: String, at: Vector3, sc: float) -> PlacedBuilding:
+	var c := gen.cells[cell_id]
+	var p := Vector2(at.x, at.y)
+	var shape := _shape(path, p, sc, at.z, 0.0)
+	_place(path, p, at.z, sc, [], -1.0, shape)
+	var node := _last_node
+	var roof := Buildings.roof_material(b)
+	if roof and Buildings.ROOF_SURFACE.has(Buildings.DEFS[b].mesh):
+		node.set_surface_override_material(Buildings.ROOF_SURFACE[Buildings.DEFS[b].mesh], roof)
+	_site_shapes.append(shape)
+	if Buildings.is_wild(b):
+		clear_spots.append([p, WILD_CLEAR])
+	elif int(Buildings.PLACEABLE.get(b, {}).get("type", 0)) == Buildings.CellType.WOODLAND:
+		clear_spots.append([p, gen.settings.cell_size * 0.3])
+	else:
+		cells[cell_id] = true
+	if c.buildings.is_empty():
+		closed_ids[cell_id] = true
+	node.set_meta("site_path", path)
+	return PlacedBuilding.new(b, cell_id, node, node.mesh.get_aabb(), shape)
+
+
+## Another player's building is up.
+func finish_mirror(wb: PlacedBuilding) -> void:
+	var node := wb.node as MeshInstance3D
+	_site_shapes.erase(wb.footprint)
+	if wb.def_id == "digpit":
+		_fit_pit(node)
+	_solid.append(wb.footprint)
+	_add_attached(node.get_meta("site_path", ""), node)
+	_contact_shadow(node)
+	_keep_off(wb)
+
+
+## Another player's site was given up.
+func drop_mirror(wb: PlacedBuilding, last_in_cell: bool) -> void:
+	_site_shapes.erase(wb.footprint)
+	if last_in_cell:
+		closed_ids.erase(wb.cell_id)
+	if is_instance_valid(wb.node):
+		wb.node.queue_free()
+
+
+## A field of another player's `farm` on cell `id`, as it is there now.
+func mirror_field(farm: PlacedBuilding, id: int, part: PackedVector2Array, slots: int, work: float,
+		drained: bool, new: bool) -> void:
+	var c := gen.cells[id]
+	if new:
+		var fp := Vector2(farm.node.position.x, farm.node.position.z)
+		if part.is_empty():
+			c.cell_type = Buildings.CellType.FIELDS
+			c.terrain = Cell.Terrain.FIELD
+			cells[id] = true
+			closed_ids[id] = true
+			if drained:
+				field_drained[id] = true
+		else:
+			gen.field_parts[id] = part
+			field_slots[id] = slots
+		var own := fields_of(farm)
+		own.append(id)
+		farm_fields[farm] = own
+		field_farm[id] = farm
+		if work < 1.0:
+			c.field_grow = 0.0
+		gen.trodden.append(fp)
+		gen.trodden.append(field_mid(id).lerp(fp, 0.35))
+		if part.is_empty():
+			gen.update_type_borders(id)
+	if work < 1.0:
+		field_work[id] = work
+	else:
+		field_work.erase(id)
+	field_changed.emit(id)
+	if work >= 1.0:
+		_lay_fence(farm)
+		for piece in fence_of(farm):
+			if not piece.left_out():
+				put_fence(piece, 1.0)
+
+
 ## The burned village (ruined): RUIN_CELLS dry cells round the hearth, the
 ## first with STANDING in it (it did not burn: the food stores - every home
 ## burned, so a hut has to be built again); RUINS_PER_CELL ruins in
@@ -444,6 +635,13 @@ func plan(p_gen: LandGenerator) -> void:
 		c.cell_type = Buildings.CellType.NONE
 		c.buildings.clear()
 	var taken := {}
+	starts.clear()
+	if gen.settings.player_starts > 0:
+		places.clear()
+		closed_ids.clear()
+		shared = false
+		_plan_starts(taken)
+		return
 
 	# 1: a dry hearth close to the map center, with room for the settlement.
 	var highland := gen.settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS
@@ -1576,6 +1774,9 @@ func build(p_gen: LandGenerator) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = s.world_seed + 4242
 	var sc := s.cell_size / 6.0 * SCALE
+	if not starts.is_empty():
+		_build_starts(sc)
+		return
 	fire_pos = Vector2.INF
 	var placed: Array = [] # [Vector2 pos, float radius]
 	for id in plan_ids:

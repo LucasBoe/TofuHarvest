@@ -1,0 +1,14 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/levels/sandbox.tscn" id="1_sandbox"]
+[ext_resource type="Script" path="res://scripts/levels/multiplayer/multiplayer.gd" id="2_multiplayer"]
+[ext_resource type="Script" path="res://scripts/core/land/land_settings.gd" id="3_settings"]
+
+[sub_resource type="Resource" id="Settings_multiplayer"]
+script = ExtResource("3_settings")
+
+[node name="Multiplayer" instance=ExtResource("1_sandbox")]
+script = ExtResource("2_multiplayer")
+
+[node name="Land" parent="."]
+settings = SubResource("Settings_multiplayer")

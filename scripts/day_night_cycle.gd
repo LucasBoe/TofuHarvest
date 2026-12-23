@@ -18,6 +18,8 @@ extends Node
 @export_range(0.0, 1.0, 0.001) var time_of_day: float = 0.35
 @export var max_sun_elevation_deg: float = 42.0
 @export var paused := false
+## T rushes the clock (not with others in the game).
+var can_rush := true
 
 var sun: DirectionalLight3D
 var moon: DirectionalLight3D
@@ -96,7 +98,7 @@ func clock_rate() -> float:
 func _process(delta: float) -> void:
 	if paused or sun == null:
 		return
-	var speed := 30.0 if Input.is_physical_key_pressed(KEY_T) and not DevConsole.is_open() else 1.0
+	var speed := 30.0 if can_rush and Input.is_physical_key_pressed(KEY_T) and not DevConsole.is_open() else 1.0
 	time_of_day = fmod(time_of_day + delta * speed * clock_rate() / day_length, 1.0)
 	_apply()
 

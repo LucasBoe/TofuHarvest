@@ -171,7 +171,7 @@ static func open_sandbox(map_entry := SANDBOX) -> void:
 static func open(path: String, screen := true) -> void:
 	if screen:
 		var i := index_of(path)
-		var title := full_name(i) if i >= 0 else ("Chronicle" if path == BOOK else "")
+		var title := full_name(i) if i >= 0 else ("Chronicle" if path == BOOK else "Multiplayer" if path == "res://scenes/lobby.tscn" else "")
 		(func() -> void: LoadingScreen.swap(path, title)).call_deferred()
 	else:
 		(func() -> void: _swap(path)).call_deferred()

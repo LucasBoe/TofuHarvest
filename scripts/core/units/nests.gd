@@ -71,6 +71,9 @@ class Nest:
 	var anim_t := 0.0
 
 
+## Another machine has the nests (Monsters.mirror): pokes are passed on.
+var mirror := false
+signal asked(index: int, from: Vector2, damage: float)
 var gen: LandGenerator
 var _nests: Array[Nest] = []
 ## Swamp cell id -> its nest (alive or not).
@@ -140,6 +143,27 @@ func at_cell(id: int) -> Nest:
 	return n if n and n.alive else null
 
 
+## Every nest's health and whether it is angry, for the other machines.
+func snapshot() -> PackedByteArray:
+	var out := PackedByteArray()
+	for n in _nests:
+		out.append(clampi(ceili(n.health / HEALTH * 127.0), 1, 127) + (128 if angry(n) else 0) if n.alive else 0)
+	return out
+
+
+func apply(data: PackedByteArray) -> void:
+	for i in mini(data.size(), _nests.size()):
+		var n := _nests[i]
+		if not n.alive:
+			continue
+		if data[i] == 0:
+			_collapse(n)
+			continue
+		n.health = (data[i] & 127) / 127.0 * HEALTH
+		if data[i] & 128:
+			n.poked_at = maxf(n.poked_at, _clock - CALM + 1.5)
+
+
 func alive_at(id: int) -> bool:
 	return at_cell(id) != null
 
@@ -171,9 +195,13 @@ func rouse(n: Nest) -> void:
 func poke(n: Nest, from: Vector2, damage := 1.0) -> void:
 	if n == null or not n.alive or from.distance_to(n.pos) > RADIUS + REACH:
 		return
+	if mirror:
+		asked.emit(_nests.find(n), from, damage)
 	n.poked_at = _clock
 	n.health -= damage
 	damaged.emit(n.pos)
+	if mirror:
+		n.health = maxf(n.health, 1.0) # (whether it falls, the other machine says)
 	if n.health <= 0.0:
 		_collapse(n)
 		return

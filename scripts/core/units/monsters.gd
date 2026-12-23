@@ -248,6 +248,16 @@ var _raided := false
 ## Whom they all go for: the villager one of them stung, till that one is down
 ## or indoors.
 var _raid_prey: Object
+## Another machine has the monsters (a game with others, not its host): ours
+## only show what it sends (apply), and what our people do to them is passed
+## on (`asked`: "spear" / "provoke" with [id, map point, who], "poke" with
+## [nest index, from, damage]) .
+var mirror := false
+signal asked(what: StringName, data: Array)
+## Number of the next monster (Monster.id).
+var _next_id := 1
+## Ids of those we struck down before the other machine knew.
+var _slain := {}
 var gen: LandGenerator
 var village: Village
 var _monsters: Array[Monster] = []
@@ -290,6 +300,12 @@ var _rng := RandomNumberGenerator.new()
 
 
 class Monster:
+	var id := 0
+	## Mirrored: where the other machine has it, and since when we asked it to
+	## turn on someone (ms).
+	var goal := Vector2.ZERO
+	var goal_height := 0.0
+	var provoked := 0
 	var root: Node3D # on the ground (carries the shadow)
 	var sprite: Sprite3D
 	var lit: ShaderMaterial # the sprite's lighting (Villagers.lit; off while it flashes)
@@ -386,6 +402,9 @@ func _process(delta: float) -> void:
 	if gen == null:
 		return
 	_clock += delta
+	if mirror:
+		_follow(delta)
+		return
 	_schedule(delta)
 	_schedule_raid(delta)
 	_defend_nests(delta)
@@ -538,6 +557,8 @@ func _rise() -> Monster:
 ## A new monster at `at` (map position).
 func _new_monster(at: Vector2) -> Monster:
 	var m := Monster.new()
+	m.id = _next_id
+	_next_id = _next_id % 65000 + 1
 	m.phase = _rng.randf() * TAU
 	m.dawn = HIDE_AT + _rng.randf_range(-0.5, 0.5) * HIDE_SPREAD
 	m.cooldown = _rng.randf_range(COOLDOWN.x, COOLDOWN.y)
@@ -736,6 +757,11 @@ func pick(p: Vector2, cam: Camera3D) -> Monster:
 func provoke(m: Monster, key: Object, at: Vector2) -> void:
 	if not alive(m) or m.state not in [St.IDLE, St.FLY, St.SCARED] or _fire_lit(at):
 		return
+	if mirror:
+		if Time.get_ticks_msec() > m.provoked + 400:
+			m.provoked = Time.get_ticks_msec()
+			asked.emit(&"provoke", [m.id, at, key])
+		return
 	if m.flash >= 0:
 		m.flash = -1
 		_flash(m, false)
@@ -749,6 +775,13 @@ func provoke(m: Monster, key: Object, at: Vector2) -> void:
 func spear(m: Monster, from: Vector2) -> void:
 	if not alive(m):
 		return
+	if mirror:
+		_slain[m.id] = true
+		asked.emit(&"spear", [m.id, from])
+	_burst(m, from)
+
+
+func _burst(m: Monster, from: Vector2) -> void:
 	damaged.emit(m.pos)
 	m.victim = null
 	m.striking = false
@@ -760,6 +793,131 @@ func spear(m: Monster, from: Vector2) -> void:
 	_flash(m, true)
 	var away := m.pos - from
 	m.vel = (away.normalized() if away.length() > 0.01 else Vector2.from_angle(_rng.randf() * TAU)) * KNOCKBACK
+
+
+# ---------------------------------------------------------------------------
+# On several machines
+# ---------------------------------------------------------------------------
+
+const ANIMS := ["fly", "attack", "hurt", "death"]
+## One in a snapshot: id, state, anim, x, z, height.
+const SNAP := 10
+
+
+## Another player's lord, soldier or villager, as a person about (prey).
+class RemotePerson:
+	var slot := 0
+	var id := 0
+	var lord := false
+	var soldier := false
+
+
+static func _is_lord(key: Object) -> bool:
+	return key is PlayerRider or (key is RemotePerson and (key as RemotePerson).lord)
+
+
+static func _is_soldier(key: Object) -> bool:
+	return key is Spearmen.Spearman or (key is RemotePerson and (key as RemotePerson).soldier)
+
+
+## All that are out, for the other machines.
+func snapshot() -> PackedByteArray:
+	var out := PackedByteArray()
+	for m in _monsters:
+		if m.state == St.HIDDEN:
+			continue
+		var i := out.size()
+		out.resize(i + SNAP)
+		out.encode_u16(i, m.id)
+		out.encode_u8(i + 2, m.state)
+		out.encode_u8(i + 3, ANIMS.find(m.anim))
+		out.encode_s16(i + 4, clampi(roundi(m.pos.x * 100.0), -32767, 32767))
+		out.encode_s16(i + 6, clampi(roundi(m.pos.y * 100.0), -32767, 32767))
+		out.encode_s16(i + 8, clampi(roundi(m.height * 100.0), -32767, 32767))
+	return out
+
+
+## The other machine's monsters (snapshot): ours follow them.
+func apply(data: PackedByteArray) -> void:
+	if gen == null:
+		return
+	var mine := {}
+	for m in _monsters:
+		mine[m.id] = m
+	var there := {}
+	for i in range(0, data.size() - SNAP + 1, SNAP):
+		var id := data.decode_u16(i)
+		var state := data.decode_u8(i + 2)
+		there[id] = true
+		if _slain.has(id) or state > St.DIE:
+			continue
+		var at := Vector2(data.decode_s16(i + 4), data.decode_s16(i + 6)) / 100.0
+		var m: Monster = mine.get(id)
+		if m == null:
+			if state == St.DIE:
+				continue
+			m = _new_monster(at)
+			m.id = id
+			m.height = data.decode_s16(i + 8) / 100.0
+		if m.state == St.DIE:
+			continue
+		m.goal = at
+		m.goal_height = data.decode_s16(i + 8) / 100.0
+		if state == St.DIE:
+			_slain[id] = true
+			_burst(m, m.pos - (at - m.pos))
+			continue
+		if state == St.HURT and m.state != St.HURT:
+			damaged.emit(m.pos)
+		m.state = state
+		var anim: String = ANIMS[clampi(data.decode_u8(i + 3), 0, 2)]
+		if anim != m.anim:
+			_play(m, anim)
+	for m: Monster in mine.values():
+		if not there.has(m.id) and m.state != St.DIE:
+			_remove(m)
+	for id: int in _slain.keys():
+		if not there.has(id):
+			_slain.erase(id)
+
+
+## One frame of the mirrored ones: along to where they are by now.
+func _follow(delta: float) -> void:
+	_cam = get_viewport().get_camera_3d()
+	for m in _monsters.duplicate():
+		if m.state == St.DIE:
+			_think(m, delta, {})
+		else:
+			var to: Vector2 = m.pos.lerp(m.goal, 1.0 - exp(-delta * 10.0))
+			if m.pos.distance_to(m.goal) > 6.0:
+				to = m.goal
+			if delta > 0.0:
+				m.vel = (to - m.pos) / delta
+			m.height = lerpf(m.height, m.goal_height, 1.0 - exp(-delta * 10.0))
+			m.striking = m.anim == "attack"
+			_place(m, to)
+		if _monsters.has(m):
+			_animate(m, delta, _cam)
+			m.root.visible = not seen.is_valid() or seen.call(m.pos)
+
+
+## The monster numbered `id` (null: gone).
+func by_id(id: int) -> Monster:
+	for m in _monsters:
+		if m.id == id:
+			return m
+	return null
+
+
+## The other machine is gone: they are ours now, and think for themselves.
+func take_over() -> void:
+	mirror = false
+	_slain.clear()
+	for m in _monsters:
+		m.striking = false
+		if m.state not in [St.DIE, St.HURT]:
+			_play(m, "fly")
+			_idle(m)
 
 
 # ---------------------------------------------------------------------------
@@ -987,10 +1145,10 @@ func _next_target(m: Monster, people: Dictionary) -> Vector2:
 ## whom `ok` (map position -> bool) lets a monster go for (the user,
 ## 2026-12-22: "target the other units in range and not the lord").
 func _men_first(key: Object, people: Dictionary, from: Vector2, r: float, ok: Callable) -> bool:
-	if not key is PlayerRider:
+	if not _is_lord(key):
 		return false
 	for o: Object in people:
-		if o is Spearmen.Spearman and (people[o] as Vector2).distance_to(from) < r and ok.call(people[o]):
+		if _is_soldier(o) and (people[o] as Vector2).distance_to(from) < r and ok.call(people[o]):
 			return true
 	return false
 
@@ -1002,8 +1160,8 @@ func _person_for(m: Monster, people: Dictionary) -> Object:
 		return (people[k] as Vector2).distance_to(m.pos) < NOTICE and not _warded(people[k]))
 	near.sort_custom(func(a: Object, b: Object) -> bool:
 		return (people[a] as Vector2).distance_to(m.pos) < (people[b] as Vector2).distance_to(m.pos))
-	if near.any(func(k: Object) -> bool: return k is Spearmen.Spearman):
-		near = near.filter(func(k: Object) -> bool: return not k is PlayerRider)
+	if near.any(func(k: Object) -> bool: return _is_soldier(k)):
+		near = near.filter(func(k: Object) -> bool: return not _is_lord(k))
 	for key: Object in near:
 		var crowd := 0
 		for o in _monsters:

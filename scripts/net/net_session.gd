@@ -1,0 +1,486 @@
+extends Node
+## A game of two to four players on the local network (the autoload "Net").
+## One machine hosts (ENet, PORT) and is a player too; the others find it by
+## calling out on the network (UDP, FIND_PORT) or by its address. Everyone
+## waits in the lobby (Lobby, scenes/lobby.tscn) until the host starts: then
+## every machine makes the same map from the same seed, says so (loaded), and
+## all set off together (go).
+##
+## Nobody runs the others' people: each machine plays its own settlement and
+## tells the others what they would see of it (Neighbours). This node only
+## knows who is there and passes things on:
+##   Net.active()              a game (or its lobby) is on
+##   Net.players               slot -> {peer, name, slot}, the host's slot 0
+##   Net.my_slot
+##   Net.tell(kind, data)      to all others, in order, never lost
+##   Net.tell_one(slot, ..)    to one of them
+##   Net.stream(kind, bytes)   to all others, often, the odd one lost
+## and the matching signals `told` and `streamed` on the other machines.
+
+## Someone came, left or is called otherwise.
+signal players_changed
+## In the game: this machine is connected and waits in the lobby.
+signal joined
+## The game is on: off to the map.
+signal starting
+## Everyone has the map: the clock may run.
+signal go
+## The connection is over (`why`, for the player).
+signal closed(why: String)
+## Someone left a running game.
+signal left(slot: int, who: String)
+signal told(slot: int, kind: StringName, data: Array)
+signal streamed(slot: int, kind: int, data: PackedByteArray)
+## A game found on the network: {address, name, players, playing}.
+signal found(game: Dictionary)
+
+const PORT := 24570
+const FIND_PORT := 24571
+const MAX_PLAYERS := 4
+## Both sides must play the same: raise it with every change to what is sent.
+const VERSION := 1
+const LEVEL := "res://scenes/levels/multiplayer.tscn"
+const LOBBY := "res://scenes/lobby.tscn"
+const CALL := "tofu-harvest?"
+const ANSWER := "tofu-harvest!"
+const CALL_EVERY := 1.0
+const NAME_MAX := 14
+## A machine making its map answers nobody for a while: only gone for good
+## after this long (ms).
+const PATIENCE := 60000
+## An answer to the first hello is due within this (s).
+const JOIN_TIMEOUT := 8.0
+## The settlements' colours by slot, [cloth, its shade]: what a player's
+## people wear on the others' screens. One's own stay in the clan's crimson.
+const COLOURS := [
+	[Color("4a7fb5"), Color("2f5580")],
+	[Color("c8962c"), Color("8a5a1c")],
+	[Color("5f9148"), Color("3e6433")],
+	[Color("d6cbb0"), Color("9a8d74")],
+]
+const OWN := [Color("b8296d"), Color("842178")]
+const SAVE_PATH := "user://multiplayer.cfg"
+
+var players := {}
+var my_slot := -1
+## What the players of this game are called, also once they have left (slot ->
+## name).
+var _names := {}
+var my_name := ""
+var seed_ := 0
+## How many settlements the map starts with (those who leave later: too).
+var starts := 0
+## The map is being made or played.
+var playing := false
+## Everyone has loaded.
+var running := false
+
+var _ready_slots := {}
+var _finder: PacketPeerUDP # looks for games
+var _teller: PacketPeerUDP # answers those who look (the host)
+var _call_at := 0
+var _join_by := 0
+var _seen := {} # address -> true (found, this search)
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	var cfg := ConfigFile.new()
+	cfg.load(SAVE_PATH)
+	my_name = clean_name(str(cfg.get_value("player", "name", "")))
+	if my_name == "":
+		my_name = "Player"
+	multiplayer.peer_connected.connect(_on_peer)
+	multiplayer.peer_disconnected.connect(_on_peer_gone)
+	multiplayer.connected_to_server.connect(func() -> void: _hello.rpc_id(1, VERSION, my_name))
+	multiplayer.connection_failed.connect(func() -> void: _end("No answer from that address."))
+	multiplayer.server_disconnected.connect(func() -> void: _end("The host has left the game."))
+
+
+func active() -> bool:
+	return my_slot >= 0
+
+
+func hosting() -> bool:
+	return my_slot == 0
+
+
+func set_my_name(n: String) -> void:
+	n = clean_name(n)
+	if n == "" or n == my_name:
+		return
+	my_name = n
+	var cfg := ConfigFile.new()
+	cfg.load(SAVE_PATH)
+	cfg.set_value("player", "name", n)
+	cfg.save(SAVE_PATH)
+
+
+static func clean_name(n: String) -> String:
+	var out := ""
+	for c in n.strip_edges():
+		if c.unicode_at(0) >= 32:
+			out += c
+	return out.left(NAME_MAX)
+
+
+func name_of(slot: int) -> String:
+	if players.has(slot):
+		return str(players[slot].name)
+	return str(_names.get(slot, "Player %d" % (slot + 1)))
+
+
+## [cloth, shade] of the player in `slot`, as seen on this machine.
+func colours_of(slot: int) -> Array:
+	return OWN if slot == my_slot else COLOURS[clampi(slot, 0, COLOURS.size() - 1)]
+
+
+# ---------------------------------------------------------------------------
+# Hosting, joining, leaving
+# ---------------------------------------------------------------------------
+
+## Opens a game on this machine. "" when done, else what went wrong.
+func host() -> String:
+	leave()
+	var peer := ENetMultiplayerPeer.new()
+	if peer.create_server(PORT, MAX_PLAYERS - 1) != OK:
+		return "Could not open a game. Is one running on this computer already?"
+	multiplayer.multiplayer_peer = peer
+	my_slot = 0
+	players = {0: {"peer": 1, "name": my_name, "slot": 0}}
+	_teller = PacketPeerUDP.new()
+	if _teller.bind(FIND_PORT) != OK:
+		_teller = null # (it can still be joined by address)
+	players_changed.emit()
+	return ""
+
+
+## Goes to the game at `address`. "" when on the way (then `joined` or
+## `closed`), else what went wrong.
+func join(address: String) -> String:
+	leave()
+	address = address.strip_edges()
+	if address == "":
+		return "Type the host's address first."
+	var peer := ENetMultiplayerPeer.new()
+	if peer.create_client(address, PORT) != OK:
+		return "That is no address."
+	multiplayer.multiplayer_peer = peer
+	_join_by = Time.get_ticks_msec() + int(JOIN_TIMEOUT * 1000.0)
+	return ""
+
+
+## Out of the game, quietly.
+func leave() -> void:
+	stop_looking()
+	if _teller:
+		_teller.close()
+		_teller = null
+	if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+		multiplayer.multiplayer_peer.close()
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	players = {}
+	my_slot = -1
+	playing = false
+	running = false
+	_join_by = 0
+	_ready_slots.clear()
+
+
+## (Deferred: not while the connection is being read.)
+func _end(why: String) -> void:
+	_join_by = 0
+	(func() -> void:
+		leave()
+		closed.emit(why)).call_deferred()
+
+
+func _patient(id: int) -> void:
+	var peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if peer == null:
+		return
+	var p := peer.get_peer(id)
+	if p:
+		p.set_timeout(0, PATIENCE, PATIENCE)
+
+
+func _on_peer(id: int) -> void:
+	if multiplayer.is_server() or id == 1:
+		_patient(id)
+
+
+func _on_peer_gone(id: int) -> void:
+	for slot: int in players.keys():
+		if players[slot].peer != id:
+			continue
+		var who := name_of(slot)
+		players.erase(slot)
+		_ready_slots.erase(slot)
+		players_changed.emit()
+		if playing and slot > 0: # (the host: the whole game is over, _end says so)
+			left.emit(slot, who)
+			_check_ready()
+	if multiplayer.is_server() and not playing:
+		_roster.rpc(players)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _hello(version: int, who: String) -> void:
+	if not multiplayer.is_server():
+		return
+	var id := multiplayer.get_remote_sender_id()
+	var why := ""
+	if version != VERSION:
+		why = "The host plays another version of the game."
+	elif playing:
+		why = "That game has begun already."
+	var slot := 1
+	while players.has(slot):
+		slot += 1
+	if why == "" and slot >= MAX_PLAYERS:
+		why = "That game is full."
+	if why != "":
+		_refused.rpc_id(id, why)
+		return
+	who = clean_name(who)
+	players[slot] = {"peer": id, "name": _own_name(who if who != "" else "Player"), "slot": slot}
+	_roster.rpc(players)
+	players_changed.emit()
+
+
+## `n`, or with a number behind it if someone is called so already.
+func _own_name(n: String) -> String:
+	var taken := players.values().map(func(p: Dictionary) -> String: return p.name)
+	var out := n
+	var i := 2
+	while taken.has(out):
+		out = "%s %d" % [n, i]
+		i += 1
+	return out
+
+
+@rpc("authority", "call_remote", "reliable")
+func _refused(why: String) -> void:
+	_end(why)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _roster(all: Dictionary) -> void:
+	var was := my_slot
+	players = all
+	my_slot = -1
+	for slot: int in all:
+		if all[slot].peer == multiplayer.get_unique_id():
+			my_slot = slot
+	if was < 0 and my_slot >= 0:
+		_join_by = 0
+		joined.emit()
+	players_changed.emit()
+
+
+# ---------------------------------------------------------------------------
+# Start
+# ---------------------------------------------------------------------------
+
+## The host: off to the map, with everyone who is here.
+func start(p_seed := -1) -> void:
+	if not hosting() or playing or players.size() < 2:
+		return
+	# (No gaps left by those who went.)
+	var slots := players.keys()
+	slots.sort()
+	var all := {}
+	for s: int in slots:
+		var p: Dictionary = players[s]
+		p.slot = all.size()
+		all[p.slot] = p
+	_start.rpc(p_seed if p_seed >= 0 else randi() % 1000000, all)
+
+
+@rpc("authority", "call_local", "reliable")
+func _start(p_seed: int, all: Dictionary) -> void:
+	players = all
+	_names.clear()
+	for s: int in all:
+		_names[s] = str(all[s].name)
+		if all[s].peer == multiplayer.get_unique_id():
+			my_slot = s
+	starts = all.size()
+	stop_looking()
+	seed_ = p_seed
+	playing = true
+	running = false
+	_ready_slots.clear()
+	starting.emit()
+	(func() -> void:
+		Level.next_args = Level.user_args().merged({"seed": str(p_seed)}, true)
+		LoadingScreen.swap(LEVEL, "Multiplayer")).call_deferred()
+
+
+## This machine has the map; `fingerprint`: what it looks
+## like (Multiplayer.fingerprint), the same everywhere if all is well.
+func loaded(fingerprint: int) -> void:
+	if hosting():
+		_got_map(0, fingerprint)
+	elif active():
+		_loaded.rpc_id(1, fingerprint)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _loaded(fingerprint: int) -> void:
+	var slot := _slot_of(multiplayer.get_remote_sender_id())
+	if hosting() and slot > 0:
+		_got_map(slot, fingerprint)
+
+
+func _got_map(slot: int, fingerprint: int) -> void:
+	_ready_slots[slot] = fingerprint
+	_check_ready()
+
+
+func _check_ready() -> void:
+	if not hosting() or not playing or running or not players.keys().all(func(s: int) -> bool: return _ready_slots.has(s)):
+		return
+	var same := true
+	for s: int in _ready_slots:
+		same = same and _ready_slots[s] == _ready_slots[0]
+	_go.rpc(same)
+
+
+## The maps were not all alike (another build, another kind of processor).
+var maps_differ := false
+
+
+@rpc("authority", "call_local", "reliable")
+func _go(same: bool) -> void:
+	maps_differ = not same
+	running = true
+	go.emit()
+
+
+## Who this machine still waits for before the start (names; only the host
+## knows them all).
+func waiting_for() -> PackedStringArray:
+	var out := PackedStringArray()
+	for s: int in players:
+		if hosting() and not _ready_slots.has(s):
+			out.append(name_of(s))
+	return out
+
+
+# ---------------------------------------------------------------------------
+# Passing things on
+# ---------------------------------------------------------------------------
+
+func _slot_of(peer: int) -> int:
+	for s: int in players:
+		if players[s].peer == peer:
+			return s
+	return -1
+
+
+## (Nothing goes out before everyone is there: they could not place it.)
+func tell(kind: StringName, data: Array = []) -> void:
+	if running and players.size() > 1:
+		_tell.rpc(kind, data)
+
+
+func tell_one(slot: int, kind: StringName, data: Array = []) -> void:
+	if running and slot != my_slot and players.has(slot):
+		_tell.rpc_id(players[slot].peer, kind, data)
+
+
+func stream(kind: int, data: PackedByteArray) -> void:
+	if running and players.size() > 1:
+		_stream.rpc(kind, data)
+
+
+@rpc("any_peer", "call_remote", "reliable", 1)
+func _tell(kind: StringName, data: Array) -> void:
+	var slot := _slot_of(multiplayer.get_remote_sender_id())
+	if slot >= 0 and playing:
+		told.emit(slot, kind, data)
+
+
+@rpc("any_peer", "call_remote", "unreliable", 2)
+func _stream(kind: int, data: PackedByteArray) -> void:
+	var slot := _slot_of(multiplayer.get_remote_sender_id())
+	if slot >= 0 and playing:
+		streamed.emit(slot, kind, data)
+
+
+# ---------------------------------------------------------------------------
+# Finding games
+# ---------------------------------------------------------------------------
+
+func look() -> void:
+	stop_looking()
+	_seen.clear()
+	_finder = PacketPeerUDP.new()
+	if _finder.bind(0) != OK:
+		_finder = null
+		return
+	_finder.set_broadcast_enabled(true)
+	_call_at = 0
+
+
+func stop_looking() -> void:
+	if _finder:
+		_finder.close()
+		_finder = null
+
+
+func _process(_delta: float) -> void:
+	var now := Time.get_ticks_msec()
+	if _join_by > 0 and now > _join_by:
+		_end("No answer from that address.")
+	if _finder:
+		if now >= _call_at:
+			_call_at = now + int(CALL_EVERY * 1000.0)
+			for a in _everyone():
+				_finder.set_dest_address(a, FIND_PORT)
+				_finder.put_packet(CALL.to_utf8_buffer())
+		while _finder and _finder.get_available_packet_count() > 0:
+			_heard(_finder.get_packet(), _finder.get_packet_ip())
+	if _teller:
+		while _teller.get_available_packet_count() > 0:
+			var said := _teller.get_packet()
+			if said.size() > 64 or said.get_string_from_utf8() != CALL:
+				continue
+			_teller.set_dest_address(_teller.get_packet_ip(), _teller.get_packet_port())
+			_teller.put_packet((ANSWER + JSON.stringify({"name": my_name, "players": players.size(),
+				"playing": playing, "version": VERSION})).to_utf8_buffer())
+
+
+func _heard(packet: PackedByteArray, from: String) -> void:
+	if packet.size() > 512:
+		return
+	var text := packet.get_string_from_utf8()
+	if not text.begins_with(ANSWER):
+		return
+	var d: Variant = JSON.parse_string(text.substr(ANSWER.length()))
+	if d is Dictionary and int(d.get("version", 0)) == VERSION:
+		found.emit({"address": from, "name": clean_name(str(d.get("name", ""))),
+			"players": int(d.get("players", 1)), "playing": bool(d.get("playing", false))})
+
+
+## The addresses a call goes to: this computer, everyone, and everyone on each
+## of its networks (some systems send a call to everyone out of one only).
+static func _everyone() -> PackedStringArray:
+	var out := PackedStringArray(["127.0.0.1", "255.255.255.255"])
+	for a in my_addresses():
+		out.append(a.substr(0, a.rfind(".")) + ".255")
+	return out
+
+
+## This computer's addresses on its networks (IPv4; the likely ones first).
+static func my_addresses() -> PackedStringArray:
+	var out := PackedStringArray()
+	for a in IP.get_local_addresses():
+		if a.contains(":") or a.begins_with("127.") or a.begins_with("169.254."):
+			continue
+		if a.begins_with("192.168."):
+			out.insert(0, a)
+		else:
+			out.append(a)
+	return out
