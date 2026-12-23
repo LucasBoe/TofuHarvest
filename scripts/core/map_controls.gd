@@ -53,6 +53,9 @@ const STORY_CURSOR := &"hand"
 ## (screen point) -> bool: a ride somewhere else's business (a game with others:
 ## Neighbours.ride_to, to a neighbour's building).
 var elsewhere: Callable
+## (screen point) -> PlacedBuilding: someone else's there, for a ram (null:
+## none; Neighbours.building_at).
+var others_building: Callable
 var map: Land
 var zones: Zones
 ## Ghost markers on the free building spots (near the cursor; all with Alt).
@@ -165,6 +168,7 @@ func _process(delta: float) -> void:
 	spots.unit_hovered = not hover_unit.is_empty()
 	_carry_prompt()
 	_climb_prompt()
+	_attack_prompt()
 	_ram_prompt()
 
 
@@ -1273,7 +1277,12 @@ func _ram_does(pos: Vector2) -> String:
 		return "take" if rams.free_men(sel).size() >= Rams.MEN else "few"
 	if rams.of(sel).is_empty():
 		return ""
-	return "strike" if rams.can_ram(pick_building(pos)) or _ram_wall_at(pos).is_finite() else ""
+	return "strike" if rams.can_ram(_ram_building_at(pos)) or _ram_wall_at(pos).is_finite() else ""
+
+
+func _ram_building_at(pos: Vector2) -> PlacedBuilding:
+	var b := pick_building(pos)
+	return others_building.call(pos) if b == null and others_building.is_valid() else b
 
 
 func _ram_wall_at(pos: Vector2) -> Vector2:
@@ -1304,7 +1313,7 @@ func _ram_click(pos: Vector2) -> bool:
 	var hit: Variant = ground_at(pos)
 	if does == "" and (hit == null or rams.pick(pos, rig.camera) != null):
 		return false
-	var b := pick_building(pos)
+	var b := _ram_building_at(pos)
 	var to := Vector2(hit.x, hit.z) if hit != null else mine[0].pos
 	for r in mine:
 		if does == "strike" and rams.can_ram(b):
@@ -1320,8 +1329,10 @@ func _ram_click(pos: Vector2) -> bool:
 		var beside := (to - from).normalized().orthogonal() * 3.0 if to.distance_to(from) > 0.5 else Vector2.ZERO
 		sp.send(rest, to - (to - from).limit_length(3.0 if does == "strike" else 0.0) + beside, true)
 		rams.escort(mine[0], rest.map(sp.man))
-	if player.selected:
+	if player.selected and does != "strike": # (no gift to the one he is at war with)
 		ride_click(pos)
+	elif player.selected:
+		player.walk_to(to - (to - mine[0].pos).limit_length(6.0))
 	elif does == "" and hit != null:
 		show_walk(hit)
 	sound.emit("plop_high")
@@ -1342,12 +1353,26 @@ func _ram_prompt() -> void:
 	if _ram_mark == null:
 		_ram_mark = Node3D.new()
 		map.add_child(_ram_mark)
-	var b := pick_building(_mouse_pos)
+	var b := _ram_building_at(_mouse_pos)
 	var at := _ram_wall_at(_mouse_pos)
 	if rams.can_ram(b):
 		at = Vector2(b.node.global_position.x, b.node.global_position.z)
 	_ram_mark.position = Vector3(at.x, map.generator.surface_at(at), at.y)
 	prompts.put("ram", "[RMB] Ram it", _ram_mark, 2.6)
+
+
+## "[RMB] Attack" over another player's people under the cursor, with whom
+## there is no war yet.
+func _attack_prompt() -> void:
+	var o: Outlaws.Outlaw = null
+	if others_building.is_valid() and enabled and not _mouse_over_ui:
+		o = _enemy_at(_mouse_pos) as Outlaws.Outlaw
+	if o == null or not o.far or o.band.alarm:
+		if prompts and prompts.has("attack"):
+			prompts.remove("attack")
+		return
+	_make_prompts()
+	prompts.put("attack", "[RMB] Attack", o.sprite, 1.4)
 
 
 ## "[RMB] Climb" over the huge rock under the cursor while soldiers are

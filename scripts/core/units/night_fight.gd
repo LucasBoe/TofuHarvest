@@ -112,7 +112,7 @@ func _process(delta: float) -> void:
 			here[f.sprite] = null
 	_torches(here)
 	for o in outlaws.fighters():
-		if o.soldier and o.light.visible:
+		if o.soldier and o.light != null and o.light.visible:
 			_rivals.append(Vector4(o.pos.x, o.pos.y, Villagers.TORCH_RADIUS, 0.75 * amount))
 	for x: Variant in _lit.keys():
 		if not is_instance_valid(x):

@@ -65,6 +65,9 @@ signal alarmed(band: Band)
 signal damaged(pos: Vector2)
 ## The selected one changed (NpcDetails): its index, -1 none.
 signal selected_changed(index: int)
+## One of another player's people (Outlaw.far) was struck here: what comes of
+## it is that player's machine's to say (Neighbours).
+signal far_hurt(o: Outlaw, amount: float, from: Vector2, by: Object)
 
 ## Their cloth [tunic, hair]: RoadHome.OUTLAWS' dark colours; the leader in
 ## darker cloth, his hair grey.
@@ -254,6 +257,13 @@ class Outlaw:
 	## Dead on the ground, decaying (FightFx.decay); nothing left of him.
 	var laid := false
 	var rotted := false
+	## Another player's man, woman or lord (a game with others): their machine
+	## moves them, here they only stand to be struck. `civil`: a villager,
+	## struck only when told to.
+	var far := false
+	var civil := false
+	var slot := -1
+	var id := 0
 
 
 var map: Land
@@ -545,7 +555,7 @@ func remove(o: Outlaw) -> void:
 func people() -> Dictionary:
 	var out := {}
 	for o in _all:
-		if o.state in [St.GUARD, St.FIGHT, St.STRIKE]:
+		if o.state in [St.GUARD, St.FIGHT, St.STRIKE] and not o.far:
 			out[o] = o.pos
 	return out
 
@@ -597,7 +607,7 @@ func next_near(o: Object, p: Vector2, r: float, extra := Callable()) -> Outlaw:
 	var best: Outlaw = null
 	var best_d := INF
 	for x in _all:
-		if not targetable(x) or (band != null and x.band != band):
+		if not targetable(x) or (band != null and x.band != band) or x.civil:
 			continue
 		var d := x.pos.distance_to(p)
 		if d > r:
@@ -627,6 +637,14 @@ func hurt(o: Object, amount: float, from := Vector2.INF, by: Object = null) -> v
 	if amount <= 0.0 or not targetable(o):
 		return
 	var x := o as Outlaw
+	if x.far:
+		if from.is_finite():
+			if x.shield and Spearmen.arm_of(by) == "bow":
+				spearmen.fx.splinters(x.sprite.position, x.pos - from)
+			else:
+				spearmen.fx.blood(x.sprite.position, x.pos - from)
+		far_hurt.emit(x, amount, from, by)
+		return
 	x.hit_by = by
 	x.raise_t = Spearmen.CALM_AFTER
 	var caught := false
@@ -771,7 +789,7 @@ func _process(delta: float) -> void:
 	for b in _bands:
 		_band_tick(b, delta, foes)
 	for o in _all:
-		if o.state == St.GONE or o.rotted:
+		if o.state == St.GONE or o.rotted or o.far:
 			continue
 		if o.haul == null:
 			o.step_from = o.pos
@@ -1170,14 +1188,36 @@ func _target_pos(t: Object) -> Vector2:
 ## turns on him), a villager.
 func _deal(o: Outlaw, t: Object) -> void:
 	if t == player:
-		player.hurt(o.damage * LORD_TAKES)
-		var busy := lord_busy.is_valid() and bool(lord_busy.call())
-		if lord_target == null and not busy and not player.is_moving() and not player.is_striking():
-			lord_attack(o)
+		strike_lord(o, o.damage)
 	elif t is Spearmen.Spearman:
 		spearmen.hurt(t, o.damage, o.pos, o)
 	elif t is Villagers.Worker:
 		map.hurt_villager(t, o.damage)
+
+
+## `o`'s blow of `amount` on the lord.
+func strike_lord(o: Outlaw, amount: float) -> void:
+	player.hurt(amount * LORD_TAKES)
+	var busy := lord_busy.is_valid() and bool(lord_busy.call())
+	if o != null and lord_target == null and not busy and not player.is_moving() and not player.is_striking():
+		lord_attack(o)
+
+
+## Another player's `o` is among those to be fought / no longer.
+func add_far(o: Outlaw) -> void:
+	_all.append(o)
+
+
+func drop_far(o: Outlaw) -> void:
+	if _sel == o:
+		select(-1)
+	o.state = St.GONE
+	var at := _all.find(o)
+	if at < 0:
+		return
+	_all.remove_at(at)
+	if _sel != null:
+		selected_changed.emit(selected()) # (indices after him moved down)
 
 
 ## Seconds of one blow (its tool's work cycle: Villagers.WORK_TIMES).
@@ -1543,6 +1583,10 @@ func describe(index: int) -> Dictionary:
 	var o := outlaw(index)
 	if o == null or o.state == St.GONE:
 		return {}
+	if o.far:
+		var job := {"spear": "Spearman", "bow": "Archer", "shield": "Shield-bearer", "axe": "Axeman"}.get(o.arm, "Villager" if o.civil else "Lord") as String
+		return {"name": o.name, "job": job + (" · [RMB] with your men: attack" if targetable(o) else ""),
+			"text": "At war with you." if o.band.alarm else "At peace with you."}
 	var text := ""
 	match o.state:
 		St.SLEEP:

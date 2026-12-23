@@ -47,6 +47,9 @@ extends Node3D
 signal stakes_started(points: PackedVector2Array)
 ## The fortified cells changed.
 signal changed
+## A blow fell on it (butt) / the stake at p was mended or put back.
+signal butted(p: Vector2, amount: float, from: Vector2)
+signal set_right(p: Vector2)
 ## The wall was laid anew: stakes to set (Stake.plan) may have come or gone.
 ## `reused`: so many standing ones come free for it (their wood goes again).
 signal laid(reused: int)
@@ -648,6 +651,7 @@ func butt(p: Vector2, amount: float, from: Vector2) -> bool:
 	var s := stake_near(p, BUTT_REACH)
 	if s == null:
 		return false
+	butted.emit(p, amount, from)
 	s.give = (s.p - from).normalized()
 	s.hurt += amount / STAKE_HEALTH + 1e-6 # (so many butts of a share add up to all)
 	struck = true
@@ -702,6 +706,7 @@ func set_stake(s: Stake) -> void:
 func mend_stake(s: Stake) -> void:
 	if s.hurt <= 0.0 or s.gone:
 		return
+	set_right.emit(s.p)
 	s.hurt = 0.0
 	if not s.down:
 		_place(s)
@@ -712,6 +717,19 @@ func mend_stake(s: Stake) -> void:
 		_moving.append(s)
 	_standing_ok = false
 	_rebuild_instances()
+
+
+## The stake struck at `p` is right again (another player's people mended it).
+func mend_at(p: Vector2) -> void:
+	var best: Stake = null
+	var best_d := BUTT_REACH
+	for loop: Array in _loops:
+		for s: Stake in loop:
+			if s.hurt > 0.0 and s.p.distance_to(p) < best_d:
+				best = s
+				best_d = s.p.distance_to(p)
+	if best != null:
+		mend_stake(best)
 
 
 ## These stakes of an older line sink now.

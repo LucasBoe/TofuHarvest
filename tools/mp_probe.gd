@@ -4,6 +4,8 @@ extends Node
 ## --probe-acts: the players do things to each other in turn (speed, a gift, a
 ## road, a palisade, a field, a felled tree, a blow at a Stinger, a sting) and
 ## say what came of it; --probe-leave=<slot>: that one goes after 16 s.
+## --probe-war: player 1's soldiers go for player 0's soldier, player 2's six
+## ram player 0's hall, then the palisade; everyone prints how it stands.
 ## --probe-build: puts up a building right away; --probe-shot=<png>: a picture
 ## at the end, of the first neighbour in sight (--probe-look=home: of home).
 
@@ -35,6 +37,8 @@ func _process(_d: float) -> void:
 	if _args.has("probe-leave") and int(_args["probe-leave"]) == Net.my_slot and now - _t0 > 16000:
 		print("MP %s goes" % Net.my_name)
 		get_tree().quit()
+	if _args.has("probe-war"):
+		_war(now)
 	if _args.has("probe-slow"):
 		_slow(now)
 	if now > _next:
@@ -149,6 +153,74 @@ func _slow(now: int) -> void:
 			boats.fleet.map(func(b: Boats.Boat) -> Vector2: return b.pos.snappedf(0.1)), seen])
 
 
+var _war_step := 0
+var _war_next := 0
+var _broke := false
+
+
+func _war(now: int) -> void:
+	var map := level.map
+	var sp := map.spearmen()
+	var me := Net.my_slot
+	var t := now - _t0
+	var st := map.village().starts[0]
+	var hall: PlacedBuilding = st.buildings[0]
+	var ada: Vector2 = st.center
+	if _war_step == 0 and t > 1500:
+		_war_step = 1
+		if me == 0:
+			map.palisades().add_cell(map.village().hearth_cell, 0)
+			map.palisades().finish_now()
+			for i in 2:
+				sp.post(map.player_paths.walkable_position(ada + Vector2(5, 2 + i)), "spear")
+	elif _war_step == 1 and t > 4000:
+		_war_step = 2
+		if me == 1:
+			for arm: String in ["spear", "shield", "axe", "bow"]:
+				sp.post(map.player_paths.walkable_position(ada + Vector2(8, randf() * 4.0)), arm)
+			level.set_game_speed(2.0)
+		elif me == 2:
+			level.dev_ram(ada + Vector2(-7, 4))
+	elif _war_step == 2 and t > 5500:
+		_war_step = 3
+		if me == 1:
+			var foe: Outlaws.Outlaw = null
+			for o: Outlaws.Outlaw in level.outlaws._all:
+				if o.slot == 0 and o.soldier:
+					foe = o
+			print("MP war target %s" % [foe.describe() if foe and foe.has_method("describe") else foe])
+			for i in sp.count():
+				sp.attack(i, foe)
+		elif me == 2:
+			var r: Rams.Ram = level.rams.all[0]
+			print("MP ram taken %s, may ram %s" % [level.rams.take(r, range(sp.count())), level.rams.can_ram(hall)])
+			level.rams.ram_building(r, hall)
+	elif _war_step == 3 and t > 26000:
+		_war_step = 4
+		if me == 2 and not level.rams.all.is_empty():
+			var s := map.palisades().stake_near(ada + Vector2(-6, 0), 30.0)
+			print("MP wall next %s" % [s.p if s else null])
+			if s:
+				level.rams.ram_wall(level.rams.all[0], s.p)
+	if _args.has("probe-break") and me == 2 and t > 9500 and not _broke:
+		_broke = true
+		for i in 6:
+			map.damage.strike(hall, Rams.BLOW, Vector2(level.rams.all[0].pos), true)
+	if now > _war_next:
+		_war_next = now + 3000
+		var foes := level.outlaws._all.filter(func(o: Outlaws.Outlaw) -> bool: return o.far)
+		var down := 0
+		for loop: Array in map.palisades()._loops:
+			for x: Palisades.Stake in loop:
+				down += int(x.down)
+		print("MP war %s t%d men %d hp %s lord %.0f | foes %d fighting %d at war %s | hall gone %.2f broken %s, stakes down %d, dead %d, rams %s" % [
+			Net.my_name, t / 1000, sp.count(), range(sp.count()).map(func(i: int) -> int: return roundi(sp.man(i).health)),
+			level.player.health, foes.size(), level.outlaws.fighters().size(),
+			range(Net.starts).map(func(k: int) -> bool: return level.neighbours.at_war(k)),
+			map.damage.hurt(hall), map.damage.broken(hall), down, sp.fx.lying().size(),
+			level.neighbours._others().map(func(a: Neighbours.Apart) -> int: return a.rams.size())])
+
+
 var _slow_on := false
 var _slow_next := 0
 var _raised := 0.0
@@ -204,6 +276,15 @@ func _picture(path: String) -> void:
 	var over := hall.node.global_position + Vector3.UP * hall.local_box.get_center().y * hall.node.scale.y
 	var there: bool = level.world_input.elsewhere.call(level.rig.camera.unproject_position(over))
 	print("MP gift ride %s, errand %s" % [there, not level.neighbours._errand.is_empty()])
+	for o: Outlaws.Outlaw in level.outlaws._all:
+		if o.far and o.sprite.visible and level.outlaws.targetable(o):
+			level.player.selected = true
+			var p := level.rig.camera.unproject_position(level.outlaws.body_position(o))
+			print("MP click on %s (%s): %s, lord goes for %s; panel %s" % [o.name, o.arm, level.world_input._attack_click(p),
+				level.outlaws.lord_target.name if level.outlaws.lord_target else "-", level.outlaws.describe(level.outlaws.index_of(o))])
+			break
+	print("MP hall broken %s, may ram %s, building under the middle %s" % [level.map.damage.broken(hall), level.rams.can_ram(hall),
+		level.neighbours.building_at(level.rig.camera.unproject_position(over)) != null])
 	level.pause_menu.open()
 	print("MP menu open %s, paused %s" % [level.pause_menu.is_open(), get_tree().paused])
 	level.pause_menu.close()

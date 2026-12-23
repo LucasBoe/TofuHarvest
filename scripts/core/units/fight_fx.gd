@@ -9,6 +9,9 @@ extends Node3D
 ## (`gone`).
 
 ## Drops a hit throws, how fast (map units per second), how long they fly.
+## Someone falls dead (fall: just before).
+signal falls(sprite: Sprite3D, frame: int, dir: Vector2)
+
 const DROPS := 7
 const DROP_SPEED := Vector2(1.2, 3.0)
 const DROP_TIME := 0.45
@@ -203,6 +206,7 @@ func stain(at: Vector3) -> MeshInstance3D:
 ## he stood) is knocked off his feet along `dir`, lies there as sheet frame
 ## `frame`, and decays.
 func fall(sprite: Sprite3D, frame: int, dir: Vector2) -> void:
+	falls.emit(sprite, frame, dir)
 	sprite.reparent(self)
 	var f := Fallen.new()
 	f.sprite = sprite

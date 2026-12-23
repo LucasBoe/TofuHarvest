@@ -27,6 +27,11 @@ signal struck(b: PlacedBuilding, from: Vector2)
 ## `b` is badly damaged now / whole again.
 signal broke(b: PlacedBuilding)
 signal mended(b: PlacedBuilding)
+## How much of `b` is gone changed (a blow from `from`; INF: mended a bit).
+signal changed(b: PlacedBuilding, from: Vector2)
+## A ram's blow at another player's building (`theirs`): their machine's to
+## reckon (Neighbours), which tells how it looks then (mirror).
+signal asked(b: PlacedBuilding, amount: float, from: Vector2)
 
 ## What a building stands, in the measure of a palisade's stakes
 ## (Palisades.STAKE_HEALTH, 18 each): a small one, and one of more than BIG
@@ -61,6 +66,8 @@ const HURT := preload("res://scripts/core/village/building_hurt.gd")
 var on := false
 var land: Land
 var _hurt := {} # PlacedBuilding -> Harm
+## Other players' buildings (a game with others): PlacedBuilding -> true.
+var theirs := {}
 var _in := 0.0
 
 
@@ -113,6 +120,9 @@ func _wreck(a: PackedStringArray) -> String:
 func strike(b: PlacedBuilding, amount: float, from: Vector2, by_men := false) -> bool:
 	if not can_strike(b, by_men) or amount <= 0.0:
 		return false
+	if theirs.has(b):
+		asked.emit(b, amount, from)
+		return true
 	var h: Harm = _hurt.get(b)
 	if h == null:
 		h = Harm.new()
@@ -137,13 +147,46 @@ func strike(b: PlacedBuilding, amount: float, from: Vector2, by_men := false) ->
 	if work and Time.get_ticks_msec() - h.dust > DUST and not (by_men and land.heat().night > DARK):
 		h.dust = Time.get_ticks_msec()
 		work.hammer_puff(wall_point(b, from))
+	changed.emit(b, from)
 	return true
+
+
+## Another player's building `b` as damaged as they say (`share`), by a blow
+## from `from` (INF: none, it is being mended).
+func mirror(b: PlacedBuilding, share: float, from: Vector2) -> void:
+	if not theirs.has(b) or not is_instance_valid(b.node):
+		return
+	var h: Harm = _hurt.get(b)
+	if h == null:
+		if share <= 0.0:
+			return
+		h = Harm.new()
+		_hurt[b] = h
+	if h.stage == 0 and from.is_finite():
+		var at := b.node.to_local(Vector3(from.x, b.node.global_position.y, from.y))
+		h.side = Vector2(at.x, at.z).normalized()
+	h.share = clampf(share, 0.0, 1.0)
+	h.broken = h.share >= 1.0 or (h.broken and h.share > 0.0)
+	_show(b, h)
+	if h.share <= 0.0:
+		_drop_bar(h)
+		_hurt.erase(b)
+		return
+	_bar(b, h)
+	if from.is_finite():
+		_shove(b, h, from)
+	else:
+		_shake(b, h)
+
+
+func _standing(b: PlacedBuilding) -> bool:
+	return land.village().buildings.has(b) or theirs.has(b)
 
 
 ## Whether a blow would do anything to `b`.
 func can_strike(b: PlacedBuilding, by_men := false) -> bool:
 	return (on or by_men) and b != null and not b.unbreakable and b.def_id != "fire" and not broken(b) \
-		and is_instance_valid(b.node) and land.village().buildings.has(b)
+		and is_instance_valid(b.node) and _standing(b) and (by_men or not theirs.has(b))
 
 
 ## The nearest building to p a beast can still strike, its walls within
@@ -217,11 +260,13 @@ func _process(delta: float) -> void:
 	for b: PlacedBuilding in _hurt.keys():
 		var h: Harm = _hurt[b]
 		var work := land.town_of(b).construction
-		if not is_instance_valid(b.node) or not land.village().buildings.has(b):
+		if not is_instance_valid(b.node) or not _standing(b):
 			if h.site and work:
 				work.drop_repair(h.site)
 			_drop_bar(h)
 			_hurt.erase(b)
+		elif theirs.has(b):
+			pass # (their people's to mend)
 		elif day and work:
 			if h.site == null:
 				h.site = work.start_repair(b, units_for(b), _worked_in.bind(b), not h.broken, material_of(b.def_id))
@@ -243,6 +288,7 @@ func _worked_in(left: int, b: PlacedBuilding) -> void:
 	if left > 0:
 		_show(b, h)
 		_bar(b, h)
+		changed.emit(b, Vector2.INF)
 		return
 	h.share = 0.0
 	_show(b, h)
@@ -251,6 +297,7 @@ func _worked_in(left: int, b: PlacedBuilding) -> void:
 	if h.broken:
 		land.folk_at(b).set_broken(b, false)
 	mended.emit(b)
+	changed.emit(b, Vector2.INF)
 
 
 ## The building as it looks at its share of harm.

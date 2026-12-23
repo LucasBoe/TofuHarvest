@@ -46,6 +46,7 @@ func setup(p_level: MultiplayerLevel) -> void:
 	level = p_level
 	process_priority = level.pixel_view.process_priority + 5 # (with the image, not a frame behind)
 	Net.players_changed.connect(_show_players)
+	level.neighbours.war_changed.connect(_show_players)
 	Net.closed.connect(func(_why: String) -> void: _show_players())
 	_show_players()
 
@@ -56,7 +57,10 @@ func _show_players() -> void:
 	var slots := Net.players.keys()
 	slots.sort()
 	for s: int in slots:
-		_list.add_child(player_row(s))
+		var row := player_row(s)
+		if level.neighbours.at_war(s):
+			(row.get_child(1) as Label).text += " - at war"
+		_list.add_child(row)
 	(_list.get_parent() as Control).visible = slots.size() > 0
 
 

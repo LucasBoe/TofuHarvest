@@ -5,6 +5,9 @@ extends Node3D
 ## strikes there, and stays stuck for a moment where it hit something that
 ## stands still (a dummy, a hive).
 
+## One is loosed (map world points).
+signal loosed(from: Vector3, to: Vector3)
+
 const SPEED := 11.0
 ## The arc's height per map unit of the way.
 const ARC := 0.3
@@ -41,6 +44,7 @@ class Arrow:
 
 ## Looses an arrow from `from` at `to` (world). `mark`, `hit`, `stop`: see Arrow.
 func shoot(from: Vector3, to: Vector3, mark := Callable(), hit := Callable(), stop := Callable()) -> void:
+	loosed.emit(from, to)
 	var a := Arrow.new()
 	a.from = from
 	a.to = to

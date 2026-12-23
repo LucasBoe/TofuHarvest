@@ -17,17 +17,29 @@ extends Node3D
 ## what it sends (Monsters.mirror). Its Stingers go for everyone's people
 ## (Monsters.RemotePerson); a sting is told to whoever's they are.
 ##
+## Fighting: a neighbour's people are there to be struck (Outlaws.Outlaw.far,
+## one for each Puppet of a person). It is peace until someone strikes; from
+## the first blow both are at war (Apart.war) - their soldiers and lords go for
+## each other unasked within their usual reach, villagers are struck only when
+## told to - until no blow has fallen between them for WAR s. A blow is told
+## to whoever was struck, whose machine reckons it (wounds, death, who answers).
+## Buildings and palisades are broken with a ram, as everywhere (Rams), and
+## mended by their own people; how damaged they are is told to all.
+##
 ## Goods can be given: the lord selected, a right click on a neighbour's
 ## building takes him there, and what is in his pack is theirs (ride_to).
 
 ## Someone did something worth a line on screen.
 signal noticed(text: String)
+## War or peace with someone.
+signal war_changed
 
 const FIGURES := 1
 const MONSTERS := 2
 const BOATS := 3
 const CLOCK := 4
 const NESTS := 5
+const RAMS := 6
 ## Real seconds between two of each.
 const FIGURES_EVERY := 0.1
 const BOATS_EVERY := 0.2
@@ -45,6 +57,14 @@ const F_PREY := 2
 const F_DIM := 4
 const F_SOLDIER := 8
 const F_THING := 16
+## What a soldier carries, as a number (0: nothing; the last: a shield-bearer
+## whose shield is smashed).
+const ARMS := ["", "spear", "bow", "shield", "axe", "sword"]
+## Peace again after so many (game) seconds without a blow.
+const WAR := 60.0
+## No single blow told by another machine counts for more.
+const BLOW_MOST := 40.0
+const RAM_BYTES := 30
 ## A puppet follows this quickly (1/s), and jumps if it lags this far (m); not
 ## told of for this long (ms, while its machine still talks) it is gone.
 const EASE := 12.0
@@ -74,6 +94,7 @@ var _look_hash := {} # what a sheet looks like -> look number
 var _site_keys := {} # PlacedBuilding -> number
 var _next_id := 1
 var _next_key := 1
+var _their_walls := {} # cell -> whose palisade it is
 var _walls := {} # cells of our palisades as last told
 var _fields := {} # our field cells told of
 var _boat_ids := {}
@@ -91,6 +112,10 @@ class Apart:
 	var mirrors := {} # number -> Mirror
 	var boats := {} # number -> Boats.Boat
 	var heard := 0 # ms of the last figures
+	var foes := {} # number -> Outlaws.Outlaw (its people, to be fought)
+	var band := Outlaws.Band.new() # (alarm: at war with us)
+	var war := 0.0
+	var rams := {} # number -> [Node3D, goal: Transform3D, heard]
 
 
 class Look:
@@ -110,6 +135,7 @@ class Puppet:
 	var light: OmniLight3D
 	var bar: Sprite3D
 	var health := 255
+	var arm := 0
 	var heard := 0
 
 
@@ -152,6 +178,7 @@ func setup(p_level: Chapter1) -> void:
 	map.village().field_changed.connect(_field_changed)
 	map.palisades().changed.connect(_walls_changed)
 	map.neighbour_torches = torch_points
+	_fights()
 	var mon := map.monsters()
 	if Net.hosting():
 		_people_for(mon)
@@ -190,6 +217,124 @@ func _people_for(mon: Monsters) -> void:
 			Net.tell_one(who.slot, &"stung", [who.id, damage]))
 
 
+## Blows, both ways.
+func _fights() -> void:
+	level.outlaws.far_hurt.connect(func(o: Outlaws.Outlaw, amount: float, from: Vector2, by: Object) -> void:
+		_at_war(_apart[o.slot], true)
+		Net.tell_one(o.slot, &"hit", [o.id, amount, from, _id_of(by) if by else -1]))
+	map.damage.asked.connect(func(b: PlacedBuilding, amount: float, from: Vector2) -> void:
+		var at := _whose(b)
+		if not at.is_empty():
+			_at_war(_apart[at[0]], true)
+			Net.tell_one(at[0], &"rammed", [at[1], amount, from]))
+	map.damage.changed.connect(func(b: PlacedBuilding, from: Vector2) -> void:
+		var key := _own_key(b)
+		if key != 0:
+			Net.tell(&"harm", [key, map.damage.hurt(b), from]))
+	for a in _others():
+		for b: PlacedBuilding in map.village().starts[a.slot].buildings:
+			map.damage.theirs[b] = true
+	var walls := map.palisades()
+	var owner := walls.owner_of
+	walls.owner_of = func(id: int, p: Vector2) -> int:
+		return -1 if _their_walls.has(id) else int(owner.call(id, p))
+	walls.butted.connect(func(p: Vector2, amount: float, from: Vector2) -> void:
+		if _applying:
+			return
+		Net.tell(&"butt", [p, amount, from])
+		var a := _wall_of(p)
+		if a:
+			_at_war(a, true))
+	walls.set_right.connect(func(p: Vector2) -> void:
+		if not _applying:
+			Net.tell(&"mend", [p]))
+	var men := map.spearmen()
+	men.arrows.loosed.connect(func(from: Vector3, to: Vector3) -> void:
+		if not _applying:
+			Net.tell(&"arrow", [from, to]))
+	men.fx.falls.connect(func(s: Sprite3D, frame: int, dir: Vector2) -> void:
+		if not s.has_meta("far"):
+			Net.tell(&"fall", [_look_of(s), frame, s.global_position, s.offset, s.flip_h, dir]))
+
+
+## Blows fall between us and `a` (`ours`: we struck).
+func _at_war(a: Apart, ours: bool) -> void:
+	if a == null:
+		return
+	var new := a.war <= 0.0
+	a.war = WAR
+	a.band.alarm = true
+	if new:
+		_set_foes(a)
+		noticed.emit("You are at war with %s." % Net.name_of(a.slot) if ours else "%s attacks you!" % Net.name_of(a.slot))
+		war_changed.emit()
+
+
+func _peace(a: Apart) -> void:
+	a.war = 0.0
+	a.band.alarm = false
+	_set_foes(a)
+	war_changed.emit()
+
+
+func at_war(slot: int) -> bool:
+	return slot < _apart.size() and _apart[slot] != null and _apart[slot].war > 0.0
+
+
+func _set_foes(a: Apart) -> void:
+	for id: int in a.foes:
+		_set_foe(a, a.foes[id], a.puppets[id])
+
+
+## Whether he fights, can be struck, what he carries, how he fares.
+func _set_foe(a: Apart, o: Outlaws.Outlaw, p: Puppet) -> void:
+	if not p.flags & F_PREY:
+		o.state = Outlaws.St.DOWN # (indoors, or down: let be)
+	else:
+		o.state = Outlaws.St.FIGHT if a.war > 0.0 and not o.civil else Outlaws.St.GUARD
+	var arm: String = ARMS[clampi(p.arm, 0, ARMS.size() - 1)]
+	o.bare = arm == "sword"
+	o.arm = "shield" if o.bare else arm
+	o.archer = arm == "bow"
+	o.health = p.health / 255.0 * o.max_health
+
+
+## Whose building `b` is and its number there: [slot, number]; [] if ours.
+func _whose(b: PlacedBuilding) -> Array:
+	for a in _others():
+		var i: int = map.village().starts[a.slot].buildings.find(b)
+		if i >= 0:
+			return [a.slot, -1 - i]
+		for key: int in a.mirrors:
+			if a.mirrors[key].wb == b:
+				return [a.slot, key]
+	return []
+
+
+## The number of a building of ours (those from the start: -1, -2...; 0: none).
+func _own_key(b: PlacedBuilding) -> int:
+	if _site_keys.has(b):
+		return _site_keys[b]
+	return -1 - int(map.village().starts[Net.my_slot].buildings.find(b)) if Net.my_slot >= 0 else 0
+
+
+## The building number `key` of player `slot`; null if there is none.
+func _building(slot: int, key: int) -> PlacedBuilding:
+	if key < 0:
+		var all: Array = map.village().starts[slot].buildings
+		return all[-1 - key] if -1 - key < all.size() else null
+	if _apart[slot] == null:
+		var found: Variant = _site_keys.find_key(key)
+		return found
+	return _apart[slot].mirrors[key].wb if _apart[slot].mirrors.has(key) else null
+
+
+## Whose palisade stands at `p` (null: ours, or none).
+func _wall_of(p: Vector2) -> Apart:
+	var slot: int = _their_walls.get(map.palisades()._cell_by(p), -1)
+	return _apart[slot] if slot >= 0 else null
+
+
 func _others() -> Array[Apart]:
 	var out: Array[Apart] = []
 	for a in _apart:
@@ -212,6 +357,7 @@ func _process(delta: float) -> void:
 			_send_figures()
 			if Net.hosting():
 				Net.stream(MONSTERS, map.monsters().snapshot())
+			_send_rams()
 		if now >= _next_at[BOATS]:
 			_next_at[BOATS] = now + int(BOATS_EVERY * 1000.0)
 			_send_boats()
@@ -227,6 +373,12 @@ func _process(delta: float) -> void:
 		_follow(a, real, now, cam)
 		_grow(a, delta)
 		_sail(a, real, delta)
+		_carry_rams(a, real)
+		if a.war > 0.0:
+			a.war -= delta
+			if a.war <= 0.0:
+				_peace(a)
+				noticed.emit("The fighting with %s is over." % Net.name_of(a.slot))
 	_errand_step()
 
 
@@ -242,6 +394,10 @@ func _follow(a: Apart, real: float, now: int, cam: Camera3D) -> void:
 		var s := p.sprite
 		s.position = p.goal if s.position.distance_to(p.goal) > JUMP else s.position.lerp(p.goal, k)
 		s.visible = fog.seen(Vector2(s.position.x, s.position.z))
+		var foe: Outlaws.Outlaw = a.foes.get(id)
+		if foe:
+			foe.moving = s.position.distance_to(p.goal) > 0.08
+			foe.pos = Vector2(s.position.x, s.position.z)
 		if not s.visible or cam == null:
 			continue
 		var b := cam.global_basis
@@ -254,6 +410,9 @@ func _follow(a: Apart, real: float, now: int, cam: Camera3D) -> void:
 				p.light = Villagers.torch_light()
 				s.add_child(p.light)
 		if p.flame:
+			if foe:
+				foe.flame = p.flame
+				foe.light = p.light
 			p.flame.visible = lit
 			p.flame.emitting = lit
 			p.flame.position = (b.x * p.tip.x + b.y * p.tip.y) * px + b.z * 0.08
@@ -266,7 +425,7 @@ func _follow(a: Apart, real: float, now: int, cam: Camera3D) -> void:
 		if p.bar:
 			p.bar.visible = p.health < 255
 			if p.bar.visible:
-				p.bar.texture = Villagers.health_bar_texture(p.health, 255.0)
+				p.bar.texture = Villagers.health_bar_texture(p.health, 255.0, a.war > 0.0)
 				p.bar.position = b.y * 20.0 * px
 
 
@@ -274,6 +433,9 @@ func _drop_puppet(a: Apart, id: int) -> void:
 	(a.puppets[id] as Puppet).sprite.queue_free()
 	a.puppets.erase(id)
 	a.people.erase(id)
+	if a.foes.has(id):
+		level.outlaws.drop_far(a.foes[id])
+		a.foes.erase(id)
 
 
 ## Their sites rise toward how far they are.
@@ -339,7 +501,7 @@ func _send_figures() -> void:
 			if w.sprite.is_visible_in_tree():
 				var lit: bool = w.flame != null and w.flame.visible
 				rows.append(_figure(_id_of(w), w.sprite, cam, (F_TORCH if lit else 0) | (F_PREY if out.has(w) else 0),
-					w.flame.global_position if lit else Vector3.INF, 1.0))
+					w.flame.global_position if lit else Vector3.INF, w.health / Villagers.MAX_HEALTH))
 	var men := map.spearmen()
 	var up := men.people()
 	for i in men.count():
@@ -350,6 +512,7 @@ func _send_figures() -> void:
 			rows.append(_figure(_id_of(s), s.sprite, cam,
 				F_SOLDIER | (F_TORCH if lit else 0) | (F_PREY if up.has(s) else 0),
 				s.flame.global_position if lit else Vector3.INF, s.health / s.max_health))
+			rows.back().encode_u8(19, maxi(ARMS.find(Spearmen.arm_of(s)), 0))
 	for i in range(0, rows.size(), PER_PACKET):
 		var packet := PackedByteArray()
 		for r in rows.slice(i, i + PER_PACKET):
@@ -408,6 +571,55 @@ func _look_of(s: Sprite3D) -> int:
 		Net.tell(&"look", [_look_hash[h], img.save_png_to_buffer(), s.hframes, s.vframes])
 	_looks[tid] = _look_hash[h]
 	return _looks[tid]
+
+
+func _send_rams() -> void:
+	var out := PackedByteArray()
+	for r in level.rams.all:
+		var i := out.size()
+		out.resize(i + RAM_BYTES)
+		var xf := r.node.global_transform
+		var q := xf.basis.get_rotation_quaternion()
+		out.encode_u16(i, r.get_instance_id() & 0xffff)
+		for k in 3:
+			out.encode_float(i + 2 + k * 4, xf.origin[k])
+		out.encode_float(i + 14, q.x)
+		out.encode_float(i + 18, q.y)
+		out.encode_float(i + 22, q.z)
+		out.encode_float(i + 26, q.w)
+	if not out.is_empty():
+		Net.stream(RAMS, out)
+
+
+func _rams_in(a: Apart, data: PackedByteArray) -> void:
+	for i in range(0, data.size() - RAM_BYTES + 1, RAM_BYTES):
+		var id := data.decode_u16(i)
+		var at := Vector3(data.decode_float(i + 2), data.decode_float(i + 6), data.decode_float(i + 10))
+		var q := Quaternion(data.decode_float(i + 14), data.decode_float(i + 18), data.decode_float(i + 22), data.decode_float(i + 26))
+		if not at.is_finite() or not q.is_finite() or q.length() < 0.5:
+			continue
+		var xf := Transform3D(Basis(q.normalized()), at)
+		if not a.rams.has(id):
+			if a.rams.size() >= 20:
+				continue
+			var node := level.rams._build()
+			(node.get_node("Torch") as Node3D).visible = false
+			add_child(node)
+			node.global_transform = xf
+			a.rams[id] = [node, xf, 0]
+		a.rams[id][1] = xf
+		a.rams[id][2] = Time.get_ticks_msec()
+
+
+func _carry_rams(a: Apart, real: float) -> void:
+	for id: int in a.rams.keys():
+		var node: Node3D = a.rams[id][0]
+		if a.heard - int(a.rams[id][2]) > GONE:
+			node.queue_free()
+			a.rams.erase(id)
+			continue
+		node.global_transform = node.global_transform.interpolate_with(a.rams[id][1], 1.0 - exp(-real * EASE))
+		node.visible = map.fog_of_war().seen(Vector2(node.position.x, node.position.z))
 
 
 func _send_boats() -> void:
@@ -501,6 +713,8 @@ func _on_streamed(slot: int, kind: int, data: PackedByteArray) -> void:
 				if b:
 					b.landing = Vector2(data.decode_s16(i + 2), data.decode_s16(i + 4)) / 100.0
 					b.rest_dir = Vector2.from_angle(data.decode_u8(i + 6) / 255.0 * TAU)
+		RAMS:
+			_rams_in(a, data)
 		MONSTERS:
 			if slot == 0 and not Net.hosting():
 				map.monsters().apply(data)
@@ -537,6 +751,9 @@ func _figures_in(a: Apart, data: PackedByteArray) -> void:
 		p.facing = Vector2.from_angle(data.decode_u8(i + 7) / 255.0 * TAU)
 		p.tip = Vector2(data.decode_s8(i + 16), data.decode_s8(i + 17))
 		p.health = data.decode_u8(i + 18)
+		p.arm = data.decode_u8(i + 19)
+		if a.foes.has(id):
+			_set_foe(a, a.foes[id], p)
 		var s := p.sprite
 		if s.texture != look.texture:
 			s.frame = 0
@@ -548,7 +765,7 @@ func _figures_in(a: Apart, data: PackedByteArray) -> void:
 		s.modulate = Villagers.SPEC_LIGHT if p.flags & F_DIM else Color.WHITE
 
 
-func _new_puppet(a: Apart, id: int, flags: int, at: Vector3) -> Puppet:
+func _figure_sprite() -> Sprite3D:
 	var s := Sprite3D.new()
 	s.pixel_size = CameraController.SPRITE_PIXEL
 	s.centered = false
@@ -558,6 +775,11 @@ func _new_puppet(a: Apart, id: int, flags: int, at: Vector3) -> Puppet:
 	s.shaded = true
 	s.double_sided = true
 	Villagers.lit(s)
+	return s
+
+
+func _new_puppet(a: Apart, id: int, flags: int, at: Vector3) -> Puppet:
+	var s := _figure_sprite()
 	if not flags & F_THING:
 		s.add_child(Villagers.blob_shadow(2.4 if id == LORD else 0.7))
 	s.position = at
@@ -572,6 +794,19 @@ func _new_puppet(a: Apart, id: int, flags: int, at: Vector3) -> Puppet:
 		who.lord = id == LORD
 		who.soldier = flags & F_SOLDIER != 0
 		a.people[id] = who
+		var o := Outlaws.Outlaw.new()
+		o.far = true
+		o.slot = a.slot
+		o.id = id
+		o.band = a.band
+		o.soldier = who.soldier
+		o.civil = not who.soldier and not who.lord
+		o.name = Net.name_of(a.slot) if who.lord else "%s's people" % Net.name_of(a.slot)
+		o.sprite = s
+		o.pos = Vector2(at.x, at.z)
+		o.motion = FightMotion.new(s)
+		a.foes[id] = o
+		level.outlaws.add_far(o)
 	return p
 
 
@@ -617,8 +852,12 @@ func _on_told(slot: int, kind: StringName, d: Array) -> void:
 				_ground_changed(d[1])
 		&"walls":
 			if _is(d, [TYPE_PACKED_INT32_ARRAY, TYPE_PACKED_INT32_ARRAY]):
-				map.palisades().add_cells(Array(d[0]).filter(_cell_ok), -1)
+				var more := Array(d[0]).filter(_cell_ok)
+				for id: int in more:
+					_their_walls[id] = slot
+				map.palisades().add_cells(more, -1)
 				for id: int in d[1]:
+					_their_walls.erase(id)
 					map.palisades().remove_cell(id)
 		&"roads":
 			if _is(d, [TYPE_PACKED_INT32_ARRAY, TYPE_BOOL]):
@@ -640,6 +879,41 @@ func _on_told(slot: int, kind: StringName, d: Array) -> void:
 		&"spear", &"provoke", &"poke":
 			if Net.hosting():
 				_strike_in(a, kind, d)
+		&"hit":
+			if _is(d, [TYPE_INT, TYPE_FLOAT, TYPE_VECTOR2, TYPE_INT]):
+				_hit_in(a, d[0], clampf(d[1], 0.0, BLOW_MOST), d[2], a.foes.get(d[3]))
+		&"rammed":
+			if _is(d, [TYPE_INT, TYPE_FLOAT, TYPE_VECTOR2]) and Net.my_slot >= 0:
+				var b := _building(Net.my_slot, d[0])
+				if b and map.damage.strike(b, clampf(d[1], 0.0, BLOW_MOST), d[2], true):
+					_at_war(a, false)
+					_crash(map.damage.wall_point(b, d[2]))
+		&"harm":
+			if _is(d, [TYPE_INT, TYPE_FLOAT, TYPE_VECTOR2]):
+				var b := _building(slot, d[0])
+				if b:
+					map.damage.mirror(b, d[1], d[2])
+		&"butt":
+			if _is(d, [TYPE_VECTOR2, TYPE_FLOAT, TYPE_VECTOR2]):
+				var walls := map.palisades()
+				var ours := walls.stake_near(d[0], Palisades.BUTT_REACH) != null and _walls.has(walls._cell_by(d[0]))
+				walls.butt(d[0], clampf(d[1], 0.0, BLOW_MOST), d[2])
+				walls.jar(d[0], d[0] - d[2])
+				walls.rammed = d[0]
+				walls.rammed_at = walls._clock
+				if ours:
+					_at_war(a, false)
+				_crash(d[0])
+		&"mend":
+			if _is(d, [TYPE_VECTOR2]):
+				map.palisades().mend_at(d[0])
+		&"arrow":
+			if _is(d, [TYPE_VECTOR3, TYPE_VECTOR3]) and map.fog_of_war().seen(Vector2(d[0].x, d[0].z)):
+				var to: Vector3 = d[1]
+				map.spearmen().arrows.shoot(d[0], to, func() -> Variant: return to)
+		&"fall":
+			if _is(d, [TYPE_INT, TYPE_INT, TYPE_VECTOR3, TYPE_VECTOR2, TYPE_BOOL, TYPE_VECTOR2]):
+				_fall_in(a, d)
 		&"gift":
 			if _is(d, [TYPE_STRING, TYPE_INT]):
 				_gift_in(a, d[0], d[1])
@@ -732,6 +1006,7 @@ func _done_in(m: Mirror) -> void:
 	m.goal = 1.0
 	map.village().finish_mirror(m.wb)
 	map.building_added(m.wb)
+	map.damage.theirs[m.wb] = true
 	_ground_changed(m.wb.cell_id)
 
 
@@ -764,6 +1039,47 @@ func _stung(id: int, damage: float) -> void:
 		map.spearmen().hurt(who, damage)
 	elif who != null:
 		map.hurt_villager(who, damage)
+
+
+## `by` (theirs) struck one of ours.
+func _hit_in(a: Apart, id: int, amount: float, from: Vector2, by: Outlaws.Outlaw) -> void:
+	_at_war(a, false)
+	if id == LORD:
+		level.outlaws.strike_lord(by, amount)
+		map.spearmen().fx.blood(level.player.sprite().global_position, level.player.map_position() - from)
+		return
+	var who: Object = _by_id.get(id)
+	if who is Spearmen.Spearman:
+		map.spearmen().hurt(who, amount, from, by)
+	elif who is Villagers.Worker:
+		map.hurt_villager(who, amount)
+		map.spearmen().fx.blood(who.sprite.global_position, who.pos - from)
+
+
+## A ram struck at `at`.
+func _crash(at: Vector2) -> void:
+	if map.fog_of_war().seen(at):
+		var men := map.spearmen()
+		men.fx.dust(Vector3(at.x, map.generator.walk_at(at), at.y))
+		men.struck.emit("ram", at)
+
+
+## One of theirs dies: he falls here too, and lies there.
+func _fall_in(a: Apart, d: Array) -> void:
+	var look: Look = a.looks.get(d[0])
+	if look == null or d[1] < 0 or d[1] >= look.hframes * look.vframes or not (d[2] as Vector3).is_finite():
+		return
+	var s := _figure_sprite()
+	s.texture = look.texture
+	s.hframes = look.hframes
+	s.vframes = look.vframes
+	s.offset = d[3]
+	s.flip_h = d[4]
+	s.set_meta("far", true)
+	s.add_child(Villagers.blob_shadow(0.7))
+	add_child(s)
+	s.position = d[2]
+	map.spearmen().fx.fall(s, d[1], d[5])
 
 
 ## The host: a neighbour's people strike at our Stingers.
@@ -803,6 +1119,12 @@ func pick(origin: Vector3, dir: Vector3) -> Dictionary:
 				best_d = d
 				best = {"slot": a.slot, "wb": wb}
 	return best
+
+
+## The neighbour's building on screen at `screen_pos` (null: none).
+func building_at(screen_pos: Vector2) -> PlacedBuilding:
+	var cam := level.rig.camera
+	return pick(cam.project_ray_origin(screen_pos), cam.project_ray_normal(screen_pos)).get("wb")
 
 
 ## A right click with the lord selected: on a neighbour's building he rides
@@ -905,6 +1227,11 @@ func _empty(a: Apart) -> void:
 		if is_instance_valid(b.node):
 			b.node.queue_free()
 	a.boats.clear()
+	for r: Array in a.rams.values():
+		r[0].queue_free()
+	a.rams.clear()
+	if a.war > 0.0:
+		_peace(a)
 
 
 ## The connection is gone: we go on alone.
