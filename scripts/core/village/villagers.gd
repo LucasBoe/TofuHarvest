@@ -543,8 +543,8 @@ const ARRIVALS_PER_BED := 0.25
 ## 2026-12-23: the early game grew too slowly): a free bed, and food in the
 ## stock for WELL_FED days of everyone's meals, the next one's too. Then so
 ## many a day come whatever the beds, and so many more for each free one.
-const ARRIVALS_WELL := 4.0
-const ARRIVALS_WELL_PER_BED := 0.5
+const ARRIVALS_WELL := 8.0
+const ARRIVALS_WELL_PER_BED := 1.0
 const WELL_FED := 3.0
 ## Love: two villagers meet when they come within MEET_RADIUS of each other
 ## outdoors - again only after parting (beyond MEET_APART, or one going in).
