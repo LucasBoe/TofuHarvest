@@ -66,8 +66,8 @@ func _look(town: int, vg: Villagers, dt: float) -> void:
 	var now := {
 		"torches": not vg.torches_lit and vg.night > Villagers.TORCH_ON,
 		"hunger": vg.hungry,
-		"low": not vg.hungry and vg.population() > 0 and vg.economy != null \
-			and vg.economy.amount("food") < vg.population() * Villagers.FOOD_PER_DAY \
+		"low": not vg.hungry and vg.mouths() > 0 and vg.economy != null \
+			and vg.economy.amount("food") < vg.mouths() * Villagers.FOOD_PER_DAY \
 				* (1.5 if _on.has("low%d" % town) else 1.0), # (not again for every crumb)
 	}
 	for kind: String in now:

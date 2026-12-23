@@ -24,9 +24,19 @@ var moon: DirectionalLight3D
 var env: Environment
 var sky: ProceduralSkyMaterial
 var map: Land
+## Rain, snow, fog .. (looks only): weather.set_weather(kind, amount).
+var weather: Node3D
 
 ## 0 = day, 1 = night (for things like the fire).
 var night := 0.0
+
+## The moon out in full (0..1; NightFight: over a fight by night).
+var moonlit := 0.0:
+	set(v):
+		if v != moonlit:
+			moonlit = v
+			if paused:
+				_apply()
 
 const TOWN_LOOK := preload("res://scripts/core/village/town_look.gd")
 
@@ -34,6 +44,13 @@ const TOWN_LOOK := preload("res://scripts/core/village/town_look.gd")
 const SUN_LOW := Color(1.0, 0.74, 0.5)
 const SUN_HIGH := Color(1.0, 0.87, 0.7)
 const MOON := Color(0.55, 0.66, 1.0)
+const MOON_FULL := Color(0.46, 0.60, 1.0)
+## How light the night is everywhere: the moon, and the light from all round
+## (the user, 2026-12-23: "increase overall nigth brightness, decrease glow
+## strength", then "somewhere inbetween": 0.8 and 0.34 were too dark, 1.9 and
+## 0.7 too light).
+const NIGHT_MOON := 1.45
+const NIGHT_AMBIENT := 0.56
 const AMB_DAY := Color(0.5, 0.56, 0.68)
 const AMB_NIGHT := Color(0.30, 0.36, 0.58)
 const SKY_TOP_DAY := Color(0.26, 0.31, 0.36)
@@ -62,6 +79,9 @@ func setup(p_sun: DirectionalLight3D, p_env: Environment, p_map: Land) -> void:
 	moon.light_energy = 0.0
 	moon.tree_entered.connect(_apply)
 	sun.get_parent().add_child.call_deferred(moon)
+	weather = preload("res://scripts/core/weather/weather.gd").new()
+	weather.setup(self)
+	add_child(weather)
 	_apply()
 
 
@@ -108,11 +128,14 @@ func _apply() -> void:
 		TOWN_LOOK.daylight(smoothstep(-0.05, 0.4, h))
 	sun.visible = sun.light_energy > 0.001
 	if is_instance_valid(moon) and moon.is_inside_tree():
-		moon.light_energy = 0.8 * night
+		moon.light_energy = (NIGHT_MOON + 1.8 * moonlit) * night
+		moon.light_color = MOON.lerp(MOON_FULL, moonlit)
+		moon.shadow_enabled = moonlit * night > 0.05
+		moon.shadow_opacity = moonlit
 		moon.visible = night > 0.01
 
 	env.ambient_light_color = AMB_NIGHT.lerp(AMB_DAY, day)
-	env.ambient_light_energy = lerpf(0.34, 0.52, day)
+	env.ambient_light_energy = lerpf(NIGHT_AMBIENT + 0.2 * moonlit, 0.52, day)
 	var dusk := low * (1.0 - night * 0.6)
 	env.fog_light_color = FOG_NIGHT.lerp(FOG_DAY, day).lerp(FOG_DUSK, dusk * 0.6)
 	# Exception to the shared map look (MapLook): the Splintered Bog lies under
@@ -143,7 +166,9 @@ func _apply() -> void:
 		map.set_ground_fog(t, lerpf(0.42, 1.0, day), fog_tint)
 	# Tree leaf highlights follow the sun (and vanish at night).
 	TreeCards.material().set_shader_parameter("sun_dir", sun_dir.normalized())
-	TreeCards.material().set_shader_parameter("sun_amount", smoothstep(-0.04, 0.1, h))
+	TreeCards.material().set_shader_parameter("sun_amount", smoothstep(-0.04, 0.1, h) * (1.0 - weather.overcast() if weather else 1.0))
+	if weather:
+		weather.light()
 
 
 ## Orient a directional light so it shines from `from_dir` toward the center.

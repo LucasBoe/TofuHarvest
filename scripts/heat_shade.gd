@@ -8,10 +8,10 @@ const SHADER := preload("res://shaders/heat_shade.gdshader")
 const GLOW_SHADER := preload("res://shaders/heat_glow.gdshader")
 ## Brightness outside the heat (day / night), and extra when emphasized.
 const COLD_DAY := 0.96
-const COLD_NIGHT := 0.68
+const COLD_NIGHT := 0.8
 const EMPHASIS_FACTOR := 0.85
 ## Warm glow added inside the heat at night (sRGB, additive).
-const GLOW_NIGHT := Color(0.09, 0.05, 0.02)
+const GLOW_NIGHT := Color(0.0675, 0.0375, 0.015)
 const GLOW_DAY := Color(0.0, 0.0, 0.0)
 
 var heat: FireHeat
@@ -24,9 +24,11 @@ var villagers: Object
 ## What the camera looks at: the torches nearest it come first (there is
 ## room for MAX_TORCHES; unset: in order).
 var view: Node3D
-const MAX_TORCHES := 12
+const MAX_TORCHES := 48 # (heat_common.gdshaderinc)
 ## Spearmen with torches (optional, Spearmen.torch_points).
 var spearmen: Spearmen
+## The rivals' torches in a fight by night (NightFight.torch_points).
+var fights: Object
 var _mat: ShaderMaterial
 var _glow: ShaderMaterial
 var _torches := PackedVector4Array()
@@ -58,7 +60,7 @@ func _process(_delta: float) -> void:
 	if is_instance_valid(torch):
 		_torches.append(Vector4(torch.global_position.x, torch.global_position.z, TORCH_RADIUS, TORCH_STRENGTH))
 	var all: Array = []
-	for src: Object in [villagers, spearmen]:
+	for src: Object in [villagers, spearmen, fights]:
 		if is_instance_valid(src):
 			for t: Vector4 in src.torch_points():
 				all.append(t)

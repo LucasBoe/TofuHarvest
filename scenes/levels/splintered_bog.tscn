@@ -45,20 +45,20 @@ town_stock = {
 town_crowded = true
 town_hall = false
 places = Array[Dictionary]([{
-"cells": [["hut", "food_storage"], ["hut", "storage"], ["carpenter", "hut"], ["gatherers", "hut"]],
-"crafts": ["carpenter"],
+"cells": [["hut", "food_storage"], ["hut", "storage"], ["carpenter", "hut"], ["gatherers", "hut", "forge"]],
+"crafts": ["carpenter", "mason", "smith"],
 "crowded": true,
 "hamlet": true,
 "people": 30,
-"stock": {"food": 40, "mud": 6, "reed": 10, "stone": 6, "tools": 5, "turf": 6, "wood": 30},
-"title": "Refuge"
+"stock": {"food": 40, "mud": 6, "ore": 14, "reed": 10, "stone": 6, "tools": 10, "turf": 6, "wood": 40},
+"title": "Swamp Village"
 }, {
 "at": Vector2(-3.95, -2.15),
 "cells": [["hut", "food_storage", "storage"], ["quarry"], ["gatherers", "carpenter"]],
 "crafts": ["carpenter", "mason"],
 "people": 6,
 "side": Vector2(-0.8, 0.4),
-"stock": {"food": 20, "mud": 6, "stone": 30, "tools": 4, "wood": 40},
+"stock": {"food": 20, "mud": 6, "reed": 14, "stone": 30, "tools": 4, "wood": 40},
 "title": "Quarry"
 }])
 rim_height = 5.2

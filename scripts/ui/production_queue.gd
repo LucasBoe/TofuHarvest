@@ -42,6 +42,10 @@ var idle := false
 var enabled := true
 ## The owner's tooltip, the queue's count after it.
 var tip := ""
+## The panel its tooltip stands beside (SideTip; null: at the mouse).
+var tip_beside: Control
+## What one costs, as icons under the tooltip (SideTip.make).
+var tip_costs: Array = []
 
 var _count := 0
 var _progress := 0.0
@@ -75,10 +79,14 @@ func _process(delta: float) -> void:
 	var step := delta / ANIM
 	_advance = maxf(_advance - step, 0.0)
 	_appear = minf(_appear + step, 1.0)
-	var line := "" if _count == 0 else "%d queued - right-click: one less" % _count
+	var line := "" if _count == 0 else "%d queued. Right-click: one less" % _count
 	tooltip_text = tip + ("\n" if tip != "" and line != "" else "") + line
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if add_one.is_valid() and enabled else Control.CURSOR_ARROW
 	queue_redraw()
+
+
+func _make_custom_tooltip(for_text: String) -> Object:
+	return SideTip.make(for_text, tip_beside, tip_costs) if tip_beside else null
 
 
 func _gui_input(event: InputEvent) -> void:

@@ -32,6 +32,15 @@ extends Node3D
 ## walks it through.
 
 const MARK := preload("res://sprites/ui/exclamation.png")
+## Aremol's smoke and lights (a town of townhouses only).
+const TOWN_LIFE := preload("res://scripts/core/village/town_life.gd")
+## Aremol's open walks (the folk keep out from under the roofs; TownWalks).
+const TOWN_WALKS := preload("res://scripts/core/village/town_walks.gd")
+## Town spots to stand about at: in sight, this far apart, so many at most.
+const TOWN_SPOT_GAP := 1.6
+const TOWN_SPOTS := 90
+## How far a townsman strolls to the next spot at most (m).
+const TOWN_STROLL := 9.0
 ## The "!" - its red fill drawn in MARK_FILL - flashes MARK_FLASH and hops a
 ## pixel on every beat: MARK_SLOW times a second from MARK_FAR away or more,
 ## faster the closer the player gets, up to MARK_FAST at talking distance;
@@ -46,8 +55,19 @@ const MARK_FLASH := Color("fff6c8")
 ## the first is the one by the well.
 const COUNT := 3
 const COUNT_MAX := 12
-## The same in a town of townhouses (Aremol): out on its walks and squares.
-const TOWN_COUNT_MAX := 26
+## The same in a town of townhouses (Aremol): out on its walks and squares
+## - as many as TOWN_FOLK's pick (B in use, the recommendation 2026-12-23;
+## --townlife=folk:A overrides), two for each home at most.
+const TOWN_FOLK := {"A": 26, "B": 36, "C": 46}
+## Of them (by day) this share carries goods about: from the piers (fish,
+## reed, wood), the hall (food, bread) and the yard (planks) to the hall,
+## the homes and the yard - a while at each end; a fisher back from the
+## lake carries the catch to the hall.
+const TOWN_HAULERS := 0.65
+const HAUL_SPEED := 0.95
+const PICK_UP := Vector2(0.8, 1.6)
+const SET_DOWN := Vector2(0.8, 1.4)
+const HAUL_REST := 0.25 # (now and then a longer stop between loads)
 ## Their looks, [tunic, hair]: brighter than the clan's browns. (The talker,
 ## RECRUIT_NAME, is drawn as the village's specialists are instead,
 ## _specialist; the first look is theirs only if that sheet is missing.)
@@ -178,9 +198,20 @@ const PIER_FIRST := [0, 2, 1, 0]
 ## Seconds at a fishing place, how many places a trip, seconds ashore
 ## between trips; how far out they go from the hut.
 const CAST_TIME := Vector2(20.0, 40.0)
-const CASTS := Vector2i(1, 3)
-const REST_TIME := Vector2(15.0, 45.0)
+const CASTS := Vector2i(1, 2)
+const REST_TIME := Vector2(10.0, 30.0)
 const FISH_REACH := Vector2(9.0, 24.0)
+## The other boat at a hut is a carrier's (Folk.trader): out across the lake
+## this far, a while there loading, back with TRADE_LOAD of a good on deck
+## (Boats.refresh_deck); the town's carriers take it off at the pier. A
+## fisher comes home with CATCH on deck.
+const TRADE_REACH := Vector2(22.0, 40.0)
+const TRADE_WAIT := Vector2(8.0, 16.0)
+const TRADE_LOAD := Vector2i(4, 6)
+const TRADE_GOODS := ["wood", "reed", "planks", "food"]
+const CATCH := Vector2i(2, 4)
+## Deck goods as carried (Boats' cargo -> the icon on the head).
+const CARGO_ICON := {"food": "fish", "reed": "grain", "wood": "wood", "planks": "planks"}
 ## None sets out with less than this of the working day left (0..1).
 const LATE := 0.12
 
@@ -214,6 +245,14 @@ class Folk:
 	var gang_i := 0
 	var at := Vector3.INF
 	var casts := 0
+	## Aremol's carriers: hauling at all, the leg (0 to the goods, 1 with
+	## them), where to, what they carry ("": nothing; its icon on the head).
+	var hauler := false
+	var leg := 0
+	var load := ""
+	## Their sheet with nothing carried; the boat's other trade (above).
+	var plain: Texture2D
+	var trader := false
 
 var _map: Land
 var _lord: PlayerRider
@@ -224,7 +263,16 @@ var _view_cam: Camera3D
 var _folk: Array[Folk] = []
 ## The town's own boats (Village.town_boats: not the clan's).
 var _boats: Boats
+## Where Aremol's carriers go: [walkable spot, goods taken there] each.
+var _sources: Array = []
+var _hall: PackedVector2Array = []
+var _homes: PackedVector2Array = []
+var _yard: PackedVector2Array = []
+var _life: Node3D
 var _spots := PackedVector2Array()
+var _walks = null # (TOWN_WALKS; null: not a town of townhouses)
+## Carried loads stamped into a sheet: "sheet:what" -> Texture2D.
+var _loaded := {}
 var _rng := RandomNumberGenerator.new()
 var _mark: Sprite2D
 ## The talker's bubble, and the lord's (his answers, then what he says).
@@ -356,6 +404,9 @@ func build() -> void:
 	_node = ""
 	_close()
 	var vl := _map.village()
+	if is_instance_valid(_life):
+		_life.queue_free()
+	_life = null
 	if is_instance_valid(_boats):
 		_boats.queue_free()
 	_boats = null
@@ -364,9 +415,13 @@ func build() -> void:
 		return
 	_rng.seed = _map.settings.world_seed + 77
 	var paths := _map.player_paths
+	_walks = null
+	if vl.town_homes > 0:
+		_walks = _town_walks(vl)
+		_spots = _walks.spread(TOWN_SPOT_GAP, TOWN_SPOTS, _rng)
 	# Spots to stand about: round the well and in the town's cells.
 	var town: PackedInt32Array = vl.hamlet_walled if not vl.hamlet_walled.is_empty() else vl.hamlet_ids
-	for i in maxi(10, town.size() * (3 if vl.town_homes == 0 else 6)):
+	for i in (maxi(10, town.size() * (3 if vl.town_homes == 0 else 6)) if _spots.size() < 10 else 0):
 		var c := _map.generator.cells[town[i % town.size()]].centroid
 		var p := c + Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(1.8, 4.5)
 		# (Among townhouses: out on the open walks, not under a roof - nor on a
@@ -381,13 +436,16 @@ func build() -> void:
 	for hb in vl.hamlet_buildings:
 		if hb.def_id == "hut":
 			huts += 1
-	var count := clampi(COUNT + huts, COUNT, COUNT_MAX) if vl.town_homes == 0 else clampi(COUNT + roundi(huts * 1.2), COUNT, TOWN_COUNT_MAX)
+	var town_max: int = TOWN_FOLK[TOWN_LIFE.choice("folk")]
+	var count := clampi(COUNT + huts, COUNT, COUNT_MAX) if vl.town_homes == 0 else clampi(COUNT + huts * 2, COUNT, town_max)
 	var src := Villagers.rgba(load(Villagers.SHEET))
 	var recruit := Villagers.CRAFT_SHEET % RECRUIT_CRAFT
 	if not ResourceLoader.exists(recruit):
 		recruit = Villagers.SPECIALIST_SHEET
 	var vg := _map.villagers()
 	var night := _map.is_night()
+	# (In town: each on a spot of their own, spread out from the first.)
+	var free_spots := Array(_spots)
 	for i in count:
 		var f := Folk.new()
 		var look: Array = LOOKS[i % LOOKS.size()]
@@ -416,12 +474,21 @@ func build() -> void:
 			f.pos = f.post
 			f.work = _rng.randf_range(WORK_TIME.x * 0.25, WORK_TIME.y)
 			f.work_t = _rng.randf() * 2.0
+		elif _walks and not free_spots.is_empty():
+			f.pos = free_spots.pop_at(_rng.randi() % free_spots.size())
 		else:
 			f.pos = _spots[_rng.randi() % _spots.size()]
+		f.plain = f.sprite.texture
 		f.wait = _rng.randf_range(0.5, 4.0)
 		_folk.append(f)
 		_place(f)
 	_moor_boats(vl)
+	_plan_hauls(vl, night)
+	if vl.town_homes > 0:
+		_life = TOWN_LIFE.new()
+		_life.name = "TownLife"
+		add_child(_life)
+		_life.setup(_map, _map._water.material_override as ShaderMaterial)
 
 
 ## The town joins the player's (Chapter1.join_place): its folk here go, the
@@ -500,35 +567,56 @@ func _moor_boats(vl: Village) -> void:
 	_boats.buildings = func() -> Array: return vl.buildings + vl.hamlet_buildings
 	_boats.standable = func(p: Vector2) -> bool: return not _map.generator.is_water(p, 0.0)
 	vl.town_boats = _boats
+	var crew := _folk.size() - 1
+	var traders := 0
 	for k in vl.town_piers.size():
 		var pier := vl.town_piers[k]
 		var hut: PlacedBuilding = pier.hut
-		var first: Boats.Boat = null
+		var moored: Array[Boats.Boat] = []
 		for j in int(PIER_BOATS[k % PIER_BOATS.size()]):
 			var b := _boats.launch_moored(hut, &"small", int(PIER_FIRST[k % PIER_FIRST.size()]) + j)
-			if first == null:
-				first = b
-		var i := _folk.size() - 1 - k
-		if first == null or i < 1:
-			continue
-		var f := _folk[i]
-		f.boat = first
-		first.user = f
+			if b:
+				moored.append(b)
 		var mi := hut.node as MeshInstance3D
 		var o: Vector2 = pier.spot.out
 		# (In at the hut's land end, behind it on the deck.)
 		var back: Vector2 = (pier.spot.hut[0] as Vector2) - o * (float(pier.spot.hut[2]) * 0.5 + 0.3)
-		f.gang = PackedVector3Array([Vector3(back.x, float(pier.y) + 0.03, back.y)])
+		var gang := PackedVector3Array([Vector3(back.x, float(pier.y) + 0.03, back.y)])
 		for q: Vector3 in mi.mesh.get_meta("walk", PackedVector3Array()):
-			f.gang.append(mi.global_transform * q + Vector3.UP * 0.03)
-		f.trip_t = _rng.randf_range(2.0, REST_TIME.x)
-		if k % 2 == 0 and _fishing_hours():
-			var to := _boats.open_water_spot(first.berth, FISH_REACH.x, FISH_REACH.y)
-			if to.is_finite():
-				first.pos = to
-				first.dir = Vector2.from_angle(_rng.randf() * TAU)
-				first.rest_dir = Vector2.ZERO
-				_cast(f)
+			gang.append(mi.global_transform * q + Vector3.UP * 0.03)
+		for j in mini(moored.size(), 2):
+			if crew < 1:
+				break
+			var b := moored[j]
+			var f := _folk[crew]
+			crew -= 1
+			f.boat = b
+			b.user = f
+			f.trader = j == 1
+			f.gang = gang
+			f.trip_t = _rng.randf_range(2.0, REST_TIME.x)
+			if not _fishing_hours():
+				continue
+			if f.trader:
+				# One already on the way home, loaded, as the map opens.
+				traders += 1
+				if traders == 1:
+					var far := _boats.open_water_spot(b.berth, TRADE_REACH.x * 0.6, TRADE_REACH.x)
+					if far.is_finite():
+						b.pos = far
+						b.rest_dir = Vector2.ZERO
+						_load_boat(f)
+						if _boats.sail(b, b.berth):
+							f.trip = Trip.HOME
+						else:
+							b.pos = b.berth
+			elif k % 2 == 0:
+				var to := _boats.open_water_spot(b.berth, FISH_REACH.x, FISH_REACH.y)
+				if to.is_finite():
+					b.pos = to
+					b.dir = Vector2.from_angle(_rng.randf() * TAU)
+					b.rest_dir = Vector2.ZERO
+					_cast(f)
 
 
 ## Daylight, as the clan works, with `left` of the day (0..1) still to go.
@@ -556,7 +644,7 @@ func _fish(f: Folk, delta: float) -> bool:
 			if f.trip_t > 0.0 or b.sailing or not _fishing_hours(LATE):
 				return false
 			var land := _map.player_paths.walkable_position(Vector2(f.gang[0].x, f.gang[0].z))
-			f.path = _map.player_paths.path(f.pos, land)
+			f.path = _path(f.pos, land)
 			f.path_i = 0
 			f.trip = Trip.TO_PIER
 		Trip.TO_PIER:
@@ -573,7 +661,8 @@ func _fish(f: Folk, delta: float) -> bool:
 		Trip.DOWN:
 			if _climb(f, 1, delta):
 				return true
-			var to := _boats.open_water_spot(b.berth, FISH_REACH.x, FISH_REACH.y)
+			var reach := TRADE_REACH if f.trader else FISH_REACH
+			var to := _boats.open_water_spot(b.berth, reach.x, reach.y)
 			b.arrived = false
 			if not to.is_finite() or not _boats.sail(b, to):
 				f.trip = Trip.UP
@@ -585,13 +674,16 @@ func _fish(f: Folk, delta: float) -> bool:
 			if b.arrived:
 				b.arrived = false
 				_cast(f)
+				if f.trader:
+					f.trip_t = _rng.randf_range(TRADE_WAIT.x, TRADE_WAIT.y)
+					f.casts = 1
 			elif not _fishing_hours() and _boats.sail(b, b.berth):
 				f.trip = Trip.HOME # (the evening caught them on the way out)
 		Trip.FISH:
 			f.trip_t -= delta
 			f.work_t += delta
 			var vg := _map.villagers()
-			var w: Array = vg.work_frame_at("rod", f.work_t) if vg else [-1, 0]
+			var w: Array = vg.work_frame_at("rod", f.work_t) if vg and not f.trader else [-1, 0]
 			f.sprite.frame = maxi(int(w[0]), 0)
 			if f.trip_t <= 0.0 or not _fishing_hours():
 				f.sprite.frame = 0
@@ -604,6 +696,7 @@ func _fish(f: Folk, delta: float) -> bool:
 						return true
 				if _boats.sail(b, b.berth):
 					f.trip = Trip.HOME
+					_load_boat(f)
 				else:
 					f.trip_t = 5.0
 		Trip.HOME:
@@ -624,7 +717,7 @@ func _fish(f: Folk, delta: float) -> bool:
 	return true
 
 
-## Back on the deck, for a while.
+## Back on the deck, for a while - by day, the catch carried to the hall.
 func _ashore(f: Folk) -> void:
 	f.trip = Trip.ASHORE
 	f.trip_t = _rng.randf_range(REST_TIME.x, REST_TIME.y)
@@ -632,6 +725,11 @@ func _ashore(f: Folk) -> void:
 	f.path = PackedVector2Array()
 	f.path_i = 0
 	f.wait = _rng.randf_range(0.5, 2.0)
+	if not _hall.is_empty() and not _map.is_night():
+		var what := _unload(f.boat)
+		if what != "":
+			_carry(f, what)
+			f.path = _path(f.pos, _hall[_rng.randi() % _hall.size()] if what == "fish" or _yard.is_empty() else _yard[0])
 
 
 ## Along the way down to the boat (`by` 1) or up from it (-1), off the
@@ -680,8 +778,12 @@ func _process(delta: float) -> void:
 func _wander(f: Folk, delta: float) -> void:
 	if f.boat and _fish(f, delta):
 		return
+	if f.hauler and _haul(f, delta):
+		return
 	if _walk(f, SPEED, delta):
 		return
+	if f.load != "":
+		_carry(f, "") # (the catch set down at the hall)
 	if f.to_post:
 		f.to_post = false
 		f.work = _rng.randf_range(WORK_TIME.x, WORK_TIME.y)
@@ -708,7 +810,7 @@ func _wander(f: Folk, delta: float) -> void:
 		f.to_post = not f.path.is_empty() or f.pos.distance_to(f.post) < 0.5
 		return
 	f.stops -= 1
-	f.path = _map.player_paths.path(f.pos, _spots[_rng.randi() % _spots.size()])
+	f.path = _path(f.pos, _next_spot(f.pos))
 
 
 ## A bout of work at the post: the tool's strokes (as the villagers'),
@@ -834,6 +936,256 @@ func _face(f: Folk, dir: Vector2) -> void:
 	var sx := dir.x * b.x.x + dir.y * b.x.z
 	if absf(sx) > 0.05:
 		f.sprite.flip_h = sx < 0.0
+
+
+# ---------------------------------------------------------------------------
+# Aremol's carriers
+# ---------------------------------------------------------------------------
+
+## The town's stations for its carriers, and who carries (TOWN_HAULERS of
+## those with no post and no boat); by day some start out loaded.
+func _plan_hauls(vl: Village, night: bool) -> void:
+	_sources.clear()
+	_hall = PackedVector2Array()
+	_homes = PackedVector2Array()
+	_yard = PackedVector2Array()
+	if vl.town_homes == 0:
+		return
+	var paths := _map.player_paths
+	for pier in vl.town_piers:
+		var p: Vector2 = (pier.spot.at as Vector2) - (pier.spot.out as Vector2) * 1.3
+		_sources.append([paths.walkable_position(p), ["fish", "fish", "grain", "wood"], pier.hut])
+	for hb in vl.hamlet_buildings:
+		if hb.def_id == "boatyard":
+			var at := Vector2(hb.node.position.x, hb.node.position.z)
+			_yard.append(paths.walkable_position(at + (vl.hamlet_center - at).normalized() * 3.0))
+			_sources.append([_yard[0], ["planks", "wood"], null])
+	# Round the hall's square, spread out (figures stay apart), in sight.
+	for r in [3.2, 4.4, 5.6]:
+		for k in 11:
+			var p := paths.walkable_position(vl.hamlet_center + Vector2.from_angle(TAU * k / 9.0 + 0.3 + r) * r)
+			if _walks and not _walks.in_sight(p):
+				continue
+			if not TownHouses.under(vl.town_houses, p) and Array(_hall).all(func(q: Vector2) -> bool: return q.distance_to(p) > 1.8):
+				_hall.append(p)
+	if _hall.is_empty():
+		_hall.append(paths.walkable_position(vl.hamlet_center + Vector2(0.4, 2.2)))
+	_sources.append([_hall[0], ["food", "bread", "food"], null])
+	_homes = _spots
+	if _sources.size() < 2:
+		return
+	for i in range(1 if recruiting else 0, _folk.size()):
+		var f := _folk[i]
+		if f.boat or f.post != Vector2.INF or _rng.randf() > TOWN_HAULERS:
+			continue
+		f.hauler = true
+		f.leg = 0
+		if not night and _rng.randf() < 0.5:
+			_carry(f, _pick_goods(_sources[_rng.randi() % _sources.size()]))
+			f.leg = 1
+		f.wait = _rng.randf_range(0.2, 2.0)
+
+
+## Hauls a load (by day): to the goods, a moment there, with them to where
+## they go, a moment there, and on. False when not at it (by night: they
+## wander, nothing carried).
+func _haul(f: Folk, delta: float) -> bool:
+	if _map.is_night():
+		if f.load != "":
+			_carry(f, "")
+		return false
+	if _walk(f, HAUL_SPEED if f.load != "" else SPEED, delta):
+		return true
+	f.sprite.frame = 0
+	f.wait -= delta
+	if f.wait > 0.0:
+		return true
+	if f.path.size() > 0 and f.path_i >= f.path.size():
+		# Arrived: take up the goods, or set them down.
+		f.path = PackedVector2Array()
+		f.path_i = 0
+		if f.leg == 0:
+			var src: Array = _nearest_source(f.pos)
+			var off := _unload(_boat_with_cargo(src)) # (a boat in: off it first)
+			_carry(f, off if off != "" else _pick_goods(src))
+			f.leg = 1
+			f.wait = _rng.randf_range(PICK_UP.x, PICK_UP.y)
+		else:
+			_carry(f, "")
+			f.leg = 0
+			f.wait = _rng.randf_range(SET_DOWN.x, SET_DOWN.y)
+			if _rng.randf() < HAUL_REST:
+				f.wait += _rng.randf_range(3.0, 7.0)
+		return true
+	var to := _haul_target(f)
+	f.path = _path(f.pos, to)
+	f.path_i = 0
+	if f.path.is_empty():
+		f.wait = 1.0
+	return true
+
+
+## Where to next: an empty carrier to some goods, a loaded one where they go
+## (food and bread home, the catch and reed to the hall or home, wood and
+## planks to the yard).
+func _haul_target(f: Folk) -> Vector2:
+	if f.leg == 0:
+		var laden: Array = _sources.filter(func(s: Array) -> bool: return _boat_with_cargo(s) != null)
+		if not laden.is_empty() and _rng.randf() < 0.7:
+			return laden[_rng.randi() % laden.size()][0]
+		var far: Array = _sources.filter(func(s: Array) -> bool: return (s[0] as Vector2).distance_to(f.pos) > 4.0)
+		if far.is_empty():
+			far = _sources
+		return far[_rng.randi() % far.size()][0]
+	match f.load:
+		"food", "bread":
+			return _homes[_rng.randi() % _homes.size()]
+		"wood", "planks":
+			if not _yard.is_empty() and _yard[0].distance_to(f.pos) > 4.0:
+				return _yard[0]
+	if _rng.randf() < 0.4 and _hall[0].distance_to(f.pos) > 4.0:
+		return _hall[_rng.randi() % _hall.size()]
+	return _homes[_rng.randi() % _homes.size()]
+
+
+func _nearest_source(p: Vector2) -> Array:
+	var best: Array = _sources[0]
+	for s: Array in _sources:
+		if (s[0] as Vector2).distance_to(p) < (best[0] as Vector2).distance_to(p):
+			best = s
+	return best
+
+
+func _pick_goods(src: Array) -> String:
+	var g: Array = src[1]
+	return g[_rng.randi() % g.size()]
+
+
+## `what` carried (its resource icon on the head, held up, stamped into
+## f's sheet as the clan's villagers carry; "": nothing).
+func _carry(f: Folk, what: String) -> void:
+	f.load = what
+	if f.plain == null:
+		return
+	f.sprite.texture = f.plain if what == "" else _loaded_sheet(f, what)
+
+
+func _loaded_sheet(f: Folk, what: String) -> Texture2D:
+	var key := "%d:%s" % [f.plain.get_rid().get_id(), what]
+	if _loaded.has(key):
+		return _loaded[key]
+	var path := "res://sprites/icons/icon_%s.png" % what
+	if not ResourceLoader.exists(path):
+		return f.plain
+	var img := f.plain.get_image()
+	img.convert(Image.FORMAT_RGBA8)
+	var icon := (load(path) as Texture2D).get_image()
+	icon.convert(Image.FORMAT_RGBA8)
+	var fw := img.get_width() / FRAMES
+	var fh := img.get_height() / maxi(f.sprite.vframes, 1)
+	var sz := icon.get_size()
+	for fr in FRAMES:
+		var ox := fr * fw
+		# The figure's top (its outline) and its middle there.
+		var top := -1
+		var sx := 0
+		var n := 0
+		for y in fh:
+			for x in fw:
+				if img.get_pixel(ox + x, y).a > 0.5:
+					if top < 0:
+						top = y
+					sx += x
+					n += 1
+			if top >= 0 and y >= top + 2:
+				break
+		if top < 0:
+			continue
+		var at := Vector2i(ox + sx / n - sz.x / 2, top + 1 - sz.y)
+		at.x = clampi(at.x, ox, ox + fw - sz.x)
+		at.y = maxi(at.y, 0)
+		img.blend_rect(icon, Rect2i(Vector2i.ZERO, sz), at)
+	var tex := ImageTexture.create_from_image(img)
+	_loaded[key] = tex
+	return tex
+
+
+## A boat at its mooring by `src`'s hut with goods on deck (null: none).
+func _boat_with_cargo(src: Array) -> Boats.Boat:
+	if _boats == null or src.size() < 3 or src[2] == null:
+		return null
+	for b in _boats.fleet:
+		if b.yard == src[2] and not b.sailing and _boats.at_berth(b) and _boats.cargo_total(b) > 0:
+			return b
+	return null
+
+
+## One unit off `b`'s deck: what is carried of it ("": nothing there).
+func _unload(b: Boats.Boat) -> String:
+	if b == null or _boats.cargo_total(b) <= 0:
+		return ""
+	for r: String in b.cargo:
+		if int(b.cargo[r]) > 0:
+			b.cargo[r] = int(b.cargo[r]) - 1
+			if int(b.cargo[r]) <= 0:
+				b.cargo.erase(r)
+			_boats.refresh_deck(b)
+			return CARGO_ICON.get(r, "grain")
+	return ""
+
+
+## Goods on deck for the way home: the catch, or a trader's load.
+func _load_boat(f: Folk) -> void:
+	var b := f.boat
+	b.cargo.clear()
+	if f.trader:
+		b.cargo[TRADE_GOODS[_rng.randi() % TRADE_GOODS.size()]] = _rng.randi_range(TRADE_LOAD.x, TRADE_LOAD.y)
+	else:
+		b.cargo["food"] = _rng.randi_range(CATCH.x, CATCH.y)
+	_boats.refresh_deck(b)
+
+
+## Where to stand next: in town, one of the spots near (a short walk, kept
+## in sight - long ones cross under the roofs), else any.
+func _next_spot(from: Vector2) -> Vector2:
+	if _walks:
+		var near: Array = Array(_spots).filter(func(p: Vector2) -> bool: return p.distance_to(from) > 1.5 and p.distance_to(from) < TOWN_STROLL)
+		if not near.is_empty():
+			return near[_rng.randi() % near.size()]
+	return _spots[_rng.randi() % _spots.size()]
+
+
+## A way for f: over the town's open walks (TownWalks) where there are
+## any, else the lord's walk grid.
+func _path(a: Vector2, b: Vector2) -> PackedVector2Array:
+	if _walks:
+		var way: PackedVector2Array = _walks.path(a, b)
+		if not way.is_empty():
+			return way
+	return _map.player_paths.path(a, b)
+
+
+## The town's walks, from where the camera looks at it now.
+func _town_walks(vl: Village) -> Variant:
+	var gen := _map.generator
+	var area := Rect2()
+	var first := true
+	for d in gen.decks:
+		for q: Vector2 in d.poly:
+			if first:
+				area = Rect2(q, Vector2.ZERO)
+				first = false
+			else:
+				area = area.expand(q)
+	area = area.grow(3.0)
+	var to_cam := Vector2.ZERO
+	var cam := _view_cam if is_instance_valid(_view_cam) else get_viewport().get_camera_3d()
+	if cam:
+		var back := cam.global_basis.z
+		to_cam = Vector2(back.x, back.z).normalized()
+	var w := TOWN_WALKS.new()
+	w.build(gen, vl.town_houses, _map.player_paths, to_cam, area)
+	return w
 
 
 func _place(f: Folk) -> void:

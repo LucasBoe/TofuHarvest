@@ -25,12 +25,19 @@ extends Node
 ## Only people near the lord speak (or call out to him).
 
 const BEATS := ["journey", "village", "watch", "night", "morning", "tower"]
+## Dev: a start after them all, the hill's first three stages built (HeadStart).
+const HEAD_START := "hill"
+## Dev: the same, four shield-bearers more and the quarry just won.
+const FREED_START := "quarry"
+const HeadStart := preload("res://scripts/levels/splintered_bog/head_start.gd")
 const TOWER := "Watchtower"
 
 const VILLAGE := preload("res://scripts/levels/splintered_bog/neskons_village.gd")
 const WATCH := preload("res://scripts/levels/splintered_bog/last_watch.gd")
 const MARKS := preload("res://scripts/levels/splintered_bog/place_marks.gd")
 ## The freed Quarry's own steps (carpenter, people and beds, ox, stone).
+const RECRUITING := preload("res://scripts/levels/splintered_bog/recruiting.gd")
+const HUNT := preload("res://scripts/levels/splintered_bog/refuge_hunt.gd")
 const QUARRY_STEPS := preload("res://scripts/levels/splintered_bog/quarry_steps.gd")
 const SPEARMAN_PORTRAIT := preload("res://sprites/characters/spearman_portrait.png")
 
@@ -45,8 +52,9 @@ const CAPTAIN := ["Veit", 0.84, Color("3a3f4a")]
 ## Two of the defenders, from Neskon's village; more of them without a word to
 ## say, with shields; and the archers up on the old tower's gallery.
 const FOLK := [["Ebba", 1.2, Color("4a3040")], ["Cord", 0.96, Color("40382a")]]
-const MORE := 2
-const ARCHERS := 3
+const MORE := 0 # (2 till 2026-12-22, and 3 archers; the user: "Overall decrease
+## the number of starting soldiers")
+const ARCHERS := 1
 ## Who speaks for the people in the tower.
 const KEEPER := ["Hild", 1.12, Color("4a3a24")]
 
@@ -110,10 +118,8 @@ const REACH_OUT := 0.7
 const WAKE_VIEW := 6.0
 ## What Veit tells him while it gets dark (the user's facts,
 ## 2026-12-20; the three ways are where the posts are).
-const TELLS := [["They come three ways."], ["Up from the coast.", "Out of the mire."],
-	["And down from the quarry.", "Horned beasts took it."],
-	["Our strong ones left for the Refuge.", "They said there is food."],
-	["Eight sit up in the old tower.", "The rest in tents."]] # (the user, 2026-12-21: the tower holds 8)
+const TELLS := [["Worms and wings, out of the south."], ["Horns, down from the quarry."],
+	["The weak hide in the tower."], ["The rest sleep in tents. Not for long."]] # (picked by the user, 2026-12-22)
 ## What rebuilding on the hill asks for, in stages (the user,
 ## 2026-12-21: carpenter + wood; homes + farms + palisades; soldiers to free
 ## the quarry; stone for towers), each shown once the one before is done:
@@ -152,13 +158,15 @@ const NEXT := [
 	["A carpenter's workshop first.", "Keep it central. We build around it.",
 		"Then wood and reed.", "There's a bog just east of the tower."],
 	["Our people need beds, and a farm.", "Put the huts close to their work.",
-		"And palisades. Horns break houses."],
-	["Now archers, to hold this hill.", "They shoot further from up high.",
+		"And palisades. Horns break houses otherwise."],
+	["Now archers, to hold this hill.",
 		"A second carpenter could make bows.", "Harl can teach at a training camp."],
-	["Now the quarry. Horned beasts hold it.", "Bows won't stop a charge. Shields will.",
-		"A shield-bearer of three nights can teach.", "Go by day. They sleep then."],
-	["A stone tower would hold the hill.", "The quarry's stone can build it.",
-		"Two archers fit on top."]]
+	["For towers we need stones from the quarry. Horned beasts hold it.", "Bows won't stop the horns. Shields will.",
+		"A veteran shield-bearer can teach.", "If we go by day, they might still sleep."],
+	["A stone tower would help to hold the hill.",
+		"Two archers on top. A few of those, and we hold."]]
+## The last stage's goal, on its own.
+const TOWER_GOAL := "Hold the hill"
 const NEXT_AFTER := 5.0
 const NEXT_DAY := Vector2(0.28, 0.66)
 ## The clicks of stages 3 and 4 no one teaches before (ClickGuide; "apprentice" is
@@ -174,7 +182,7 @@ const ROUTES := [["North: the long road past the horned beasts", false], ["Or so
 const TOLD_NEAR := 24.0
 const QUARRY_NEAR := 48.0
 const NEAR_QUARRY := "The horned ones sleep by day. Keep off them."
-const IN_MIRE := "Careful in the mire. We lost nine there."
+const IN_MIRE := "Careful in the mire. We lost nine to the beast."
 ## So near the old tower or the circle the shelter is offered at night (the
 ## Refuge lies 33 m from the tower).
 const HILL_NEAR := 28.0
@@ -214,6 +222,8 @@ var _kept := {} # (the villagers' settings while the story holds them)
 var _shots := 0
 var _marks: MARKS
 var _quarry_steps: QUARRY_STEPS
+var recruiting: RECRUITING
+var hunt: HUNT
 var _places: Node # (three_places.gd)
 
 
@@ -222,7 +232,7 @@ static func start_point(p_map: Land, from: String) -> Vector2:
 	match from:
 		"village": return VILLAGE.GREEN + Vector2(-21.0, 2.0)
 		"watch": return VILLAGE.at(WAY_OUT.x, WAY_OUT.y + 3.0)
-		"night", "morning", "tower": return p_map.player_paths.walkable_position(WATCH.HEART + Vector2(3.7, 2.4))
+		"night", "morning", "tower", "hill", "quarry": return p_map.player_paths.walkable_position(WATCH.HEART + Vector2(3.7, 2.4))
 	return road_start(p_map)
 
 
@@ -250,6 +260,7 @@ func setup(p_level: Chapter1) -> void:
 	talk.auto = level.args.has("autotalk")
 	hud = StoryHud.new()
 	level.add_child(hud)
+	hud.auto_fold = true
 	hud.top_bar = level.ui.get_node_or_null("ResourceBar") as Control
 	prompts = WorldPrompts.new()
 	prompts.setup(level, hud.view_band)
@@ -285,6 +296,15 @@ func setup(p_level: Chapter1) -> void:
 	_quarry_steps.name = "QuarrySteps"
 	add_child(_quarry_steps)
 	_quarry_steps.setup(self)
+	recruiting = RECRUITING.new()
+	recruiting.name = "Recruiting"
+	add_child(recruiting)
+	recruiting.setup(self)
+	recruiting.wanted = _quarry_steps.wanted
+	hunt = HUNT.new()
+	hunt.name = "RefugeHunt"
+	add_child(hunt)
+	hunt.setup(self)
 	_hide_watch()
 	_walls.awake = 0.0
 	_meet_men()
@@ -298,7 +318,9 @@ func setup(p_level: Chapter1) -> void:
 func _run(from: String) -> void:
 	if talk.auto and level.args.has("fast"):
 		Engine.time_scale = float(level.args.fast)
-	var i := maxi(BEATS.find(from), 0)
+	var freed := from == FREED_START
+	var ahead := from == HEAD_START or freed
+	var i := BEATS.size() - 1 if ahead else maxi(BEATS.find(from), 0)
 	_found = i >= 3
 	if i < 3 and _embers():
 		_embers().go_out()
@@ -311,6 +333,19 @@ func _run(from: String) -> void:
 	if i >= 5:
 		_take_command()
 	level.world_input.select_player()
+	if ahead:
+		_man_gallery()
+		_hand_over()
+		level.player.teleport(map.player_paths.walkable_position(_place("Quarry").center if freed else _tower_at() + Vector2(4.0, 5.0)))
+		for k in _men.size():
+			_put(_men[k].man, _me() + Vector2.from_angle(0.8 + k * 2.0) * 2.2)
+		_call_men()
+		await _wait(0.5) # (the village's own stock is laid by then)
+		HeadStart.build(self, freed)
+		_ask()
+		hud.fade(false, 1.2)
+		print("BEAT done")
+		return
 	for b: String in BEATS.slice(i):
 		beat = b
 		print("BEAT ", b)
@@ -332,9 +367,9 @@ func _run(from: String) -> void:
 func _journey() -> void:
 	var i := Campaign.index_of(level.scene_file_path)
 	await hud.card(Campaign.full_name(i) if i >= 0 else "Chapter II", "", 2.5)
-	await _say(ODO, "The swamp smells different.")
+	await _say(ODO, "This swamp smells different.")
 	_shot("ride")
-	await _say(HARL, "Already full reedfolk, are you?")
+	await _say(HARL, "Already full reedfolk, are you? Looks like any other to me.")
 	await _say(HARL, "We're further north now.")
 	talk.end()
 	hud.objective("Ride to Neskon's village")
@@ -366,7 +401,9 @@ func _village() -> void:
 	hud.objective("")
 	# Nothing, for a moment.
 	await _wait(2.5)
-	_bark(_men[NESKON], "Father?")
+	_bark(_men[NESKON], "Hello?")
+	await _wait(3.0)
+	_bark(_men[NESKON], "...Father?")
 	_shot("empty", 1.5)
 	await _wait(4.5)
 	_bark(_men[NESKON], "...Anyone?")
@@ -395,18 +432,18 @@ func _village() -> void:
 		await _come()
 		match found:
 			"table":
-				await _say(HARL, "Still laid. Nobody ate.")
+				await _say(HARL, "Looks like they left in a hurry.")
 			"door":
 				await _say(NESKON, "My father's door.")
 				await _say(NESKON, "He never leaves it open.")
 			"drag":
-				await _say(ODO, "What did that?")
+				await _say(ODO, "What in all seven realms leaves such tracks?")
 				_shot("drag")
-				await talk.say(level.player, "I've never seen them this big...")
+				await talk.say(level.player, "Worms. But I've never seen them this big...")
 		talk.end()
 	await _wait(0.8)
 	await _come()
-	await _say(HARL, "Where did they all go?")
+	await _say(HARL, "Where is everybody?")
 	talk.end()
 
 
@@ -431,7 +468,7 @@ func _arrive_at_watch() -> void:
 		var along := _along(trail)
 		if not wondered and along > WONDER_AT:
 			wondered = true
-			_bark(_men[HARL], "Where does this go?")
+			_bark(_men[HARL], "Where does this lead?")
 			_shot("trail", 0.5)
 		elif not known and along > KNOWS_AT:
 			known = true
@@ -442,7 +479,7 @@ func _arrive_at_watch() -> void:
 	if not known: # (he came up some other way)
 		_bark(_men[NESKON], "The Last Watch...")
 		await _wait(BARK_HOLD + 0.5)
-	_bark(_veit, "Riders! Over here!")
+	_bark(_veit, "Riders! Come here!")
 	emotes.pop(_veit)
 	_shot("riders", 1.5)
 	_show_watch()
@@ -483,7 +520,6 @@ func _along(way: PackedVector2Array) -> float:
 
 func _watch() -> void:
 	await _arrive_at_watch()
-	await talk.say(_veit, "Riders. From outside! It's been long.")
 	_shot("watch")
 	emotes.pop(_men[NESKON])
 	await _say(NESKON, "Ebba? Cord!")
@@ -491,14 +527,11 @@ func _watch() -> void:
 		await talk.say(_folk[0], "Neskon! We thought you dead.")
 	await _say(NESKON, "Where is my father?")
 	if _there(_folk[0]):
-		await talk.say(_folk[0], "Gone east, to the Refuge. To help.")
+		await talk.say(_folk[0], "Gone east, to help the swamp village.")
 	if _there(_folk[1]):
-		await talk.say(_folk[1], "So many souls. Hardly a wall.")
+		await talk.say(_folk[1], "Their folk needed him more.")
 	await _say(NESKON, "That is him.")
-	await talk.say(level.player, "What happened to your village?")
-	if _there(_folk[0]):
-		await talk.say(_folk[0], "Worms. They drove us out.")
-	await talk.say(_veit, "Up here it's wings, horns and small worms.")
+	await talk.say(_veit, "But even up here we barely hold up.")
 	await talk.say(_veit, "Every night.")
 	if _there(_folk[1]):
 		await talk.say(_folk[1], "We won't last another.")
@@ -563,7 +596,7 @@ func _embers() -> WatchFire:
 ## people use the protection).
 func _man_posts() -> void:
 	var sp := map.spearmen()
-	var out: Array = [_guards[1], _guards[3], _guards[4]]
+	var out: Array = [_guards[1]] + _guards.slice(3)
 	for k in mini(out.size(), _posts.size()):
 		if sp.index_of(out[k]) >= 0:
 			sp.send([sp.index_of(out[k])], _inside(WATCH.HEART + (_posts[k].out as Vector2) * (WATCH.SIGN - POST_IN)), true)
@@ -610,7 +643,7 @@ func _night() -> void:
 	quiet = false # (the night's own come too)
 	_rng.seed = 7
 	await _wait(2.0)
-	_bark(_veit, "Hold here!")
+	_bark(_veit, "Hold!")
 	_hold_men(true)
 	var tents := _tents()
 	if tents:
@@ -618,8 +651,8 @@ func _night() -> void:
 	for k in WAVES.size():
 		_wave_comes(WAVES[k])
 		match k:
-			0: _later(4.0, func() -> void: _bark(_veit, "Here they come!"))
 			2: _later(3.0, func() -> void: _bark(_men[ODO], "Horns! From the quarry!"))
+			4: _later(3.0, func() -> void: _bark(_veit, "Why can't they reach us?"))
 			3: _shot("overrun", 8.0)
 		await _wait(WAVES[k][4] + 2.0)
 	print("NIGHT thrown back ", thrown.size(), " among them ", _among(), " lowest fps ", _slowest)
@@ -645,7 +678,9 @@ func _among() -> int:
 func _spots(g: Array) -> Array:
 	if "beasts" in g[1]:
 		return g[1].beasts.map(func(b: Object) -> Vector2: return b.pos)
-	return [g[1].pos] if g[0] != map.monsters() or map.monsters().alive(g[1]) else []
+	if g[0] == map.monsters():
+		return [g[1].pos] if map.monsters().alive(g[1]) else []
+	return [g[1].pos] if g[1].state != g[0].St.DUG else []
 
 
 func _later(secs: float, what: Callable) -> void:
@@ -789,27 +824,33 @@ func _send_off() -> void:
 	for g: Array in _guests:
 		if g[1] == null or not is_instance_valid(g[0]):
 			continue
-		if g[1].get("raid") != null and g[0].has_method("raid_off"):
-			g[0].raid_off(g[1])
-		elif g[0].has_method("_flee") and "length" in g[1]:
-			g[0]._flee(g[1], WATCH.HEART)
+		if "beasts" in g[1]:
+			# (Home to the quarry: where they came out of the dark is in plain
+			# view by day.)
+			g[0].leave(g[1], map.beast_paths().walkable_position(_place("Quarry").center))
+		else:
+			g[0].leave(g[1])
 
 
 ## The day by when every beast of the first night left by itself (Monsters
 ## hide by HIDE_AT + half HIDE_SPREAD, Badgehorns go home from DAWN), and
 ## how long the morning waits on top for the last of them to go out of sight.
 const GONE_BY := 0.31
-const GONE_WAIT := 6.0
-## So far past the circle's edge (or twice that from him) one still left is
-## taken away before the talk.
+const GONE_WAIT := 20.0
+## The talk waits (GONE_WAIT at most) while one is this near past the
+## circle's edge, or twice that from him.
 const LEFT_NEAR := 8.0
+
+
+func _guest_near(g: Array) -> bool:
+	return _spots(g).any(func(p: Vector2) -> bool: return p.distance_to(WATCH.HEART) < WATCH.SIGN + LEFT_NEAR or p.distance_to(_me()) < LEFT_NEAR * 2.0)
 
 
 ## That night's beasts are gone by day, each once it is off the
 ## screen or nobody sees it.
 func _clear_guests() -> void:
 	for g: Array in _guests.duplicate():
-		if _spots(g).any(func(p: Vector2) -> bool: return map.fog_of_war().seen(p) and level.rig.camera.is_position_in_frustum(_over(p))):
+		if _spots(g).any(_on_screen):
 			continue
 		g[0].drop(g[1])
 		_guests.erase(g)
@@ -867,7 +908,7 @@ func _runes_wake() -> void:
 		_walls.awake = smoothstep(0.0, 1.0, clampf(t / WAKE, 0.0, 1.0))
 		if not said and t > WAKE * 0.4:
 			said = true
-			_bark(_folk[0], "The ground!")
+			_bark(_folk[0], "Look, the ground!")
 			_shot("runes")
 		if t >= WAKE:
 			if not map.ward.on:
@@ -910,16 +951,10 @@ func _morning() -> void:
 	while _day < 1.0 + GONE_BY:
 		await get_tree().process_frame
 	var t := 0.0
-	while not _guests.is_empty() and t < GONE_WAIT:
+	while _guests.any(_guest_near) and t < GONE_WAIT:
 		await get_tree().process_frame
 		t += get_process_delta_time()
-	# Still near the people after that: gone, in sight or not - nothing is
-	# left in the men's reach while they talk (the user: "and now they all
-	# ARE ded").
-	for g: Array in _guests.duplicate():
-		if _spots(g).any(func(p: Vector2) -> bool: return p.distance_to(WATCH.HEART) < WATCH.SIGN + LEFT_NEAR or p.distance_to(_me()) < LEFT_NEAR * 2.0):
-			g[0].drop(g[1])
-			_guests.erase(g)
+	# (None is ever taken away in sight: _clear_guests.)
 	for s in _guards:
 		s.spared = false
 	_hold_men(false)
@@ -933,14 +968,12 @@ func _morning() -> void:
 	if _there(_folk[1]):
 		await talk.say(_folk[1], "It was you, my lord!")
 	if _there(_folk[0]):
-		await talk.say(_folk[0], "A wizard!")
-	await _veit_says("Lead us. We follow you.")
+		await talk.say(_folk[0], "He's a wizard.")
 	await talk.say(level.player, "I'm no wizard, but if I can help you, I will!")
 	_take_command()
 	hud.note("The defenders follow you")
 	level.audio.play("builder_placing")
-	await _veit_says("Come up to the tower.")
-	await _veit_says("They should see who saved us.")
+	await _veit_says("Come up to the tower to meet the rest.")
 	talk.end()
 
 
@@ -983,18 +1016,16 @@ func _tower() -> void:
 	await _come_near([_veit] + _men)
 	await _keeper_says("Veit? You live!")
 	_shot("keeper")
-	await _veit_says("Because of him. The ground woke for him.")
-	await _keeper_says("Then this place is yours, my lord.")
-	await _keeper_says("But we are too many in here.")
-	await _keeper_says("And there is food for a few days.")
-	await _veit_says("Our fields lay below. They're lost.")
-	await _veit_says("We need new ones, up here.")
-	await _veit_says("And stone, to hold this hill.")
+	await _veit_says("The Last Watch, the ground started glowing.")
+	if _there(_folk[1]):
+		await talk.say(_folk[1], "It was because of him, he saved us!")
+	await _keeper_says("You came to help us?")
+	await _keeper_says("We need to rebuild, up here!")
+	await _veit_says("But we need fortifications.")
 	await _veit_says("They'll come again. Every night.")
-	await _veit_says("Horns break houses. Wings hunt people.")
 	await talk.say(level.player, "Then we start today.")
-	await _say(NESKON, "My father is at the Refuge, my lord.")
-	await talk.say(level.player, "We will find him.")
+	await _say(NESKON, "My father is in the swamp village, my lord.")
+	await talk.say(level.player, "We will make sure to find him.")
 	talk.end()
 	_let_keeper_go()
 	_ask()
@@ -1099,7 +1130,7 @@ func _home_spot() -> Vector2:
 # The two goals
 # ---------------------------------------------------------------------------
 
-## Goals not reached yet: "hill", "Refuge" -> true; what of the hill's is done
+## Goals not reached yet: "hill", "Swamp Village" -> true; what of the hill's is done
 ## (a thing done stays done).
 var _asked := {}
 var _built := {}
@@ -1115,24 +1146,47 @@ func _place(title: String) -> Dictionary:
 
 ## Both at once, in no order: nothing here waits for the other.
 func _ask() -> void:
-	_asked = {"hill": true, "Refuge": true}
+	_asked = {"hill": true, "Swamp Village": true}
 	_told_goals = true
 	_marks.put("Quarry", _over(_place("Quarry").center), true)
-	_marks.put("Refuge", _over(_place("Refuge").center), true)
+	_marks.put("Swamp Village", _over(_place("Swamp Village").center), true)
 	_step()
 
 
+## The goal whose place he is nearest stands open in the list, the others show
+## their line only (StoryHud.auto_fold); another only once it is FOCUS_BY m
+## nearer, so it does not flicker between two.
+func _focus_goal() -> void:
+	var me := _me()
+	var hill := _town(TOWER)
+	if hill == null:
+		return
+	var at := {"hill": hill.center, "Swamp Village": _place("Swamp Village").center, HUNT.KEY: _place("Swamp Village").center,
+		"quarry": _place("Quarry").center, QUARRY_STEPS.KEY: _place("Quarry").center}
+	var best := ""
+	for k: String in at:
+		if hud.goal_text(k) != "" and (best == "" or me.distance_to(at[k]) < me.distance_to(at[best])):
+			best = k
+	var now := hud.focus
+	if best != "" and (hud.goal_text(now) == "" or not at.has(now) or me.distance_to(at[best]) < me.distance_to(at[now]) - FOCUS_BY):
+		hud.focus = best
+
+
+const FOCUS_BY := 10.0
+
+
 func _step() -> void:
+	_focus_goal()
 	_quarry_step()
 	if _asked.has("hill") and _hill_step():
 		_asked.erase("hill")
 		hud.goal_done("hill")
-	if _asked.has("Refuge"):
-		var pl := _place("Refuge")
-		hud.goal("Refuge", "Reach the Refuge", ROUTES)
+	if _asked.has("Swamp Village"):
+		var pl := _place("Swamp Village")
+		hud.goal("Swamp Village", "Reach the swamp village", ROUTES)
 		if _take(pl):
-			_asked.erase("Refuge")
-			hud.goal_done("Refuge")
+			_asked.erase("Swamp Village")
+			hud.goal_done("Swamp Village")
 
 
 ## The quarry is his once no horned beast holds it and he is there.
@@ -1176,7 +1230,7 @@ func _hill_step() -> bool:
 	var lines: Array = []
 	var all := true
 	for need: Array in HILL_STAGES[_stage]:
-		var most: int = need[2] if need[2] > 0 else maxi(t.villagers.villager_count() + t.villagers.guard_count(), 1)
+		var most: int = need[2] if need[2] > 0 else maxi(t.villagers.villager_count(), 1) # (soldiers take no bed)
 		var n := mini(_have(t, need[0]), most)
 		_built[need[0]] = _built.get(need[0], false) or n >= most
 		var done: bool = _built[need[0]]
@@ -1190,10 +1244,18 @@ func _hill_step() -> bool:
 		all = all and done
 		if need[0] == "quarry" and done:
 			all = true # (freed: what was to help with it is not asked for any more)
-	if all and _stage < HILL_STAGES.size() - 1:
+	var last := HILL_STAGES.size() - 1
+	if all and _stage == last - 1 and not _quarry_steps._done:
+		# The tower waits till the quarry is rebuilt (the user, 2026-12-22:
+		# "start the tower quest only once you've rebuilt the quarry").
+		if hud.goal_text("hill") != "":
+			hud.goal("hill", "Rebuild the village on the hill %d/%d" % [last, last], lines)
+			hud.goal_done("hill")
+		return false
+	if all and _stage < last:
 		_stage += 1 # (the next stage's steps show at once)
 		return _hill_step()
-	hud.goal("hill", "Rebuild the village on the hill %d/%d" % [_stage + 1, HILL_STAGES.size()], lines)
+	hud.goal("hill", TOWER_GOAL if _stage == last else "Rebuild the village on the hill %d/%d" % [_stage + 1, last], lines + _help_lines())
 	_teach(t)
 	if not all:
 		_tell_next(t)
@@ -1312,16 +1374,23 @@ func _camp(t: Settlement, arm := "") -> Array:
 func _teach(t: Settlement) -> void:
 	var shops := t.buildings().filter(func(b: PlacedBuilding) -> bool: return b.def_id == "carpenter")
 	var camps := _camp(t)
+	# (A bench set to it is the click learned, not the goods made: the user,
+	# 2026-12-22, on the hint still up: "Already making shields....")
+	for k: String in ["bows", "shields"]:
+		if shops.any(func(b: PlacedBuilding) -> bool: return t.villagers.bench_of(b) == k):
+			ClickGuide.learn(k)
 	var ready := {"apprentice": not shops.is_empty(), "bows": shops.size() >= 2,
-		"trainer": not camps.is_empty() and _teacher_near(camps[0], "bow") >= 0, "archers": _built.get("trainer", false),
+		"trainer": not camps.is_empty() and _teacher_near(camps[0], "bow") >= 0, "archers": _built.get("trainer", false) and _built.get("bows", false),
 		"shields": shops.size() >= 2,
 		"shield_trainer": not camps.is_empty() and _teacher_near(camps[0], "shield") >= 0,
-		"shield_bearers": _built.get("shield_trainer", false)}
+		"shield_bearers": _built.get("shield_trainer", false) and _built.get("shields", false)}
 	var key := ""
 	for k: String in LESSONS.get(_stage, []): # (the first open one whose thing stands)
-		if not _built.get(k, false) and ready[k]:
+		if not _built.get(k, false) and ready[k] and not ClickGuide.learned(k):
 			key = k
 			break
+	if hunt and hunt.wants_guide:
+		key = ""
 	if _teaching != "" and _teaching != key:
 		if _built.get(_teaching, false):
 			ClickGuide.learn(_teaching)
@@ -1353,9 +1422,9 @@ func _teach(t: Settlement) -> void:
 				var who := sp.man(near)
 				guide.point("[LMB] Select %s" % (who.name if who.name != "" else ("an archer" if arm == "bow" else "a shield-bearer")), who.sprite, 1.9)
 		"archers", "shield_bearers":
-			var add: Button = (details.get("_archers" if key == "archers" else "_shields") as Dictionary).get("add") if details else null
-			if shown in camps and add and add.is_visible_in_tree() and not add.disabled:
-				guide.point_ui("[LMB] Train archer" if key == "archers" else "[LMB] Train shield-bearer", func() -> Rect2: return add.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, add.size))
+			var arm := "bow" if key == "archers" else "shield"
+			if shown in camps and details.train_rect(arm).has_area():
+				guide.point_ui("[LMB] Train archer" if key == "archers" else "[LMB] Train shield-bearer", func() -> Rect2: return details.train_rect(arm))
 			elif not camps.is_empty():
 				guide.point("[LMB] The training camp", camps[0].node, 1.5)
 
@@ -1472,41 +1541,71 @@ func night_shown() -> bool:
 	return _sheltering
 
 
-## The food left in Neskon's village (VILLAGE.STORE_FOOD): fetched by him or
-## his soldiers, if they will (the user's; Neskon's village chat built the
-## fetching). Nothing waits on it.
-func _food_step() -> void:
-	if _food_done:
-		return
+## What Neskon's village below can help the hill out with, as an optional line
+## under the hill's goal (the user, 2026-12-22: "show the goal as optional
+## (sub-goal of the build farm quest or another active hill quest) but only
+## until you actually produce your own. We can do the same thing actually for
+## other ressource when they run low and the village offers a solution."):
+## good -> how little in store counts as low; food by days (LOW_DAYS). Once
+## up it stays till all is fetched or the hill makes its own.
+const HELP := {"food": 0, "wood": 5, "tools": 1}
+const LOW_DAYS := 2.0
+## Whose work makes the good (Economy.flowed's activity); food: anyone's but
+## what an ox (ox_carts.gd, ACTIVITY) or the lord brings in.
+const MAKES := {"wood": "woodcamp", "tools": ""}
+const HELP_SAY := {"food": "We have food down in the old village.", # (the user's words, 2026-12-21)
+	"wood": "There's wood down in the old village.", "tools": "There were some tools left down in the old village."}
+
+var _own := {} # good -> made on the hill itself
+var _help := {} # good -> all there was as its line came up
+var _hears: Economy
+
+
+func _help_step() -> void:
+	var t := _town(TOWER)
 	var v := map.get_node_or_null("NeskonsVillage") as VILLAGE
-	if v == null or not v.has_method("food_left"):
+	if t == null or v == null:
 		return
-	if v.food_left() <= 0:
-		_food_done = true
-		if _food_shown: # (its last count first: the line ticks at it)
-			hud.goal("food", "Food left behind (optional)", [["Fetch the food from the village below %d/%d" % [VILLAGE.STORE_FOOD, VILLAGE.STORE_FOOD], true]])
-			hud.goal_done("food")
+	if _hears != t.economy:
+		_hears = t.economy
+		_hears.flowed.connect(_on_flow)
+	for res: String in HELP:
+		if _help.has(res) or _own.has(res) or v.left(res) <= 0 or hud.goal_text("hill") == "":
+			continue
+		var low: int = HELP[res]
+		if res == "food":
+			low = ceili(t.villagers.villager_count() * Villagers.FOOD_PER_DAY * LOW_DAYS)
+		if t.economy.amount(res) <= low:
+			_help[res] = v.left(res)
+			_help_say(t, HELP_SAY[res])
+
+
+func _on_flow(res: String, n: int, activity: String, _construction: bool) -> void:
+	if n <= 0 or not HELP.has(res) or activity in ["", "Ox Carriers", StorageVisit.ACTIVITY]:
 		return
-	if not _food_shown: # (only once the hill is out of food: the user, 2026-12-21)
-		var t := _town(TOWER)
-		if t == null or t.economy.amount("food") > 0:
-			return
-		_food_shown = true
-		_food_line(t)
-	hud.goal("food", "Food left behind (optional)",
-		[["Fetch the food from the village below %d/%d" % [mini(v.food_fetched(), VILLAGE.STORE_FOOD), VILLAGE.STORE_FOOD], false]])
+	var by: String = MAKES.get(res, "*")
+	if by == "*" or activity == (Buildings.building_name(by) if by != "" else "Forge"):
+		_own[res] = true
 
 
-var _food_done := false
+## The optional lines: [text, done] each.
+func _help_lines() -> Array:
+	var v := map.get_node_or_null("NeskonsVillage") as VILLAGE
+	var out := []
+	for res: String in _help:
+		if _own.has(res):
+			continue
+		var all: int = _help[res]
+		var left := mini(v.left(res), all)
+		out.append(["Fetch %s from the old village %d/%d (optional)" % [res, all - left, all], left <= 0])
+	return out
 
 
-## Said as the food goal comes (the user, 2026-12-21, word for word): by
-## Neskon - his village - if he is with the lord, else by one of the hill's
-## people near him; nobody near, nothing said.
-const FOOD_LINE := "We have food down in the old village."
-
-
-func _food_line(t: Settlement) -> void:
+## Said as such a line comes: by Neskon - his village - if he is with the
+## lord, else by one of the hill's people near him; nobody near, nothing said.
+func _help_say(t: Settlement, line: String) -> void:
+	while talk.busy():
+		await get_tree().process_frame
 	var who: RoadHome.Voice = null
 	if _there(_men[NESKON]) and _flat(_men[NESKON].sprite().global_position).distance_to(_me()) < TOLD_NEAR:
 		who = _men[NESKON]
@@ -1514,13 +1613,10 @@ func _food_line(t: Settlement) -> void:
 		who = _villager_near(t)
 	if who == null:
 		return
-	while talk.busy():
-		await get_tree().process_frame
-	await talk.say(who, FOOD_LINE)
+	await talk.say(who, line)
 	talk.end()
 	if who != _men[NESKON]:
 		who.queue_free()
-var _food_shown := false
 
 
 func _town(title: String) -> Settlement:
@@ -1536,7 +1632,7 @@ func _tell_on_the_way() -> void:
 		return
 	var mire := Geometry2D.is_point_in_polygon(_me() / map.settings.cell_size, map.settings.marsh_shape)
 	for w: Array in [["quarry", NEAR_QUARRY, not _place("Quarry").joined and _me().distance_to(_place("Quarry").center) < QUARRY_NEAR],
-			["mire", IN_MIRE, mire and not _place("Refuge").joined]]:
+			["mire", IN_MIRE, mire and not _place("Swamp Village").joined and not map.get_node("Mireworms").slain]]:
 		if _warned.has(w[0]) or not w[2]:
 			continue
 		var line: String = w[1]
@@ -1599,7 +1695,10 @@ func _meet_watch() -> void:
 	for k in MORE:
 		spots.append(_posts[k + 1].at)
 	for at in spots:
-		var s := sp.post(at, "shield" if _guards.size() > FOLK.size() else "spear")
+		# (Veit a veteran shield-bearer, who can teach others: the user, 2026-12-22.)
+		var s := sp.post(at, "shield" if _guards.is_empty() or _guards.size() > FOLK.size() else "spear")
+		if _guards.is_empty():
+			s.nights = Spearmen.VETERAN_NIGHTS
 		_put(s, at)
 		_guards.append(s)
 		sp.not_ours.append(s)
@@ -1750,6 +1849,16 @@ func _wait(secs: float) -> void:
 	await get_tree().create_timer(secs).timeout
 
 
+## Could the player see a beast at `p`? With room to spare round the view: a
+## flier shows well above its ground (2026-12-22, the user: "monsters just
+## despawned in front of my eyes!").
+func _on_screen(p: Vector2) -> bool:
+	var cam: Camera3D = level.rig.camera
+	var at := _over(p)
+	return map.fog_of_war().seen(p) and not cam.is_position_behind(at) \
+			and get_viewport().get_visible_rect().grow(90.0).has_point(cam.unproject_position(at))
+
+
 func _over(p: Vector2) -> Vector3:
 	return Vector3(p.x, map.generator.surface_at(p), p.y)
 
@@ -1794,9 +1903,15 @@ func _process(delta: float) -> void:
 		_tell_on_the_way()
 	if _told_goals and Engine.get_process_frames() % 20 == 0:
 		_shelter_step()
-		_food_step()
+		_help_step()
+		_focus_goal()
 	if not _guests.is_empty() and not (_day > T_NIGHT - 0.01 and _day < 1.2):
 		_clear_guests()
+	elif beat == "morning":
+		# (Gone to ground already: not up again.)
+		for g: Array in _guests.filter(func(g: Array) -> bool: return _spots(g).is_empty()):
+			g[0].drop(g[1])
+			_guests.erase(g)
 	if beat == "night" and not _guests.is_empty() and level.args.has("film"):
 		_slowest = mini(_slowest, int(Engine.get_frames_per_second()))
 		if Engine.get_process_frames() % 60 == 0:

@@ -37,6 +37,35 @@ uniform sampler2D road_mask : filter_linear, repeat_disable, hint_default_white;
 uniform float road_range = 1.25;
 uniform float road_half = 0.45;
 
+// --- Ways worn by walking (WornGround) ---
+// How worn the ground is, 0 .. 1, over its own square.
+uniform sampler2D worn_tex : filter_linear, repeat_disable, hint_default_black;
+uniform vec2 worn_origin = vec2(0.0);
+uniform float worn_size = 1.0;
+// A road many feet have packed, and how dark the rim beside a way is.
+uniform vec3 worn_packed : source_color = vec3(0.47, 0.385, 0.262);
+uniform float worn_rim = 0.12;
+
+float worn_at(vec2 xz) {
+	return textureLod(worn_tex, (xz - worn_origin) / worn_size, 0.0).r;
+}
+
+// --- Tracks in the snow (SnowTracks) ---
+// Per world texel, in tiles of 128: r = prints, g = how trodden.
+uniform sampler2DArray tracks : filter_nearest;
+uniform ivec2 tracks_first;
+uniform int tracks_side = 0; // tiles a side; 0: none
+uniform float tracks_old = 1.0; // ways worn before the snow, still seen
+
+vec2 tracks_at(ivec2 t) {
+	t -= tracks_first;
+	if (t.x < 0 || t.y < 0 || t.x >= tracks_side * 128 || t.y >= tracks_side * 128) {
+		return vec2(0.0);
+	}
+	ivec2 tile = t / 128;
+	return texelFetch(tracks, ivec3(t - tile * 128, tile.y * tracks_side + tile.x), 0).rg;
+}
+
 float hash12(vec2 p) {
 	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
 	p3 += dot(p3, p3.yzx + 33.33);
@@ -169,6 +198,80 @@ vec4 terrain_ground(vec3 world_pos, vec3 world_nrm, float foot) {
 			col = mix(col, highland_cliff(world_pos, world_nrm, 0.025 + b2.g * 0.10), rock);
 		}
 	}
+	// --- Seasons ---
+	float shade_l = dot(col, vec3(0.3, 0.59, 0.11));
+	float ways = 1.0; // how much of the worn ways shows (under snow: trodden ones)
+	float land_part = 1.0 - max(in_pool, rock);
+	if (season.x > 0.0) {
+		vec3 dry_c = mix(vec3(1.18, 0.98, 0.52), vec3(1.33, 0.88, 0.50), px_band(m1, 4.0));
+		col = mix(col, dry_c * shade_l * 1.04, season.x * land_part * 0.50);
+		// Fallen leaves under the trees and spilling out of the forest.
+		float litter = max(b.r, b2.r * 0.9) * 0.75 + (fbm(xz * 0.8 + 90.0) - 0.5) * 0.9;
+		vec3 leaf = r2 < 0.45 ? vec3(0.39, 0.25, 0.12) : (r2 < 0.8 ? vec3(0.34, 0.18, 0.10) : vec3(0.43, 0.33, 0.16));
+		col = mix(col, leaf, px_mask(litter, 0.36, r) * step(r2 * 0.8, season.x) * land_part * 0.5);
+	}
+	if (season.z > 0.0) {
+		vec3 fresh = mix(vec3(0.92, 1.12, 0.45), vec3(0.80, 1.15, 0.50), px_band(m1, 4.0));
+		col = mix(col, fresh * shade_l * 1.06, season.z * land_part * (1.0 - px_mask(b.g, 0.45, r)) * 0.68);
+		float bloom = px_mask(fbm(xz * 0.33 + 140.0), 0.60, r) * step(0.86, px_hash(vec3(floor(xz / PIXEL), 29.0)));
+		vec3 petal = m2 > 0.5 ? vec3(0.84, 0.82, 0.74) : vec3(0.80, 0.68, 0.26);
+		col = mix(col, petal, bloom * season.z * land_part * (1.0 - sw) * step(b.r, 0.4));
+	}
+	if (season.y > 0.0) {
+		float hold = fbm(xz * 0.33 + 200.0) * 0.6 + fbm(xz * 1.1 + 60.0) * 0.4;
+		float need = hold + (r - 0.5) * 0.10 + smoothstep(0.12, 0.5, 1.0 - up) * 0.9 + b.r * 0.12 + sw * 0.10;
+		float snow = step(need, 0.26 * smoothstep(0.0, 0.2, season.y) + season.y * 0.62) * (1.0 - in_pool);
+		col = mix(col, snow_tone(clamp((fbm(xz * 0.25 + 9.0) - 0.5) * 1.6 + 0.72 - b.r * 0.35, 0.0, 1.0), r2), snow);
+		rock *= 1.0 - snow;
+		if (tracks_side > 0) {
+			ivec2 tt = ivec2(floor(xz / PIXEL));
+			vec2 tr = tracks_at(tt);
+			float trod = max(tr.g, smoothstep(0.12, 0.6, worn_at(xz)) * tracks_old * 0.95);
+			// Trodden: packed and grey, then dirty, then down to the earth.
+			float g = trod + (fbm(xz * 2.4 + 19.0) - 0.5) * 0.5 * smoothstep(0.04, 0.3, trod);
+			ways = 1.0 - snow * (1.0 - px_mask(g, 0.62, r));
+			vec3 packed_snow = col * vec3(0.68, 0.71, 0.75);
+			vec3 slush = mix(packed_snow, vec3(0.33, 0.28, 0.22), 0.6) * (0.95 + floor(r2 * 3.0) * 0.04);
+			vec3 bare_earth = mix(vec3(0.30, 0.235, 0.155), mud_color * 0.9, sw) * (0.94 + floor(r2 * 3.0) * 0.05);
+			vec3 way = mix(col, packed_snow, px_mask(g, 0.20, r));
+			way = mix(way, slush, px_mask(g, 0.46, r));
+			way = mix(way, bare_earth, px_mask(g, 0.62, r));
+			// Prints: in blue shade, breaking up as they fill in; a lit rim below.
+			float deep = step(0.10 + r * 0.42, tr.r);
+			float over = step(0.45, tracks_at(tt - ivec2(0, 1)).r) * (1.0 - deep) * step(tr.r, 0.1);
+			way *= mix(vec3(1.0), mix(vec3(0.72, 0.78, 0.86), vec3(0.38, 0.45, 0.58), tr.r), deep * (1.0 - 0.6 * px_mask(g, 0.46, r)));
+			way *= 1.0 + 0.10 * over * (1.0 - px_mask(g, 0.24, r));
+			col = mix(col, way, snow);
+		}
+		// Ice on the still pools, from their rims inward.
+		float ice = in_pool * step(pools - pool_edge, season.y * 0.22);
+		col = mix(col, vec3(0.40, 0.47, 0.52) * (0.9 + px_band(fbm(xz * 1.4 + 51.0), 3.0) * 0.25), ice);
+	}
+	// Ways people walk a lot, in stages: the grass trodden flat, a bare earth
+	// path with tufts left in it, a packed village road. Each edge wanders in
+	// broad lobes and frays in small ones.
+	float wv = worn_at(xz) * ways;
+	if (wv > 0.02) {
+		float broad = fbm(xz * 0.55 + 7.0) - 0.5;
+		float fray = fbm(xz * 2.4 + 19.0) - 0.5;
+		float w = wv + (broad * 0.45 + fray * 0.40) * smoothstep(0.02, 0.35, wv) * (1.0 - 0.5 * wv);
+		float wet = sw;
+		float open = 1.0 - in_pool;
+		// Trodden flat: paler, a little yellow.
+		col = mix(col, mix(col, vec3(0.46, 0.41, 0.25), 0.40), px_mask(w, 0.15, r) * open * (1.0 - wet * 0.6));
+		// The way lies a little deeper than the grass: a dark, ragged rim.
+		float bare = px_mask(w, 0.32, r) * open;
+		col *= 1.0 - worn_rim * px_mask(w, 0.25, r2) * (1.0 - bare) * open;
+		// Bare earth, darker where it is damp.
+		vec3 earth = mix(vec3(0.385, 0.30, 0.195), mud_color * 0.95, wet) * (0.94 + floor(r2 * 3.0) * 0.04);
+		col = mix(col, earth, bare);
+		// Packed by many feet: lighter, with darker hollows and pebbles.
+		vec3 packed = mix(worn_packed, mud_color * 1.25, wet) * (0.92 + px_band(fbm(xz * 0.8 + 61.0), 3.0) * 0.12);
+		packed = mix(packed, earth * 1.05, px_mask(fbm(xz * 0.5 + 83.0), 0.66, r2) * 0.6);
+		packed = mix(packed, rock_color * 1.2, step(0.965, r2) * 0.6);
+		col = mix(col, packed, px_mask(w, 0.52, r) * open);
+		rock *= 1.0 - bare;
+	}
 	// Old roads: one slim footpath worn into the ground, its edge wandering
 	// in and out, the grass beside it trampled thin in patches.
 	float rd = texture(road_mask, (xz - biome_origin) / biome_size).r * road_range;
@@ -183,6 +286,18 @@ vec4 terrain_ground(vec3 world_pos, vec3 world_nrm, float foot) {
 		float track = px_mask(1.0 - rd / edge + ragged * 0.4, 0.0, r);
 		col = mix(col, road, track);
 		rock *= 1.0 - track;
+	}
+	// --- Rain: the ground soaks dark, puddles stand in flat places. ---
+	if (weather_now.x > 0.0) {
+		float pud = fbm(xz * 0.62 + 310.0) + (fbm(xz * 2.1 + 40.0) - 0.5) * 0.18 + max(worn_at(xz), b2.b) * 0.08;
+		float puddle = step(0.745 - weather_now.x * 0.10 + (r - 0.5) * 0.02, pud) * step(0.985, up) * step(0.5, weather_now.x) * (1.0 - in_pool) * (1.0 - step(0.3, rock));
+		col *= mix(vec3(1.0), vec3(0.68, 0.70, 0.73), weather_now.x);
+		vec3 stand = vec3(0.17, 0.20, 0.225) * (0.92 + px_band(fbm(xz * 1.4 + 51.0), 3.0) * 0.3);
+		col = mix(col, stand, puddle * 0.85);
+		float hit = rain_rings(xz, TIME, weather_now.y) * max(puddle, in_pool);
+		// On bare ground only a fleck where a drop bursts.
+		float burst = step(0.9975, px_hash(vec3(floor(xz / PIXEL), floor(TIME * 9.0)))) * weather_now.y * 0.35;
+		col = mix(col, vec3(0.46, 0.52, 0.56), max(hit * 0.55, burst));
 	}
 	// Mud band at the water line.
 	float above_mud = step(water_level + 0.25 + r * 0.15, world_pos.y);

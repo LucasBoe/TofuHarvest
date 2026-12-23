@@ -33,7 +33,7 @@ const PACE := 1.7
 const INSIDE := 1.2
 const BAR_FOR := 20.0
 ## The call, and not again within CALL_AGAIN s.
-const CALLS := ["It's safe here!", "Over here! It's safe!", "To the stones! It's safe here!"]
+const CALLS := ["It's safe by the stones!", "Over here! It's safe!", "To the stones! It's safe here!"]
 const CALL_AGAIN := 20.0
 ## Someone this near the circle's middle is at it (m, over its radius).
 const AT_CIRCLE := 3.0

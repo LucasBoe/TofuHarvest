@@ -24,7 +24,8 @@ extends PlayerControls
 ##   the player selected: they attack it (spearmen hunt a monster / poke a
 ##   nest; he charges and strikes with his torch: LordStrike).
 ##   Right click a fallen villager with the player selected: he rides over
-##   and carries them home (Villagers.carry_home; "[RMB] Carry home").
+##   and picks them up, to rest in the next village he comes to
+##   (Villagers.carry_home; "[RMB] Pick up").
 ##   Outlaws (Outlaws, a level that has them): a left click on one selects
 ##   him (who he is, what he does); a right click on one with the spearmen
 ##   and/or the player selected: they attack him (Spearmen.attack;
@@ -42,7 +43,9 @@ const PICK_SLACK := UnitPicking.SLACK
 ## The building peg is under the cursor this far (window pixels) outside
 ## its post: the mallet shows (_on_peg). The posts are thin.
 const PEG_SLACK := 8.0
-## How high over a fallen villager (lying) "[RMB] Carry home" floats (m).
+## A fallen one counts as under the cursor this near (px).
+const FALLEN_SLACK := 3.0
+## How high over a fallen villager (lying) "[RMB] Pick up" floats (m).
 const CARRY_LIFT := 1.0
 ## The cursor over a story's own target (story_target) with men selected.
 const STORY_CURSOR := &"hand"
@@ -159,6 +162,7 @@ func _process(delta: float) -> void:
 	spots.unit_hovered = not hover_unit.is_empty()
 	_carry_prompt()
 	_climb_prompt()
+	_ram_prompt()
 
 
 ## What a right click at `pos` would do (PlayerControls shows it as the
@@ -172,8 +176,13 @@ func _process(delta: float) -> void:
 func _cursor_at(pos: Vector2) -> StringName:
 	if map == null or map.road_tool or zone_ring.is_open():
 		return &"pointer"
+	if not _fallen_at(pos).is_empty():
+		return &"hand"
 	if _enemy_at(pos) != null:
 		return &"attack"
+	var ram_does := _ram_does(pos)
+	if ram_does != "":
+		return &"attack" if ram_does == "strike" else &"hand"
 	if _story_at(pos) != null and (not map.spearmen().selection().is_empty() or not story_selected.is_empty()):
 		return STORY_CURSOR
 	if _lead_at(pos, false):
@@ -264,7 +273,7 @@ func _mouse_moved(pos: Vector2) -> void:
 	else:
 		# Units first, then buildings: hovering one also hovers the cell
 		# it stands in.
-		hover_unit = pick_unit(pos)
+		hover_unit = _fallen_or_unit(pos)
 		var b := pick_building(pos) if hover_unit.is_empty() and not _dragging else null
 		map.set_hovered_building(b)
 		map.set_hovered(map.cells[b.cell_id] if b else _cell_at(hit))
@@ -434,7 +443,12 @@ func _right_click(pos: Vector2, shift: bool) -> void:
 	close_ring()
 	if _boat_click(pos) or _trip_click(pos):
 		return
+	if not _fallen_at(pos).is_empty(): # (before the beasts round them)
+		_carry_click(pos, shift)
+		return
 	if _attack_click(pos, shift):
+		return
+	if _ram_click(pos):
 		return
 	if _lead_at(pos, true):
 		sound.emit("plop_high")
@@ -694,11 +708,47 @@ func _lead_at(pos: Vector2, do: bool) -> bool:
 	return bool(story_lead.call((u["folk"] as Villagers).worker(u["index"]), do))
 
 
+## The fallen one (villager, or his own man) right under `pos` while the lord
+## is selected, as pick_unit; else empty. They come before whatever stands
+## about them (the user, 2026-12-23: "I could not carry the fallen mason",
+## the clicks went to the beasts near by).
+func _fallen_at(pos: Vector2) -> Dictionary:
+	if not player.selected or map == null:
+		return {}
+	var down := units_of(["spearman", "villager"]).filter(func(u: Dictionary) -> bool:
+		return _carry_index(u) >= 0 or _down_man(u) >= 0)
+	if down.is_empty():
+		return {}
+	var i := UnitPicking.nearest(pos, down.map(func(u: Dictionary) -> Sprite3D: return u.sprite), rig.camera, FALLEN_SLACK)
+	return down[i] if i >= 0 else {}
+
+
+func _fallen_or_unit(pos: Vector2) -> Dictionary:
+	var u := _fallen_at(pos)
+	return u if not u.is_empty() else pick_unit(pos)
+
+
+## The lord goes for the fallen at `pos`; the soldiers selected with him
+## fight the beast there, if one is, else they come along.
+func _carry_click(pos: Vector2, shift: bool) -> void:
+	var sp := map.spearmen()
+	var enemy := _enemy_at(pos)
+	for i: int in (range(sp.count()) if shift and enemy != null else sp.selection()):
+		if enemy is Nests.Nest:
+			sp.assign(i, enemy)
+		elif enemy != null:
+			sp.attack(i, enemy)
+		elif not sp.is_down(i):
+			sp.assign(i, player, true)
+	ride_click(pos)
+	sound.emit("plop_high")
+
+
 ## The player rides to the spot - onto a storage, to its door to look in
 ## (its bubble opens there); onto a loose pile, to pack its good; onto a
 ## fallen villager, to carry them home.
 func ride_click(screen_pos: Vector2) -> void:
-	var under := pick_unit(screen_pos)
+	var under := _fallen_or_unit(screen_pos)
 	var fallen := _carry_index(under)
 	var folk: Villagers = under.get("folk")
 	if fallen < 0 and _down_man(under) >= 0 and map.spearmen().carry_back(_down_man(under), player):
@@ -706,8 +756,9 @@ func ride_click(screen_pos: Vector2) -> void:
 		_let_go_lord_attack()
 		show_walk(under.sprite.global_position)
 		return
-	if fallen >= 0 and folk.carry_home(fallen, player):
+	if fallen >= 0 and folk.carry_home(fallen, player, map.settlements):
 		storage_visit.end()
+		_let_go_lord_attack()
 		show_walk(folk.worker(fallen).sprite.global_position)
 		return
 	if circle and circle.take_at(screen_pos):
@@ -744,7 +795,7 @@ func ride_click(screen_pos: Vector2) -> void:
 ## right click would have the player carry home: their index, -1 if none (or
 ## he is not selected).
 func _carry_index(u: Dictionary) -> int:
-	if not player.selected or u.get("kind", "") != "villager":
+	if not player.selected or player.carries_person() or u.get("kind", "") != "villager":
 		return -1
 	var i: int = u["index"]
 	return i if (u["folk"] as Villagers).is_down(i) else -1
@@ -753,12 +804,12 @@ func _carry_index(u: Dictionary) -> int:
 ## As _carry_index, for one of his own men lying unconscious
 ## (Spearmen.is_down: Harl, Odo, Neskon).
 func _down_man(u: Dictionary) -> int:
-	if not player.selected or u.get("kind", "") != "spearman":
+	if not player.selected or player.carries_person() or u.get("kind", "") != "spearman":
 		return -1
 	return u["index"] if map.spearmen().is_down(u["index"]) else -1
 
 
-## "[RMB] Carry home" over the fallen villager under the cursor while the
+## "[RMB] Pick up" over the fallen villager under the cursor while the
 ## player is selected.
 func _carry_prompt() -> void:
 	var i := _carry_index(hover_unit) if enabled else -1
@@ -768,18 +819,37 @@ func _carry_prompt() -> void:
 			and not map.spearmen().selection().is_empty() and map.spearmen().is_down(hover_unit["index"]):
 		man = hover_unit["index"]
 		nurse = true
+	if (i >= 0 or man >= 0) and _fallen_at(_mouse_pos).is_empty() and _enemy_at(_mouse_pos) != null:
+		i = -1 # (a click here goes to the beast)
+		man = -1
+	_ride_prompt()
 	if i < 0 and man < 0:
 		if prompts:
 			prompts.remove("carry_home")
 		return
+	_make_prompts()
+	if man >= 0:
+		prompts.put("carry_home", "[RMB] Look after him" if nurse else "[RMB] Carry him back", map.spearmen().man(man).sprite, CARRY_LIFT)
+		return
+	prompts.put("carry_home", "[RMB] Pick up", (hover_unit["folk"] as Villagers).worker(i).sprite, CARRY_LIFT)
+
+
+func _make_prompts() -> void:
 	if prompts == null:
 		prompts = WorldPrompts.new()
 		prompts.setup(get_parent() as Level)
 		get_parent().add_child(prompts)
-	if man >= 0:
-		prompts.put("carry_home", "[RMB] Look after him" if nurse else "[RMB] Carry him back", map.spearmen().man(man).sprite, CARRY_LIFT)
-		return
-	prompts.put("carry_home", "[RMB] Carry home", (hover_unit["folk"] as Villagers).worker(i).sprite, CARRY_LIFT)
+
+
+## Someone picked up and he stands: where to with them.
+func _ride_prompt() -> void:
+	var on := enabled and player.selected and player.carries_person() and not player.is_moving() and map.settlements.size() > 1
+	if not on:
+		if prompts and prompts.has("ride_home"):
+			prompts.remove("ride_home")
+	else:
+		_make_prompts()
+		prompts.put("ride_home", "[RMB] Ride to a village", player, 2.6)
 
 
 ## A selection box was dragged: the spearmen and the player in it are
@@ -956,7 +1026,7 @@ func _update_outlines() -> void:
 		# (Right on a peg's post the peg wins: a figure's frame is bigger
 		# than the figure, the post is thin.)
 		var on_peg := _peg_at(_mouse_pos)
-		hover_unit = {} if on_peg else pick_unit(_mouse_pos)
+		hover_unit = {} if on_peg else _fallen_or_unit(_mouse_pos)
 		if hover_unit.is_empty() and map.hovered_building == null and not on_peg:
 			hover_unit = _near_player(_mouse_pos) # (what a click there takes)
 		if not hover_unit.is_empty() and map.hovered_building:
@@ -1083,7 +1153,7 @@ func _attack_click(screen_pos: Vector2, all := false) -> bool:
 			sp.assign(i, enemy)
 		else:
 			sp.attack(i, enemy)
-	if player.selected:
+	if player.selected and not player.carries_person(): # (his hands are full)
 		storage_visit.end()
 		# (One attack at a time: the other's let go first, his pace with it.)
 		if enemy is Outlaws.Outlaw:
@@ -1177,6 +1247,101 @@ func _rock_at(screen_pos: Vector2) -> Spearmen.HUGE_ROCK:
 		return null
 	var fog := map.fog_of_war()
 	return best if not fog.enabled or fog.explored(best.pos) else null
+
+
+## The battering rams (Rams; null: none on this map).
+var rams: Rams
+var _ram_mark: Node3D
+
+
+## What a right click at `pos` does with a ram: "take" it up, lay it "down",
+## "few" (not six men selected), "strike" what is there - "" (nothing).
+func _ram_does(pos: Vector2) -> String:
+	if rams == null or rams.all.is_empty() or map.spearmen().selection().is_empty():
+		return ""
+	var sel := Array(map.spearmen().selection())
+	var r := rams.pick(pos, rig.camera)
+	if r != null:
+		if r.state != Rams.St.LYING:
+			return "down" if rams.of(sel).has(r) else ""
+		return "take" if rams.free_men(sel).size() >= Rams.MEN else "few"
+	if rams.of(sel).is_empty():
+		return ""
+	return "strike" if rams.can_ram(pick_building(pos)) or _ram_wall_at(pos).is_finite() else ""
+
+
+func _ram_wall_at(pos: Vector2) -> Vector2:
+	var hit: Variant = ground_at(pos)
+	return rams.wall_at(Vector2(hit.x, hit.z)) if hit != null else Vector2.INF
+
+
+## A right click with a ram in play: six selected take it up, its bearers lay
+## it down, carry it there or strike with it. The other soldiers selected
+## come along beside it (and the lord, if he is).
+func _ram_click(pos: Vector2) -> bool:
+	var does := _ram_does(pos)
+	var sp := map.spearmen()
+	var sel := Array(sp.selection())
+	var mine: Array[Rams.Ram] = rams.of(sel) if rams != null else []
+	if does == "few":
+		return true # (the prompt says why)
+	if does == "take" or does == "down":
+		var r := rams.pick(pos, rig.camera)
+		if does == "take":
+			rams.take(r, sel)
+		else:
+			rams.set_down(r)
+		sound.emit("plop_high")
+		return true
+	if mine.is_empty():
+		return false
+	var hit: Variant = ground_at(pos)
+	if does == "" and (hit == null or rams.pick(pos, rig.camera) != null):
+		return false
+	var b := pick_building(pos)
+	var to := Vector2(hit.x, hit.z) if hit != null else mine[0].pos
+	for r in mine:
+		if does == "strike" and rams.can_ram(b):
+			rams.ram_building(r, b)
+			to = map.damage.wall_point(b, r.pos)
+		elif does == "strike":
+			rams.ram_wall(r, _ram_wall_at(pos))
+		else:
+			rams.go(r, to)
+	var rest := sel.filter(func(i: int) -> bool: return sp.man(i).haul == null)
+	if not rest.is_empty():
+		var from := mine[0].pos
+		var beside := (to - from).normalized().orthogonal() * 3.0 if to.distance_to(from) > 0.5 else Vector2.ZERO
+		sp.send(rest, to - (to - from).limit_length(3.0 if does == "strike" else 0.0) + beside, true)
+		rams.escort(mine[0], rest.map(sp.man))
+	if player.selected:
+		ride_click(pos)
+	elif does == "" and hit != null:
+		show_walk(hit)
+	sound.emit("plop_high")
+	return true
+
+
+func _ram_prompt() -> void:
+	var does := _ram_does(_mouse_pos) if enabled and not _mouse_over_ui and _enemy_at(_mouse_pos) == null else ""
+	if does == "":
+		if prompts and prompts.has("ram"):
+			prompts.remove("ram")
+		return
+	_make_prompts()
+	if does != "strike":
+		prompts.put("ram", {"take": "[RMB] Take it up", "down": "[RMB] Lay it down"}.get(does, "Takes %d men" % Rams.MEN),
+			rams.pick(_mouse_pos, rig.camera).mark, 1.4)
+		return
+	if _ram_mark == null:
+		_ram_mark = Node3D.new()
+		map.add_child(_ram_mark)
+	var b := pick_building(_mouse_pos)
+	var at := _ram_wall_at(_mouse_pos)
+	if rams.can_ram(b):
+		at = Vector2(b.node.global_position.x, b.node.global_position.z)
+	_ram_mark.position = Vector3(at.x, map.generator.surface_at(at), at.y)
+	prompts.put("ram", "[RMB] Ram it", _ram_mark, 2.6)
 
 
 ## "[RMB] Climb" over the huge rock under the cursor while soldiers are

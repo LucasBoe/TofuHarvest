@@ -29,12 +29,36 @@ void vertex() {
 	vcol = COLOR.rgb;
 	ground_y = MODEL_MATRIX[3].y;
 	origin_xz = MODEL_MATRIX[3].xz;
+	// Trodden down where people walk a lot, tuft by tuft, up again where not.
+	float trod = worn_at(origin_xz);
+	if (trod > 0.05) {
+		float stands = 0.14 + 0.34 * fract(sin(dot(origin_xz, vec2(12.99, 78.23))) * 43758.5);
+		float down = smoothstep(stands, stands + 0.16, trod);
+		VERTEX.y *= 1.0 - down;
+		VERTEX.xz *= 1.0 - step(0.98, down);
+	}
+	// Pressed down under the snow: only the taller tufts still show.
+	float buried = smoothstep(0.50, 0.40, fbm(origin_xz * 0.16 + 77.0)) + 0.55 * fract(sin(dot(origin_xz, vec2(39.3, 11.1))) * 43758.5);
+	float sunk = clamp(season.y * (0.25 + buried), 0.0, 1.0);
+	// Trodden down along the tracks.
+	if (tracks_side > 0 && season.y > 0.02) {
+		ivec2 tt = ivec2(floor(origin_xz / PIXEL));
+		vec2 tr = max(max(tracks_at(tt), tracks_at(tt + ivec2(2, 1))), max(tracks_at(tt - ivec2(2, 1)), max(tracks_at(tt + ivec2(-1, 2)), tracks_at(tt + ivec2(1, -2)))));
+		sunk = max(sunk, step(0.30, max(tr.r * 0.5, tr.g) * smoothstep(0.02, 0.25, season.y)));
+	}
+	VERTEX.y *= 1.0 - sunk * 0.8;
+	VERTEX *= 1.0 - step(0.72, sunk);
 	mat3 inv = inverse(mat3(MODEL_MATRIX));
 	// Wind: tips sway, bases stay put.
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	float phase = dot(wp.xz, vec2(0.21, 0.17)) + COLOR.g * 2.0;
 	float sway = sin(TIME * 1.3 + phase) * 0.6 + sin(TIME * 2.9 + phase * 1.7) * 0.4;
 	vec3 offset = vec3(0.8, 0.0, 0.3) * sway * wind_strength * COLOR.r * COLOR.r;
+	if (weather_now.z > 0.0) {
+		// Gusts run over the meadow in waves and press the blades over.
+		float wave = 0.5 + 0.5 * sin(dot(wp.xz, vec2(0.30, 0.11)) - TIME * 2.6 + sin(dot(wp.xz, vec2(-0.09, 0.2))) * 1.5);
+		offset += vec3(0.8, -0.22, 0.3) * (0.16 + 0.42 * wave * wave + 0.07 * sin(TIME * 9.0 + phase * 3.0)) * weather_now.z * COLOR.r * COLOR.r;
+	}
 	VERTEX += inv * offset;
 	world_pos = wp + offset;
 	// Lit like the ground under it (flat up normal), so the base matches.
@@ -58,6 +82,7 @@ void fragment() {
 	vec3 hue = body / max(dot(body, vec3(0.333)), 1e-3) * dot(ground, vec3(0.333));
 	body = mix(hue, ground, ground_blend) * mix(1.0 - shade, 1.0, px_band(smoothstep(0.3, 1.0, t), 3.0));
 	body = mix(vec3(dot(body, vec3(0.299, 0.587, 0.114))), body, saturation) * brightness;
+	body = mix(body, vec3(0.42, 0.37, 0.27) * mix(0.8, 1.0, t), season.y * 0.9);
 	// Reeds (swamp, river banks): straw / olive stalks that stand out from
 	// the bog instead of melting into it.
 	vec4 wet = texture(biome2, (origin_xz - biome_origin) / biome_size);

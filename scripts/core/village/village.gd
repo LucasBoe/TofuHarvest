@@ -1311,11 +1311,16 @@ func slots_for(c: Cell, b: String) -> PackedVector3Array:
 
 
 ## How far (m) a building may stand off the slot it was ordered on when it
-## does not fit on it exactly (FIT_NEAR: only the farm, a size bigger than
+## does not fit on it exactly (FIT_NEAR: the pantry and storage too - the
+## user, 2026-12-22: "why no pantry here?" - and the farm, a size bigger than
 ## the slots are laid for - the user, 2026-12-22: "Farm building only takes
 ## one slot").
 const FIT_NEAR_REACH := [0.6, 1.2, 1.8]
-const FIT_NEAR := ["farm"]
+const FIT_NEAR := ["farm", "storage", "food_storage"]
+## The barn a hut's size, on a slot too tight for the big one (beside a way
+## up, between huts): it works like the big one (the user, 2026-12-22, on a
+## free slot that refused the farm: "All slots taken?").
+const SMALL_FARM := "gen://farm/1"
 
 
 ## Where building b ordered on slot `at` stands: on it, else (FIT_NEAR) the
@@ -3497,6 +3502,10 @@ func _site_spot(cell_id: int, b: String, at := Vector3.INF) -> Array:
 		at = slots[i] if not storage and i < slots.size() else Vector3.INF
 	var spot := _find_spot(c, area, path, bsc, _slot_base(c, shore) + TAU * i / n,
 		n == 1, rng, placed, true, turn, shore, at, not exact)
+	if spot.is_empty() and b == "farm":
+		path = SMALL_FARM
+		spot = _find_spot(c, area, path, bsc, _slot_base(c, shore) + TAU * i / n,
+			n == 1, rng, placed, true, turn, shore, at, not exact)
 	if spot.is_empty():
 		return []
 	return [type, path, bsc, spot, placed]
@@ -3960,6 +3969,8 @@ func _field_ok(c: Cell) -> bool:
 		return false
 	if c.cell_type != Buildings.CellType.NONE or not c.buildings.is_empty() or cells.has(c.id) or field_farm.has(c.id):
 		return false
+	if not _way_feet(c).is_empty():
+		return false # (a way up's trail: only fields on part of the cell, beside it)
 	if foreign(c.id) or ruin_ids.has(c.id):
 		return false
 	if not c.terrain in [Cell.Terrain.MEADOW, Cell.Terrain.FLOWERS, Cell.Terrain.FIELD, Cell.Terrain.SWAMP]:

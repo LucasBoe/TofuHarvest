@@ -15,6 +15,16 @@ uniform float town_mirror = 0.0;   // reflections (0 none)
 // sun as under the Bog's overcast sky.
 uniform vec3 tint = vec3(1.0);
 uniform float sheen = 0.25;
+// Round the lake town at night (TownLife): its lanterns' and windows' light,
+// broken warm strokes mirrored on the ripples and a soft spill. lamp_map:
+// R lanterns, G windows (points), B and A their spill.
+uniform sampler2D lamp_map : filter_linear, repeat_disable, hint_default_black;
+uniform vec2 lamp_origin;
+uniform vec2 lamp_size = vec2(1.0);
+uniform float lamp_night = 0.0;    // 0 day .. 1 lit
+uniform float lamp_windows = 1.0;  // the share of windows lit
+uniform float lamp_strength = 1.0;
+uniform vec3 lamp_warm : source_color = vec3(1.0, 0.6, 0.27);
 // The way the ripples lie: toward the camera as the view opens (30 deg).
 const vec2 TOWN_DOWN = vec2(0.5, 0.8660254);
 const float RIPPLE = 1.6; // > 1 shorter dashes, < 1 longer
@@ -94,6 +104,47 @@ void fragment() {
 			float broken = step(0.62 - warm * 0.1, streak) * step(0.36, vn(vec2(run * 1.4, row * 5.0)));
 			col = mix(col, town_warm * (0.5 + warm * 0.5), broken * town_mirror * smoothstep(0.5, 1.6, high) * (1.0 - 0.35 * smoothstep(2.0, 4.0, high)));
 		}
+	}
+	vec3 lamp = vec3(0.0);
+	if (lamp_night > 0.0) {
+		vec3 eye = INV_VIEW_MATRIX[2].xyz;
+		vec2 away = -eye.xz / max(eye.y, 0.2);
+		vec4 sp = texture(lamp_map, (q - lamp_origin) / lamp_size);
+		float row = floor(tv / (PIXEL * 1.5));
+		float run = (tu + h2(vec2(row, 3.0)) * 40.0) * RIPPLE;
+		// In flat steps whose edges ripple with the water (no hard rim).
+		float sv = clamp(sp.b + sp.a * lamp_windows, 0.0, 1.0);
+		// (Each step comes in as strokes along the ripples, more and more
+		// of them, never at one line.)
+		float b1 = smoothstep(0.01, 0.24, sv);
+		float b2 = smoothstep(0.1, 0.42, sv);
+		float b3 = smoothstep(0.3, 0.65, sv);
+		float spill = 0.25 * b1 * step(1.0 - b1, vn(vec2(run * 1.7 - TIME * 0.18, row * 5.0 + 7.0)))
+			+ 0.3 * step(1.0 - b2, vn(vec2(run * 1.3 + TIME * 0.22, row * 4.0 + 2.0)))
+			+ 0.45 * step(1.0 - b3, vn(vec2(run * 0.9 - TIME * 0.15, row * 6.0 + 5.0)));
+		// What hangs over the water mirrors down toward the eye, up to ~3 m.
+		float refl = 0.0;
+		for (int i = 1; i <= 9; i++) {
+			float hh = float(i) * 0.35;
+			vec4 t = texture(lamp_map, (q + away * hh - lamp_origin) / lamp_size);
+			refl = max(refl, (t.r + t.g * lamp_windows * 0.75) * (1.0 - float(i) / 12.0));
+		}
+		float broken = step(0.45, vn(vec2(run * 1.7 + TIME * 0.25, row * 5.0)));
+		float stroke = step(0.1, refl) * (0.55 + 0.45 * step(0.35, refl));
+		lamp = lamp_warm * lamp_night * lamp_strength * (spill * 0.3 + stroke * broken * 0.85);
+	}
+	EMISSION = lamp;
+	if (weather_now.y > 0.0) {
+		col = mix(col, vec3(0.40, 0.46, 0.49), rain_rings(q, TIME, weather_now.y) * 0.42);
+	}
+	if (season.y > 0.0) {
+		// Ice grows out from the banks; open water stays in the middle.
+		float reach = season.y * 0.62 + ((vn(q * 0.35) - 0.5) * 0.35 + (vn(q * 1.7) - 0.5) * 0.1) * smoothstep(0.0, 0.3, season.y);
+		float ice = step(depth, reach);
+		vec3 ice_c = mix(vec3(0.34, 0.41, 0.46), vec3(0.52, 0.58, 0.63), px_band(vn(q * 0.5 + 30.0), 4.0));
+		ice_c = mix(ice_c, vec3(0.66, 0.70, 0.74), step(0.62, vn(q * 0.3 + 70.0)));
+		ice_c = mix(ice_c, vec3(0.70, 0.74, 0.77), step(reach - 0.025, depth));
+		col = mix(col, ice_c, ice);
 	}
 	ROUGHNESS = 0.45;
 	ALBEDO = col * tint;

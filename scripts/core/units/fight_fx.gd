@@ -100,6 +100,7 @@ func swing(at: Vector3, r: float, left: bool) -> void:
 	s.mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	s.mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	s.mat.albedo_texture = _arc(r, 0)
+	s.mat.albedo_color = Color.WHITE.darkened(0.75 * (1.0 - FightMotion.glare))
 	s.node = MeshInstance3D.new()
 	var q := QuadMesh.new()
 	q.orientation = PlaneMesh.FACE_Y

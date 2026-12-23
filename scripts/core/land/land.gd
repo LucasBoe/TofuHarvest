@@ -104,6 +104,12 @@ const BEAST_WALL_COST := 25.0
 const CART_DEAR := 1.6
 var _nests: Nests
 var _spearmen: Spearmen
+const WORN_GROUND := preload("res://scripts/core/land/worn_ground.gd")
+## The ways people wear into the ground by walking them a lot.
+var worn: WORN_GROUND
+## Prints and trodden trails in the snow (SnowTracks).
+const SNOW_TRACKS := preload("res://scripts/core/land/snow_tracks.gd")
+var snow_tracks: SNOW_TRACKS
 ## The settlement's resource stock (reset on every new map).
 var economy := Economy.new()
 ## The places the player runs (Settlement), the home village first. The
@@ -232,6 +238,8 @@ func regenerate() -> void:
 	if not _village.hamlet_walled.is_empty():
 		_palisades.add_cells(Array(_village.hamlet_walled))
 		_palisades.finish_now()
+	worn.setup(self, player_paths.bounds(), [_terrain_mat, _grass.material])
+	snow_tracks.setup(self, player_paths.bounds(), [_terrain_mat, _grass.material])
 	_fog.build(generator, overlay, settings, _village.cells)
 	_build_shafts()
 	var t2 := Time.get_ticks_usec()
@@ -480,6 +488,17 @@ func cart_paths() -> WalkPaths:
 		p.mirror(player_paths, func(_at: Vector2) -> bool: return true, player_paths.bounds())
 		_beast_paths["cart"] = p
 	return _beast_paths["cart"]
+
+
+## The ground in `area` is worn more or less than before (WornGround): every
+## walk grid weighs it anew - people's, not the beasts'.
+func tread(area: Rect2) -> void:
+	player_paths.tread(area)
+	lord_paths.refresh(area)
+	if _beast_paths.has("cart"):
+		(_beast_paths["cart"] as WalkPaths).refresh(area)
+	for f in folks():
+		f._paths.tread(area)
 
 
 ## Both the player grids (player_paths, lord_paths) re-stamp `area`.
@@ -900,6 +919,10 @@ func central_fire() -> CentralFire:
 	return _fire
 
 
+func vegetation() -> Vegetation:
+	return _props
+
+
 func village() -> Village:
 	return _village
 
@@ -1048,6 +1071,14 @@ func _ensure_nodes() -> void:
 	_timber.fader = _fader
 	add_child(_timber)
 	_props.timber = _timber
+	worn = WORN_GROUND.new()
+	worn.name = "WornGround"
+	add_child(worn)
+	snow_tracks = SNOW_TRACKS.new()
+	snow_tracks.name = "SnowTracks"
+	add_child(snow_tracks)
+	worn.tracks = snow_tracks
+	_props.built.connect(worn._index_bushes)
 	_vision = FogOfWar.new()
 	_vision.name = "FogOfWar"
 	_vision.walls = _forest_wall
@@ -1514,6 +1545,13 @@ static func _shaft_mesh(rng: RandomNumberGenerator, width: float, length: float)
 	var m := ArrayMesh.new()
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	return m
+
+
+## The settings' season (SeasonLook): how much snow lies (0..1), and whether
+## the broadleaves stand bare. Looks only.
+func season_changed(snow: float, bare: bool) -> void:
+	snow_tracks.snow = snow
+	_props.bare_trees = bare
 
 
 ## Day cycle: aim the shafts along the sun and fade them with low sun.

@@ -120,10 +120,9 @@ signal hammered(at: Vector2)
 ## (sparks fly there: the clang's cue, AudioManager.clang).
 signal forged(at: Vector2)
 ## A recruit finished training at `camp` and left the villagers at `pos`, to
-## be a spearman named `person` (Spearmen.enlist) - still sleeping in
-## `bed` (null: they had none), which house_guard gives him.
+## be a spearman named `person` (Spearmen.enlist); their bed is free.
 ## `arm`: what they were trained with (KITS).
-signal trained(person: String, pos: Vector2, camp: PlacedBuilding, bed: PlacedBuilding, arm: String)
+signal trained(person: String, pos: Vector2, camp: PlacedBuilding, arm: String)
 ## An archer recruit looses an arrow at their dummy (world points: the bow,
 ## the dummy's middle).
 signal arrow_loosed(from: Vector3, to: Vector3)
@@ -146,6 +145,9 @@ var arm_rate: Callable
 ## carpenters can be switched to bows and shields, training camps train
 ## archers and shield-bearers.
 var archery := false
+## Lays a finished battering ram down: (by the workshop: Vector2) -> void
+## (Chapter1; unset: none are made).
+var ram_out := Callable()
 
 ## Rows of FRAMES frames: 0 walk, 1 put down (bending down to set a load on
 ## the ground; played forward with the load, back without it to stand up).
@@ -196,8 +198,9 @@ const CARRY_ICON := {"reed": "grain", "food": "bread", "mushrooms": Vegetation.M
 ## trees standing where a site goes (FELL), then fetch its building material
 ## from the nearest storage or loose pile on their way and set it down at
 ## the site (Construction.deliver); with nothing to fetch they carry loose
-## goods into storages with room (hauling, Storage.take_haul), else idle by
-## the hall. A finished production building takes its crew from the helpers.
+## goods - what the producers left by their workplaces (_leaves_here), first
+## of all - to a workshop that needs them (_needed_haul), else into storages
+## with room (Storage.take_haul), else idle by the hall. A finished production building takes its crew from the helpers.
 ## CARPENTER: the carpenter craft - the only ones who build: they go to a
 ## unit lying at a site and hammer it in (Construction.take_build / built),
 ## else wait by their workshop (the home fire while it does not stand).
@@ -373,10 +376,11 @@ static func forage_note(find: Callable, at: Vector2, cell_size: float) -> String
 ## the worker's own building, "hall" the clan hall - and seconds at the source.
 ## Food and reed come one a trip (some 3-5 trips a day): a food worker feeds
 ## three or four (FOOD_PER_DAY), a reedcutter keeps up with what gets built.
-## Wood two (short trips while the trees stand near; it thins out on its
-## own as the woodcutter has to go further for them).
+## Wood five, a log (was three; the user, 2026-12-22: "increase wood
+## production") - some 7-10 logs a day while the trees stand near; it thins
+## out on its own as the woodcutter has to go further for them.
 const YIELD := {
-	Job.WOODCUTTER: ["wood", "wood", 3, "camp", 5.5],
+	Job.WOODCUTTER: ["wood", "wood", 5, "camp", 5.5],
 	Job.FARMER: ["grain", "food", 1, "hall", 5.0],
 	Job.GATHERER: ["mushrooms", "food", 1, "hall", 6.0],
 	Job.FISHER: ["fish", "food", 1, "hall", 7.0],
@@ -483,7 +487,15 @@ const SHOOT_SIDE := 0.5
 const BENCH := {
 	"bows": {"wood": 3, "work": 14.0, "one": "a bow"},
 	"shields": {"wood": 4, "work": 18.0, "one": "a shield"},
+	# (A battering ram, Rams: one, laid down by the workshop - then back to
+	# what they made before. Never in store.)
+	"rams": {"wood": 8, "work": 40.0, "one": "a battering ram", "single": true},
 }
+## With no other carpenter free to build, the one making arms builds in
+## between: after each bow or shield up to so many units at the sites (the
+## user, 2026-12-22: "making shields and bows should not fully stop all
+## building").
+const BENCH_BUILDS := 4
 ## Upkeep per person (villager or spearman) and in-game day: food, eaten
 ## all day long; wood for the torches, burnt at this rate while they burn
 ## (night > TORCH_ON) - over a day that is TORCH_WOOD_PER_DAY x the share of
@@ -638,6 +650,9 @@ const RESCUE_REACH := 2.5
 ## LORD_STAND beside them) and sets them down this near where they rest.
 const LORD_REACH := 1.6
 const LORD_STAND := 0.9
+## In a village this near its fire or middle, or one of its buildings (m).
+const VILLAGE_NEAR := 10.0
+const HOUSE_NEAR := 4.0
 ## The load a helper carries someone home as: the fallen lying across the
 ## head and shoulders (the down frame stamped on, as the goods' icons).
 const PERSON := "person"
@@ -669,8 +684,6 @@ var stopped := {}
 ## or sleeps there until they are mended. PlacedBuilding -> its crew's work
 ## spots, as above.
 var broken := {}
-## Spearmen whose bed was in one (Spearmen.Spearman -> the building).
-var _bedless := {}
 ## Craft buildings ordered and not standing yet (sites): a master without a
 ## workplace is kept for each (_assign_masters).
 var _craft_sites: Array[PlacedBuilding] = []
@@ -730,10 +743,9 @@ var benches: Dictionary = {}
 var _forge_fires: Dictionary = {}
 ## Beds nobody sleeps in yet (door positions).
 var _free_beds: Array = []
-## Spearmen live in the village too (house_guard): Spearmen.Spearman ->
-## his bed (null: none was free). They count toward the population and its
-## limit, the beds - though they stand guard rather than sleep in them.
-var _guard_beds: Dictionary = {}
+## The soldiers the village feeds (house_guard). They are not in its
+## population and take no bed (the user, 2026-12-23): they stand guard.
+var _guards: Array[Spearmen.Spearman] = []
 ## Jobs of new buildings nobody took yet ([job, door, spots] per worker):
 ## newcomers fill them before becoming helpers.
 var _open_jobs: Array = []
@@ -797,7 +809,8 @@ var _lying_cache := {}
 var _lord: PlayerRider
 var _lord_ward: Worker
 var _lord_has := false
-var _lord_goal := Vector2.INF
+var _lord_towns: Array[Settlement] = []
+var _lord_in: Settlement # (the village he is in with them)
 var _lord_orders := 0
 
 
@@ -997,6 +1010,8 @@ class Worker:
 	var arm := "spear"
 	## Carpenters: on the round of making bows or shields (_bow_task).
 	var bow := false
+	## Units they may still build before the next one (BENCH_BUILDS).
+	var build_turns := 0
 	var drill_left := -1.0
 	var dummy := -1
 	## Fishers: where the float lies (map position), the float and the line.
@@ -1083,7 +1098,6 @@ func build(p_gen: LandGenerator, p_village: Village, p_economy: Economy, overlay
 	_open_jobs.clear()
 	stopped.clear()
 	broken.clear()
-	_bedless.clear()
 	_claims.clear()
 	_marker = null # freed with the other children
 	if _lord_ward != null and is_instance_valid(_lord):
@@ -1100,7 +1114,7 @@ func build(p_gen: LandGenerator, p_village: Village, p_economy: Economy, overlay
 	_last_tod = -1.0
 	_food_due = 0.0
 	_wood_due = 0.0
-	_guard_beds.clear() # (the spearmen are rebuilt after us)
+	_guards.clear() # (the spearmen are rebuilt after us)
 	_craft_sites.clear()
 	_apprentice_wanted.clear()
 	_rng.seed = gen.settings.world_seed + 99 + town.id * 1013
@@ -1272,8 +1286,12 @@ func _hall() -> Vector2:
 ## Where a load of `res` is handed in: building materials at the nearest
 ## storage with room (remembered in w.into), else - like everything else -
 ## at `fallback` (where building materials then lie loose).
+## What a producer made is left by their workplace for the helpers instead,
+## while not too much lies there (_leaves_here).
 func _drop_point(w: Worker, res: String, fallback: Vector2) -> Vector2:
 	w.into = null
+	if _leaves_here(w, res):
+		return _paths.walkable_position(_door(w.workplace))
 	if Buildings.STORED.has(res) and storage:
 		var b := storage.storage_with_room(w.pos, res)
 		if b:
@@ -1506,12 +1524,6 @@ func set_broken(b: PlacedBuilding, on: bool) -> void:
 		broken.erase(b)
 		for i in int(BEDS.get(b.def_id, 0)):
 			_free_beds.append(b)
-		for s: Spearmen.Spearman in _bedless.keys():
-			if _bedless[s] == b:
-				_bedless.erase(s)
-				if _guard_beds.has(s) and _guard_beds[s] == null and _free_beds.has(b):
-					_free_beds.erase(b)
-					_guard_beds[s] = b
 		_relocate_homes()
 	if folk:
 		_fit_crew(b, spots)
@@ -1525,10 +1537,6 @@ func set_broken(b: PlacedBuilding, on: bool) -> void:
 ## one resting in it lies before its door.
 func _empty_beds(b: PlacedBuilding) -> void:
 	_free_beds = _free_beds.filter(func(x: PlacedBuilding) -> bool: return x != b)
-	for s: Spearmen.Spearman in _guard_beds:
-		if _guard_beds[s] == b:
-			_guard_beds[s] = null
-			_bedless[s] = b
 	var door := _door(b)
 	for w in _workers:
 		if w.resting and w.rest_in and w.rest_at.distance_to(door) < 0.5:
@@ -2053,7 +2061,7 @@ func _think(w: Worker, delta: float) -> void:
 		var build := construction != null and construction.has_task(economy)
 		var recruit := not never_learn.has(w.name) and _camp_wanting_recruit(w.pos) != null
 		if build or recruit or not _apprentice_wanted.is_empty() \
-				or (not w.haul and storage != null and storage.can_haul()):
+				or (not w.haul and _can_haul(w)):
 			_drop_task(w)
 			_next_cycle(w)
 			return
@@ -2063,7 +2071,7 @@ func _think(w: Worker, delta: float) -> void:
 	# carrying the moment there is some.
 	if w.job == Job.CARPENTER and _builds(w) and w.carry == "" and construction != null \
 			and (w.state == St.WAIT or w.state == St.TO_SOURCE) and (w.site == null or w.helping) \
-			and (construction.has_build() or (w.idle and _carry_work())):
+			and (construction.has_build() or (w.idle and _carry_work(w))):
 		_drop_task(w)
 		_next_cycle(w)
 		return
@@ -2262,13 +2270,18 @@ func _next_cycle(w: Worker) -> void:
 			# where the helper set it down; none: helping out as the helpers
 			# do (felling a site's trees, carrying for the sites), else
 			# waiting by the workshop (by the fire while there is none).
-			# Their workshop switched over to arms: those instead of building.
+			# Their workshop switched over to arms: those first; with nobody
+			# else to build, by turns (BENCH_BUILDS), and whenever the bench
+			# has nothing to do.
 			# No new building under way at all (_builds_new): mending
 			# (_mend_cycle); else carrying for the sites.
-			if _bow_task(w):
+			var turn := w.build_turns > 0 and _at_bows(w) and construction != null and construction.has_build() \
+				and not free_builder()
+			if not turn and _bow_task(w):
 				return
-			var job: Array = [] if _at_bows(w) else (construction.take_build(w.pos) if construction else [])
+			var job: Array = construction.take_build(w.pos) if construction else []
 			if not job.is_empty():
+				w.build_turns = maxi(w.build_turns - 1, 0)
 				_leave_mend(w) # (new work first: the helpers mend on)
 				w.site = job[0]
 				w.pile = job[1]
@@ -2313,16 +2326,22 @@ func _next_cycle(w: Worker) -> void:
 ## The helpers' round (also a carpenter's with nothing to build: the
 ## user, 2026-12-15, "they could help themselves"): reserve the next unit a
 ## site needs and fetch it from the stock - trees in a site's way come down
-## first (Construction) - else carry loose goods into a storage. False if
+## first (Construction) - else carry loose goods to a workshop that needs
+## them, else into a storage. False if
 ## there is none of that.
 func _carry_cycle(w: Worker) -> bool:
 	w.haul = false
-	var face := _face_haul(w)
-	var task: Array = construction.take_task(economy, w.pos) if construction and face.is_empty() else []
-	var haul: Array = face if not face.is_empty() else (storage.take_haul(w.pos) if task.is_empty() and storage else [])
-	_hauled_face[w] = not face.is_empty()
+	var task: Array = construction.take_task(economy, w.pos) if construction else []
+	var haul: Array = []
+	if task.is_empty() and storage:
+		haul = _needed_haul(w)
+		if haul.is_empty():
+			haul = storage.take_haul(w.pos)
+		else:
+			storage.reserve(haul[0], haul[1], haul[2])
 	if not haul.is_empty():
-		# Nothing to build: carry loose goods into a storage.
+		# Nothing to build: carry loose goods where they are needed, else
+		# into a storage.
 		w.site = null
 		w.haul = true
 		w.from = haul[0]
@@ -2357,9 +2376,14 @@ func _start_task(w: Worker, task: Array) -> void:
 			w.timer = 3.0
 
 ## Work for a carpenter helping out: a site's tree to fell, a unit a site
-## needs, or loose goods for a storage.
-func _carry_work() -> bool:
-	return construction.has_task(economy) or (storage != null and storage.can_haul())
+## needs, or loose goods to carry on.
+func _carry_work(w: Worker) -> bool:
+	return construction.has_task(economy) or _can_haul(w)
+
+
+## Loose goods to carry on: into a storage, or to a workshop needing them.
+func _can_haul(w: Worker) -> bool:
+	return storage != null and (storage.can_haul() or not _needed_haul(w).is_empty())
 
 
 ## Carries as a helper does (a helper, or a carpenter helping out).
@@ -2541,42 +2565,128 @@ func _carry_off(w: Worker) -> void:
 			_next_cycle(w)
 			return
 	w.carry = y[0]
-	if w.job == Job.MASON and w.workplace != null and _hands_free():
-		w.into = null # (left by the quarry for a helper to carry in: _face_haul)
-		_go(w, St.TO_DROP, _paths.walkable_position(_door(w.workplace)))
-		return
 	_go(w, St.TO_DROP, _drop_point(w, y[1], w.work if y[3] == "camp" else _doors.get("clan_hall", w.work)))
 
 
-## The quarry's master cuts, its helpers carry (the user, 2026-12-22: "quarry
-## should have a master and use some helpers as well for regular production
-## to carry the stones"): while a helper of the place is about, the mason
-## leaves each load by the quarry (_carry_off) and the helpers take it to a
-## storage as their regular work - every other round of theirs, the sites'
-## needs in between (_carry_cycle). No helper about: he carries it himself.
-const FACE_REACH := 4.0
-var _hauled_face := {} # (Worker -> their last round was the quarry's)
+## Producers leave what they make by their workplace and the helpers carry it
+## on when there is nothing to build or mend (the user, 2026-12-23: "a lower
+## prio job for helper where they carry produced goods to storage or to where
+## they are needed. The producers only do that themselves if produced goods
+## stack up"): with STACK_UP units of it lying there a producer takes their
+## load to the storage themselves - so too when a storage is hardly farther
+## than the workplace (LEAVE_DETOUR, m).
+const STACK_UP := 9
+const LEAVE_DETOUR := 4.0
+## Goods this near a workplace's door lie by it.
+const LEFT_REACH := 4.0
 
 
-func _hands_free() -> bool:
-	for h in _workers:
-		if h.job == Job.HELPER and h.craft == "" and h.health > 0.0 \
-				and h.state not in [St.DOWN, St.CARRIED, St.TO_STORY, St.STORY]:
-			return true
-	return false
+## Whether `w`'s load of `res` is set down by their workplace, for a helper
+## to carry on. (No storage has room for it: they lie there too, until they
+## stack up.)
+func _leaves_here(w: Worker, res: String) -> bool:
+	if storage == null or w.workplace == null or not is_instance_valid(w.workplace.node) or not Buildings.STORED.has(res):
+		return false
+	var door := _door(w.workplace)
+	var store := storage.storage_with_room(w.pos, res)
+	if store != null and w.pos.distance_to(Storage.door(store)) <= w.pos.distance_to(door) + LEAVE_DETOUR:
+		return false
+	return storage.lying(res, door, LEFT_REACH) < STACK_UP
 
 
-## A helper's load of stone lying by one of the quarries (Storage.take_haul),
-## unless their last round was one ([] then, or none lies there).
-func _face_haul(w: Worker) -> Array:
-	if w.job != Job.HELPER or storage == null or bool(_hauled_face.get(w, false)):
-		return []
+## What workshop `b` could use now, less what helpers are bringing already
+## (_coming): good -> units. A forge the materials of this tool and the next,
+## a boatyard what the boat in progress lacks, a carpenter's workshop making
+## arms the wood for one more. {} if nobody works there.
+func _wanted(b: PlacedBuilding) -> Dictionary:
+	var out := {}
+	var craft := Buildings.craft_of(b.def_id)
+	if craft not in ["smith", "boatwright", "carpenter"] or not _standing(b) \
+			or not _workers.any(func(o: Worker) -> bool: return o.workplace == b and o.craft == craft):
+		return out
+	match craft:
+		"smith":
+			if not _forge_full(b):
+				var cost: Dictionary = _forge_good(b).cost
+				for r: String in cost:
+					out[r] = 2 * int(cost[r]) - int(_forge(b).get(r, 0))
+		"boatwright":
+			var order: Dictionary = boat_orders.get(b, {})
+			if int(order.get("queued", 0)) > 0:
+				for r: String in order.need:
+					out[r] = int(out.get(r, 0)) + 1
+		"carpenter":
+			if bench_of(b) != "":
+				out["wood"] = int(BENCH[bench_of(b)].wood) - int(_bench(b).get("spare", 0))
+				if BENCH[bench_of(b)].get("single", false):
+					out["wood"] = int(out["wood"]) - int(_bench(b).wood) # (just the one)
+	for r: String in out.keys():
+		out[r] = int(out[r]) - _coming(b, r)
+		if int(out[r]) <= 0:
+			out.erase(r)
+	return out
+
+
+## Units of `res` helpers are bringing to workshop `b`.
+func _coming(b: PlacedBuilding, res: String) -> int:
+	var n := 0
+	for o in _workers:
+		if o.haul and o.into == b and o.res == res:
+			n += o.haul_n
+	return n
+
+
+## Loose goods a workshop needs, the nearest to `w`: [Pile, good, units,
+## workshop] (as Storage.take_haul), nothing reserved yet - or [].
+func _needed_haul(w: Worker) -> Array:
+	var best := []
+	var best_d := INF
+	if storage == null:
+		return best
 	for b in town.buildings():
-		if b.def_id == "quarry" and is_instance_valid(b.node):
-			var haul := storage.take_haul(w.pos, _paths.walkable_position(_door(b)), FACE_REACH)
-			if not haul.is_empty():
-				return haul
-	return []
+		var wants := _wanted(b)
+		for r: String in wants:
+			var pile := storage.nearest_pile(r, w.pos)
+			if pile != null and w.pos.distance_to(pile.pos) < best_d:
+				best_d = w.pos.distance_to(pile.pos)
+				best = [pile, r, mini(Storage.HAUL_LOAD, mini(pile.available(r), int(wants[r]))), b]
+	return best
+
+
+## A helper's load reaches the workshop that needed it: out of the stock and
+## in, as far as it can still use it; the rest lies loose there.
+func _hand_in(w: Worker) -> void:
+	var b := w.into
+	var res := w.carry
+	var n := 0
+	var activity := ""
+	if b != null and _standing(b):
+		var most := mini(w.haul_n, economy.amount(res))
+		match Buildings.craft_of(b.def_id):
+			"smith":
+				var f := _forge(b)
+				n = clampi(2 * int((_forge_good(b).cost as Dictionary).get(res, 0)) - int(f.get(res, 0)), 0, most)
+				f[res] = int(f.get(res, 0)) + n
+				activity = "Forge"
+			"boatwright":
+				var order: Dictionary = boat_orders.get(b, {})
+				if int(order.get("queued", 0)) > 0:
+					n = mini((order.need as Array).count(res), most)
+					for i in n:
+						(order.need as Array).erase(res)
+					order.got[res] = int(order.got.get(res, 0)) + n
+					order.delivered = int(order.delivered) + n
+				activity = "Boatbuilding"
+			"carpenter":
+				if res == "wood":
+					var k := _bench(b)
+					n = most
+					k["spare"] = int(k.get("spare", 0)) + n
+					activity = _bench_item(k).capitalize()
+	if n > 0:
+		economy.take(res, n, false, activity)
+	if n < w.haul_n:
+		storage.drop_loose(res, w.haul_n - n, w.pos)
 
 
 ## Arrived with a load: bend down and set it on the ground (PUT), facing
@@ -2632,7 +2742,10 @@ func _set_down(w: Worker) -> void:
 	if _carries(w) and w.haul:
 		# Hauled into the storage (w.haul stays set until standing up: no
 		# hammering).
-		storage.put_away(w.into, w.carry, w.haul_n, w.pos)
+		if w.into != null and not Buildings.is_storage(w.into.def_id):
+			_hand_in(w) # (at the workshop that needed it)
+		else:
+			storage.put_away(w.into, w.carry, w.haul_n, w.pos)
 		w.into = null
 	elif _carries(w):
 		if construction.alive(w.site):
@@ -2816,6 +2929,8 @@ func _wall_walked(w: Worker) -> void:
 		if s.plan or s.hurt > 0.0:
 			if s.plan:
 				village.palisades.set_stake(s)
+			elif village.palisades.under_ram(s.p):
+				village.palisades.struck = true # (a ram at it: ordered mended again later)
 			else:
 				village.palisades.mend_stake(s)
 			if w.run_up % WALL_KNOCK == 0:
@@ -3036,6 +3151,8 @@ func _boat_task(w: Worker) -> bool:
 		var src: Array = storage.source(res, w.pos, w.work) if storage and Buildings.STORED.has(res) else []
 		if src.is_empty() and (storage and Buildings.STORED.has(res) or economy.amount(res) <= 0):
 			continue
+		if need.count(res) <= _coming(w.workplace, res):
+			continue # (helpers are bringing the rest of it)
 		need.remove_at(i)
 		w.boat = true
 		w.res = res
@@ -3735,7 +3852,7 @@ func _smith_task(w: Worker) -> bool:
 		return false
 	for r: String in cost:
 		var need := int(cost[r]) - int(f.get(r, 0))
-		if need <= 0:
+		if need <= 0 or need <= _coming(b, r): # (in, or helpers are bringing it)
 			continue
 		var src: Array = storage.source(r, w.pos, w.work, need) if storage and Buildings.STORED.has(r) else []
 		if src.is_empty() and (storage != null or economy.amount(r) < need):
@@ -4096,7 +4213,7 @@ func _smith_line(w: Worker, v: int, line: String) -> String:
 					return "Off to feed the coals." if apprentice and w.forge_step == Yard.STOKE else "Going to the bellows."
 			return line
 		St.TO_DROP:
-			return "Carrying %s to the store." % LOADS.get(w.carry, "a new tool")
+			return "Carrying %s to %s." % [LOADS.get(w.carry, "a new tool"), _drop_place(w)]
 		St.PUT:
 			return "Setting down %s." % LOADS.get(w.carry, "a new tool") if FORGE_GOODS.has(w.carry) else "Setting down the forge's goods."
 		St.CRAFT, St.LEARN:
@@ -4152,6 +4269,11 @@ func bench_of(b: PlacedBuilding) -> String:
 func set_bench(b: PlacedBuilding, item: String) -> void:
 	if not archery or b == null or b.def_id != "carpenter" or (item != "" and not BENCH.has(item)):
 		return
+	if item != "" and BENCH[item].get("single", false):
+		if not ram_out.is_valid():
+			return
+		if _bench(b).makes != item:
+			_bench(b)["then"] = _bench(b).makes
 	_bench(b).makes = item
 	population_changed.emit() # (who builds changed)
 
@@ -4163,7 +4285,8 @@ func _runs_bench(w: Worker) -> bool:
 		and (w.rank != RANK_APPRENTICE or _stands_in(w))
 
 
-## A carpenter whose workshop is switched over to arms: they don't build.
+## A carpenter whose workshop is switched over to arms: they build only in
+## between (BENCH_BUILDS).
 func _at_bows(w: Worker) -> bool:
 	return _runs_bench(w) and bench_of(w.seat) != ""
 
@@ -4176,7 +4299,12 @@ static func _bench_item(k: Dictionary) -> String:
 	return k.item
 
 
-## How many carpenters make arms instead of building.
+## Someone builds only (no arms).
+func free_builder() -> bool:
+	return _workers.any(_builds)
+
+
+## How many carpenters make arms.
 func bowyer_count() -> int:
 	var n := 0
 	for w in _workers:
@@ -4216,6 +4344,10 @@ func _bow_task(w: Worker) -> bool:
 	var item := _bench_item(k)
 	var makes := bench_of(w.seat)
 	var need := int(BENCH[item].wood)
+	if makes == item and int(k.wood) < need: # (wood the helpers brought)
+		var n := mini(need - int(k.wood), int(k.get("spare", 0)))
+		k.wood = int(k.wood) + n
+		k["spare"] = int(k.get("spare", 0)) - n
 	var begun := int(k.wood) >= need
 	var more := makes == item \
 		and (begun or economy.amount("wood") >= need)
@@ -4231,7 +4363,7 @@ func _bow_task(w: Worker) -> bool:
 		w.bow = true
 		_go(w, St.TO_WORKSHOP, w.work, true)
 		return true
-	if not more:
+	if not more or _coming(w.seat, "wood") >= need - int(k.wood):
 		return false
 	var src: Array = storage.source("wood", w.pos, w.work, need) if storage else []
 	if src.is_empty() and storage != null:
@@ -4286,8 +4418,16 @@ func _bow_tick(w: Worker, delta: float) -> void:
 		return
 	k.work = 0.0
 	k.wood = maxi(int(k.wood) - int(good.wood), 0)
-	k.ready = int(k.ready) + 1
 	k.made = int(k.made) + 1
+	if good.get("single", false):
+		if ram_out.is_valid():
+			ram_out.call(w.work)
+		if k.makes == k.item:
+			k.makes = k.get("then", "")
+			population_changed.emit()
+	else:
+		k.ready = int(k.ready) + 1
+	w.build_turns = BENCH_BUILDS
 	_next_cycle(w)
 
 
@@ -4329,8 +4469,9 @@ func _bow_line(w: Worker, v: int) -> String:
 		St.TO_WORKSHOP:
 			return "Carrying wood to the workshop for %s." % one if w.carry != "" else "Going to the workbench."
 		St.TO_DROP, St.PUT:
-			return "Bringing new %s to the store." % (w.carry if w.carry != "" else item)
+			return "Bringing new %s to %s." % [w.carry if w.carry != "" else item, _drop_place(w)]
 	return _variant(["Shaping a bow at the workbench.", "Shaving a stave down, bending it, shaving again."] if item == "bows" \
+		else ["Trimming the trunk for a battering ram.", "Rounding off the ram's head."] if item == "rams" \
 		else ["Joining boards for a shield.", "Hammering the rim onto a shield."], v) \
 		+ " (%d%%)" % roundi(clampf(float(k.work) / float(BENCH[item].work), 0.0, 1.0) * 100.0)
 
@@ -4685,10 +4826,9 @@ func _graduate(w: Worker) -> void:
 		order[done] = int(order[done]) + 1
 	var person := w.name
 	var at := w.pos
-	var bed := w.house
-	w.house = null
-	_leave(w, false) # (house_guard announces the population, unchanged)
-	trained.emit(person, at, camp, bed, w.arm)
+	_leave(w, false) # (house_guard announces the population)
+	_relocate_homes() # (one by the fire takes the bed)
+	trained.emit(person, at, camp, w.arm)
 
 
 func _done_working(w: Worker) -> void:
@@ -5652,6 +5792,8 @@ func _dawn(days: float) -> void:
 ## rest in (null: by the fire)] - their bed (the house's door), else the clan
 ## hall (on its floor), else their own spot by the home fire.
 func _rest_place(w: Worker) -> Array:
+	if w == null: # (a newcomer: no bed yet)
+		return [town.fire_pos if town.fire_pos.is_finite() else town.center, null]
 	if w.house != null and is_instance_valid(w.house.node):
 		return [_door(w.house), w.house]
 	var hall := _hall_building()
@@ -5801,12 +5943,15 @@ func is_down(index: int) -> bool:
 	return w != null and w.state == St.DOWN
 
 
-## Sends `lord` to carry the fallen villager `index` home: he rides up beside
-## them, takes them up across the horse's back (PlayerRider.carry_person)
-## and brings them to their bed - else the clan hall, else the home fire -
-## where they are laid down to rest. Any other order on the way ends it (one
-## he has up is laid down where he is). False if they are not down.
-func carry_home(index: int, lord: PlayerRider) -> bool:
+## Sends `lord` to pick the fallen villager `index` up: he rides up beside them
+## and takes them up across the horse's back (PlayerRider.carry_person), then
+## rides wherever he is sent; in the next village he reaches (`towns`: all of
+## his; empty: only this one) they are laid down to rest (the user, 2026-12-23:
+## "To whereever you go, it's dropped when in the next village you reach").
+## Another village than their own: they live there from then on (move_to), or
+## they'd walk back alone. With one village only, or in one already, he rides
+## for where they rest unless told otherwise. False if they are not down.
+func carry_home(index: int, lord: PlayerRider, towns: Array[Settlement] = []) -> bool:
 	var w := worker(index)
 	if w == null or w.state != St.DOWN or lord == null:
 		return false
@@ -5814,6 +5959,8 @@ func carry_home(index: int, lord: PlayerRider) -> bool:
 	_lord = lord
 	_lord_ward = w
 	_lord_has = false
+	_lord_in = null
+	_lord_towns = towns if not towns.is_empty() else ([town] as Array[Settlement])
 	var away := lord.map_position() - w.pos
 	lord.walk_to(w.pos + (away.normalized() if away.length() > 0.01 else Vector2.RIGHT) * LORD_STAND)
 	_lord_orders = lord.walk_orders
@@ -5821,20 +5968,20 @@ func carry_home(index: int, lord: PlayerRider) -> bool:
 
 
 ## The lord's errand (carry_home), each frame: beside the fallen he takes
-## them up and rides for where they rest; there (or stopped close to it) they
-## are laid down to rest (_rest). Over when he was sent elsewhere or stopped
-## short (one he has up is laid down where he was), or someone else took them
-## up first (or they are gone).
+## them up; in a village he comes to, near where they rest there, or once he
+## stops or rides out again, they are laid down to rest. Over when he was
+## sent elsewhere or stopped short before he had them, was thrown back to the
+## fire (they lie where he was), or someone else took them up first.
 func _lord_errand() -> void:
 	var w := _lord_ward
 	if w == null:
 		return
-	if not is_instance_valid(_lord) or not _workers.has(w) or _lord.walk_orders != _lord_orders:
+	if not is_instance_valid(_lord) or not _workers.has(w):
 		_end_errand()
 		return
 	var here := _lord.map_position()
 	if not _lord_has:
-		if w.state != St.DOWN:
+		if w.state != St.DOWN or _lord.walk_orders != _lord_orders:
 			_end_errand()
 		elif here.distance_to(w.pos) <= LORD_REACH:
 			_lord_take_up(w)
@@ -5845,27 +5992,67 @@ func _lord_errand() -> void:
 		_end_errand() # (thrown back to the fire: they fell off where he was)
 		return
 	_place(w, here) # (carried along, out of sight)
-	var left := here.distance_to(_lord_goal)
-	if left <= LORD_REACH or (not _lord.is_moving() and left <= LORD_REACH * 2.5):
-		_lord.carry_person(null)
-		_lord_ward = null
-		_lord_has = false
+	var t := _village_at(here)
+	if t == null and _lord_in == null:
+		return
+	var to := t if t != null else _lord_in
+	if t == null or to != _lord_in and _lord_in != null or not _lord.is_moving() \
+			or here.distance_to(to.villagers._rest_place(w if to == town else null)[0]) <= LORD_REACH * 2.0:
+		_lord_lay_down(w, _lord_in if _lord_in != null else to)
+		return
+	_lord_in = to
+
+
+## The village of his that `p` is in: by its fire or middle, or right by one
+## of its buildings (null: none).
+func _village_at(p: Vector2) -> Settlement:
+	for t: Settlement in _lord_towns:
+		if p.distance_to(t.center) < VILLAGE_NEAR or t.fire_pos.is_finite() and p.distance_to(t.fire_pos) < VILLAGE_NEAR:
+			return t
+		for b: PlacedBuilding in t.buildings():
+			if is_instance_valid(b.node) and p.distance_to(Vector2(b.node.global_position.x, b.node.global_position.z)) < HOUSE_NEAR:
+				return t
+	return null
+
+
+func _lord_lay_down(w: Worker, t: Settlement) -> void:
+	_lord.carry_person(null)
+	_lord_ward = null
+	_lord_has = false
+	_lord_in = null
+	if t == town:
 		_rest(w)
-	elif not _lord.is_moving():
-		_end_errand()
+		return
+	var n := move_to(w, t.villagers)
+	if n != null:
+		t.villagers._rest(n)
+
+
+## `w` lives with `other`'s people from now on, with their craft - an
+## apprentice whose craft has no master there as its master. Returns them there.
+func move_to(w: Worker, other: Villagers) -> Worker:
+	var rank := w.rank
+	if w.craft != "" and int(other.craft_counts().get(w.craft, {}).get("masters", 0)) == 0:
+		rank = RANK_MASTER
+	var was := [w.name, w.craft, w.pos, w.health, w.taught]
+	_leave(w)
+	var n := other.worker(other.join(was[0], was[1], rank, was[2]))
+	if n != null:
+		n.health = was[3]
+		n.taught = was[4]
+	return n
 
 
 ## The lord takes the fallen `w` up across the horse's back (their sheet's
-## down frame) and rides for where they rest (_rest_place).
+## down frame).
 func _lord_take_up(w: Worker) -> void:
 	w.state = St.CARRIED
 	w.sprite.visible = false
 	_lord_has = true
 	var sheets := w.sheets if not w.sheets.is_empty() else _sheets
 	_lord.carry_person(sheets[""], FRAMES, _rows, _down_row * FRAMES)
-	_lord_goal = _rest_place(w)[0]
-	_lord.walk_to(_lord_goal)
-	_lord_orders = _lord.walk_orders
+	if _lord_towns.size() <= 1 or _village_at(w.pos) == town:
+		_lord.walk_to(_rest_place(w)[0])
 
 
 ## The lord's errand ends: one he has up is laid down where they are (DOWN
@@ -5875,7 +6062,7 @@ func _end_errand() -> void:
 	var had := _lord_has
 	_lord_ward = null
 	_lord_has = false
-	_lord_goal = Vector2.INF
+	_lord_in = null
 	if not had:
 		return
 	if is_instance_valid(_lord):
@@ -5902,7 +6089,7 @@ func _fallen_line(w: Worker, v: int) -> String:
 				"Down and hurt - someone must carry them home."], v)
 		St.CARRIED:
 			if w == _lord_ward:
-				return "Carried home by the lord."
+				return "Carried by the lord to the next village."
 			var bearer := _bearer(w)
 			return "Carried home by %s." % bearer.name if bearer != null else "Carried home."
 		St.FETCH:
@@ -6092,9 +6279,9 @@ func _days_passed() -> float:
 
 ## Food and torch wood (FOOD_PER_DAY, TORCH_WOOD_PER_DAY) for `days` passed:
 ## running consumption (Economy.flowed). Everyone eats and carries a
-## torch: the villagers and the spearmen (population).
+## torch: the villagers and the spearmen (mouths).
 func _upkeep(days: float) -> void:
-	var n := population()
+	var n := mouths()
 	_food_due = _consume("food", _food_due + n * FOOD_PER_DAY * days)
 	_set_hungry(n > 0 and _food_due >= 1.0)
 	hunger_step = 0.0
@@ -6179,21 +6366,21 @@ func burn_wood(at: Vector2, activity := "Fire") -> bool:
 
 
 ## What goes on with good `res` now, for the resource bar's tooltip
-## (ResourceBar.notes): [[text, kind ("info", "warn", "bad")], ...].
+## (ResourceBar.notes): [[text, kind ("info", "warn", "bad"), icon], ...].
 func shortage_notes(res: String) -> Array:
 	var out := []
 	match res:
 		"wood":
 			var kept := promised("wood")
 			if kept > 0:
-				out.append(["Kept for building: %d" % kept, "info"])
+				out.append(["%d kept for building" % kept, "info", "planks"])
 			if not torches_lit:
-				out.append(["Torches out: no wood to spare", "bad"])
+				out.append(["Torches are out", "bad", "torch_out"])
 			elif spare_wood() <= TORCH_KEEP + TORCH_RELIGHT:
-				out.append(["Little to spare: torches go out first", "warn"])
+				out.append(["Torches go out soon", "warn", "torch_lit"])
 		"food":
 			if hungry:
-				out.append(["Hungry: nobody heals, all lose health", "bad"])
+				out.append(["Nobody heals, all lose health", "bad", "heart"])
 	return out
 
 
@@ -7391,10 +7578,15 @@ static func blob_shadow(width: float) -> MeshInstance3D:
 	return mi
 
 
-## Everyone living in the settlement: the villagers and the spearmen. Each
-## takes a bed, so the beds (housing) are the population limit.
+## The settlement's population: its villagers. Soldiers are not counted, they
+## come and go (the user, 2026-12-23) and take no bed. They still eat (mouths).
 func population() -> int:
-	return _workers.size() + _guard_beds.size()
+	return _workers.size()
+
+
+## Everyone the settlement feeds: the villagers and the soldiers living here.
+func mouths() -> int:
+	return _workers.size() + _guards.size()
 
 
 ## The villagers (workers) alone; worker(i) goes up to this.
@@ -7404,34 +7596,26 @@ func villager_count() -> int:
 
 ## The spearmen living in the settlement (house_guard).
 func guard_count() -> int:
-	return _guard_beds.size()
+	return _guards.size()
 
 
 ## Those of them with `arm` (KITS).
 func arm_count(arm: String) -> int:
-	return _guard_beds.keys().filter(func(s: Spearmen.Spearman) -> bool: return s.arm == arm).size()
+	return _guards.filter(func(s: Spearmen.Spearman) -> bool: return s.arm == arm).size()
 
 
-## A spearman moves in (Spearmen): into `bed` (a recruit's own, kept)
-## or else the free one nearest `near` - none if every bed is taken (the dev
-## console's extra ones; he is over the limit then).
-func house_guard(s: Spearmen.Spearman, near: Vector2, bed: PlacedBuilding = null) -> void:
-	if _guard_beds.has(s):
-		return
-	_guard_beds[s] = bed if bed else _take_bed(_free_beds, near)
-	population_changed.emit()
+## A soldier joins the village (Spearmen): it feeds him.
+func house_guard(s: Spearmen.Spearman) -> void:
+	if not _guards.has(s):
+		_guards.append(s)
+		population_changed.emit()
 
 
-## A spearman died: his bed is free for a newcomer.
+## A soldier died, or is not the village's to feed (a story's men).
 func unhouse_guard(s: Spearmen.Spearman) -> void:
-	if not _guard_beds.has(s):
-		return
-	var bed: PlacedBuilding = _guard_beds[s]
-	_guard_beds.erase(s)
-	if bed:
-		_free_beds.append(bed)
-		_relocate_homes() # (one by the fire takes it)
-	population_changed.emit()
+	if _guards.has(s):
+		_guards.erase(s)
+		population_changed.emit()
 
 
 ## Total beds in all housing buildings.
@@ -7469,7 +7653,7 @@ func site_reserved(b: PlacedBuilding, res: String) -> int:
 ## master it is kept for.
 func building_info(b: PlacedBuilding) -> Dictionary:
 	var info := {"job": "", "workers": 0, "max_workers": 0,
-		"residents": 0, "beds": 0 if broken.has(b) else int(BEDS.get(b.def_id, 0)), "crew": [], "people": [], "guards": [], "craft": ""}
+		"residents": 0, "beds": 0 if broken.has(b) else int(BEDS.get(b.def_id, 0)), "crew": [], "people": [], "craft": ""}
 	var helpers := b.def_id == "clan_hall"
 	var craft := Buildings.craft_of(b.def_id)
 	if craft != "":
@@ -7494,56 +7678,60 @@ func building_info(b: PlacedBuilding) -> Dictionary:
 			info.crew.append([i, w.name])
 		if w.house == b:
 			info.people.append([i, w.name])
-	for s: Spearmen.Spearman in _guard_beds:
-		if _guard_beds[s] == b:
-			info.guards.append([s, s.name])
 	info.workers = info.crew.size()
-	info.residents = info.people.size() + info.guards.size()
+	info.residents = info.people.size()
 	return info
 
 
 ## How many carpenters can build (the only ones who do): the masters, and
-## apprentices standing in for a master who is gone.
+## apprentices standing in for a master who is gone. Those making arms count
+## only when nobody else is left to: then they build in between.
 func carpenter_count() -> int:
 	var n := 0
 	for w in _workers:
 		if w.job == Job.CARPENTER and _builds(w):
 			n += 1
-	return n
+	return n if n > 0 else bowyer_count()
 
 
-## Who works where (the HUD's population tooltip): one row per workplace,
-## [place name, job title, [villager names]] - helpers under the clan hall,
-## as in building_info; a craft's specialists under their workplace (title:
-## the craft's name; apprentices marked so), those without one under the
-## home fire - in the order the places were first staffed; the spearmen
-## last.
+## Who is who here, for the HUD's people panel (WorkplacesPanel): one row
+## {building (null: none), craft ("": none), title, who: [[index, name,
+## apprentice]]} per workplace in the order they were first staffed - a craft's
+## people without a workplace in a row of their own, the helpers last ("Helper").
 func roster() -> Array:
-	var rows := {} # workplace (null: helpers; a craft id: its specialists by the fire) -> row
-	for w in _workers:
+	var rows := {} # workplace, craft id (no workplace) or null (helpers) -> row
+	for i in _workers.size():
+		var w := _workers[i]
 		var place: Variant = null if w.job == Job.HELPER else w.workplace
+		if place is PlacedBuilding and not is_instance_valid((place as PlacedBuilding).node):
+			place = null
 		if w.craft != "" and place == null:
 			place = w.craft
 		if not rows.has(place):
-			var where := Buildings.building_name("clan_hall")
-			if place is String:
-				where = "Home fire"
-			elif place != null:
-				var pb: PlacedBuilding = place
-				where = pb.display_name() if is_instance_valid(pb.node) else "Nowhere"
 			var title: String = Buildings.craft_name(w.craft) if w.craft != "" else JOB_TITLES.get(w.job, "Worker")
-			rows[place] = [where, title, []]
-		(rows[place][2] as Array).append(w.name + (" (apprentice)" if w.rank == RANK_APPRENTICE else ""))
+			rows[place] = {"building": place if place is PlacedBuilding else null, "craft": w.craft,
+				"title": title if place != null else "Helper", "who": []}
+		(rows[place].who as Array).append([i, w.name, w.rank == RANK_APPRENTICE])
+	var free: Variant = rows.get(null)
+	rows.erase(null)
 	var out := rows.values()
-	if not _guard_beds.is_empty():
-		var titles := {"spear": "Spearman", "shield": "Shield-bearer", "axe": "Axeman", "bow": "Archer"}
-		for arm: String in titles:
-			var names := []
-			for s: Spearmen.Spearman in _guard_beds:
-				if s.arm == arm:
-					names.append(s.name + (" (veteran)" if s.veteran else ""))
-			if not names.is_empty():
-				out.append(["On guard", titles[arm], names])
+	if free != null:
+		out.append(free)
+	return out
+
+
+## The soldiers living here by arm, as roster's rows: {arm, title, who:
+## [[Spearman, name, nights fought (0: no veteran)]]}.
+func soldier_roster() -> Array:
+	var out := []
+	var titles := {"spear": "Spearman", "shield": "Shield-bearer", "axe": "Axeman", "bow": "Archer"}
+	for arm: String in titles:
+		var who := []
+		for s in _guards:
+			if s.arm == arm:
+				who.append([s, s.name, s.nights if s.veteran else 0])
+		if not who.is_empty():
+			out.append({"arm": arm, "title": titles[arm], "who": who})
 	return out
 
 
@@ -7946,7 +8134,7 @@ func _story(w: Worker, v: int) -> String:
 				line = _variant(["Heading home for the night.", "Walking home as the light fades.", "Done for the day, going home."], v)
 		St.TO_SOURCE:
 			if helper and w.haul:
-				line = "Off to %s to carry %s into the storage." % [storage.place_name(w.from), load]
+				line = "Off to %s to carry %s to %s." % [storage.place_name(w.from), load, _haul_place(w)]
 			elif helper and w.site and w.res == "fell":
 				line = "Off to fell a tree where the new %s will stand." % w.site.building.display_name()
 			elif helper and w.site:
@@ -7992,10 +8180,10 @@ func _story(w: Worker, v: int) -> String:
 			if w.mend != null and w.site == w.mend and w.carry == "":
 				line = "Putting the broken stakes back up." if w.running else "Off to mend %s." % site
 			else:
-				line = "Carrying %s to %s." % [load, "the storage" if w.haul else (site if helper else _drop_place(w))]
+				line = "Carrying %s to %s." % [load, _haul_place(w) if w.haul else (site if helper else _drop_place(w))]
 		St.PUT:
 			if helper and w.haul:
-				line = "Putting %s away in the storage." % load
+				line = "Putting %s down at %s." % [load, _haul_place(w)]
 			elif w.mend != null and w.site == w.mend:
 				line = _variant(["Mending %s." % site, "Working %s into %s." % [load, site]], v) if w.carry != "" \
 					else _variant(["Mending %s." % site, "Patching up %s." % site], v)
@@ -8052,9 +8240,17 @@ func _love_note(w: Worker) -> String:
 	return " In love with %s." % partner.name if partner else ""
 
 
+func _haul_place(w: Worker) -> String:
+	if w.into == null or Buildings.is_storage(w.into.def_id):
+		return "the storage"
+	return "the " + w.into.display_name().to_lower()
+
+
 func _drop_place(w: Worker) -> String:
 	if w.into != null:
 		return "the storage"
+	if w.workplace != null and is_instance_valid(w.workplace.node) and w.target.distance_to(_door(w.workplace)) < 2.0:
+		return "the " + w.workplace.display_name().to_lower() # (left there for the helpers)
 	if w.job != Job.SAWYER and YIELD.has(w.job) and YIELD[w.job][3] == "camp":
 		if w.job == Job.MASON:
 			return "the quarry"

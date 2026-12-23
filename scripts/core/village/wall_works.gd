@@ -154,7 +154,7 @@ static func _wanted(s: Palisades.Stake) -> bool:
 ## By day each breach beaten into a settlement's wall is ordered mended.
 func _process(delta: float) -> void:
 	_in -= delta
-	if _in > 0.0 or walls == null or not walls.struck or land.heat().night > DARK:
+	if _in > 0.0 or walls == null or not walls.struck or walls.under_ram() or land.heat().night > DARK:
 		return
 	_in = EVERY
 	var held := {}

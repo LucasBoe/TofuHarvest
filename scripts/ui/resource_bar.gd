@@ -5,12 +5,13 @@ extends PanelContainer
 ## flash on change. Beside each amount its net change per in-game day, in
 ## brackets: production minus running consumption averaged over the last day.
 ## The tooltip lists daily production and upkeep by activity, then net.
+## With many goods on show the bar closes up to stay on the screen (_fit).
 ## Anything else in the stock (intermediate goods like planks) is not shown.
 ## Beside the population a people strip: first the helpers (a bare-headed
 ## figure: free villagers who fetch what the builders need), then per craft
 ## (Buildings.CRAFTS) a little figure in the clan's tunic and the craft's
 ## hat, its masters and "+n" apprentices - a 0 in red while a workplace of
-## that craft stands without a master; its tooltip names them.
+## that craft stands without a master. Who they all are: WorkplacesPanel.
 
 const ICON_DIR := "res://sprites/icons/icon_%s.png"
 ## Resources whose icon file has a different name.
@@ -96,8 +97,12 @@ const FIGURE_HAT_COLORS := {
 	"G": Color8(74, 70, 70), "J": Color8(104, 100, 98),
 }
 
-## Native tooltips are plain text; resource entries supply a compact rich label.
+## Native tooltips are plain text; the bar's entries supply a compact rich
+## label: BBCode, with {name} for an icon (ICON_DIR; {} an empty one, so rows
+## line up) and {@craft} for a craft's figure ({@}: a helper's).
 class TooltipEntry extends HBoxContainer:
+	var bar: ResourceBar
+
 	func _make_custom_tooltip(for_text: String) -> Object:
 		var panel := PanelContainer.new()
 		panel.theme_type_variation = "TooltipPanel"
@@ -110,37 +115,58 @@ class TooltipEntry extends HBoxContainer:
 		label.add_theme_font_override("normal_font", get_theme_font("font", "TooltipLabel"))
 		label.add_theme_font_size_override("normal_font_size", get_theme_font_size("font_size", "TooltipLabel"))
 		label.add_theme_color_override("default_color", UIPalette.TEXT)
-		label.text = for_text
+		var at := 0
+		for m in _icon_mark().search_all(for_text):
+			label.append_text(for_text.substr(at, m.get_start() - at))
+			label.add_image(bar.picture(m.get_string(1)), 0, 0, Color.WHITE, INLINE_ALIGNMENT_CENTER)
+			label.append_text(" ")
+			at = m.get_end()
+		label.append_text(for_text.substr(at))
 		panel.add_child(label)
 		return panel
 
 
-## The villager count clicked (`at`: where it is on screen) - the
-## workplaces list opens below it (WorkplacesPanel).
+	static func _icon_mark() -> RegEx:
+		return RegEx.create_from_string("\\{(@?\\w*)\\}")
+
+
+## The villager count or the people strip clicked (`at`: people_rect) - the
+## people panel stays open below it (WorkplacesPanel, which opens as the
+## mouse rests there).
 signal population_pressed(at: Rect2)
 
 var economy: Economy
 ## The game clock the rates go by (set by Main; without it they stand still).
 var clock: DayNightCycle
-## Who works where, for the population tooltip: returns rows [place, job
-## title, [names]] (Villagers.roster; set by Main).
-var roster: Callable
 ## What goes on with a good now, for its tooltip: (res) -> [[text, kind
-## ("info", "warn", "bad")], ...] (Villagers.shortage_notes: wood kept for
+## ("info", "warn", "bad"), icon], ...] (Villagers.shortage_notes: wood kept for
 ## building, torches out, hunger; set by Main). Unset: none.
 var notes: Callable
-## What running out of a good does (the tooltip says it while the good is
-## low or gone; the user, 2026-12-15). Goods not listed: OUT_OTHER.
+## What running out of a good does, [icon, words] (the tooltip says it while
+## the good is low or gone; the user, 2026-12-15). Goods not listed: OUT_OTHER.
 const OUT := {
-	"food": "everyone goes hungry and loses health",
-	"wood": "the torches go out, then the fire burns down (wood for building is kept)",
-	"tools": "tool work at half speed",
-	"ore": "the smith makes no tools",
-	"bows": "no new archers",
-	"shields": "no new shield-bearers",
-	"battle_axes": "no new axemen",
+	"food": ["heart", "all lose health"],
+	"wood": ["charcoal", "the fire burns down"],
+	"tools": ["tools", "work at half speed"],
+	"ore": ["tools", "no new tools"],
+	"bows": ["bows", "no new archers"],
+	"shields": ["shields", "no new shield-bearers"],
+	"battle_axes": ["battle_axes", "no new axemen"],
 }
-const OUT_OTHER := "building sites that need it wait"
+const OUT_OTHER := ["planks", "building waits"]
+## The tooltips' icons for what is no workplace (those: WorkplacesPanel.PRODUCT).
+const ACTIVITY_ICON := {
+	"Meals": "bread", "Torches": "torch_lit", "Fire": "charcoal", "Boatbuilding": "big_boat",
+	"Building": "planks", "Clearing sites": "trees", "Clan Hall": "villagers",
+	"Bows": "bows", "Shields": "shields",
+}
+## How the bar fits the view (_fit): every good with room for its longest
+## numbers; closer together, no spare room; the daily rates left out too
+## (the tooltips have them).
+enum Room { FULL, TIGHT, NO_RATES }
+const ROW_GAP := [7, 5, 5]
+## Pixels to spare before the bar takes a roomier step again (no flicker).
+const FIT_SPARE := 16.0
 ## The specialists for the people strip: returns craft id -> {masters,
 ## apprentices, empty, names} (Villagers.craft_counts; set by Main). Unset:
 ## no strip.
@@ -153,6 +179,11 @@ var helpers: Callable
 var _strip := {}
 ## Figure textures per craft (_figure).
 var _figures := {}
+## The step the bar is at (Room).
+var _room := Room.FULL
+## Tooltip icons by name (_tip_image), and activity -> icon (_activity_icon).
+var _tip_images := {}
+static var _place_icons := {}
 var _row: HBoxContainer
 var _right: HBoxContainer
 ## resource -> {label, tween, box; resources also: net (label), flows:
@@ -259,7 +290,6 @@ func _process(_delta: float) -> void:
 	if Time.get_ticks_msec() >= _next_refresh:
 		_next_refresh = Time.get_ticks_msec() + FLOW_REFRESH_MS
 		_update_flows()
-		_update_population_tip()
 		_update_crafts()
 
 
@@ -336,48 +366,113 @@ func _update_flows() -> void:
 		var net_l: Label = e.net
 		if worn.is_empty():
 			net_l.text = "(%s%d)" % ["+" if net > 0 else "", net]
-			net_l.visible = net != 0
+			e.has_net = net != 0
 			net_l.add_theme_color_override("font_color", UIPalette.HP if net > 0 else UIPalette.XP)
 		else:
 			net_l.text = "(%s)" % _rounded_down(net_f)
-			net_l.visible = absf(net_f) >= WORN_MIN
+			e.has_net = absf(net_f) >= WORN_MIN
 			net_l.add_theme_color_override("font_color", UIPalette.HP if net_f > 0.0 else UIPalette.XP)
 		e.day_use = used / span + worn_total
 		var lvl := _level(r, economy.amount(r), float(e.day_use))
 		var tween: Tween = e.get("tween")
 		if tween == null or not tween.is_running():
 			_tint(e, lvl)
-		var tip := "%s: %d" % [r.capitalize(), economy.amount(r)]
-		tip += "\n" + _colored("____________", UIPalette.TEXT_DIM)
-		tip += _activity_lines(producers, span, UIPalette.HP, "+")
-		tip += _activity_lines(consumers, span, UIPalette.XP, "-")
+		var rows := _activity_lines(producers, span, UIPalette.HP, "+")
+		rows += _activity_lines(consumers, span, UIPalette.XP, "-")
 		var by_most: Array = worn.keys()
 		by_most.sort_custom(func(x: String, y: String) -> bool: return float(worn[x]) > float(worn[y]))
 		for a: String in by_most:
 			if float(worn[a]) >= WORN_MIN:
-				tip += "\n%s: %s" % [a, _colored(_rounded_down(-float(worn[a])), UIPalette.XP)]
-		var net_color := UIPalette.HP if net > 0 else (UIPalette.XP if net < 0 else UIPalette.TEXT_DIM)
-		tip += "\n" + _colored("____________", UIPalette.TEXT_DIM)
-		if worn.is_empty():
-			tip += "\nNet: " + _colored("%s%d" % ["+" if net > 0 else "", net], net_color)
-		else:
-			var col := UIPalette.TEXT_DIM if absf(net_f) < WORN_MIN else (UIPalette.HP if net_f > 0.0 else UIPalette.XP)
-			tip += "\nNet: " + _colored(_rounded_down(net_f), col)
-		if r == ToolWear.RES:
-			tip += "\n" + _colored("Worn out by work", UIPalette.TEXT_DIM)
+				rows += "\n{%s}%s %s" % [_activity_icon(a), a, _colored(_rounded_down(-float(worn[a])), UIPalette.XP)]
+		var tip := "{%s}%s: %d" % [ICON_FILE.get(r, r), r.capitalize(), economy.amount(r)]
+		if rows != "":
+			var net_text := _rounded_down(net_f) if not worn.is_empty() else "%s%d" % ["+" if net > 0 else "", net]
+			var way := net_f if not worn.is_empty() else float(net)
+			var net_color := UIPalette.TEXT_DIM if absf(way) < WORN_MIN else (UIPalette.HP if way > 0.0 else UIPalette.XP)
+			tip += rows + "\n" + _colored("____________", UIPalette.TEXT_DIM)
+			tip += "\nPer day: " + _colored(net_text, net_color)
 		# What goes on now (wood kept for building, torches out, hunger),
 		# and while low or gone what running out does.
 		var now: Array = notes.call(r) if notes.is_valid() else []
 		for n: Array in now:
-			tip += "\n" + _colored(String(n[0]), {"info": UIPalette.TEXT_DIM, "warn": UIPalette.GOLD}.get(n[1], UIPalette.XP))
-		_alarm(e, now.any(func(n: Array) -> bool: return n[1] == "bad"))
-		if lvl == 2:
-			tip += "\n" + _colored("None left: " + String(OUT.get(r, OUT_OTHER)), UIPalette.XP)
-		elif lvl == 1:
-			tip += "\n" + _colored("Low - at 0: " + String(OUT.get(r, OUT_OTHER)), UIPalette.GOLD)
+			tip += "\n{%s}" % n[2] + _colored(String(n[0]), {"info": UIPalette.TEXT_DIM, "warn": UIPalette.GOLD}.get(n[1], UIPalette.XP))
+		var bad := now.any(func(n: Array) -> bool: return n[1] == "bad")
+		_alarm(e, bad)
+		var out: Array = OUT.get(r, OUT_OTHER)
+		if lvl == 1:
+			tip += "\n{%s}" % out[0] + _colored("At 0: " + String(out[1]), UIPalette.GOLD)
+		elif lvl == 2 and not (bad and r == "food"): # (hunger's note says it already)
+			var words: String = out[1]
+			tip += "\n{%s}" % out[0] + _colored(words[0].to_upper() + words.substr(1), UIPalette.XP)
 		var box: Control = e.box
 		if box.tooltip_text != tip:
 			box.tooltip_text = tip
+	_fit()
+
+
+## The widest step (Room) at which the bar fits the view: with every good on
+## show it would push the speed buttons off the screen.
+func _fit() -> void:
+	var wide := get_viewport_rect().size.x
+	var rest := get_combined_minimum_size().x - _goods_width(_room, true)
+	var step := Room.NO_RATES
+	for s: int in [Room.FULL, Room.TIGHT]:
+		if rest + _goods_width(s) + (FIT_SPARE if s < _room else 0.0) <= wide:
+			step = s as Room
+			break
+	_room = step
+	_row.add_theme_constant_override("separation", ROW_GAP[step])
+	for r: String in Economy.START:
+		var e: Dictionary = _entries.get(r, {})
+		if not e.is_empty():
+			(e.net as Label).visible = step != Room.NO_RATES and bool(e.get("has_net", false))
+			(e.net as Label).get_parent().custom_minimum_size.x = e.width if step == Room.FULL else 0.0
+
+
+## How wide the goods' numbers and the gaps are at `step` (Room), as things
+## stand (worked out, not tried on the bar: it is asked several times a
+## second); `on_bar`: with just the rates it shows this moment.
+func _goods_width(step: Room, on_bar := false) -> float:
+	var sum := 0.0
+	var shown := 0
+	for c in _row.get_children():
+		shown += int((c as Control).visible)
+	for r: String in Economy.START:
+		var e: Dictionary = _entries.get(r, {})
+		if e.is_empty() or not (e.box as Control).visible:
+			continue
+		var w := (e.label as Label).get_minimum_size().x
+		var rate: bool = (e.net as Label).visible if on_bar else step != Room.NO_RATES and bool(e.get("has_net", false))
+		if rate:
+			w += 2.0 + (e.net as Label).get_minimum_size().x
+		sum += maxf(w, e.width) if step == Room.FULL else w
+	return sum + ROW_GAP[step] * maxi(shown - 1, 0)
+
+
+## The icon for activity or workplace `what` in a tooltip ("": none).
+static func _activity_icon(what: String) -> String:
+	if _place_icons.is_empty():
+		for id: String in WorkplacesPanel.PRODUCT:
+			_place_icons[Buildings.building_name(id)] = WorkplacesPanel.PRODUCT[id]
+		_place_icons.merge(ACTIVITY_ICON, true)
+	return _place_icons.get(what, "")
+
+
+## The picture for a tooltip's {mark} (TooltipEntry; the people panel's rows).
+func picture(mark: String) -> Texture2D:
+	if not _tip_images.has(mark):
+		var tex: Texture2D = null
+		if mark.begins_with("@"): # (as wide as the icons, so the rows line up)
+			var fig := _figure(mark.substr(1)).get_image()
+			var img := Image.create_empty(ICON_SIZE, fig.get_height(), false, Image.FORMAT_RGBA8)
+			img.blit_rect(fig, Rect2i(Vector2i.ZERO, fig.get_size()), Vector2i((ICON_SIZE - fig.get_width()) / 2, 0))
+			tex = ImageTexture.create_from_image(img)
+		elif mark != "":
+			tex = UIPalette.icon(ICON_DIR % mark, ICON_SIZE)
+		if tex == null:
+			tex = ImageTexture.create_from_image(Image.create_empty(ICON_SIZE, ICON_SIZE, false, Image.FORMAT_RGBA8))
+		_tip_images[mark] = tex
+	return _tip_images[mark]
 
 
 ## A small red "!" blinking after the good while something bad goes on with
@@ -450,36 +545,22 @@ static func _activity_lines(activities: Dictionary, span := 0.0, color := UIPale
 		if per == 0:
 			continue
 		var amount := "%s%d" % [sign if units > 0 else "", per]
-		text += "\n%s: %s" % [activity, _colored(amount, color if units > 0 else UIPalette.TEXT_DIM)]
+		text += "\n{%s}%s %s" % [_activity_icon(activity), activity, _colored(amount, color if units > 0 else UIPalette.TEXT_DIM)]
 	return text
 
 
-## Population as "people/beds" after the resources (red when no bed is
-## free): `count` everyone, `spearmen` of them on guard (each takes a bed),
-## `archers` of those with a bow, `shields` with a shield, `axes`
-## with an axe.
-func set_population(count: int, beds: int, spearmen := 0, archers := 0, shields := 0, axes := 0) -> void:
+## Population as "people/beds" after the resources: `count` villagers and the
+## `beds` there are (red when none is free). Soldiers are not in it.
+func set_population(count: int, beds: int) -> void:
 	if not _entries.has("population"):
 		var sep := VSeparator.new()
 		_row.add_child(sep)
 		_entries["population"] = _add_entry("population", "villagers")
-		var box: Control = _entries["population"].box
-		box.mouse_filter = Control.MOUSE_FILTER_STOP
-		box.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		box.gui_input.connect(func(ev: InputEvent) -> void:
-			var mb := ev as InputEventMouseButton
-			if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
-				box.accept_event()
-				population_pressed.emit(box.get_global_rect()))
+		_opens_people(_entries["population"].box)
 		_entries["population"].count = count
 	var e: Dictionary = _entries["population"]
 	var label: Label = e.label
 	label.text = "%d/%d" % [count, beds]
-	e.beds = beds
-	e.spearmen = spearmen
-	e.archers = archers
-	e.shields = shields
-	e.axes = axes
 	e.base = UIPalette.XP if count >= beds else UIPalette.TEXT
 	label.add_theme_color_override("font_color", e.base)
 	if not e.has("count"):
@@ -487,12 +568,31 @@ func set_population(count: int, beds: int, spearmen := 0, archers := 0, shields 
 	if count != e.count:
 		_flash(e, count - e.count)
 		e.count = count
-	_update_population_tip()
 	_update_crafts()
 
 
+## `box` belongs to the people panel: no tooltip, a click pins the panel.
+func _opens_people(box: Control) -> void:
+	box.tooltip_text = ""
+	box.mouse_filter = Control.MOUSE_FILTER_STOP
+	box.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	box.gui_input.connect(func(ev: InputEvent) -> void:
+		var mb := ev as InputEventMouseButton
+		if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			box.accept_event()
+			population_pressed.emit(people_rect()))
+
+
+## Where the villager count and the people strip are on screen (one stretch).
+func people_rect() -> Rect2:
+	if not _entries.has("population"):
+		return Rect2()
+	var at := (_entries.population.box as Control).get_global_rect()
+	return at if _strip.is_empty() else at.merge((_strip.box as Control).get_global_rect())
+
+
 ## The people strip (crafts): built right after the population on the first
-## call, then its counts and tooltip whenever they changed.
+## call, then its counts whenever they changed.
 func _update_crafts() -> void:
 	if not crafts.is_valid():
 		return
@@ -504,22 +604,15 @@ func _update_crafts() -> void:
 	if _strip.shown is Dictionary and counts == _strip.shown:
 		return
 	_strip.shown = counts.duplicate(true)
-	var tip := ""
 	if _strip.has("_helpers"):
 		var h: Label = _strip["_helpers"]
 		h.text = str(helper_names.size())
 		h.add_theme_color_override("font_color", UIPalette.TEXT if not helper_names.is_empty() else UIPalette.TEXT_DIM)
-		tip += "Helpers: %s" % ("none" if helper_names.is_empty() else "%d (%s)" % [helper_names.size(), ", ".join(helper_names)])
-		tip += "\n" + _colored("Free hands: they clear the sites and fetch what the builders need.", UIPalette.TEXT_DIM)
-		tip += "\n\n"
-	tip += "Specialists"
-	tip += "\n" + _colored("____________", UIPalette.TEXT_DIM)
 	for c: String in Buildings.CRAFTS:
 		var k: Dictionary = counts.get(c, {})
 		var masters := int(k.get("masters", 0))
 		var learning := int(k.get("apprentices", 0))
 		var empty := int(k.get("empty", 0))
-		var names: Array = k.get("names", [])
 		var lost := masters == 0 and empty > 0
 		var labels: Array = _strip[c]
 		var n: Label = labels[0]
@@ -528,30 +621,14 @@ func _update_crafts() -> void:
 		var plus: Label = labels[1]
 		plus.text = "+%d" % learning
 		plus.visible = learning > 0
-		# "Masons: no master, 1 apprentice (Garrick) - a workplace stands empty"
-		var line := "%ss: " % Buildings.craft_name(c)
-		if masters + learning == 0:
-			line += "none"
-		else:
-			line += "no master" if masters == 0 else "%d %s" % [masters, "master" if masters == 1 else "masters"]
-			if learning > 0:
-				line += ", %d %s" % [learning, "apprentice" if learning == 1 else "apprentices"]
-		if not names.is_empty():
-			line += " (%s)" % ", ".join(names)
-		if lost:
-			line = _colored(line + (" - a workplace stands empty" if empty == 1 else " - %d workplaces stand empty" % empty), UIPalette.XP)
-		tip += "\n" + line
-	var box: Control = _strip.box
-	if box.tooltip_text != tip:
-		box.tooltip_text = tip
 
 
 ## The people strip's controls, after the population (else at the end): a
 ## figure, the masters and the apprentices per craft.
 func _build_strip() -> void:
-	var box := TooltipEntry.new()
+	var box := HBoxContainer.new()
 	box.add_theme_constant_override("separation", 5)
-	box.mouse_filter = Control.MOUSE_FILTER_PASS
+	_opens_people(box)
 	_row.add_child(box)
 	var pop: Dictionary = _entries.get("population", {})
 	if not pop.is_empty():
@@ -619,45 +696,12 @@ func _figure(craft: String) -> Texture2D:
 	return _figures[craft]
 
 
-## Population tooltip: villagers (and spearmen) and beds, then who works
-## where - one line per workplace: "Woodcamp (Woodcutters): Per, Corin".
-func _update_population_tip() -> void:
-	var e: Dictionary = _entries.get("population", {})
-	if e.is_empty():
-		return
-	var guards: int = e.get("spearmen", 0)
-	var text := "Population: %d villagers" % (int(e.count) - guards)
-	if guards > 0:
-		var archers: int = e.get("archers", 0)
-		var shields: int = e.get("shields", 0)
-		var spears := guards - archers - shields - int(e.get("axes", 0))
-		if spears > 0:
-			text += " + %d %s" % [spears, "spearman" if spears == 1 else "spearmen"]
-		if shields > 0:
-			text += " + %d %s" % [shields, "shield-bearer" if shields == 1 else "shield-bearers"]
-		var axes: int = e.get("axes", 0)
-		if axes > 0:
-			text += " + %d %s" % [axes, "axeman" if axes == 1 else "axemen"]
-		if archers > 0:
-			text += " + %d %s" % [archers, "archer" if archers == 1 else "archers"]
-	text += ", %d beds" % e.get("beds", 0)
-	if roster.is_valid():
-		var rows: Array = roster.call()
-		if not rows.is_empty():
-			text += "\n"
-		for row: Array in rows:
-			var names: Array = row[2]
-			text += "\n%s (%s%s): %s" % [row[0], row[1], "s" if names.size() > 1 else "", ", ".join(names)]
-	var box: Control = e.box
-	if box.tooltip_text != text:
-		box.tooltip_text = text
-
-
 func _add_entry(resource: String, icon_name := "") -> Dictionary:
 	# [icon in a tight slot] amount
 	var box := TooltipEntry.new()
+	box.bar = self
 	box.add_theme_constant_override("separation", 3)
-	box.tooltip_text = resource.capitalize()
+	box.tooltip_text = "{%s}%s" % [ICON_FILE.get(resource, resource) if icon_name == "" else icon_name, resource.capitalize()]
 	box.mouse_filter = Control.MOUSE_FILTER_PASS
 	var h := PanelContainer.new()
 	h.theme_type_variation = "IconSlot"
@@ -698,7 +742,8 @@ func _add_flows(e: Dictionary) -> void:
 	vals.add_child(amount)
 	var l := Label.new()
 	vals.add_child(l)
-	vals.custom_minimum_size.x = amount.custom_minimum_size.x + 2 + _text_width(l, "(+00)")
+	e.width = amount.custom_minimum_size.x + 2 + _text_width(l, "(+00)")
+	vals.custom_minimum_size.x = e.width
 	amount.custom_minimum_size.x = 0
 	e.net = l
 	e.flows = []

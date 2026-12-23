@@ -6,7 +6,8 @@ extends Node3D
 ##             down by InstanceFader (LIE) - and a stump stands at its foot;
 ##   2 cut     chopped into logs lying along where the trunk was (the tree
 ##             itself shrinks away);
-##   3 carried off, a log per load, until only the stump is left.
+##   3 carried off, a load at a time (LOADS a log), until only the stump is
+##     left.
 ## Builders clearing a site only fell (phase 1): their trees stay lying for
 ## the woodcutters, who take a felled tree before felling a standing one.
 ## Logs and stumps are one MultiMesh each (two draw calls), refilled when
@@ -16,6 +17,10 @@ extends Node3D
 const LOG_LEN := 0.75
 const MIN_LOGS := 2
 const MAX_LOGS := 4
+## Loads a log gives on average, thinner with each taken (the user,
+## 2026-12-22: "and woo capacity of trees should be x2.5").
+const LOADS := 2.5
+const THINNER := 0.85
 ## Gap left between two logs (the cuts).
 const CUT_GAP := 0.07
 ## Stretch of the fallen tree the logs come from: from this far past the
@@ -38,6 +43,8 @@ class Felled:
 	var lying: Array = []
 	## After the cut: the logs still lying.
 	var logs: Array[Transform3D] = []
+	## Loads left in each of them.
+	var loads: Array[int] = []
 
 	## A point this far along the fallen trunk (share of its height, map space).
 	func along(share: float) -> Vector2:
@@ -167,6 +174,7 @@ func cut(f: Felled) -> bool:
 		var y := z.cross(x).normalized()
 		var basis := Basis(x, y * r, z * r) * Basis(Vector3.RIGHT, _jitter(key, 9.0, PI))
 		f.logs.append(Transform3D(basis, (a + e) * 0.5))
+		f.loads.append(roundi(LOADS * n * (k + 1) / n) - roundi(LOADS * n * k / n))
 	_refill()
 	return true
 
@@ -191,7 +199,14 @@ func take_log(f: Felled, p: Vector2) -> bool:
 	for i in f.logs.size():
 		var o := f.logs[i].origin
 		if Vector2(o.x, o.z).distance_to(p) < 0.05:
+			f.loads[i] -= 1
+			if f.loads[i] > 0:
+				var b := f.logs[i].basis # (along x: the log's length)
+				f.logs[i].basis = Basis(b.x, b.y * THINNER, b.z * THINNER)
+				_refill()
+				return true
 			f.logs.remove_at(i)
+			f.loads.remove_at(i)
 			if f.logs.is_empty():
 				_felled.erase(f)
 			_refill()

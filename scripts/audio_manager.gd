@@ -294,6 +294,11 @@ func _on_struck(kind: String, pos: Vector2) -> void:
 			_knock(pos, randf_range(2.1, 2.5), HAMMER_DB - 3.0)
 		"put":
 			_knock(pos, randf_range(0.7, 0.85), HAMMER_DB - 2.0)
+		"ram": # (a battering ram lands: deep, with the wood's crack over it)
+			_knock(pos, randf_range(0.42, 0.48), HAMMER_DB + 3.0)
+			_knock(pos, randf_range(0.8, 0.95), HAMMER_DB - 2.0)
+		"thud": # (its trunk falls to the ground)
+			_knock(pos, randf_range(0.5, 0.58), HAMMER_DB - 1.0)
 
 
 ## A smith's hammer on the anvil at map position pos (Chapter I's smithy,

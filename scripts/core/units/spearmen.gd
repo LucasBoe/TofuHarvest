@@ -8,8 +8,8 @@ extends Node3D
 ## (Monsters.spear). They are people the monsters go for too: they have
 ## health (a bar while hurt; healing faster in the fire's warmth; at 0 a
 ## spearman dies) and carry a torch at night in the other hand, lighting a
-## small circle like a villager's. Each holds a bed in the village
-## (Villagers.house_guard) and counts toward its population limit. STARTING of them guard the player at
+## small circle like a villager's. The village feeds them
+## (Villagers.house_guard); they take no bed and are not in its population. STARTING of them guard the player at
 ## first; select one (left click) and right-click a building or someone to
 ## give him a new charge (assign; Shift: all of them).
 ##
@@ -63,8 +63,9 @@ extends Node3D
 ## as a badge (badge_texture) on his card.
 ##
 ## Each arm has its own trait. Spearmen reach farther (SPEAR_REACH), no more.
-## Shield-bearers (Spearman.shield; a sword and a big shield) are very slow
-## (PACE), feel little of an arrow (RANGED_ARMOR) and catch those flying past
+## Shield-bearers (Spearman.shield; a sword and a big shield) march with the
+## shield slung on their back, as fast as a spearman; near a fight they raise
+## it (Spearman.raised, _ready_shield) and are very slow (PACE). They feel little of an arrow (RANGED_ARMOR) and catch those flying past
 ## them at others (catch_arrow). Axemen (Spearman.axe) are fast, break
 ## shields (MATCH) and swing all round: every enemy within SWING takes the
 ## blow (swept). Archers hit hard from afar, are hurt more hand to hand
@@ -146,6 +147,17 @@ const SHIELD_SHY := 8.0
 const SMASH := 2
 const SHIELD_PX := Vector2i(6, 10)
 const SHIELD_AT := Vector2i(7, 3)
+## Slung on his back (_slung_image): its corner in the frame. Raised with a
+## foe this near (farther than any archer shoots), till CALM_AFTER seconds
+## without one. Both sides'.
+const SLUNG_AT := Vector2i(0, 5)
+## Behind him, in his shadow: each colour of the shield -> its shade, only
+## colours the characters wear (the user, 2026-12-23): his own, the deep
+## violet of Harl's cloak and the archers' dark leather for the lowest.
+const SLUNG_SHADES := {"b8296d": "842178", "842178": "3a2e68", "5c5e6e": "3e404c", "ccd0dc": "8a8c9a", "8a8c9a": "5c5e6e",
+	"c8962c": "8a5a1c", "8a5a1c": "54341e", "3c3840": "33303a", "a09aa4": "6a6470", "6a6470": "3c3840"}
+const RAISE_NEAR := 14.0
+const CALM_AFTER := 3.0
 ## The pace of each arm (of a spearman's; unlisted: the same), and what its
 ## blows or arrows do to each other arm (times FOE_DAMAGE, ARROW_DAMAGE;
 ## unlisted: once). Both sides' soldiers - Chapter I's outlaws have no arm.
@@ -360,13 +372,24 @@ const SPARED_WOUNDED := 0.25
 const FALL_BACK := 7.0
 const HOLD_BACK := 14.0
 ## In a fight the men keep room: this far from the man they fight, and from
-## one another (as the screen shows it: FightMotion.apart), stepping apart at ROOM_PUSH a second. Of the
+## one another (as the screen shows it: FightMotion.apart), stepping apart at
+## most at ROOM_PUSH a second, PART of the way that is missing. Of the
 ## rivals' soldiers, one others of them already go for counts SPREAD farther.
 const FOE_ROOM := 1.25
-const ROOM := 1.0
+const ROOM := 1.3
 ## ...and from any enemy, as the screen shows it.
-const FOE_APART := 0.95
-const ROOM_PUSH := 1.8
+const FOE_APART := 1.1
+const ROOM_PUSH := 3.2
+const PART := 8.0
+## Running in, held up by those before him (less than HELD_UP of his way for
+## HELD_FOR s), a man stands and waits for so long (s) instead of shoving.
+const HELD_UP := 0.55
+const HELD_FOR := 0.12
+const HELD_WAIT := Vector2(0.4, 0.8)
+## Pushed by others more than this (m) he does not step up to his man any
+## closer than his blow needs (REACH_SLACK short of his reach).
+const PRESSED := 0.1
+const REACH_SLACK := 0.15
 const SPREAD := 2.0
 ## An enemy this near is at hand: he is fought first, before an archer
 ## shooting from afar (both sides).
@@ -417,6 +440,8 @@ var arrows: Arrows
 var fx: FightFx
 ## The outlaws (set by a level that has them: Chapter1): men he fights.
 var outlaws: Outlaws
+## The battering rams (set by the level; null: none).
+var rams: Rams
 ## Ground speed factor at a map point (like the player's).
 var slow: Callable
 ## Firelight / night amount (0..1, from the day / night cycle): torches burn
@@ -446,6 +471,8 @@ var _aims := PackedFloat32Array()
 ## The sheet row of the work poses (the body's bend row, no spear), and of
 ## the one at rest (lying; _lie_h: its height in pixels).
 var _bend_row := 0
+## The walk with his hands free, a shield on his back (marching; Rams).
+var _march_row := 0
 var _lie_row := 0
 var _climb_row := 0
 var ropes: ClimbRopes
@@ -467,13 +494,16 @@ class Spearman:
 	## Aboard a boat (Boats): where he stands on it now (world, his feet);
 	## while valid he goes where the boat goes and does nothing else.
 	var ride: Callable
+	## The battering ram he helps carry (Rams: it moves him, he does nothing
+	## else); null: none. Any order to him alone and it is laid down.
+	var haul: Rams.Ram
 	var name := ""
 	## What he guards: a PlacedBuilding, the PlayerRider, a
 	## Villagers.Worker or another Spearman - or the Nests.Nest he
 	## attacks (then `before`: whom he guarded before, to go back to).
 	var charge: Object
 	var before: Object
-	## The settlement's people he is housed with: his bed, food and torches.
+	## The settlement's people he is housed with: his food and torches.
 	var folk: Villagers
 	## His spot's direction around the charge.
 	var angle := 0.0
@@ -507,6 +537,13 @@ class Spearman:
 	var hold := false
 	## Seconds he has kept behind a shield-bearer for this foe (WAIT_MOST).
 	var wait_t := 0.0
+	## Held up running in (HELD_UP): for how long, how long he waits yet, and
+	## where he stood before this frame's step.
+	var held_t := 0.0
+	var held_wait := 0.0
+	var step_from := Vector2.ZERO
+	## The others are too close (PRESSED).
+	var pressed := false
 	## `prey` was given him (hunt): chased while it lives, diving or not.
 	var hunted := false
 	var struck := false
@@ -570,6 +607,10 @@ class Spearman:
 	## takes a new one at a training camp (_rearm). Blows of an axe it has had.
 	var bare := false
 	var dents := 0
+	## His shield is up (_ready_shield) for so many seconds more; at 0 on his back.
+	var raise_t := 0.0
+	var raised: bool:
+		get: return raise_t > 0.0
 	var axe: bool:
 		get: return arm == "axe"
 	## On how many nights he fought (_fought), and the last of them.
@@ -630,7 +671,7 @@ func spawn_defaults(charge: Object, at: Vector2) -> void:
 
 ## Dev: a man of `arm` standing at `at`, guarding nobody.
 func post(at: Vector2, arm := "spear") -> Spearman:
-	return _spawn(null, at, 0.0, "", null, arm)
+	return _spawn(null, at, 0.0, "", arm)
 
 
 ## Dev: one more spearman next to `at`, guarding `charge` beside the others
@@ -642,13 +683,13 @@ func recruit(charge: Object, at: Vector2) -> void:
 
 ## Dev: one more man of `arm` next to `at`, guarding `charge`.
 func recruit_arm(charge: Object, at: Vector2, arm: String) -> void:
-	var s := _spawn(charge, at + Vector2.from_angle(_rng.randf() * TAU) * GUARD_DIST, 0.0, "", null, arm)
+	var s := _spawn(charge, at + Vector2.from_angle(_rng.randf() * TAU) * GUARD_DIST, 0.0, "", arm)
 	assign(_men.find(s), charge)
 
 
 ## One more archer next to `at`, guarding `charge` beside the others there.
 func recruit_archer(charge: Object, at: Vector2) -> void:
-	var s := _spawn(charge, at + Vector2.from_angle(_rng.randf() * TAU) * GUARD_DIST, 0.0, "", null, "bow")
+	var s := _spawn(charge, at + Vector2.from_angle(_rng.randf() * TAU) * GUARD_DIST, 0.0, "", "bow")
 	assign(_men.find(s), charge)
 
 
@@ -658,16 +699,15 @@ func _folk_for(o: Object) -> Villagers:
 
 
 ## A villager trained at a training camp joins (Villagers.trained): a
-## new man of `arm` (Villagers.KITS) with their name (and their bed) at `at`, guarding the camp
+## new man of `arm` (Villagers.KITS) with their name at `at`, guarding the camp
 ## beside any others there.
-func enlist(person: String, at: Vector2, camp: Object, bed: PlacedBuilding = null, arm := "spear") -> void:
-	var s := _spawn(camp, at, 0.0, person, bed, arm)
+func enlist(person: String, at: Vector2, camp: Object, arm := "spear") -> void:
+	var s := _spawn(camp, at, 0.0, person, arm)
 	assign(_men.find(s), camp)
 
 
-## A new spearman at `at` (named `person`, else a new name), moving into
-## `bed` - else the free one nearest `at`.
-func _spawn(charge: Object, at: Vector2, angle: float, person := "", bed: PlacedBuilding = null,
+## A new spearman at `at` (named `person`, else a new name).
+func _spawn(charge: Object, at: Vector2, angle: float, person := "",
 		arm := "spear") -> Spearman:
 	var s := Spearman.new()
 	s.arm = arm
@@ -691,9 +731,9 @@ func _spawn(charge: Object, at: Vector2, angle: float, person := "", bed: Placed
 	_men.append(s)
 	if arm != "spear":
 		dress(_men.size() - 1, SHIELD_LOOK if s.shield else AXE_LOOK if s.axe else ARCHER_LOOK)
-	s.folk = _folk_for(bed if bed else charge)
+	s.folk = _folk_for(charge)
 	if s.folk:
-		s.folk.house_guard(s, at, bed)
+		s.folk.house_guard(s)
 	return s
 
 
@@ -800,6 +840,10 @@ func send(indices: Array, to: Vector2, hold := false) -> void:
 	var front: Array = men.filter(func(s: Spearman) -> bool: return not s.archer)
 	men = front + men.filter(func(s: Spearman) -> bool: return s.archer)
 	var rows := ceili(men.size() / float(ROW_MOST))
+	# (Up the screen men need more ground between them to be told apart.)
+	var cam := get_viewport().get_camera_3d()
+	var wide := maxf(ROW_GAP, FightMotion.ground_for(across, ASIDE, cam))
+	var deep := maxf(ROW_GAP, FightMotion.ground_for(ahead, ASIDE, cam))
 	var placed := {}
 	for r in rows:
 		var row: Array = men.slice(r * ROW_MOST, (r + 1) * ROW_MOST)
@@ -807,14 +851,14 @@ func send(indices: Array, to: Vector2, hold := false) -> void:
 		row.sort_custom(func(a: Spearman, b: Spearman) -> bool: return a.pos.dot(across) < b.pos.dot(across))
 		for k in row.size():
 			var post := Post.new()
-			post.at = to + across * (k - (row.size() - 1) * 0.5) * ROW_GAP + ahead * ((rows - 1) * 0.5 - r) * ROW_GAP
+			post.at = to + across * (k - (row.size() - 1) * 0.5) * wide + ahead * ((rows - 1) * 0.5 - r) * deep
 			if paths:
 				post.at = paths.walkable_position(post.at)
 			for back in 6: # (others hold that spot already: behind them)
 				if not _men.any(func(o: Spearman) -> bool: return o != row[k] and o.charge is Post \
 						and (not men.has(o) or placed.has(o)) and (o.charge as Post).at.distance_to(post.at) < ROW_GAP * 0.7):
 					break
-				post.at -= ahead * ROW_GAP
+				post.at -= ahead * deep
 				if paths:
 					post.at = paths.walkable_position(post.at)
 			if paths:
@@ -852,6 +896,7 @@ func assign(index: int, charge: Object, firm := false) -> void:
 	var s := man(index)
 	if s == null or charge == null or charge == s or (firm and s.down): # (no order reaches him)
 		return
+	_let_go(s)
 	# The first spot round it no other guard of it holds (again ordered to
 	# a charge he guards: he keeps his).
 	var slot := _free_slot(charge, s)
@@ -903,6 +948,7 @@ func work(index: int, steps: Array, tag := "") -> void:
 	var s := man(index)
 	if s == null:
 		return
+	_let_go(s)
 	s.task = steps
 	s.task_i = 0
 	s.task_t = 0.0
@@ -960,6 +1006,7 @@ func attack(index: int, foe: Object) -> void:
 func _go_for(s: Spearman, foe: Object) -> void:
 	if s.down:
 		return
+	_let_go(s)
 	s.firm = false
 	s.prey = foe
 	s.hunted = true
@@ -1074,6 +1121,7 @@ func put(index: int, at: Vector2) -> void:
 		return
 	if s.down:
 		_come_to(s)
+	_let_go(s)
 	s.sprite.visible = true
 	s.perch = null
 	s.leaving = false
@@ -1111,6 +1159,45 @@ func step_off(index: int, at: Vector2) -> void:
 	put(index, at)
 
 
+## `s` lends a hand with ram `r` (Rams): what he was at is let go.
+func hitch(s: Spearman, r: Rams.Ram) -> void:
+	put(index_of(s), s.pos)
+	s.firm = false
+	s.hold = false
+	s.charge = null
+	s.before = null
+	s.called_from = null
+	s.haul = r
+
+
+## His hands free again: he holds where he stands.
+func unhitch(s: Spearman) -> void:
+	s.haul = null
+	s.moving = false
+	s.goal = Vector2.INF
+	if s.down or not _men.has(s):
+		return
+	var post := Post.new()
+	post.at = paths.walkable_position(s.pos) if paths else s.pos
+	assign(index_of(s), post)
+
+
+func _let_go(s: Spearman) -> void:
+	if s.haul != null and rams != null:
+		rams.lay_down(s.haul)
+
+
+## On his way to his place at the ram; true once he gets no nearer.
+func haul_walk(s: Spearman, to: Vector2, delta: float) -> bool:
+	if to.distance_to(s.goal) > 0.01:
+		_set_out(s, to)
+	return _follow(s, SPEED, delta)
+
+
+func haul_put(s: Spearman, at: Vector2) -> void:
+	_place(s, at)
+
+
 func riding(index: int) -> bool:
 	var s := man(index)
 	return s != null and s.ride.is_valid()
@@ -1141,12 +1228,18 @@ func _process(delta: float) -> void:
 	for s in _men.duplicate():
 		if s.down:
 			_lie(s, delta)
+		elif s.haul != null:
+			pass # (Rams)
 		elif s.ride.is_valid():
 			s.sprite.position = s.ride.call()
 			s.moving = false
+			if s.archer:
+				_shoot_aboard(s, delta, cam)
 		else:
+			_ready_shield(s, delta)
+			s.step_from = s.pos
 			_think(s, delta, cam)
-			_keep_room(s, delta, cam)
+			_keep_room(s, delta)
 			if s.tends != null: # (he sits up with him: no sleep)
 				s.rest_t = 0.0
 				if s.state == St.GUARD and not s.moving:
@@ -1263,7 +1356,11 @@ func _think(s: Spearman, delta: float, cam: Camera3D) -> void:
 				to = paths.walkable_position(to) if paths else to
 				if to.distance_to(s.goal) > REPLAN:
 					_set_out(s, to)
-				_follow(s, RUN, delta)
+				s.held_wait -= delta
+				if s.held_wait > 0.0:
+					_face(s, at - s.pos) # (no room up there yet)
+				else:
+					_follow(s, RUN, delta)
 			return
 	# Guarding: stand at his spot; set out only when it moved away.
 	var spot: Variant = _spot(s)
@@ -1639,6 +1736,8 @@ func _stab(s: Spearman, delta: float, cam: Camera3D) -> void:
 		var room := room_of(s.arm, arm_of(s.prey)) if s.prey is Outlaws.Outlaw else REACH * 0.7 + (SPEAR_REACH - REACH if s.arm == "spear" and _foe_arm(s.prey) != "" else 0.0) + _girth(s.prey)
 		if s.arm == "spear" and _backed(s):
 			room = maxf(room, SPEAR_REACH - SECOND_ROW + _girth(s.prey)) # (the second row: past the shield)
+		if s.pressed:
+			room = maxf(room, reach_of(s.arm, _arm_vs(s)) + _girth(s.prey) - REACH_SLACK)
 		if not s.archer and s.pos.distance_to(at) > room:
 			# The last step in - never off walkable ground (water, a building).
 			var next := s.pos + (at - s.pos).limit_length(RUN * pace_of(s) * delta)
@@ -1858,30 +1957,73 @@ func _second_row(s: Spearman, x: Spearman, at: Vector2) -> Vector2:
 	return at + back.rotated(ROW_TURN * side) * (SPEAR_REACH - SECOND_ROW + _girth(s.prey))
 
 
-## In a fight, standing: a step apart from the others and from the man he
-## fights where they are too close (never off walkable ground).
-func _keep_room(s: Spearman, delta: float, cam: Camera3D) -> void:
-	if s.state not in [St.CHASE, St.STAB] or not (s.prey is Outlaws.Outlaw) or s.moving:
-		_step_aside(s, delta, cam)
+## Everyone about this frame, our men and the outlaws' (FightMotion.Crowd).
+var _crowd := FightMotion.Crowd.new()
+func crowd() -> FightMotion.Crowd:
+	if _crowd.frame == Engine.get_process_frames():
+		return _crowd
+	_crowd.start(get_viewport().get_camera_3d())
+	for x in _men:
+		if x.perch == null and not x.ride.is_valid() and not x.carried:
+			_crowd.add(x, x.pos, true, x.moving)
+	if outlaws:
+		for o in outlaws.about():
+			_crowd.add(o, o.pos, false, o.moving)
+	return _crowd
+
+
+## In a fight with men: apart from the others and from the man he fights
+## where they are too close (never off walkable ground). Running in he only
+## minds his own side: he goes round those who stand, and held up by them he
+## waits (HELD_UP).
+func _keep_room(s: Spearman, delta: float) -> void:
+	s.pressed = false
+	if s.state not in [St.CHASE, St.STAB] or not (s.prey is Outlaws.Outlaw):
+		s.held_t = 0.0
+		_step_aside(s, delta)
 		return
 	if s.perch != null:
 		return
-	var push := Vector2.ZERO
-	for x in _men:
-		var d := s.pos - x.pos
-		if x != s and FightMotion.apart(d, cam) < ROOM:
-			push += d.normalized() if d.length() > 0.01 else Vector2.from_angle(_men.find(s) * 2.4)
-	for o in outlaws.fighters():
-		var d := s.pos - o.pos
-		if o.soldier and d.length() < 2.0 and d.length() > 0.01 and FightMotion.apart(d, cam) < FOE_APART:
-			push += d.normalized()
-	if _prey_alive(s.prey):
+	var going := s.moving
+	# (From soldiers, that is: outlaws are fought close up, as Chapter I's fight is balanced.)
+	var foes := FOE_APART if not going and (s.prey as Outlaws.Outlaw).soldier else 0.0
+	var push := crowd().part(s, s.pos, true, going, ROOM, foes, s.prey)
+	s.pressed = push.length() > PRESSED
+	if s.state == St.STAB and not s.struck and _prey_alive(s.prey):
+		push = not_back(push, s.pos - (s.prey as Outlaws.Outlaw).pos)
+	if not going and _prey_alive(s.prey):
 		var d := s.pos - (s.prey as Outlaws.Outlaw).pos
 		if d.length() < FOE_ROOM * 0.85: # (a spearman too: he can't hold a man off for good)
-			push += d.normalized()
-	if push.length() < 0.05:
+			push += d.normalized() * (FOE_ROOM - d.length())
+	var most := RUN * pace_of(s) if going else ROOM_PUSH
+	_give(s, push, most, delta)
+	if not going:
 		return
-	var to := s.pos + push.limit_length(1.0) * ROOM_PUSH * delta
+	s.held_t = held(s.held_t, s.pos.distance_to(s.step_from), RUN * pace_of(s) * delta, delta)
+	if s.held_t > HELD_FOR:
+		s.held_t = 0.0
+		s.held_wait = _rng.randf_range(HELD_WAIT.x, HELD_WAIT.y)
+
+
+## Of `push`, for a man winding up his blow at one `off` away from him (from
+## the other to him): none that takes him out of reach again, only round him.
+static func not_back(push: Vector2, off: Vector2) -> Vector2:
+	if off.length() < FOE_ROOM * 0.85:
+		return push
+	var out := off.normalized()
+	return push - out * maxf(push.dot(out), 0.0)
+
+
+## Seconds a man running in has been held up: `went` this frame of `full`.
+static func held(t: float, went: float, full: float, delta: float) -> float:
+	return t + delta if went < full * HELD_UP else maxf(0.0, t - delta)
+
+
+## Gives way by `push` (what is missing), at most `most` m/s.
+func _give(s: Spearman, push: Vector2, most: float, delta: float) -> void:
+	if push.length() < 0.04:
+		return
+	var to := s.pos + (push * minf(PART * delta, 1.0)).limit_length(most * delta)
 	if paths == null or paths.walkable_position(to) == to:
 		_place(s, to)
 
@@ -1889,27 +2031,18 @@ func _keep_room(s: Spearman, delta: float, cam: Camera3D) -> void:
 ## Not in a fight with men: he gives way to others standing or walking too
 ## close, the closer the faster - never so far from his own place that he
 ## would walk back to it, nor off walkable ground.
-func _step_aside(s: Spearman, delta: float, cam: Camera3D) -> void:
+func _step_aside(s: Spearman, delta: float) -> void:
 	if s.perch != null or s.state in [St.POKE, St.DRILL, St.TASK] or _asleep(s) or _camp_trainer(s):
 		return
-	var room := ASIDE_WALK if s.moving else ASIDE
-	var push := Vector2.ZERO
-	for x in _men:
-		if x == s or x.perch != null or x.ride.is_valid():
-			continue
-		var d := s.pos - x.pos
-		var near := FightMotion.apart(d, cam)
-		if near < room:
-			push += (d.normalized() if d.length() > 0.01 else Vector2.from_angle(_men.find(s) * 2.4)) * (1.0 - near / room)
-	if push.length() < 0.05:
+	var push := crowd().part(s, s.pos, true, s.moving, ASIDE_WALK if s.moving else ASIDE)
+	if push.length() < 0.04:
 		return
-	var to := s.pos + push.limit_length(1.0) * ASIDE_PUSH * delta
 	if s.state == St.GUARD and not s.trailing:
 		var spot: Variant = _spot(s)
+		var to := s.pos + push.limit_length(ASIDE_PUSH * delta)
 		if spot != null and to.distance_to(spot) > maxf(LEAVE * 0.9, s.pos.distance_to(spot)):
 			return
-	if paths == null or paths.walkable_position(to) == to:
-		_place(s, to)
+	_give(s, push, ASIDE_PUSH, delta)
 
 
 ## His figure in the fight (FightMotion): the thrust's lean toward what he
@@ -1947,6 +2080,35 @@ func _shoot(s: Spearman, cam: Camera3D) -> void:
 			else:
 				monsters.spear(foe, from),
 		func(at: Vector3) -> bool: return outlaws != null and outlaws.catch_arrow(at, foe, from, s))
+
+
+## An archer aboard a boat: he shoots at whatever fights within his range, the
+## one he was sent at first. (He never leaves his place on it.)
+func _shoot_aboard(s: Spearman, delta: float, cam: Camera3D) -> void:
+	s.cooldown -= delta
+	if s.state == St.STAB:
+		_stab(s, delta, cam)
+		return
+	if s.cooldown > 0.0:
+		return
+	var in_range := func() -> bool: return _prey_alive(s.prey) \
+		and s.pos.distance_to(_ground(_prey_body(s.prey, s.pos))) - _girth(s.prey) <= BOW_RANGE
+	if not in_range.call():
+		var m: Object = _diver_near(s, BOW_RANGE) if monsters else null
+		if m == null and outlaws:
+			m = _foe_for(s, BOW_RANGE)
+		if m == null and beasts:
+			m = beasts.fighter_near(s.pos, BOW_RANGE)
+		if m == null:
+			m = _from_above(s)
+		s.prey = m
+		s.hunted = false
+	if in_range.call():
+		_start_stab(s, cam)
+	else:
+		s.prey = null
+		s.cooldown = 0.3 # (another look round then)
+		_stand(s)
 
 
 ## Looses an arrow from his bow at `to` (world; `mark`, `hit`, `stop`: Arrows.shoot).
@@ -2316,6 +2478,7 @@ func _face(s: Spearman, dir: Vector2) -> void:
 
 func _animate(s: Spearman, delta: float, cam: Camera3D) -> void:
 	var asleep := _asleep(s)
+	var walk := (_march_row if s.haul != null or (s.shield and not s.raised) else 0) * FRAMES
 	if s.zz == null and asleep:
 		s.zz = Villagers.sleep_mark()
 		s.sprite.add_child(s.zz)
@@ -2336,12 +2499,12 @@ func _animate(s: Spearman, delta: float, cam: Camera3D) -> void:
 		s.sprite.frame = _bend_row * FRAMES + int(frames[int(s.task_t * float(step[3])) % frames.size()])
 	elif s.moving:
 		s.walk_t += delta * (12.0 if s.state == St.CHASE else 8.0)
-		s.sprite.frame = int(s.walk_t) % FRAMES
+		s.sprite.frame = walk + int(s.walk_t) % FRAMES
 	elif s.state == St.GUARD and _bends_over(s):
 		s.walk_t += delta
 		s.sprite.frame = _bend_row * FRAMES + int(GATHER_FRAMES[int(s.walk_t * 1.5) % GATHER_FRAMES.size()])
 	else:
-		s.sprite.frame = 0
+		s.sprite.frame = walk
 
 
 # ---------------------------------------------------------------------------
@@ -2386,6 +2549,7 @@ func hurt(target: Object, amount: float, from := Vector2.INF, by: Object = null)
 	_fought(s)
 	s.health -= amount * factor(by, s) * (HIGH_GUARD if s.perch != null and by is Outlaws.Outlaw and not (by as Outlaws.Outlaw).archer else 1.0)
 	s.rest_t = 0.0 # (woken: up on his feet)
+	s.raise_t = CALM_AFTER
 	damaged.emit(s.pos)
 	var dir := s.pos - from if from.is_finite() else Vector2.from_angle(_rng.randf() * TAU)
 	if caught:
@@ -2420,7 +2584,24 @@ static func arm_of(x: Object) -> String: # ("sword": a shield-bearer without his
 
 
 static func pace_of(x: Object) -> float:
+	if (x is Spearman and (x as Spearman).shield and not (x as Spearman).raised) \
+			or (x is Outlaws.Outlaw and (x as Outlaws.Outlaw).shield and not (x as Outlaws.Outlaw).raised):
+		return 1.0 # (his shield on his back)
 	return float(PACE.get(arm_of(x), 1.0))
+
+
+## A shield-bearer's shield goes up while he fights, trains, or has a foe
+## fighting or his own prey within RAISE_NEAR; CALM_AFTER later on his back.
+func _ready_shield(s: Spearman, delta: float) -> void:
+	if not s.shield:
+		return
+	s.raise_t = maxf(0.0, s.raise_t - delta)
+	if s.state in [St.STAB, St.POKE, St.DRILL] \
+			or (_prey_alive(s.prey) and s.pos.distance_to(_ground(_prey_body(s.prey, s.pos))) - _girth(s.prey) <= RAISE_NEAR) \
+			or (outlaws and outlaws.fighter_near(s.pos, RAISE_NEAR) != null) \
+			or (beasts and beasts.threat_near(s.pos, RAISE_NEAR)) \
+			or (monsters and _diver_near(s, RAISE_NEAR) != null):
+		s.raise_t = CALM_AFTER
 
 
 ## Shield-bearer s's shield is gone: swallowed by a beast, or smashed
@@ -2514,7 +2695,7 @@ func _stops(motion: FightMotion, at: Vector3, dir: Vector2) -> void:
 
 ## A spearman dies, knocked down along `dir`, and lies there a while
 ## (FightFx.fall; whoever he guarded goes unguarded by him; those
-## guarding him stand watch), his bed free for a newcomer.
+## guarding him stand watch).
 func _die(s: Spearman, dir := Vector2.RIGHT) -> void:
 	var i := _men.find(s)
 	if i < 0:
@@ -2950,6 +3131,10 @@ func describe(index: int) -> Dictionary:
 			else "Laid down to rest. He will be up again soon." if s.mending \
 			else _tended_line(s) if not s.tenders.is_empty() \
 			else "Unconscious. Someone must stay by him for a day - or the lord carries him to a fire, where he is up sooner. Right-click him."
+	elif s.haul != null:
+		text = "On his way to the ram." if s.haul.state == Rams.St.CALLED \
+			else "Swinging the ram!" if s.haul.state == Rams.St.RAMMING \
+			else "Carrying the ram, his hands full. Right-click a building or a palisade to ram it, the trunk to lay it down."
 	elif s.state in [St.CHASE, St.STAB] and s.prey is Outlaws.Outlaw:
 		text = "Fighting an outlaw!"
 	elif s.state in [St.CHASE, St.STAB]:
@@ -3186,6 +3371,8 @@ func _make_sheet(sheet := SHEET, arm := "spear", rival := false) -> void:
 		bend.append([bend_row, f, Vector2i.ZERO, no_spear])
 	_bend_row = rows.size()
 	rows.append(bend)
+	_march_row = rows.size()
+	rows.append(walk.duplicate(true))
 	# Canvas: everything in every frame, the body centered, 1 px for the outline.
 	var lo := Vector2i.ZERO
 	var hi := CELL
@@ -3210,6 +3397,13 @@ func _make_sheet(sheet := SHEET, arm := "spear", rival := false) -> void:
 		_give_axe(rows)
 		poses = [_axe_pose(0.0)]
 	var shield := _shield_image(rival) if arm == "shield" else null
+	if shield == null: # (his hands free: a ram's bearer)
+		for f in FRAMES:
+			rows[_march_row][f] = [ROW_WALK, f, Vector2i.ZERO, no_spear]
+	else:
+		for f in FRAMES: # (his hands free, the sword sheathed under it)
+			rows[_march_row][f] = [ROW_WALK, f, Vector2i.ZERO, no_spear, SLUNG_AT + Vector2i(0, f % 2)]
+	var slung := _slung_image(rival)
 	var half := maxi(maxi(CELL.x / 2 - lo.x, hi.x - CELL.x / 2) + 1, CELL.y / 2 + 3)
 	_fw = half * 2
 	_fh = maxi(hi.y, CELL.y + 2) - lo.y + 2
@@ -3230,8 +3424,10 @@ func _make_sheet(sheet := SHEET, arm := "spear", rival := false) -> void:
 			for im: Image in [img, torch]:
 				if pose.img != null:
 					im.blend_rect(pose.img, Rect2i(0, 0, SPEAR_PX, SPEAR_PX), o + c[2] - pose.grip)
+				if shield != null and r == _march_row:
+					im.blend_rect(slung, Rect2i(Vector2i.ZERO, slung.get_size()), o + c[4])
 				im.blend_rect(npc, Rect2i(c[1] * CELL.x, c[0] * CELL.y, CELL.x, CELL.y), o)
-				if shield != null and c.size() > 4:
+				if shield != null and c.size() > 4 and r != _march_row:
 					im.blend_rect(shield, Rect2i(Vector2i.ZERO, SHIELD_PX), o + c[4])
 			# Torch: a stick held up in the back hand (as the villagers do:
 			# behind the middle of the widest row, the arms).
@@ -3260,7 +3456,8 @@ static func _recoloured(img: Image) -> Image:
 
 ## The rivals' soldiers (Outlaws.spawn_troop), drawn as our men are, in
 ## their own cloth: by `arm`. [texture, rows, lying row, frame
-## width, frame height, the bar's lift, pixels below the feet, bend row].
+## width, frame height, the bar's lift, pixels below the feet, bend row, march row,
+## the sheet with a torch, its tips].
 func rival_sheet(arm: String) -> Array:
 	var key := "rival_" + arm
 	if not _looks.has(key):
@@ -3271,7 +3468,8 @@ func rival_sheet(arm: String) -> Array:
 		_sheet = keep[0]
 		_sheet_torch = keep[1]
 		_tips = keep[2]
-	return [_looks[key][0], _climb_row + 1, _lie_row, _fw, _fh, BAR_LIFT_PX, _feet, _bend_row]
+	return [_looks[key][0], _climb_row + 1, _lie_row, _fw, _fh, BAR_LIFT_PX, _feet, _bend_row, _march_row,
+		_looks[key][1], _looks[key][2]]
 
 
 ## The sheet row whose thrust points nearest to `target` (world) from
@@ -3379,6 +3577,22 @@ static func _shield_image(rival: bool) -> Image:
 	for p: Vector2i in [Vector2i(2, 4), Vector2i(3, 4), Vector2i(2, 5), Vector2i(3, 5)]:
 		img.set_pixelv(p, Color("ccd0dc" if p.y == 4 else "8a8c9a"))
 	return _recoloured(img) if rival else img
+
+
+## The shield slung on his back: lying across it behind him, in shadow (the
+## user, 2026-12-23), its boss lit from above.
+static func _slung_image(rival: bool) -> Image:
+	var img := _shield_image(rival)
+	img.rotate_90(CLOCKWISE)
+	for x in [4, 5]:
+		img.set_pixel(x, 2, Color("a09aa4" if rival else "ccd0dc"))
+		img.set_pixel(x, 3, Color("6a6470" if rival else "8a8c9a"))
+	for y in img.get_height():
+		for x in img.get_width():
+			var c := img.get_pixel(x, y)
+			if c.a > 0.5:
+				img.set_pixel(x, y, Color(String(SLUNG_SHADES[c.to_html(false)])))
+	return img
 
 
 ## A bow as a spear pose (_spear_pose), held at its middle.

@@ -26,7 +26,8 @@ const SHADOW_FULL := 0.5
 
 var _light: OmniLight3D
 var _flicker := FastNoiseLite.new()
-var _t := 0.0
+# (Its own place in the flicker: fires lit at once must not pulse as one.)
+var _t := randf() * 200.0
 ## The flipbooks' frames, the logs settling (FireLook.Beat); its smoke
 ## (lit by night: FireLook.smoke_night) and its logs' and bed's char
 ## (cooling as it burns out).
@@ -34,6 +35,8 @@ var _beat := FireLook.Beat.new()
 var _smoke: CPUParticles3D
 var _chars: Array[ShaderMaterial] = []
 var _halo: MeshInstance3D
+## A burning building's heat, glowing far round it (FireLook.heat).
+var _heat: MeshInstance3D
 var _drift: CPUParticles3D
 ## A burning building's roof frame, beside this node (RoofFrame): its light
 ## jumps by FRAME_FLASH (by day, by night) as a rafter comes down.
@@ -75,6 +78,7 @@ func build(gen: LandGenerator, cell_id: int, at: Vector2, size := 1.0, bare := f
 	_smoke = null
 	_chars.clear()
 	_halo = null
+	_heat = null
 	_drift = null
 	if is_instance_valid(_frame):
 		_frame.queue_free()
@@ -187,7 +191,10 @@ func _process(delta: float) -> void:
 		flash = _frame.flash
 	# Barely noticeable by day, the main light source at night.
 	_light.light_energy = lerpf(0.9, 4.0, night) * f + lerpf(FRAME_FLASH.x, FRAME_FLASH.y, night) * flash
-	FireLook.glow(_halo, night, f + flash)
+	# (Many halos on one spot: their dither adds up to a checkerboard.)
+	FireLook.glow(_halo, night, (f + flash) * (FireLook.share(_heat, 0.8) if _heat else 1.0))
+	if _heat:
+		FireLook.heat_glow(_heat, night, f + flash * 0.3)
 	_drift.emitting = low < 0.5 and _glow >= 1.0 and scale.x > 0.6
 	if _smoke:
 		# (A burning building's black smoke is not dimmed: it is lit by the
@@ -283,6 +290,7 @@ func _blaze(k: float, area: Vector2, yaw: float, rng: RandomNumberGenerator) -> 
 	low.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	low.emission_box_extents = half + Vector3(0.0, 0.05, 0.0)
 	low.position.y = 0.08
+	FireLook.lick(low)
 	holder.add_child(low)
 	for i in BLAZE_CLUMPS:
 		var c := _flames(k * rng.randf_range(0.55, 0.85))
@@ -292,6 +300,7 @@ func _blaze(k: float, area: Vector2, yaw: float, rng: RandomNumberGenerator) -> 
 		c.emission_sphere_radius = 0.25 * k
 		c.position = Vector3(rng.randf_range(-half.x, half.x), 0.15 * k, rng.randf_range(-half.z, half.z))
 		c.color_ramp = _ramp(BLAZE_FLAMES)
+		FireLook.lick(c)
 		holder.add_child(c)
 	_beat.sprites = FireLook.blaze_flames(holder, rng)
 	var sp := _sparks(k)
@@ -308,6 +317,8 @@ func _blaze(k: float, area: Vector2, yaw: float, rng: RandomNumberGenerator) -> 
 	holder.add_child(_drift)
 	_halo = FireLook.halo(maxf(area.x, area.y) * 1.5 + 3.0, 1.0 * k, FireLook.HALO_BLAZE)
 	add_child(_halo)
+	_heat = FireLook.heat(maxf(area.x, area.y) * 3.6 + 16.0, 1.4 * k)
+	add_child(_heat)
 	_frame = RoofFrame.new()
 	_frame.name = "RoofFrame"
 	add_sibling(_frame)

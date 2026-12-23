@@ -67,6 +67,12 @@ var wickets_shut := false
 ## longer (Land.cart_paths). Set before mirror().
 var dear := 1.0
 
+## Worn ways (WornGround) draw walkers: ground worn to a road counts this
+## much less (a share) - so a detour along one is at most that much longer.
+const PULL := 0.25
+## Per grid point: how worn (0..255) its cost was last weighed with.
+var _trod := PackedByteArray()
+
 var _grid := AStarGrid2D.new()
 var _origin := Vector2.ZERO
 var _size := Vector2i.ZERO
@@ -110,6 +116,8 @@ func build(gen: LandGenerator, village: Village, bounds: Rect2, step := STEP,
 	_grid.default_estimate_heuristic = AStarGrid2D.HEURISTIC_OCTILE
 	_grid.update()
 	_truth = null
+	_trod = PackedByteArray()
+	_trod.resize(_size.x * _size.y)
 	_stamp(_grid.region)
 
 
@@ -269,6 +277,52 @@ func _stamp(r: Rect2i) -> void:
 					_mark_wall(shut[i].lerp(shut[i + 1], j / 8.0), wr, r)
 		elif wickets_shut:
 			_shut_wickets(box)
+	# (Stamped as if untrodden: the worn ways weigh in again.)
+	for y in range(r.position.y, r.end.y):
+		for i in range(y * _size.x + r.position.x, y * _size.x + r.end.x):
+			_trod[i] = 0
+	if _overlay != null and _overlay.worn != null and not gates_shut:
+		var w: Node = _overlay.worn
+		for b: int in w.blocks:
+			tread(w.block_rect(b), r)
+
+
+## The ground in `area` (map space; of it the grid points `within`) is worn
+## more or less than before: its points cost up to PULL less for it. Roads
+## are quick already, and fences stay fences.
+func tread(area: Rect2, within := Rect2i()) -> void:
+	if _gen == null or _truth != null or _overlay == null or _overlay.worn == null:
+		return
+	var c0 := ((area.position - _origin) / _step).floor()
+	var c1 := ((area.end - _origin) / _step).ceil()
+	var r := Rect2i(Vector2i(c0), Vector2i(c1 - c0)).intersection(within if within.has_area() else _grid.region)
+	var w: Node = _overlay.worn
+	var bytes: PackedByteArray = w.bytes
+	var res: int = w.res
+	var texel: float = w.TEXEL
+	var off: Vector2 = (_origin - w.origin) / texel
+	var k := _step / texel
+	for y in range(r.position.y, r.end.y):
+		var z0 := int(off.y + (y + 0.25) * k)
+		var z1 := int(off.y + (y + 0.75) * k)
+		if z0 < 0 or z1 >= res:
+			continue
+		for x in range(r.position.x, r.end.x):
+			var x0 := int(off.x + (x + 0.25) * k)
+			var x1 := int(off.x + (x + 0.75) * k)
+			if x0 < 0 or x1 >= res:
+				continue
+			var v := maxi(maxi(bytes[z0 * res + x0], bytes[z0 * res + x1]), maxi(bytes[z1 * res + x0], bytes[z1 * res + x1]))
+			var i := y * _size.x + x
+			var had := _trod[i]
+			if absi(v - had) < 6:
+				continue
+			var c := Vector2i(x, y)
+			var cost := _grid.get_point_weight_scale(c) / (1.0 - PULL * had / 255.0)
+			if cost < GROUND_COST * 0.97 or cost > GROUND_COST * 5.0:
+				continue
+			_trod[i] = v
+			_grid.set_point_weight_scale(c, maxf(cost * (1.0 - PULL * v / 255.0), 1.0))
 
 
 ## The land in `area` (map space) became known: its points not known till

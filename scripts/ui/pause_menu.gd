@@ -14,6 +14,7 @@ const DIM := Color(0.02, 0.015, 0.015, 0.6)
 var _main_page: VBoxContainer
 var _settings_page: VBoxContainer
 var _toggles: VBoxContainer
+var _dim: ColorRect
 var _title: Label
 var _config := ConfigFile.new()
 
@@ -23,11 +24,11 @@ func _init() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	visible = false
 	_config.load(SAVE_PATH) # a missing file just leaves the defaults
-	var dim := ColorRect.new()
-	dim.color = DIM
-	dim.mouse_filter = Control.MOUSE_FILTER_STOP
-	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(dim)
+	_dim = ColorRect.new()
+	_dim.color = DIM
+	_dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	_dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_dim)
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(center)
@@ -80,8 +81,12 @@ func close() -> void:
 
 ## A setting: a 0..1 level under `key` in `section`, shown as a slider with
 ## its percentage; `default` until changed. `apply` runs now with the saved
-## (or default) value, and again whenever it is moved.
-func add_slider(section: String, key: String, label: String, default: float, apply: Callable) -> void:
+## (or default) value, and again whenever it is moved. `text` (value -> words)
+## shows instead of the percentage, with room for `widest`. `live`: moving it
+## clears the dimmed screen, to see what it does. Words need room: then the
+## slider gets a line of its own, as wide as the menu. Returns its row.
+func add_slider(section: String, key: String, label: String, default: float, apply: Callable,
+		text := _percent, widest := "100%", live := false) -> Control:
 	var v: float = _config.get_value(section, key, default)
 	apply.call(v)
 	var row := HBoxContainer.new()
@@ -97,18 +102,68 @@ func add_slider(section: String, key: String, label: String, default: float, app
 	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	s.focus_mode = Control.FOCUS_NONE
-	row.add_child(s)
+	var own_line := text != _percent
+	if own_line:
+		name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	else:
+		row.add_child(s)
 	var pct := Label.new()
-	# Room for "100%" (the slider doesn't shift as the number changes).
-	pct.custom_minimum_size.x = ceilf(pct.get_theme_font("font").get_string_size("100%",
+	# Room for the widest (the slider doesn't shift as the number changes).
+	pct.custom_minimum_size.x = ceilf(pct.get_theme_font("font").get_string_size(widest,
 		HORIZONTAL_ALIGNMENT_LEFT, -1, pct.get_theme_font_size("font_size")).x)
 	pct.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	pct.text = "%d%%" % roundi(v * 100.0)
+	pct.text = text.call(v)
 	row.add_child(pct)
 	s.value_changed.connect(func(nv: float) -> void:
 		apply.call(nv)
-		pct.text = "%d%%" % roundi(nv * 100.0)
+		pct.text = text.call(nv)
+		if live:
+			_dim.color.a = 0.0
 		_config.set_value(section, key, nv)
+		_config.save(SAVE_PATH))
+	if not own_line:
+		_toggles.add_child(row)
+		return row
+	var both := VBoxContainer.new()
+	both.add_theme_constant_override("separation", 0)
+	both.custom_minimum_size.x = 148
+	both.add_child(row)
+	s.custom_minimum_size.y = 12
+	both.add_child(s)
+	_toggles.add_child(both)
+	return both
+
+
+static func _percent(v: float) -> String:
+	return "%d%%" % roundi(v * 100.0)
+
+
+## A setting: one of `options` ([saved as, shown as] each) under `key` in
+## `section`, `default` until changed; `apply` gets what it is saved as.
+func add_choice(section: String, key: String, label: String, options: Array, default: String,
+		apply: Callable, live := false) -> void:
+	var now: String = _config.get_value(section, key, default)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	var name_label := Label.new()
+	name_label.text = label
+	row.add_child(name_label)
+	var pick := OptionButton.new()
+	pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pick.focus_mode = Control.FOCUS_NONE
+	var at := 0
+	for i in options.size():
+		pick.add_item(options[i][1])
+		if options[i][0] == now:
+			at = i
+	pick.select(at)
+	apply.call(options[at][0])
+	row.add_child(pick)
+	pick.item_selected.connect(func(i: int) -> void:
+		apply.call(options[i][0])
+		if live:
+			_dim.color.a = 0.0
+		_config.set_value(section, key, options[i][0])
 		_config.save(SAVE_PATH))
 	_toggles.add_child(row)
 
@@ -148,6 +203,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _show_settings(on: bool) -> void:
 	_settings_page.visible = on
+	_dim.color = DIM
 	_main_page.visible = not on
 	_title.text = "Settings" if on else "Paused"
 

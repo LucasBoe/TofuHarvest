@@ -35,7 +35,7 @@ extends Level
 ##   --seed=<n>             world seed
 ##   --roadtest             build a few roads with simulated clicks
 ##   --time=0..1            time of day (0 midnight, 0.5 noon); pauses the cycle
-##     --run                the clock runs on from there (not paused)
+##     --run                the clock runs on from there (not paused; after --sim too)
 ##   --perf                 print frame time / draw calls / triangles and quit
 ##   --village[=yaw] --zoom=n  frame the village
 ##   --monsters             swamp monsters out now (use with --time=0), view the first
@@ -60,6 +60,9 @@ extends Level
 @onready var map: Land = $Land
 
 var day_night: DayNightCycle
+## The season and weather picked in the settings: looks only.
+const SEASON_LOOK := preload("res://scripts/core/weather/season_look.gd")
+var season_look: SEASON_LOOK
 var zones: Zones
 var zone_ring: ZoneRing
 ## Ghost markers on the free building spots (near the cursor; all with Alt).
@@ -239,6 +242,19 @@ func _level_ready() -> void:
 			return "Ours in crimson, the rivals in mustard. At the cursor: 1 our spearman, 2 our archer, 3 a rival spearman, 4 a rival archer, 5 our shield-bearer, 6 a rival shield-bearer, 7 our axeman, 8 a rival axeman (Shift: game speed).",
 			"A fight to look at: n spearmen and n archers (3) against as many of a rival faction (0: an empty field); then 1-8 add fighters at the cursor.",
 			"skirmish [n]", Callable(), self)
+		con.add_command("nightlook", func(_a: PackedStringArray) -> String:
+			night_fight.on = not night_fight.on
+			return "Night fights: moonlight, firelight and brighter soldiers." if night_fight.on else "Night fights as they were.",
+			"Switches the look of fights by night on and off, to compare.", "nightlook", Callable(), self)
+		con.add_command("ram", func(a: PackedStringArray) -> String:
+			var hit: Variant = world_input.ground_at(get_viewport().get_visible_rect().size * 0.5)
+			if hit == null:
+				return "No ground there."
+			var theirs := not a.is_empty() and a[0] == "rivals"
+			dev_ram(Vector2(hit.x, hit.z), theirs)
+			return "The rivals bring a ram." if theirs else "A ram, and six men: select them, right-click the trunk.",
+			"A battering ram in the middle of the view, with six men (rivals: theirs, at the nearest building).",
+			"ram [rivals]", Callable(), self)
 		con.add_command("veteran", func(a: PackedStringArray) -> String:
 			var sp := map.spearmen()
 			var n := clampi(int(a[0]), 0, 9) if not a.is_empty() else Spearmen.VETERAN_NIGHTS
@@ -258,10 +274,23 @@ func _level_ready() -> void:
 			"decay [n]", Callable(), self)
 	outlaws.seen = map.fog_of_war().seen
 	map.spearmen().outlaws = outlaws
+	rams = Rams.new()
+	rams.name = "Rams"
+	map.add_child(rams)
+	rams.setup(map, outlaws)
+	map.spearmen().rams = rams
+	night_fight = NightFight.new()
+	night_fight.name = "NightFight"
+	map.add_child(night_fight)
+	night_fight.setup(map.spearmen(), outlaws, rig)
+	night_fight.day_night = day_night
+	heat_shade.fights = night_fight
 	map.beasts().setup(map, player, outlaws)
 	_add_beasts()
 	outlaws.damaged.connect(func(pos: Vector2) -> void: (audio as AudioManager).hit_at(pos))
-	map.generated.connect(func(_s: Dictionary) -> void: outlaws.clear())
+	map.generated.connect(func(_s: Dictionary) -> void:
+		rams.clear()
+		outlaws.clear())
 	# Swamp monsters are drawn to the people about: the player and villagers out.
 	map.monsters().prey = func() -> Dictionary:
 		var p := map.outdoor()
@@ -298,6 +327,8 @@ func _level_ready() -> void:
 	hamlet_folk.name = "HamletFolk"
 	map.add_child(hamlet_folk)
 	hamlet_folk.setup(map, player, hearts, pixel_view.render_camera(), rig, ui)
+	map.worn.lord = player # (their footsteps count too: ways worn by walking)
+	map.worn.hamlet = hamlet_folk
 	_build_zones()
 	spots.focus_changed.connect(func() -> void:
 		outline.call(null)
@@ -323,6 +354,7 @@ func _level_ready() -> void:
 	world_input.setup_world(map, zones, spots, zone_ring, storage, storage_visit)
 	world_input.hamlet_folk = hamlet_folk
 	world_input.outlaws = outlaws
+	world_input.rams = rams
 	# (Struck while he rides at a monster or nest, the lord keeps at it.)
 	outlaws.lord_busy = func() -> bool: return world_input.lord.target != null
 	# Details panel for the selected building (bottom left).
@@ -423,7 +455,10 @@ func _level_ready() -> void:
 	day_night.name = "DayNight"
 	pixel_view.day_night = day_night
 	add_child(day_night)
+	if night_fight:
+		night_fight.day_night = day_night
 	day_night.setup($Sun, ($WorldEnvironment as WorldEnvironment).environment, map)
+	season_look.bind(day_night, player)
 	(ui.get_node("ResourceBar") as ResourceBar).clock = day_night # rates per in-game day
 	if args.has("time"):
 		day_night.time_of_day = float(args.time)
@@ -463,6 +498,7 @@ func _trainers() -> void:
 		t.villagers.drill_rate = func(camp: PlacedBuilding) -> float:
 			return _trained_by(camp, "spear", t.villagers)
 		t.villagers.archery = archery_on()
+		t.villagers.ram_out = lay_ram
 		t.villagers.arm_rate = func(camp: PlacedBuilding, arm: String) -> float:
 			return _trained_by(camp, arm, t.villagers))
 	RecruitComplaints.add_to(self)
@@ -550,6 +586,56 @@ func dev_war(n: int, men := 0, at := Vector2.INF) -> Outlaws.Band:
 ## other at once; ours guard nobody (give them a charge after).
 const SKIRMISH_OFF := 20.0
 const SKIRMISH_GAP := 11.0
+
+
+## How fights look by night (NightFight).
+var night_fight: NightFight
+## The battering rams (Rams).
+var rams: Rams
+
+
+## A ram the carpenter has made, on open ground by the workshop at `by`.
+func lay_ram(by: Vector2) -> void:
+	var right := rig.camera.global_basis.x
+	var dir := Vector2(right.x, right.z).normalized()
+	var best := map.player_paths.walkable_position(by)
+	var most := -1
+	for ring: float in [2.5, 4.0, 5.5]:
+		for k in 12:
+			var at := by + Vector2.from_angle(k * TAU / 12.0) * ring
+			var free := 0
+			for q in range(-3, 4): # (both ends clear, and off other rams)
+				var p := at + dir * q * 0.8
+				if map.player_paths.walkable_position(p).distance_to(p) < 0.4 \
+						and rams.all.all(func(r: Rams.Ram) -> bool: return r.pos.distance_to(p) > 2.0):
+					free += 1
+			if free > most:
+				most = free
+				best = at
+		if most == 7:
+			break
+	rams.add(best, dir)
+	audio.play("plop_high")
+
+
+## Dev: a ram at map point `at` - ours, lying there, six spearmen by it; or
+## the rivals' (`theirs`), carried at the nearest building.
+func dev_ram(at: Vector2, theirs := false) -> void:
+	var sp := map.spearmen()
+	var right := rig.camera.global_basis.x
+	var dir := Vector2(right.x, right.z).normalized()
+	at = map.player_paths.walkable_position(at)
+	if theirs and not skirmish_on():
+		_rivals = outlaws.spawn_troop(0, 0, at, dir)
+	var r := rams.add(at, dir, _rivals if theirs else null)
+	for i in Rams.MEN:
+		var p := map.player_paths.walkable_position(rams.place(r, i) + dir.orthogonal() * (0.9 if i < 3 else -0.9))
+		if theirs:
+			outlaws.reinforce(_rivals, "spear", p, dir)
+		else:
+			var s := sp.post(p, "spear")
+			sp.send([sp.index_of(s)], p)
+	audio.play("plop_high")
 
 
 ## The rivals of the test fight (dev_skirmish; null: none on): while they are
@@ -806,7 +892,7 @@ func _dev_args() -> void:
 		Engine.time_scale = 8.0
 		await get_tree().create_timer(float(args.sim) / 8.0, true, false, true).timeout
 		Engine.time_scale = 1.0
-		day_night.paused = true
+		day_night.paused = not args.has("run")
 		if args.has("follow"):
 			# --follow=job[:STATE] (e.g. woodcutter:GATHER): frame the first one
 			# of that job (in that state - simulated on until there is one);
@@ -1627,10 +1713,27 @@ func _setup_fog_of_war(off: bool) -> void:
 
 
 ## The Esc pause menu and its settings: the master volume (25% by default,
-## Level), one switch per fog layer, the god rays, the clouds when zoomed far
+## Level), the season and the weather (SeasonLook), one switch per fog layer, the god rays, the clouds when zoomed far
 ## out and the distance fog (saved, applied on start).
 func _build_pause_menu() -> void:
 	super()
+	pause_menu.add_separator()
+	season_look = SEASON_LOOK.new(map)
+	add_child(season_look)
+	pause_menu.add_slider("season", "place", "Season", 0.0, season_look.set_place,
+		SEASON_LOOK.title, "Early autumn", true)
+	# (Weather without an amount: only the choice shows.)
+	var how_much: Array[Control] = []
+	pause_menu.add_choice("season", "weather", "Weather", SEASON_LOOK.WEATHERS, "none",
+		func(id: String) -> void:
+			season_look.set_weather(id)
+			for row in how_much:
+				row.visible = id != "none"
+				if id != "none": # (each starts at its own strength)
+					(row.find_children("*", "HSlider", true, false)[0] as HSlider).value = SEASON_LOOK.start_amount(id), true)
+	how_much.append(pause_menu.add_slider("season", "amount", "Amount", 0.7, season_look.set_amount,
+		PauseMenu._percent, "100%", true))
+	how_much[0].visible = season_look._weather != "none"
 	pause_menu.add_separator()
 	var fog := map.ground_fog()
 	for e in fog.emitters():
@@ -1718,6 +1821,8 @@ func _build_hud() -> void:
 	workplaces = WorkplacesPanel.new()
 	workplaces.name = "WorkplacesPanel"
 	workplaces.map = map
+	workplaces.bar = bar
+	workplaces.pixel_view = pixel_view
 	ui.add_child(workplaces)
 	bar.population_pressed.connect(workplaces.toggle)
 	var portrait := PlayerPortrait.new()
@@ -1741,7 +1846,7 @@ const TOP_BAR_BY_VIEW := true
 ## Another one takes the bar over once it is this much closer (share).
 const TOWN_SWAP := 0.9
 var resource_bar: ResourceBar
-## Every workplace in one list, from the villager count in the top bar.
+## Everyone in one list, from the villager count and the figures in the top bar.
 var workplaces: WorkplacesPanel
 var shown_town: Settlement
 
@@ -1760,7 +1865,6 @@ func _show_town(t: Settlement) -> void:
 		workplaces.town = t
 	var v := t.villagers
 	resource_bar.show_economy(t.economy, t.title if map.settlements.size() > 1 else "")
-	resource_bar.roster = v.roster
 	resource_bar.crafts = v.craft_counts # the people strip (refreshed with the population)
 	resource_bar.helpers = v.helper_names
 	resource_bar.notes = v.shortage_notes # (wood kept for building, torches out, hunger)
@@ -1772,8 +1876,8 @@ func _show_town(t: Settlement) -> void:
 
 func _show_population() -> void:
 	var v := shown_town.villagers
-	resource_bar.set_population(v.population(), v.housing(), v.guard_count(), v.arm_count("bow"),
-		v.arm_count("shield"), v.arm_count("axe"))
+	resource_bar.set_population(v.population(), v.housing())
+
 
 
 ## The top bar goes over to the closest settlement.
@@ -2045,6 +2149,10 @@ func _unhandled_input(event: InputEvent) -> void:
 					dev_fighter(k.physical_keycode - KEY_1, Vector2(hit.x, hit.z))
 			elif _settlement_shown and k.physical_keycode <= KEY_4:
 				set_game_speed(GAME_SPEEDS[k.physical_keycode - KEY_1])
+		KEY_9, KEY_0: # (a test fight: a battering ram, ours or the rivals')
+			var hit: Variant = world_input.ground_at(get_viewport().get_mouse_position())
+			if skirmish_on() and not k.shift_pressed and hit != null:
+				dev_ram(Vector2(hit.x, hit.z), k.physical_keycode == KEY_0)
 		KEY_P:
 			if _settlement_shown:
 				set_game_speed(_last_speed if Engine.time_scale == 0.0 else 0.0)

@@ -12,6 +12,13 @@ uniform sampler2D cliff_ground_heights : filter_nearest, repeat_disable, hint_de
 uniform vec2 cliff_grid_origin;
 uniform float cliff_grid_step = 1.0;
 
+// Firelight on the ground where men fight by night (NightFight): the torches
+// they carry (x, z, how far it falls, how lit 0..1) and its color. Painted here, not by lights:
+// the ground is one mesh and takes only 8 of them.
+uniform vec4 fight_torches[48];
+uniform int fight_count = 0;
+uniform vec3 fight_light = vec3(0.0);
+
 // How far the turf hangs over the rim of a tall wall, in metres.
 const float GRASS_LIP = 1.7;
 
@@ -70,6 +77,21 @@ vec3 hanging_turf(vec3 p, vec3 normal, float depth) {
 // Lit like the meadow at the rim, so no edge shows where it folds over.
 vec3 hanging_normal(vec3 normal, float depth) {
 	return normalize(mix(vec3(0.0, 1.0, 0.0), normal, 0.30 * smoothstep(0.2, GRASS_LIP, depth)));
+}
+
+// How lit the ground is by the fight's torches (0..1): falling off from
+// each, a little more where several are together.
+float fight_glow(vec2 xz) {
+	float dark = 1.0;
+	float r = (px_hash(vec3(floor(xz / PIXEL), 23.0).xzy) - 0.5) * 0.08;
+	for (int i = 0; i < 48; i++) {
+		if (i >= fight_count) {
+			break;
+		}
+		float t = clamp(1.0 + r - distance(xz, fight_torches[i].xy) / fight_torches[i].z, 0.0, 1.0);
+		dark *= 1.0 - 0.6 * t * t * fight_torches[i].w;
+	}
+	return 1.0 - dark;
 }
 
 void fragment() {
@@ -167,5 +189,8 @@ void fragment() {
 		EMISSION += ALBEDO * fill * cliff_daylight * max(face, 0.75 * rock) * dry;
 	} else {
 		ALBEDO = terrain_surface(world_pos, world_nrm).rgb;
+	}
+	if (fight_light.r > 0.0) {
+		EMISSION += ALBEDO * fight_light * fight_glow(world_pos.xz);
 	}
 }

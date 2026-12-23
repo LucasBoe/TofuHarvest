@@ -17,6 +17,10 @@ extends CanvasLayer
 ##                       Every goal shows on screen. One with tasks folds: a
 ##                       click on its line hides its tasks (a fold mark and
 ##                       "done/all" beside it), another shows them again.
+##                       auto_fold (Splintered Bog; the user, 2026-12-22:
+##                       "Can we do something about the too many goals we
+##                       have?"): only the goal in `focus` and red ones stand
+##                       open, and ticked tasks go - unless he clicked it.
 ##                       A task ticked plays a soft tick, its line glows.
 ##   goal_done(key)      a quest's goal reached: its line flashes gold, its
 ##                       diamond turns to a tick, a chime - then it slides
@@ -103,6 +107,15 @@ var _stack_h := 0.0
 ## Goals folded shut (their tasks hidden): the story's by its words
 ## ("story:" + goal), a quest's by its key.
 var _folded := {}
+## See goal() in the header. `focus`: the goal (its key) that stands open.
+var auto_fold := false
+var focus := "":
+	set(v):
+		if v != focus:
+			focus = v
+			_show_goal()
+## A ticked task stays this long before it goes (auto_fold).
+const TICKED_HOLD := 3.0
 ## The story goal's fold: its click area, mark and "done/all".
 var _story_fold: Dictionary
 ## The hints by owner, in the order they came ([owner, text]): the last
@@ -293,6 +306,9 @@ func goal(key: String, text: String, lines: Array = []) -> void:
 	var g: Dictionary = _side[i] if i >= 0 else _goal_row(key)
 	if i < 0:
 		_side.append(g)
+		# (The user, 2026-12-22: "make sure all new quests are always folded out" -
+		# open till a click folds it.)
+		_folded[key] = false
 	if g.text != text:
 		g.text = text
 		(g.label as Label).text = text
@@ -313,6 +329,9 @@ func goal_urgent(key: String, on := true) -> void:
 	if i < 0 or _side[i].leaving:
 		return
 	var g: Dictionary = _side[i]
+	if bool(g.get("urgent", false)) != on:
+		g["urgent"] = on
+		_show_goal.call_deferred()
 	if on:
 		(g.label as Label).add_theme_color_override("font_color", URGENT)
 		(g.mark as Control).modulate = URGENT.lightened(0.2)
@@ -448,7 +467,7 @@ func _fold_parts(parent: Control, label: Label, key: Callable) -> Dictionary:
 		var mb := e as InputEventMouseButton
 		if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
 			var k: String = key.call()
-			_folded[k] = not bool(_folded.get(k, false))
+			_folded[k] = not folded(k)
 			hit.accept_event()
 			_show_goal())
 	hit.mouse_entered.connect(func() -> void: label.modulate = HOVER)
@@ -466,16 +485,16 @@ func _place_fold(f: Dictionary, at: Vector2, ls: Vector2, lines: Array, shown: b
 	var can := shown and not lines.is_empty()
 	hit.visible = can
 	mark.visible = can
-	var folded := can and bool(_folded.get(f.key.call(), false))
-	count.visible = folded
+	var shut := can and folded(f.key.call())
+	count.visible = shut
 	if not can:
 		return ls.x
-	mark.texture = HudGlyphs.fold(not folded)
+	mark.texture = HudGlyphs.fold(not shut)
 	var ms := mark.texture.get_size()
 	mark.size = ms
 	mark.position = at + Vector2(ls.x + FOLD_GAP, roundf((ls.y - ms.y) * 0.5))
 	var w := ls.x + FOLD_GAP + ms.x
-	if folded:
+	if shut:
 		var done := 0
 		for l: Array in lines:
 			if l[1]:
@@ -494,7 +513,10 @@ func _place_fold(f: Dictionary, at: Vector2, ls: Vector2, lines: Array, shown: b
 ## Goal `key`'s tasks are folded away (a quest's key; the story's: "story:"
 ## and its words).
 func folded(key: String) -> bool:
-	return bool(_folded.get(key, false))
+	if _folded.has(key) or not auto_fold or key.begins_with("story:"):
+		return bool(_folded.get(key, false))
+	var i := _side_index(key)
+	return key != focus and not (i >= 0 and bool(_side[i].get("urgent", false)))
 
 
 ## What shows: the story's goal and its tasks, the quests' goals, then the
@@ -597,6 +619,14 @@ func _fill_tasks(into: VBoxContainer, lines: Array, ticked: Array = []) -> void:
 			t.add_theme_color_override("font_color", UIPalette.TEXT_DIM)
 		row.add_child(t)
 		into.add_child(row)
+		if auto_fold and l[1] and not _all_ticked(lines):
+			row.visible = ticked.has(n)
+			if row.visible:
+				var gone := create_tween().set_ignore_time_scale(true).bind_node(row)
+				gone.tween_interval(TICKED_HOLD)
+				gone.tween_callback(func() -> void:
+					row.visible = false
+					_layout())
 		if ticked.has(n):
 			row.modulate = DONE_FLASH
 			create_tween().set_ignore_time_scale(true).tween_property(row, "modulate", Color.WHITE, 0.7) \

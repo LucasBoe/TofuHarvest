@@ -263,7 +263,91 @@ static func _broadleaf(rng: RandomNumberGenerator, ay: float, card: float, shape
 		var jitter := rng.randf_range(0.92, 1.05)
 		b.ao = lerpf(1.0 - CROWN_SHADE, 1.0, up * 0.7 + outer * 0.3) * (jitter if CROWN_SHADE > 0.0 else 1.0)
 		b.cluster(p, c, rad, card * rng.randf_range(0.92, 1.05), rng.randi() % PER_ROW, rng)
-	return b.commit()
+	var leafy := b.commit()
+	_crowns[leafy] = [c, rad, y0, tr, card / TILE, lean, shape]
+	return leafy
+
+
+## Broadleaf mesh -> what its bare crown grows from (_winter_crown's values),
+## and the bare versions made so far, both ways.
+static var _crowns := {}
+static var _bare := {}
+static var _leafy := {}
+
+
+## The same tree with its branches in it, for the season without leaves
+## (SeasonLook): made on first use. Other meshes: as they are.
+static func bare(mesh: Mesh) -> Mesh:
+	if not _crowns.has(mesh):
+		return mesh
+	if not _bare.has(mesh):
+		var b := _Mesh.new()
+		var arr := (mesh as ArrayMesh).surface_get_arrays(0)
+		b.v = arr[Mesh.ARRAY_VERTEX]
+		b.n = arr[Mesh.ARRAY_NORMAL]
+		b.uv = arr[Mesh.ARRAY_TEX_UV]
+		b.col = arr[Mesh.ARRAY_COLOR]
+		var k: Array = _crowns[mesh]
+		_winter_crown(b, k[0], k[1], k[2], k[3], k[4], k[5], k[6])
+		_bare[mesh] = b.commit()
+		_leafy[_bare[mesh]] = mesh
+	return _bare[mesh]
+
+
+## The tree in leaf for one of bare()'s meshes; others: as they are.
+static func leafy(mesh: Mesh) -> Mesh:
+	return _leafy.get(mesh, mesh)
+
+
+## The branches a crown stands on, forking down to twigs one world texel
+## thick (`px`), marked by UV.x 1.5 (tree_cards.gdshader). Its own random
+## numbers, so the leafy trees stay as they were.
+static func _winter_crown(b: _Mesh, c: Vector3, rad: Vector3, y0: float, tr: float, px: float, lean: Vector3, shape: String) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([shape, snappedf(rad.x, 0.001), snappedf(c.x, 0.001)])
+	# The stem goes on up through the crown, bending a little.
+	var p := Vector3(0, y0 * 0.92, 0) + lean * 0.6
+	var top := c + Vector3(0, rad.y * 0.72, 0)
+	var boughs := 5 if shape == "young" else (7 if shape == "tall" else 9)
+	var steps := 4
+	var knots := [p]
+	for i in range(1, steps + 1):
+		var q := p.lerp(top, float(i) / steps) + Vector3(rng.randf_range(-1, 1), 0, rng.randf_range(-1, 1)) * rad.x * 0.09
+		b.stick(knots[-1], q, maxf(tr * lerpf(0.75, 0.2, float(i - 1) / steps), px * 0.6), maxf(tr * lerpf(0.75, 0.2, float(i) / steps), px * 0.5))
+		knots.append(q)
+	var turn := rng.randf() * TAU
+	for i in boughs:
+		var f := (float(i) + rng.randf() * 0.6) / boughs
+		var at: Vector3 = (knots[mini(int(f * steps), steps - 1)] as Vector3).lerp(knots[mini(int(f * steps), steps - 1) + 1], fposmod(f * steps, 1.0))
+		turn += 2.4 + rng.randf_range(-0.35, 0.35) # (golden angle)
+		# Out to the crown's own shell: low boughs flat, high ones steep.
+		var goal := c + Vector3(cos(turn) * rad.x, lerpf(-0.35, 0.95, f) * rad.y, sin(turn) * rad.z) * rng.randf_range(0.8, 0.98)
+		_bough(b, rng, at, goal, maxf(tr * lerpf(0.5, 0.25, f), px * 0.6), px, 2)
+
+
+static func _bough(b: _Mesh, rng: RandomNumberGenerator, from: Vector3, to: Vector3, r: float, px: float, depth: int) -> void:
+	var way := to - from
+	var l := way.length()
+	# It sets off level and bends up.
+	var mid := from + way * 0.5 + Vector3(rng.randf_range(-0.12, 0.12), rng.randf_range(-0.14, 0.02), rng.randf_range(-0.12, 0.12)) * l
+	var thin := px * 0.5
+	b.fine = 1.0 - depth * 0.35
+	if depth == 2:
+		b.stick(from, mid, r, maxf(r * 0.62, thin))
+		b.stick(mid, to, maxf(r * 0.62, thin), thin)
+	elif depth == 1:
+		b.blade(from, mid, maxf(r, thin) * 1.25, thin * 1.25)
+		b.blade(mid, to, thin * 1.25, thin)
+	else:
+		b.blade(from, to, thin * 1.2, thin)
+	if depth == 0 or l < px * 5.0:
+		return
+	for k in (4 if depth == 2 else 2):
+		var f := lerpf(0.35, 0.95, (float(k) + rng.randf()) / (4.0 if depth == 2 else 2.0))
+		var at := from.lerp(mid, f * 2.0) if f < 0.5 else mid.lerp(to, f * 2.0 - 1.0)
+		var side := way.normalized().cross(Vector3.UP).normalized() * (1.0 if k % 2 == 0 else -1.0)
+		var dir := (way.normalized() * 0.75 + side * rng.randf_range(0.5, 1.0) + Vector3(0, rng.randf_range(0.1, 0.6), 0)).normalized()
+		_bough(b, rng, at, at + dir * l * rng.randf_range(0.34, 0.55), maxf(r * 0.5, thin), px, depth - 1)
 
 
 ## Fir / spruce: a slim trunk and many tiers of boughs, each bough one or a
@@ -312,6 +396,8 @@ class _Mesh:
 	## Self-shading of the next leaf cards (1 = lit outer top, lower = deep
 	## inside / underneath the crown).
 	var ao := 1.0
+	## How twiggy the next sticks are (0 stem .. 1 the finest): darker bark.
+	var fine := 0.0
 
 	func _tri(a: Vector3, b: Vector3, c: Vector3, na: Vector3, nb: Vector3, nc: Vector3,
 			ua: Vector2, ub: Vector2, uc: Vector2, leaf: bool) -> void:
@@ -336,6 +422,29 @@ class _Mesh:
 			var d1 := ux * cos(a1) + uy * sin(a1)
 			_tri(a + d0 * r0, a + d1 * r0, e + d1 * r1, d0, d1, d1, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, false)
 			_tri(a + d0 * r0, e + d1 * r1, e + d0 * r1, d0, d1, d0, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, false)
+
+	## A thin three-sided prism (branches and twigs of the bare crown).
+	func stick(a: Vector3, e: Vector3, r0: float, r1: float) -> void:
+		var dir := (e - a).normalized()
+		var ref := Vector3.RIGHT if absf(dir.y) > 0.9 else Vector3.UP
+		var ux := dir.cross(ref).normalized()
+		var uy := ux.cross(dir).normalized()
+		var m := Vector2(1.5, fine)
+		for i in 3:
+			var d0 := ux * cos(TAU * i / 3.0 + 0.5) + uy * sin(TAU * i / 3.0 + 0.5)
+			var d1 := ux * cos(TAU * (i + 1) / 3.0 + 0.5) + uy * sin(TAU * (i + 1) / 3.0 + 0.5)
+			_tri(a + d0 * r0, a + d1 * r0, e + d1 * r1, d0, d1, d1, m, m, m, false)
+			_tri(a + d0 * r0, e + d1 * r1, e + d0 * r1, d0, d1, d0, m, m, m, false)
+
+	## A flat strip facing up, toward the camera above: the fine twigs, too
+	## thin to show sides.
+	func blade(a: Vector3, e: Vector3, r0: float, r1: float) -> void:
+		var side := (e - a).cross(Vector3.UP)
+		side = side.normalized() if side.length_squared() > 1e-8 else Vector3.RIGHT
+		var up := side.cross(e - a).normalized()
+		var m := Vector2(1.5, fine)
+		_tri(a - side * r0, a + side * r0, e + side * r1, up, up, up, m, m, m, false)
+		_tri(a - side * r0, e + side * r1, e - side * r1, up, up, up, m, m, m, false)
 
 	## The cut faces closing a prism(a, e, r0, r1) at a (`at_a`) and / or e.
 	## Marked by their UV (bark has UV 0, leaves 0..1): CUT_UV + the spot on

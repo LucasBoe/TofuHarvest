@@ -52,7 +52,8 @@ var _book: Node3D
 var _book_step := 1.0
 var _beat := FireLook.Beat.new()
 var _flicker := FastNoiseLite.new()
-var _t := 0.0
+# (Its own place in the flicker: fires lit at once must not pulse as one.)
+var _t := randf() * 200.0
 
 
 ## Lays the fire at `at` (world space), `p_size` big. `gen`: it burns on the

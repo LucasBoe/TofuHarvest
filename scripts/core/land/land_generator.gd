@@ -732,12 +732,24 @@ func lake_mask(q: Vector2) -> float:
 		return 0.0
 	if not _lake_sd.is_empty():
 		var far := _field(_lake_sd, q)
-		if far < -0.8 - settings.lake_wobble * 4.0:
+		var ragged := settings.lake_ragged
+		if far < -0.8 - settings.lake_wobble * 4.0 - ragged * 2.6:
 			return 0.0 # (no bay reaches this far)
 		var coves := _hill_noise.get_noise_2d(q.x * 0.8 + 50.0, q.y * 0.8)
 		var bays := _boundary_noise.get_noise_2d(q.x * 0.35 + 31.0, q.y * 0.35 - 17.0)
 		var sd := far + (coves * 0.5 + bays * 0.8) * settings.lake_wobble * 2.5
-		return smoothstep(-0.7, 0.7, sd)
+		if ragged <= 0.0:
+			return smoothstep(-0.7, 0.7, sd)
+		# Ragged: coves and spits (about a cell across), notches in them, wild
+		# in some stretches and smooth in others; steep banks and wide shelves.
+		var calm := smoothstep(1.4, 2.5, q.distance_to(settings.town_at)) * smoothstep(2.0, 2.8, q.distance_to(settings.deck_at))
+		var wild := smoothstep(-0.35, 0.35, _hill_noise.get_noise_2d(q.x * 0.9 - 80.0, q.y * 0.9 + 25.0))
+		var cut := _hill_noise.get_noise_2d(q.x * 2.7 + 11.0, q.y * 2.7 - 60.0) * 1.5 + _hill_noise.get_noise_2d(q.x * 7.5, q.y * 7.5 + 90.0) * 0.45
+		sd += cut * ragged * lerpf(0.35, 1.0, wild) * lerpf(0.25, 1.0, calm)
+		# (Broad bays and headlands under it all, a few cells across.)
+		sd += _hill_noise.get_noise_2d(q.x * 1.15 - 20.0, q.y * 1.15 + 170.0) * 1.3 * ragged * calm
+		var shelf := lerpf(0.7, lerpf(0.4, 1.05, smoothstep(-0.3, 0.3, _hill_noise.get_noise_2d(q.x * 1.6 + 140.0, q.y * 1.6))), calm)
+		return smoothstep(-shelf, shelf, sd)
 	var off := q - settings.lake_center
 	var a := off.angle()
 	var bays := _boundary_noise.get_noise_2d(cos(a) * 2.6 + 31.0, sin(a) * 2.6 - 17.0)
@@ -953,11 +965,12 @@ func cliff_top(p: Vector2) -> float:
 	for t: Array in cliff_tops.get(int(at.y) * terrain_side + int(at.x), []):
 		if not (t[0] as Rect2).has_point(p):
 			continue
-		var from := Vector3(p.x, 100.0, p.y) - (t[1] as Vector3)
+		var base: Vector3 = t[1] # (typed for the worker threads, see Grass._scatter_row)
+		var from := Vector3(p.x, 100.0, p.y) - base
 		for tri: PackedVector3Array in t[2]:
 			var hit: Variant = Geometry3D.ray_intersects_triangle(from, Vector3.DOWN, tri[0], tri[1], tri[2])
-			if hit != null and absf((tri[1] - tri[0]).cross(tri[2] - tri[0]).normalized().y) > 0.74:
-				best = maxf(best, (hit as Vector3).y + t[1].y)
+			if hit is Vector3 and absf((tri[1] - tri[0]).cross(tri[2] - tri[0]).normalized().y) > 0.74:
+				best = maxf(best, (hit as Vector3).y + base.y)
 	return best if best > surface_at(p) - 0.1 else -INF
 
 
@@ -1448,26 +1461,27 @@ func _biome_terrain(p: Vector2, ground: float, river: float, id: int) -> Color:
 	var q := p / settings.cell_size
 	var wob := _hill_noise.get_noise_2d(q.x * 1.4, q.y * 1.4) # organic edges
 	var sc := settings.cell_size / 6.0
-	match c.terrain:
-		Cell.Terrain.FOREST:
-			return Color(smoothstep(0.1 * sc, 0.9 * sc, d + wob * 0.7 * sc), 0, 0, 0)
-		Cell.Terrain.LUSH_FOREST:
-			# Looser woods: trees thinned by the props, see biome2_at.
-			return Color(0.6 * smoothstep(0.1 * sc, 0.9 * sc, d + wob * 0.7 * sc), 0, 0, 0)
-		Cell.Terrain.FIELD:
-			# A field being raised spreads out from its deepest ground (from
-			# the field next door, if it joins one) as `field_grow` rises.
-			var lag := (1.0 - c.field_grow) * 3.4 * sc
-			return Color(0, smoothstep(0.75 * sc + lag, 1.05 * sc + lag, d + wob * 0.35 * sc), 0, 0)
-		Cell.Terrain.ROCKY:
-			# Rock clusters inside the cell, grass between them.
-			var patch := smoothstep(-0.3, 0.2, _rock_noise.get_noise_2d(q.x * 3.0, q.y * 3.0))
-			return Color(0, 0, 0, smoothstep(0.5 * sc, 1.2 * sc, d + wob * 0.5 * sc) * (0.45 + 0.55 * patch))
-		Cell.Terrain.FLOWERS:
-			return Color(0, 0, smoothstep(0.4 * sc, 1.2 * sc, d + wob * 0.6 * sc), 0)
-		Cell.Terrain.MEADOW:
-			# A sprinkle of flowers and the odd bush clump (props) only.
-			return Color(0, 0, 0.25 * smoothstep(0.2, 0.6, _flower_noise.get_noise_2d(q.x * 3.0, q.y * 3.0)), 0)
+	# (No `match`: its comparisons are untyped, see Grass._scatter_row.)
+	var kind := c.terrain
+	if kind == Cell.Terrain.FOREST:
+		return Color(smoothstep(0.1 * sc, 0.9 * sc, d + wob * 0.7 * sc), 0, 0, 0)
+	elif kind == Cell.Terrain.LUSH_FOREST:
+		# Looser woods: trees thinned by the props, see biome2_at.
+		return Color(0.6 * smoothstep(0.1 * sc, 0.9 * sc, d + wob * 0.7 * sc), 0, 0, 0)
+	elif kind == Cell.Terrain.FIELD:
+		# A field being raised spreads out from its deepest ground (from
+		# the field next door, if it joins one) as `field_grow` rises.
+		var lag := (1.0 - c.field_grow) * 3.4 * sc
+		return Color(0, smoothstep(0.75 * sc + lag, 1.05 * sc + lag, d + wob * 0.35 * sc), 0, 0)
+	elif kind == Cell.Terrain.ROCKY:
+		# Rock clusters inside the cell, grass between them.
+		var patch := smoothstep(-0.3, 0.2, _rock_noise.get_noise_2d(q.x * 3.0, q.y * 3.0))
+		return Color(0, 0, 0, smoothstep(0.5 * sc, 1.2 * sc, d + wob * 0.5 * sc) * (0.45 + 0.55 * patch))
+	elif kind == Cell.Terrain.FLOWERS:
+		return Color(0, 0, smoothstep(0.4 * sc, 1.2 * sc, d + wob * 0.6 * sc), 0)
+	elif kind == Cell.Terrain.MEADOW:
+		# A sprinkle of flowers and the odd bush clump (props) only.
+		return Color(0, 0, 0.25 * smoothstep(0.2, 0.6, _flower_noise.get_noise_2d(q.x * 3.0, q.y * 3.0)), 0)
 	return Color(0, 0, 0, 0)
 
 

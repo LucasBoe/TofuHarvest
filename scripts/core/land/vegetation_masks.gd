@@ -28,6 +28,11 @@ var _road_res := 0
 var _road_reach := 1.0
 var _road_band := 0.45
 
+## The ways people have worn into the ground (Land.worn; null: none), and how
+## much quicker one walks on one worn to a road.
+var worn: Node
+const WORN_SPEED := 0.2
+
 ## Walking speed on a road (open ground = 1).
 const ROAD_SPEED := 1.3
 ## Walking speed in swamp and in lush forest (open ground = 1).
@@ -37,6 +42,7 @@ const LUSH_SPEED := 0.8
 
 func build(p_gen: LandGenerator) -> void:
 	gen = p_gen
+	worn = null # (a new map: untrodden, till Land sets it up)
 	_build_biome()
 
 
@@ -112,10 +118,11 @@ func sample_biome2(p: Vector2) -> Color:
 ## How fast one walks at p (1 = open ground; lush forest and swamp slow,
 ## roads are quicker - also where they cross slow ground).
 func walk_factor(p: Vector2) -> float:
-	return walk_factor_on(p, sample_biome2(p))
+	var f := walk_factor_on(p, sample_biome2(p))
+	return maxf(f, minf(f * (1.0 + WORN_SPEED * worn.at(p)), ROAD_SPEED)) if worn else f
 
 
-## walk_factor, given the second mask at p.
+## walk_factor of the ground itself (no worn ways), given the second mask at p.
 func walk_factor_on(p: Vector2, b: Color) -> float:
 	var f := lerpf(1.0, LUSH_SPEED, b.r) * lerpf(1.0, SWAMP_SPEED, b.g)
 	var d := road_distance(p)

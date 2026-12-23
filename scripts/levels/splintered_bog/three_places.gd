@@ -208,7 +208,7 @@ func build() -> void:
 	_gen = land.generator
 	_rng.seed = hash("three places")
 	_mat = BuildingGen.material()
-	for what: Array in [["Quarry", _quarry], ["Watchtower", _watchtower], ["Refuge", _refuge]]:
+	for what: Array in [["Quarry", _quarry], ["Watchtower", _watchtower], ["Swamp Village", _refuge]]:
 		var pl := _place_of(what[0])
 		if pl.is_empty():
 			continue

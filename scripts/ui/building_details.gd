@@ -23,12 +23,12 @@ const REFRESH := 0.25
 const NAME_COLOR := Color("e8cf9a")
 const NAME_HOVER := Color("ffe9a8")
 
-const ARCHER_TIP := "A free villager fetches a bow, learns here from a veteran archer and joins the archers.\nHits hard from afar, is easily hurt hand to hand, less by other archers."
+const ARCHER_TIP := "Taught by a veteran archer.\nHits hard from afar, weak up close. Shoots further from high ground."
 ## A training camp's arms: [arm, row name, one of them, what fetching takes].
 const ARMS := [
-	["spear", "Spearmen", "spearman", "A free villager fetches wood for a spear, drills here and joins the spearmen.\nReaches farther than the others hand to hand."],
-	["shield", "Shield-bearers", "shield-bearer", "A free villager fetches a shield, drills here under a spearman and joins the shield-bearers.\nVery slow. Arrows do him little harm, and he catches those flying past him at others."],
-	["axe", "Axemen", "axeman", "A free villager fetches a battle-axe, drills here under a spearman and joins the axemen.\nFast. Hits everyone round him, shield-bearers half as hard again."],
+	["spear", "Spearmen", "spearman", "Drills without a teacher.\nLongest reach up close."],
+	["shield", "Shield-bearers", "shield-bearer", "Taught by a veteran shield-bearer.\nSlow with the shield raised in a fight. Catches arrows, for others too."],
+	["axe", "Axemen", "axeman", "Taught by a veteran axeman.\nFast. Hits all around him, shield-bearers hardest."],
 	["bow", "Archers", "archer", ARCHER_TIP],
 ]
 
@@ -137,7 +137,7 @@ func _ready() -> void:
 		var spec: Dictionary = Boats.SPECS[kind]
 		var icon := ProductionQueue.boat_icon() if kind == &"small" else _icon("big_boat")
 		_qrows["boat:" + kind] = _queue_row(icon, String(spec.name).left(1).to_upper() + String(spec.name).substr(1), spec.cost,
-			"%s: %s\nThe boatwright builds the boats queued here, one after the other." % [spec.name, spec.tip],
+			String(spec.tip),
 			_boat_state.bind(kind), _queue_boat.bind(kind))
 	for a: Array in ARMS:
 		var icon: Texture2D = {"spear": ZoneRing.spears_icon(), "shield": ZoneRing.shield_icon(),
@@ -301,7 +301,7 @@ func _spec() -> Array:
 	if _building.def_id == "forge":
 		_forge_spec(out, seats)
 	if info.beds > 0:
-		out.append(["fold", "residents", "Residents", "%d / %d" % [info.residents, info.beds], info.people + info.guards])
+		out.append(["fold", "residents", "Residents", "%d / %d" % [info.residents, info.beds], info.people])
 	if info.job == "" and info.beds == 0 and seats.is_empty():
 		out.append(["row", "No workers or beds", "", ""])
 	return out
@@ -325,10 +325,7 @@ func _site_spec(out: Array, site: Dictionary) -> void:
 	elif site.get("kept", false) or mends:
 		pass # (a story's own crew builds it, or the helpers mend a breach: no carpenter is waited for)
 	elif v.carpenter_count() == 0:
-		if v.bowyer_count() > 0:
-			out.append(["warn", "Nobody builds: carpenter makes arms", "go:carpenter"])
-		else:
-			out.append(["warn", "No carpenter left: nobody builds"])
+		out.append(["warn", "No carpenter left: nobody builds"])
 	elif lying > 0:
 		out.append(["status", "%d brought, waiting for a carpenter." % lying])
 
@@ -402,7 +399,8 @@ func _storage_spec(out: Array) -> void:
 
 
 ## A training camp: what keeps an arm from training (no veteran of it
-## here: click it, the nearest is selected), what the queued wait for; the
+## here, while men of it are queued: the user, 2026-12-22, "I did not try to
+## make archers"; click it, the nearest is selected), what the queued wait for; the
 ## queues themselves are rows of their own (_update_queue).
 func _training_spec(out: Array) -> void:
 	var v := map.folk_at(_building)
@@ -413,7 +411,7 @@ func _training_spec(out: Array) -> void:
 		if arm != "spear" and not v.archery:
 			continue
 		var ti := v.training_info(_building, arm)
-		if (int(ti.queued) > 0 or int(ti.trained) > 0) and sp.veterans_at(_building, arm).is_empty() and sp.arm_count(arm, v) > 0:
+		if int(ti.queued) > 0 and sp.veterans_at(_building, arm).is_empty() and sp.arm_count(arm, v) > 0:
 			out.append(["warn", "No veteran %s here" % a[2], "go:vet:" + arm])
 		var why := ""
 		match String(ti.waiting):
@@ -510,11 +508,16 @@ func _bow_spec(out: Array) -> void:
 	var bi := v.bench_info(_building)
 	var opts: Array = []
 	for item: String in Villagers.BENCH:
-		opts.append([item, "bench:" + item, bi.makes == item, true, "%s - %d wood each" % [item.capitalize(), int(Villagers.BENCH[item].wood)]])
+		var single: bool = Villagers.BENCH[item].get("single", false)
+		if single and not v.ram_out.is_valid():
+			continue
+		opts.append([item, "bench:" + item, bi.makes == item, true, ("One battering ram - %d wood, six men carry it" if single \
+			else item.capitalize() + " - %d wood each") % int(Villagers.BENCH[item].wood)])
 	out.append(["pick", "Makes:", opts])
 	# (The warning's line is kept while he builds: switching him over
 	# doesn't move the icons under the mouse.)
-	out.append(["warn", "Nobody builds meanwhile", "", bi.makes == "" or v.carpenter_count() > 0])
+	# (With nobody else to build he does in between: Villagers.BENCH_BUILDS.)
+	out.append(["warn", "Building goes on slower", "", v.bowyer_count() == 0 or v.free_builder()])
 	if bi.makes == "":
 		return
 	if bi.making or float(bi.progress) > 0.0:
@@ -581,7 +584,8 @@ func _torch_state(built: bool) -> String:
 	if _building.def_id == "carpenter" and v.archery:
 		var makes := v.bench_of(_building)
 		if makes != "":
-			_last_arm[_building] = makes
+			if makes != "rams":
+				_last_arm[_building] = makes
 		return "on" if makes != "" else "off"
 	if v.can_stop(_building):
 		return "off" if v.stopped.has(_building) else "on"
@@ -1027,13 +1031,15 @@ func _queue_row(icon: Texture2D, title: String, cost: Dictionary, tip: String, s
 	q.icon = icon
 	q.max_behind = 1
 	q.idle = true
+	q.tip_beside = self
 	q.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	q.source = state
 	q.add_one = func() -> void: change.call(1)
 	q.remove_last = func() -> void: change.call(-1)
 	q.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(q)
-	var title_l := Label.new()
+	var title_l := SideTip.Name.new()
+	title_l.panel = self
 	title_l.text = title
 	title_l.mouse_filter = Control.MOUSE_FILTER_PASS
 	title_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1069,10 +1075,8 @@ func _update_queue(key: String, shown: bool, short: Dictionary, about := "") -> 
 	var cost: Dictionary = q.cost
 	var queue: ProductionQueue = q.queue
 	queue.enabled = short.is_empty()
-	var tip := String(q.tip) + "\nCost: " + ", ".join(cost.keys().map(func(r: String) -> String: return "%d %s" % [cost[r], r]))
-	if not short.is_empty():
-		tip += "\nNot enough: " + ", ".join(short.keys().map(func(r: String) -> String: return "%d more %s" % [short[r], r]))
-	queue.tip = tip
+	queue.tip = q.tip
+	queue.tip_costs = cost.keys().map(func(r: String) -> Array: return [_icon(r), cost[r], short.has(r)])
 	var title_l: Label = q.name
 	title_l.theme_type_variation = "" if short.is_empty() else "DimLabel"
 	title_l.tooltip_text = about
@@ -1260,6 +1264,15 @@ func action_rect(what: String) -> Rect2:
 	return Rect2()
 
 
+## A training camp's card for `arm` (clicked: one more queued) on screen, if
+## it is there and can be clicked (empty: not) - for ClickGuide.
+func train_rect(arm: String) -> Rect2:
+	var q: ProductionQueue = (_qrows.get("arm:" + arm, {}) as Dictionary).get("queue")
+	if q == null or not q.is_visible_in_tree() or not q.enabled:
+		return Rect2()
+	return q.get_global_transform_with_canvas() * Rect2(Vector2(0, q.size.y - q.card.y), q.card)
+
+
 ## A row button pressed: take on an apprentice ("queue") or call off the
 ## one coming ("cancel"); what a bog pit digs ("dig:"), a forge or a
 ## workshop makes ("forge:", "bench:"); put a site first ("first"); the ox
@@ -1292,7 +1305,8 @@ func _seat_action(what: String) -> void:
 		return
 	if what.begins_with("bench:"):
 		var item := what.trim_prefix("bench:")
-		_last_arm[_building] = item
+		if item != "rams":
+			_last_arm[_building] = item
 		map.folk_at(_building).set_bench(_building, item)
 		_shown = [] # (the picked one shows at once)
 		_timer = 0.0

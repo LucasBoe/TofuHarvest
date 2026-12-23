@@ -35,7 +35,9 @@ func show_speed(s: float) -> void:
 	_shown = s
 	var i := SPEEDS.find(s)
 	if i >= 0:
-		_buttons[i].set_pressed_no_signal(true)
+		# (Without a signal the ButtonGroup does not let the others go.)
+		for k in _buttons.size():
+			_buttons[k].set_pressed_no_signal(k == i)
 
 
 ## The speed as last shown: a change from elsewhere (a talk holds the game

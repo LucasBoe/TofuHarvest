@@ -4,8 +4,10 @@ extends RefCounted
 
 const CLIFFS := preload("res://scripts/core/land/highland_cliffs.gd")
 ## As many men as stand on one rock, and how far apart.
-const MOST := 3
-const ROOM := 1.15
+const MOST := 8
+const ROOM := 1.0
+## No place lower than this share of its height.
+const LOWEST := 0.4
 ## Toward the viewer, steeply: nothing of the rock may hide a man up there.
 const TO_EYE := Vector3(0.383, 0.643, 0.663)
 
@@ -73,7 +75,7 @@ func _tops(gen: LandGenerator) -> PackedVector2Array:
 				found.append([h, p])
 	var good := []
 	for f: Array in found:
-		if f[0] < most * 0.5:
+		if f[0] < most * LOWEST:
 			continue
 		var p: Vector2 = f[1]
 		var level := true

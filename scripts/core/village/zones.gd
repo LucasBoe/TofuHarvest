@@ -326,7 +326,7 @@ func options(id: int) -> Array:
 		# (ZoneRing), not hidden.
 		var full := reason == "" and free == 0
 		if full:
-			reason = "All slots taken" if cap > 0 else "No room for buildings"
+			reason = "No room for buildings" if cap == 0 else ("Too tight here" if b == "farm" and cap > used else "All slots taken")
 		# Out of the carpenters' range (BuildRange - here on the cell's
 		# middle; options_at on the peg): shown greyed, with why.
 		var far := reason == "" and not BuildRange.allows(self, b, c.centroid)
@@ -413,6 +413,12 @@ func options_at(id: int, at: Vector3) -> Array:
 	_at_peg = false
 	var spot := Vector2(at.x, at.y)
 	for o: Dictionary in out:
+		# A storage or pantry: the cell's own spots for one (own_slots) don't
+		# matter here, only whether it fits by this peg.
+		if o.get("full", false) and Buildings.is_storage(o.id):
+			o.full = false
+			o.ok = true
+			o.reason = ""
 		# The carpenters' range on the peg itself (options: the cell's middle;
 		# a palisade goes round all the cell: the middle counts).
 		if o.get("far", false) or (o.ok and o.id != "" and not is_palisade(o.id)):
@@ -423,6 +429,7 @@ func options_at(id: int, at: Vector3) -> Array:
 				and village.fit_near(id, o.id, at) == Vector3.INF:
 			o.ok = false
 			o.needs_people = false
+			o.full = true # (shown greyed, with why: not hidden)
 			o.reason = "Does not fit on this spot"
 	return out
 
@@ -492,7 +499,7 @@ func _story_options(id: int, at: Vector3) -> Array:
 ## spot peg it was ordered on), else in the next free slot; cancelling
 ## removes the cell's unfinished ones.
 func plan(id: int, building: String, at := Vector3.INF) -> void:
-	if building == "farm" and village != null:
+	if village != null and (building == "farm" or (at != Vector3.INF and extra_at(at) == "" and Village.FIT_NEAR.has(building))):
 		# (Bigger than the slots: about where the slot is, Village.fit_near.)
 		if at == Vector3.INF:
 			var spots := village.slots_for(gen.cells[id], building)

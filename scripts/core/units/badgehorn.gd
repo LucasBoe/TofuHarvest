@@ -190,6 +190,8 @@ const AT_HOME := 7.0
 ## Homeward and no nearer home for so long (s): it makes off elsewhere
 ## (_off_spot), out of sight.
 const STUCK_HOME := 6.0
+## Before that, after so long: over the rough ground (_over_spot).
+const STUCK_OVER := 2.5
 ## In a raid it turns on a soldier this near (m) - in its way - unstruck.
 const IN_WAY := 1.6
 const ENOUGH := 8
@@ -357,6 +359,10 @@ class Beast:
 	## What it was at before it came to the wall; where it butts.
 	var back: int = St.HUNT
 	var wall := Vector2.ZERO
+	## Homeward and shut in on rough ground: scrambling straight over it to
+	## here (INF: not).
+	var over := Vector2.INF
+	var tried_over := false
 	## Homeward: the nearest it got to home yet, how long (s) since.
 	var home_d := INF
 	var stuck := 0.0
@@ -455,6 +461,19 @@ func raid(from: Vector2, way: PackedVector2Array, town: Settlement, n: int, size
 		_go(b, St.ROAM)
 		b.goal = Vector2.INF
 	return s
+
+
+## Any pack out (a story's, sent) runs off to `to` (INF: where it came from):
+## gone there, or on the way once out of sight (the caller's).
+func leave(s: Sett, to := Vector2.INF) -> void:
+	if s.raid == null:
+		s.raid = Raid.new()
+		s.raid.from = s.den
+	for b in s.beasts:
+		b.sent = false
+	if to.is_finite():
+		s.raid.from = to
+	raid_off(s)
 
 
 ## A raid's pack turns round and runs back where it came from: gone there.
@@ -758,6 +777,11 @@ func fighters() -> Array:
 			or b.sett.raid != null and b.state in [St.WRECK, St.BUTT])
 
 
+## Those out hunting by night, after nobody yet (Beasts.threat_near).
+func prowlers() -> Array:
+	return _all.filter(func(b: Beast) -> bool: return b.state == St.ROAM and not b.down)
+
+
 ## Those of a night raid (raid()) at someone or at a building - not those
 ## still held off by a palisade.
 func raiders() -> Array:
@@ -877,9 +901,14 @@ func _process(delta: float) -> void:
 		b.burnt = maxf(b.burnt - delta, 0.0)
 		b.bout -= delta
 		b.tired -= delta
-		_shut = b.burnt > 0.0
-		_think(b, night, delta)
-		_separate(b, delta)
+		# (Homeward it keeps out of the circle for good, else it would run
+		# through it, be thrown back and never get home: 2026-12-22.)
+		_shut = b.burnt > 0.0 or (b.sett.raid != null and b.sett.raid.off)
+		if b.over.is_finite() and b.state != St.THROWN:
+			_scramble(b, delta)
+		else:
+			_think(b, night, delta)
+			_separate(b, delta)
 		if not _shut and map.ward.has(b.pos, map.ward.DEEP) and b.state != St.THROWN:
 			_throw_back(b)
 		_shut = false
@@ -944,7 +973,11 @@ func _raid_tick(s: Sett, delta: float) -> void:
 				b.stuck = 0.0
 			elif b.state == St.ROAM: # (thrown back or fleeing the circle: not stuck)
 				b.stuck += delta
+			if b.stuck > STUCK_OVER and not b.tried_over:
+				b.tried_over = true
+				b.over = _over_spot(b, to)
 			if b.stuck > STUCK_HOME:
+				b.tried_over = false
 				b.off_to = _off_spot(b)
 				b.home_d = INF
 				b.stuck = 0.0
@@ -1083,10 +1116,41 @@ func _open_way(a: Vector2, b: Vector2) -> bool:
 	return long < a.distance_to(b) + ROUND
 
 
+## The nearest open ground with a clear way on to `to`, straight from where it
+## stands, neither through the circle nor over a palisade (INF: none).
+func _over_spot(b: Beast, to: Vector2) -> Vector2:
+	var out: Vector2 = map.ward.away(b.pos) if map.ward.near(b.pos, 8.0) else (to - b.pos).normalized()
+	for r: float in [2.0, 4.0, 6.0, 9.0, 12.0]:
+		for turn: float in [0.0, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5]:
+			var p := map.beast_paths(false).walkable_position(b.pos + out.rotated(turn) * r)
+			if p.distance_to(b.pos) < 1.0 or p.distance_to(b.pos) > r + 2.0 or map.ward.near(p, 1.0) \
+					or map.ward.between(b.pos, p) or _crosses_wall(b.pos, p):
+				continue
+			var way := _plan(p, to, true)
+			if not _no_round and not way.is_empty() and not _through_ward(way):
+				return p
+	return Vector2.INF
+
+
+func _scramble(b: Beast, delta: float) -> void:
+	var d := b.over - b.pos
+	_face(b, d)
+	b.pos += d.limit_length(float(b.k.run) * 0.7 * delta)
+	b.moving = true
+	b.pace = float(b.k.run)
+	if d.length() < 0.3:
+		b.over = Vector2.INF
+		b.stuck = 0.0
+		b.plan_in = 0.0
+		_go(b, St.ROAM)
+		b.goal = Vector2.INF
+
+
 ## Homeward and no nearer home: a spot off away from the village (and the
 ## circle) it can get to without breaking through, out where nobody sees.
 func _off_spot(b: Beast) -> Vector2:
-	var mid := b.sett.raid.town.spawn_pos
+	# (No town: a pack only sent (leave), off from the circle.)
+	var mid: Vector2 = b.sett.raid.town.spawn_pos if b.sett.raid.town else map.ward.middle
 	var out := (b.pos - mid).normalized()
 	for r: float in [34.0, 42.0, 50.0]:
 		for turn: float in [0.0, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5]:

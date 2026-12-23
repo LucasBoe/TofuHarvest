@@ -91,6 +91,17 @@ const TEST_TREE_KEEP := 1.0
 ## Per chunk: [center (Vector2), hi nodes, lo nodes].
 var _chunks: Array = []
 var _lod_state := {}
+## The broadleaves carry their bare branches (TreeCards.bare): only while
+## the leaves are off (SeasonLook), the rest of the year they cost nothing.
+var bare_trees := false:
+	set(on):
+		if on == bare_trees:
+			return
+		bare_trees = on
+		for ch: Array in _chunks:
+			for n: Node in ch[2]:
+				var mm := (n as MultiMeshInstance3D).multimesh
+				mm.mesh = TreeCards.bare(mm.mesh) if on else TreeCards.leafy(mm.mesh)
 var _rows: Array = []
 var _gen: LandGenerator
 var _overlay: VegetationMasks
@@ -109,8 +120,12 @@ const OVERRIDES_PATH := "res://meshes/material_overrides.json"
 ## A tree is gone from `pos` (felled, cleared away): the fog of war's
 ## forests thin.
 signal tree_removed(pos: Vector2)
+## All the props were built (anew).
+signal built
 ## Where the trees stood when built (map positions; see tree_spots).
 var _tree_spots := PackedVector2Array()
+## The broadleaves among them still standing (leaf_spots).
+var _leaf_spots := {}
 
 
 func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
@@ -124,6 +139,9 @@ func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
 	_rows.clear()
 	_rows.resize(_side)
 	_tree_spots = PackedVector2Array()
+	_leaf_spots.clear()
+	if not tree_removed.is_connected(_leaf_gone):
+		tree_removed.connect(_leaf_gone)
 	var task := WorkerThreadPool.add_group_task(_scatter_row, _side)
 	WorkerThreadPool.wait_for_group_task_completion(task)
 
@@ -162,6 +180,8 @@ func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
 				var chunk: Dictionary = chunks.get_or_add(key, {})
 				chunk.get_or_add(path, []).append(xf)
 				_tree_spots.append(Vector2(xf.origin.x, xf.origin.z))
+				if TREES_LARGE.has(path):
+					_leaf_spots[_leaf_key(_tree_spots[-1])] = _tree_spots[-1]
 	if not fir.is_empty():
 		var fxf: Transform3D = fir[1]
 		chunks.get_or_add(Vector2i(floori(fxf.origin.x / CHUNK), floori(fxf.origin.z / CHUNK)), {}).get_or_add(fir[0], []).append(fxf)
@@ -207,6 +227,7 @@ func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
 		_build_chunk(key, chunks[key])
 	# Trees and rocks cast no shadow from the fire light (Land.LAYER_PROPS).
 	_set_layers(self, Land.LAYER_PROPS)
+	built.emit()
 
 
 ## The open banks carry embedded slabs and boulders. Keep the cliff faces
@@ -391,7 +412,7 @@ const CROWN_REACH := 4.0
 static func _crown(mm: MultiMesh, i: int) -> float:
 	if mm.mesh == null:
 		return 0.0
-	var box := mm.mesh.get_aabb()
+	var box := TreeCards.leafy(mm.mesh).get_aabb() # (the season changes nothing here)
 	return maxf(box.size.x, box.size.z) * 0.5 * mm.get_instance_transform(i).basis.x.length()
 
 
@@ -452,6 +473,20 @@ func clear_where(area: Rect2, drop: Callable, from: Vector2) -> void:
 ## stood when the props were built: one per tree, not per LOD copy.
 func tree_spots() -> PackedVector2Array:
 	return _tree_spots
+
+
+## Where the broadleaves stand now (felled ones gone): what sheds leaves in
+## the autumn wind (weather_ground.gd).
+func leaf_spots() -> Array:
+	return _leaf_spots.values()
+
+
+func _leaf_gone(p: Vector2) -> void:
+	_leaf_spots.erase(_leaf_key(p))
+
+
+static func _leaf_key(p: Vector2) -> Vector2i:
+	return Vector2i(roundi(p.x * 20.0), roundi(p.y * 20.0))
 
 
 ## Hides (zero scale) every MultiMesh instance under `root` whose position
@@ -560,7 +595,7 @@ func _build_chunk(key: Vector2i, models: Dictionary) -> void:
 			xfs.append(it[0])
 			cols.append(it[1])
 			barks.append(it[2])
-		var lo_mmi := _mmi(mesh, xfs, cols, barks if tree_mode == TreeMode.CARDS else [])
+		var lo_mmi := _mmi(TreeCards.bare(mesh) if bare_trees else mesh, xfs, cols, barks if tree_mode == TreeMode.CARDS else [])
 		match tree_mode:
 			TreeMode.CARDS: lo_mmi.material_override = TreeCards.material()
 			TreeMode.STYLIZED: lo_mmi.material_override = _stylized_material()
@@ -752,7 +787,7 @@ static func _species_colors(species: String, p: Vector3) -> Array:
 		c = c.lerp(AUTUMN[int(h4 / AUTUMN_SHARE * AUTUMN.size()) % AUTUMN.size()], 0.8)
 	c.a = 1.0
 	var bark: Color = sp[1] * (0.9 + h3 * 0.2)
-	bark.a = 1.0
+	bark.a = 0.75 if species == "spruce" or species == "pine" else 1.0 # (0.75: keeps its needles)
 	return [c, bark]
 
 
@@ -1008,6 +1043,7 @@ func _scatter_row(zi: int) -> void:
 	var road_boxes: Array[Rect2] = strip[0]
 	var road_lines: Array[PackedVector2Array] = strip[1]
 	var decked := not gen.deck_cells.is_empty()
+	var lake := s.map_type == LandSettings.MapType.LAKE_TOWN
 	for xi in _side:
 		var p := _origin + (Vector2(xi, zi) + Vector2(rng.randf(), rng.randf())) * _step
 		if p.length_squared() > r2:
@@ -1017,6 +1053,12 @@ func _scatter_row(zi: int) -> void:
 			continue # the lake town's planks (LandGenerator decks)
 		var y := gen.surface_at(p)
 		if y < s.water_level + 0.05:
+			if lake and y > s.water_level - 0.35 and gen.rock_noise_at(p) > 0.12 and rng.randf() < 0.16:
+				# Stones and driftwood in the lake's shallows.
+				if rng.randf() < 0.8:
+					_add(out, _pick(ROCKS_SMALL, rng), Basis(Vector3.UP, rng.randf() * TAU), Vector3(p.x, y - 0.05, p.y), SCALE_ROCK_SMALL * sc * rng.randf_range(0.9, 1.9))
+				else:
+					_add(out, LOG_GEN, Basis(Vector3.UP, rng.randf() * TAU), Vector3(p.x, s.water_level - 0.05, p.y), sc * rng.randf_range(1.2, 2.2))
 			continue
 		if y < s.water_level + 0.3 and rng.randf() < 0.05 and gen.water_at(p) == -INF:
 			# Stones lining the banks.
@@ -1036,7 +1078,8 @@ func _scatter_row(zi: int) -> void:
 		var blocked := false
 		var cleared := false
 		for cs: Array in clear_spots:
-			if p.distance_to(cs[0]) < cs[1]:
+			var wide: float = cs[1] # (typed for the worker threads, see Grass._scatter_row)
+			if p.distance_to(cs[0]) < wide:
 				cleared = true
 				break
 		if cleared:
@@ -1051,6 +1094,26 @@ func _scatter_row(zi: int) -> void:
 			if roll < 0.03:
 				_add(out, _pick(BUSHES, rng), yaw, pos, SCALE_BUSH * sc * rng.randf_range(0.8, 1.3))
 			continue
+		if lake and y < s.water_level + 0.95 and slope < 1.0 and gen.lake_mask(p / s.cell_size) > 0.03:
+			# The great lake's banks: thickets, young trees leaning over the
+			# water, dead wood - in clumps, open shore between them.
+			var thick := smoothstep(-0.25, 0.3, gen.rock_noise_at(p * 0.45 + Vector2(90.0, 0.0)))
+			var pick := rng.randf()
+			if pick < 0.34 * thick:
+				_add(out, _pick(BUSHES, rng), yaw, pos, SCALE_BUSH * sc * rng.randf_range(0.8, 1.6))
+				continue
+			elif pick < 0.45 * thick and road_d >= big_clear:
+				_add(out, _pick(TREES_SLIM, rng), yaw, pos, SCALE_TREE_SLIM * sc * rng.randf_range(0.7, 1.15))
+				continue
+			elif pick < 0.50 * thick and road_d >= big_clear:
+				_add(out, _pick(TREES_LARGE, rng), yaw, pos, SCALE_TREE_LARGE * sc * rng.randf_range(0.7, 1.0))
+				continue
+			elif pick < 0.53 * thick:
+				_add(out, LOG_GEN, yaw, pos - Vector3(0, 0.05, 0), sc * rng.randf_range(1.2, 2.2))
+				continue
+			elif pick < 0.60 * thick:
+				_add(out, _pick(ROCKS_SMALL, rng), yaw, pos, SCALE_ROCK_SMALL * sc * rng.randf_range(0.7, 1.7))
+				continue
 		if b.a > 0.4:
 			# Rock outcrop / river bank pebbles.
 			if gen.water_at(p) > -INF:

@@ -321,6 +321,49 @@ static func sparks(k: float, pop := false) -> CPUParticles3D:
 	return p
 
 
+## A burning building's soft flames as ragged licks (LICK_FRAMES shapes side
+## by side, one picked for each particle) instead of plain squares, which
+## stood out close up (the user, 2026-12-23).
+const LICK_W := 9
+const LICK_H := 13
+const LICK_FRAMES := 6
+static var _licks: ImageTexture
+
+
+static func lick(p: CPUParticles3D, blend_add := false) -> void:
+	if _licks == null:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 4711
+		var img := Image.create_empty(LICK_W * LICK_FRAMES, LICK_H, false, Image.FORMAT_RGBA8)
+		for f in LICK_FRAMES:
+			var bend := rng.randf_range(-1.6, 1.6)
+			var fork := rng.randf() * TAU
+			for y in LICK_H:
+				var up := 1.0 - (y + 0.5) / LICK_H # 0 at the foot .. 1 at the tip
+				var half := LICK_W * 0.46 * sqrt(maxf(sin(PI * pow(up, 0.55)), 0.0)) * (1.0 - up * 0.55)
+				var mid := LICK_W * 0.5 + bend * up * up + sin(up * 7.0 + fork) * 0.7
+				for x in LICK_W:
+					var d := absf(x + 0.5 - mid) - half + rng.randf_range(-0.7, 0.7)
+					if d < 0.0:
+						img.set_pixel(f * LICK_W + x, y, Color.WHITE)
+		_licks = ImageTexture.create_from_image(img)
+	var m := CentralFire._particle_mat(blend_add)
+	m.albedo_texture = _licks
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	m.particles_anim_h_frames = LICK_FRAMES
+	m.particles_anim_v_frames = 1
+	m.particles_anim_loop = false
+	var q := p.mesh as QuadMesh
+	q.size = Vector2(q.size.x, q.size.x * LICK_H / LICK_W)
+	q.material = m
+	p.anim_offset_min = 0.0
+	p.anim_offset_max = 1.0
+	p.angle_min = -14.0 # (upright: licks, not leaves)
+	p.angle_max = 14.0
+	p.angular_velocity_min = 0.0
+	p.angular_velocity_max = 0.0
+
+
 ## Sparks of another shape (a burning building's, a watch fire's) as
 ## one-texel twinkles.
 static func restyle_sparks(p: CPUParticles3D) -> void:
@@ -482,6 +525,42 @@ static func halo(width: float, y: float, color := HALO) -> MeshInstance3D:
 	return mi
 
 
+## The heat of a burning building over everything round it: a second halo,
+## wide and soft, `HEAT_STRENGTH` strong by night and still there by day.
+const HEAT_COLOR := Color(1.0, 0.47, 0.12)
+const HEAT_STRENGTH := Vector2(0.05, 0.36)
+
+
+const HEAT_GROUP := &"fire_heat"
+
+
+## (Added light: fires burning side by side share it, or a burning town
+## goes white.)
+static func heat(width: float, y: float) -> MeshInstance3D:
+	var mi := halo(width, y, HEAT_COLOR)
+	mi.name = "Heat"
+	mi.add_to_group(HEAT_GROUP)
+	var m := (mi.mesh as QuadMesh).material as ShaderMaterial
+	m.set_shader_parameter("bands", 60.0)
+	m.set_shader_parameter("falloff", 1.0)
+	m.set_shader_parameter("pull", 6.0)
+	return mi
+
+
+## What each of the buildings burning at once gives of its glow (1: only one).
+static func share(mi: Node3D, power: float) -> float:
+	if not mi.is_inside_tree():
+		return 1.0
+	return pow(maxf(mi.get_tree().get_node_count_in_group(HEAT_GROUP), 1.0), -power)
+
+
+static func heat_glow(mi: MeshInstance3D, night: float, flicker: float) -> void:
+	var v := lerpf(HEAT_STRENGTH.x, HEAT_STRENGTH.y, smoothstep(0.1, 0.8, night)) * maxf(flicker, 0.0)
+	v *= share(mi, 0.52)
+	mi.visible = v > 0.002
+	((mi.mesh as QuadMesh).material as ShaderMaterial).set_shader_parameter("strength", v)
+
+
 ## A halo by `night`, as bright as the fire burns (`flicker`: its light,
 ## 1 = steady and full).
 static func glow(mi: MeshInstance3D, night: float, flicker: float) -> void:
@@ -603,7 +682,8 @@ class Beat extends RefCounted:
 	var sprites: Array[Sprite3D] = []
 	var pops: CPUParticles3D
 	var flare := 0.0
-	var _t := 0.0
+	# (From anywhere in the book: fires lit at once must not burn in step.)
+	var _t := randf() * FLIP_FRAMES / FLIP_FPS
 	var _next := 1.5
 
 	## `popping`: burning well enough for a log to settle.
@@ -617,9 +697,11 @@ class Beat extends RefCounted:
 				pops.restart()
 				pops.emitting = true
 		flare = maxf(flare - delta / POP_FADE, 0.0)
-		var f := int(_t * FLIP_FPS)
+		var f := _t * FLIP_FPS
 		for i in sprites.size():
 			var s := sprites[i]
-			var n := (f + i * 17) % s.hframes
+			# (Each a little faster or slower than the next, turning its page
+			# at its own moment.)
+			var n := int(f * (0.88 + 0.24 * fposmod(i * 0.618, 1.0)) + i * 17.37) % s.hframes
 			if s.frame != n:
 				s.frame = n

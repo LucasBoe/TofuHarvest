@@ -339,6 +339,8 @@ class Monster:
 	## Thrown back by Land.ward: seconds it is still being carried off, and for
 	## how long it is burnt (keeps out).
 	var thrown := 0.0
+	## Sent off for good (leave).
+	var leaving := false
 	var burnt := 0.0
 	## Where it flies straight to, whatever light is on the way (send; INF:
 	## nowhere).
@@ -442,7 +444,7 @@ func _schedule(delta: float) -> void:
 			_rise()
 	if _tonight:
 		for m in _monsters.duplicate():
-			if m.state == St.HIDDEN and m.guards == null and _out(m.dawn):
+			if m.state == St.HIDDEN and m.guards == null and not m.leaving and _out(m.dawn):
 				m.timer += delta
 				if m.timer >= m.wait:
 					_wake(m)
@@ -640,6 +642,18 @@ func send(from: Vector2, to: Vector2) -> Monster:
 	return m
 
 
+## Off to hide now, whatever the hour, and not up again (a story's: its night
+## is over).
+func leave(m: Monster) -> void:
+	if not _monsters.has(m) or m.leaving:
+		return
+	m.leaving = true
+	m.bound = Vector2.INF
+	m.raider = false
+	if m.state not in [St.HIDDEN, St.HURT, St.DIE, St.LAND]:
+		_go_hide(m)
+
+
 ## It is gone at once (a story's, once nobody sees it).
 func drop(m: Monster) -> void:
 	if _monsters.has(m):
@@ -757,7 +771,7 @@ func _think(m: Monster, delta: float, people: Dictionary) -> void:
 	m.cooldown -= delta
 	if m.guards:
 		_guard_watch(m, delta, people)
-	elif m.thrown <= 0.0 and (not _out(m.dawn) or (m.raider and (not _raid_time() or m.meals >= MEALS))) and not _defending(m) and m.state not in [St.HOME, St.LAND, St.HURT, St.DIE] \
+	elif m.thrown <= 0.0 and (m.leaving or not _out(m.dawn) or (m.raider and (not _raid_time() or m.meals >= MEALS))) and not _defending(m) and m.state not in [St.HOME, St.LAND, St.HURT, St.DIE] \
 			and not (m.raider and m.striking):
 		_go_hide(m)
 	if m.bound != Vector2.INF and m.state in [St.IDLE, St.FLY]:

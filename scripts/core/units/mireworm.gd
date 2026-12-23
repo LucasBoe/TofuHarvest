@@ -150,6 +150,9 @@ const STUCK := 2.5
 ## Between two hunts it lies still this long.
 const CALM := 1.0
 const HEALTH := 2000.0
+## The one that guards a marsh: to be beaten without axemen (the user,
+## 2026-12-22: "Battle Axe guys are optional").
+const GUARD_HEALTH := 1200.0
 const REGEN := 0.25
 ## A fire keeps it off as far as this share of its light reaches, FIRE_MAX m
 ## at most; this many torches within TORCH_R m of someone keep it off them.
@@ -239,6 +242,11 @@ var _lit_t := 0.0
 var _torches := PackedVector2Array() # this frame's torches, at night
 static var _meshes := {}
 var _guards := false
+## The guard: whether it ever came out at his people, with the lord near, and
+## whether it is dead (Splintered Bog's story, refuge_hunt.gd).
+var met := false
+var met_lord := false
+var slain := false
 var _ways: AStarGrid2D # under the marsh, mire and water (guard)
 var _ways_row := 0
 
@@ -252,6 +260,7 @@ class Worm:
 	var face := Vector2.DOWN
 	var rest := 4.0
 	var calm := 1.0
+	var whole := HEALTH # (its full health)
 	var health := HEALTH
 	var pain := 0.0 # hurt lately (PAIN_TIME)
 	var out := 0.0 # since it came out
@@ -487,6 +496,8 @@ func guard() -> Worm:
 		_survey(y)
 	var w := spawn(at)
 	w.guards = true
+	w.whole = GUARD_HEALTH
+	w.health = w.whole
 	return w
 
 
@@ -837,7 +848,7 @@ func _show_bar() -> void:
 			near = d
 			best = w
 	if best:
-		_bar.show_fight("Mireworm", maxf(best.health, 0.0) / HEALTH)
+		_bar.show_fight("Mireworm", maxf(best.health, 0.0) / best.whole)
 
 
 ## Someone it can go for: wading in its mire, no wall between.
@@ -879,6 +890,11 @@ func _men_within(w: Worm, people: Dictionary, r: float) -> bool:
 
 
 func _go(w: Worm, st: int) -> void:
+	if w.guards and st == St.SCREAM:
+		met = true
+		met_lord = met_lord or (_player != null and w.pos.distance_to(_player.map_position()) < ALERT)
+	if w.guards and st == St.DIE:
+		slain = true
 	w.state = st
 	w.t = 0.0
 
@@ -897,7 +913,7 @@ func _think(w: Worm, delta: float, people: Dictionary) -> void:
 	var at: Vector2 = people.get(w.victim, w.aim) if w.victim != null else w.aim
 	match w.state:
 		St.LURK:
-			w.health = minf(HEALTH, w.health + REGEN * delta)
+			w.health = minf(w.whole, w.health + REGEN * delta)
 			if w.guards and w.calm <= 0.0 and _guard(w, delta):
 				return
 			if w.calm <= 0.0:
@@ -1053,7 +1069,7 @@ func _think(w: Worm, delta: float, people: Dictionary) -> void:
 ## The first time it screams at the lord and a few men, he says what that
 ## means: while there is still time to turn back.
 func _warn(w: Worm) -> void:
-	if w.warned or _level == null or w.health < HEALTH * 0.5 or _player.map_position().distance_to(w.pos) > 25.0:
+	if w.warned or _level == null or w.health < w.whole * 0.5 or _player.map_position().distance_to(w.pos) > 25.0:
 		return
 	var men := map.spearmen().people().values().filter(func(p: Vector2) -> bool:
 		return p.distance_to(_player.map_position()) < 20.0).size()

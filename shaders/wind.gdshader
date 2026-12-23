@@ -2,6 +2,9 @@ shader_type spatial;
 
 render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specular_schlick_ggx;
 
+#include "res://shaders/pixel.gdshaderinc"
+varying vec3 season_pos;
+
 uniform bool wind_enabled = true;
 
 uniform vec4 albedo : source_color;
@@ -27,6 +30,7 @@ uniform float wind_max_distance = 80.0;
 uniform float up_normal : hint_range(0.0, 1.0) = 0.75;
 
 void vertex() {
+	season_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
     if(wind_enabled)
 	{
 		   vec3 pos = VERTEX;
@@ -69,6 +73,10 @@ void vertex() {
 void fragment() {
     vec4 albedo_tex = texture(texture_albedo, UV);
     ALBEDO = albedo.rgb * albedo_tex.rgb;
+	float sl = dot(ALBEDO, vec3(0.3, 0.59, 0.11));
+	ALBEDO = mix(ALBEDO, vec3(1.45, 1.0, 0.55) * sl, max(season.x, season.y) * 0.6);
+	float sr = px_hash(floor(season_pos / (PIXEL * 2.0)) + vec3(3.0));
+	ALBEDO = mix(ALBEDO, snow_tone(0.5, sr) * 0.9, step(sr + 0.001, season.y * 0.55));
     ALPHA  = albedo.a * albedo_tex.a;
     ALPHA_SCISSOR_THRESHOLD = alpha_scissor_threshold;
     vec3 up_view = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);

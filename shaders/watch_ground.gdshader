@@ -76,6 +76,11 @@ void fragment() {
 	if (edge < 2.3) c *= 0.88;
 	if (vn(T * 0.22 + 90.0) + h21(T + 5.0) * 0.2 > 0.78) c = mix(c, moss, 0.75);
 	if (over > 0.68) c = mix(c, soil, 0.65);
+	if (season.y > 0.0) {
+		// Swept thin by the wind: snow in drifts, the stones between.
+		float sn = vn(T * 0.055 + 33.0) * 0.75 + vn(T * 0.2 + 8.0) * 0.2 + h21(T + 6.0) * 0.06;
+		c = mix(c, snow_tone(0.6, h21(T)), step(sn, season.y * 0.52));
+	}
 	ALBEDO = c;
 	ROUGHNESS = 1.0;
 }

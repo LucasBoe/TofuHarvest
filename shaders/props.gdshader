@@ -21,6 +21,7 @@ void fragment() {
 	// Upward-facing texels catch skylight: keeps dense canopies readable.
 	float top = step(0.35, world_nrm.y) * 0.07;
 	ALBEDO = COLOR.rgb * albedo * (1.0 - variation * 0.5 + band * variation + top);
+	ALBEDO = mix(ALBEDO, snow_tone(0.8, r), step(1.1 - season.y * 0.6 + r * 0.1, world_nrm.y));
 	ROUGHNESS = 0.9;
 	SPECULAR = 0.2;
 }

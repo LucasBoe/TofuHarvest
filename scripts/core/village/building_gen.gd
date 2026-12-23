@@ -206,7 +206,7 @@ static func _drawn(key: String) -> _B:
 		"clan_hall": _clan_hall(b)
 		"hut": _hut(b, variant)
 		"reedcamp": _reedcamp(b)
-		"farm": _farm(b)
+		"farm": _farm(b, variant == 1)
 		"gatherers": _gatherers(b)
 		"fishers": _fishers(b, variant)
 		"woodcamp": _woodcamp(b)
@@ -472,10 +472,12 @@ static func _reedcamp(b: _B) -> void:
 ## Farm: a big barn with dry-stone walls under a huge thatched hip roof whose
 ## ridge is cut open (the dark barn and its rafters show through), a wide
 ## dark barn door. Attached: a cart wheel and a pitchfork against the wall.
-static func _farm(b: _B) -> void:
+## `small`: the barn about a hut's size, where the big one has no room
+## (Village.SMALL_FARM) - a narrower door, no window, no wheel.
+static func _farm(b: _B, small := false) -> void:
 	var st: Resource = style("farm")
-	var w: float = st.width
-	var d: float = st.depth
+	var w: float = 0.95 if small else st.width
+	var d: float = 0.8 if small else st.depth
 	var h: float = st.wall_height
 	var sw: float = minf(st.stone_height, h)
 	_walls(b, Vector3.ZERO, w, d, 0.0, sw, Mat.STONE)
@@ -496,19 +498,22 @@ static func _farm(b: _B) -> void:
 			b.beam(Vector3(x, cy - 0.12, -cz - 0.1), Vector3(x, cy + 0.03, 0), 0.022, 4, Mat.TIMBER)
 			b.beam(Vector3(x, cy - 0.12, cz + 0.1), Vector3(x, cy + 0.03, 0), 0.022, 4, Mat.TIMBER)
 	var fz := d * 0.5 + 0.022
-	var dx := -0.18
-	_rect_on(b, Vector3(dx, 0, fz), Vector3.RIGHT, Vector3.BACK, 0.62, 0.5, Mat.DARK)
-	for x: float in [dx - 0.33, dx + 0.33]:
+	var dx := -0.1 if small else -0.18
+	var dw := 0.46 if small else 0.62
+	_rect_on(b, Vector3(dx, 0, fz), Vector3.RIGHT, Vector3.BACK, dw, 0.5, Mat.DARK)
+	for x: float in [dx - dw * 0.5 - 0.02, dx + dw * 0.5 + 0.02]:
 		b.beam(Vector3(x, 0, fz + 0.01), Vector3(x, 0.53, fz + 0.01), 0.035, 4, Mat.TIMBER)
-	b.beam(Vector3(dx - 0.38, 0.53, fz + 0.01), Vector3(dx + 0.38, 0.53, fz + 0.01), 0.035, 4, Mat.TIMBER)
-	_rect_on(b, Vector3(0.6, 0.36, fz), Vector3.RIGHT, Vector3.BACK, 0.14, 0.12, Mat.WINDOW)
+	b.beam(Vector3(dx - dw * 0.5 - 0.07, 0.53, fz + 0.01), Vector3(dx + dw * 0.5 + 0.07, 0.53, fz + 0.01), 0.035, 4, Mat.TIMBER)
+	if not small:
+		_rect_on(b, Vector3(0.6, 0.36, fz), Vector3.RIGHT, Vector3.BACK, 0.14, 0.12, Mat.WINDOW)
 	b.attached = true
-	_wheel(b, Vector3(-0.82, 0.2, fz + 0.05), 0.2, Vector3(0, 0.15, 1).normalized())
+	if not small:
+		_wheel(b, Vector3(-0.82, 0.2, fz + 0.05), 0.2, Vector3(0, 0.15, 1).normalized())
 	b.beam(Vector3(0.32, 0, fz + 0.14), Vector3(0.38, 0.6, fz + 0.03), 0.012, 4, Mat.TIMBER)
 	for k in 3:
 		b.beam(Vector3(0.36 + (k - 1) * 0.025, 0.58, fz + 0.04), Vector3(0.375 + (k - 1) * 0.03, 0.7, fz + 0.02), 0.006, 3, Mat.METAL)
 	b.attached = false
-	b.footprint = Vector2(w + 0.58, d + 0.62)
+	b.footprint = Vector2(w + 0.42, d + 0.5) if small else Vector2(w + 0.58, d + 0.62)
 
 
 ## Gatherers Hut: a small round hut of woven wattle under a low, flat cone of

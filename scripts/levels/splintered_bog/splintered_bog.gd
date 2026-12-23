@@ -7,7 +7,7 @@ extends Sandbox
 ## Played from the Chronicle (or run bare) the story plays. With --sandbox,
 ## or any option but the story's own (STORY_ARGS), it is the free map with
 ## everything his from the start: the Chronicle's "Splintered Bog, free play".
-##   --beat=journey|village|watch|night|morning   the story from there on
+##   --beat=journey|village|watch|night|morning|tower|hill   the story from there on
 ##   --autotalk   it plays itself: he rides where it wants him, lines pass
 ##   --fast=4     (with --autotalk) the game's speed meanwhile
 ##   --film=dir   (with --autotalk) a picture of every beat, then quit
@@ -136,4 +136,4 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func dev_beats() -> PackedStringArray:
-	return PackedStringArray(OPENING.BEATS)
+	return PackedStringArray(OPENING.BEATS + [OPENING.HEAD_START, OPENING.FREED_START])

@@ -134,6 +134,10 @@ void fragment() {
 		}
 	}
 	c *= 0.92 + 0.16 * COLOR.g;
+	if (season.y > 0.0) {
+		float sn = vn(G * 0.12 + 33.0) * 0.8 + h21(G + 6.0) * 0.12;
+		c = mix(c, snow_tone(0.6, h21(G)), step(0.5, wn.y) * step(sn, season.y * 0.95));
+	}
 	ALBEDO = c;
 	ROUGHNESS = 1.0;
 }

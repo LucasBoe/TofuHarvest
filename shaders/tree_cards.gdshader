@@ -57,10 +57,35 @@ varying vec3 world_pos;
 varying vec3 world_nrm;
 // Bark color per tree (MultiMesh custom data; alpha 0 = use `bark`).
 varying vec3 bark_col;
+varying flat float needles;
+varying flat float own;
+varying flat vec3 leaf_tint;
 
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_nrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	needles = INSTANCE_CUSTOM.a > 0.5 && INSTANCE_CUSTOM.a < 0.9 ? 1.0 : 0.0;
+	own = fract(sin(dot(MODEL_MATRIX[3].xz, vec2(12.99, 78.23))) * 43758.5);
+	leaf_tint = COLOR.rgb;
+	if (needles < 0.5) {
+		// Each tree turns in its own time and to its own colour.
+		float turned = smoothstep(own * 0.55, own * 0.55 + 0.45, season.x);
+		float hue = fract(own * 7.31);
+		vec3 to = hue < 0.45 ? vec3(0.48, 0.38, 0.11) : (hue < 0.86 ? vec3(0.48, 0.27, 0.10) : vec3(0.38, 0.16, 0.09));
+		leaf_tint = mix(leaf_tint, to * (0.85 + 0.3 * fract(own * 3.7)), turned * 0.9);
+		leaf_tint = mix(leaf_tint, vec3(0.34, 0.42, 0.12), season.z * 0.55);
+	}
+	// The bare crown: folded away while the tree is in leaf.
+	if (UV.x > 1.2 && UV.x < 1.8 && season.w < 0.35 + own * 0.25) {
+		VERTEX = vec3(0.0);
+	}
+	if (weather_now.z > 0.0) {
+		// The crown gives way to the wind, most at its top.
+		float high = clamp((world_pos.y - MODEL_MATRIX[3].y) * 0.16, 0.0, 1.0);
+		float push = 0.5 + 0.5 * sin(dot(MODEL_MATRIX[3].xz, vec2(0.30, 0.11)) - TIME * 1.9 + own * 1.5);
+		vec3 lean = vec3(0.8, 0.0, 0.3) * (0.10 + 0.34 * push + 0.05 * sin(TIME * 6.0 + world_pos.x * 1.3)) * weather_now.z * high * high;
+		VERTEX += inverse(mat3(MODEL_MATRIX)) * lean;
+	}
 	bark_col = INSTANCE_CUSTOM.a > 0.5 ? INSTANCE_CUSTOM.rgb : bark;
 }
 
@@ -70,6 +95,13 @@ void fragment() {
 		if (t.a < 0.5) {
 			discard;
 		}
+		// Leaves fall in clumps of texels till the crown is bare.
+		if (needles < 0.5 && season.w > 0.0) {
+			float keep = px_hash(vec3(floor(UV * 256.0 / 3.0), floor(own * 97.0)));
+			if (keep < season.w * (0.85 + own * 0.3)) {
+				discard;
+			}
+		}
 		// Full in-texture contrast: the painted leaves carry their own light.
 		vec3 tc = t.rgb * 1.6;
 		float tl = dot(tc, vec3(0.2126, 0.7152, 0.0722));
@@ -78,7 +110,7 @@ void fragment() {
 		if (tl > 0.66) {
 			tc = mix(tc, tc * (0.66 / tl), tex_light_compress);
 		}
-		vec3 leaf = COLOR.rgb * tc * leaf_gain;
+		vec3 leaf = leaf_tint * tc * leaf_gain;
 		leaf = mix(vec3(dot(leaf, vec3(0.2126, 0.7152, 0.0722))), leaf, leaf_saturation);
 		leaf = pow(max(leaf, vec3(0.0)) / 0.3, vec3(leaf_gamma)) * 0.3;
 		ALBEDO = leaf + leaf_lift * (1.0 - leaf);
@@ -90,8 +122,18 @@ void fragment() {
 		if (lit_edge) {
 			dab = step(0.5, smoothstep(top_leaf_facing.x, top_leaf_facing.y, facing) * sun_amount) * top_leaf_hl;
 		}
-		vec3 tint_ratio = clamp(COLOR.rgb / leaf_ref, vec3(0.5), vec3(2.2));
+		vec3 tint_ratio = clamp(leaf_tint / leaf_ref, vec3(0.5), vec3(2.2));
 		ALBEDO = mix(ALBEDO, hl_color * tint_ratio, dab);
+		if (season.y > 0.0) {
+			// Snow lies on the tops of the boughs.
+			float lies = smoothstep(0.0, 0.9, normalize(world_nrm).y) * 0.5 + smoothstep(0.2, 0.8, tex_l) * 0.5;
+			float clump = px_hash(floor(world_pos / (PIXEL * 4.0)) + vec3(41.0));
+			float need = 1.0 + 0.3 * (1.0 - smoothstep(0.0, 0.3, season.y)) - season.y * 0.36 + (clump - 0.5) * 0.30;
+			vec3 frosted = mix(ALBEDO, vec3(0.17, 0.215, 0.215), 0.55 * season.y);
+			vec3 low_snow = vec3(0.33, 0.39, 0.45);
+			ALBEDO = lies > need + 0.09 ? snow_tone(clamp(lies * 1.1 - 0.15, 0.0, 1.0), rnd) * 0.86
+				: (lies > need - 0.05 ? low_snow : frosted);
+		}
 		if (debug_leaf_mask) {
 			ALBEDO = vec3(1.0, 0.0, 1.0);
 		}
@@ -110,9 +152,18 @@ void fragment() {
 	} else {
 		float r = px_noise(world_pos, world_nrm);
 		ALBEDO = bark_col * (0.85 + floor(r * 3.0) * 0.08);
+		// Young wood is darker than the trunk, on a birch too.
+		if (UV.x > 1.2) {
+			ALBEDO = mix(ALBEDO, vec3(0.17, 0.125, 0.10), 0.25 + UV.y * 0.6);
+		}
 		// Light bark (birch): dark marks.
 		float light_bark = smoothstep(0.45, 0.6, dot(bark_col, vec3(0.2126, 0.7152, 0.0722)));
 		ALBEDO = mix(ALBEDO, vec3(0.09, 0.08, 0.07), step(0.78, fract(r * 7.3)) * light_bark);
+	}
+	if (COLOR.a <= 0.5 && season.y > 0.0) {
+		// A line of snow along the upper side of boughs, broken on the twigs.
+		float broken = px_hash(floor(world_pos / (PIXEL * 3.0)) + vec3(7.0));
+		ALBEDO = mix(ALBEDO, snow_tone(0.55, 0.5) * 0.9, step(1.25 - season.y * 0.55 + broken * 0.35, normalize(world_nrm).y));
 	}
 	// Both card sides share the crown's outward normal.
 	if (!FRONT_FACING) {

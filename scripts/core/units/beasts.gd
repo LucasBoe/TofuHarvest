@@ -74,6 +74,19 @@ func fighter_near(p: Vector2, r: float) -> Object:
 	return best
 
 
+## Whether a beast within `r` of `p` attacks someone or is out hunting (a
+## kind's prowlers(), if it has any): shields up (Spearmen._ready_shield).
+func threat_near(p: Vector2, r: float) -> bool:
+	if fighter_near(p, r) != null:
+		return true
+	for k in _kinds:
+		if k.has_method("prowlers"):
+			for o: Object in k.call("prowlers"):
+				if ground(o).distance_to(p) - girth(o) <= r:
+					return true
+	return false
+
+
 ## The nearest beast of a night raid on a village within `r` of `p` that is at
 ## its people or buildings (a kind's raiders(), if it has any), else null.
 func raider_near(p: Vector2, r: float) -> Object:

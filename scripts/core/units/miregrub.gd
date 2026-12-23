@@ -302,6 +302,15 @@ func send(from: Vector2, to: Vector2, length := START_LEN) -> Grub:
 	return g
 
 
+## Off to its hole and down, without a rest on the way (a story's).
+func leave(g: Grub) -> void:
+	if not _grubs.has(g) or g.state in [St.DIG, St.DUG, St.DIE]:
+		return
+	g.panic = 60.0
+	if g.state != St.FLEE:
+		_flee(g, map.ward.middle)
+
+
 ## It is gone (a story's, once nobody sees it).
 func drop(g: Grub) -> void:
 	_leave_meal(g)

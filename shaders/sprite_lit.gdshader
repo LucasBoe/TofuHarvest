@@ -12,6 +12,14 @@ render_mode cull_disabled, skip_vertex_transform;
 uniform sampler2D sheet : source_color, filter_nearest;
 // Lit up as he is hit (0..1: toward white; FightMotion).
 uniform float flash = 0.0;
+// Amid a fight by night (`firelit` 0..1; NightFight): firelight of the color
+// `firelight` in place of the torches' lights, of which a figure takes only 8,
+// whichever came first: falling off from the flame he carries (`flame`: its
+// pixel on the sheet, how strong), and `fire_near` of it from the fires about.
+uniform float firelit = 0.0;
+uniform vec3 firelight = vec3(0.0);
+uniform vec3 flame = vec3(0.0);
+uniform float fire_near = 0.0;
 // Fading away, a pixel at a time (0..1; FightFx's fallen).
 uniform float fade = 0.0;
 // A dead body's decay (0 fresh .. 1 gone; FightFx.decay): the colors drain,
@@ -82,6 +90,12 @@ vec4 rotten(vec2 p) {
 	return vec4(col, decay < gone ? 1.0 : 0.0);
 }
 
+// The light of his own flame at sheet pixel `p`, in a few steps.
+float flame_glow(vec2 p) {
+	float d = distance(p, flame.xy) / 5.0;
+	return flame.z * floor(6.0 / (1.0 + d * d) + 0.5) / 6.0;
+}
+
 void fragment() {
 	vec2 px = floor(UV * vec2(textureSize(sheet, 0)));
 	vec4 c = decay > 0.0 ? rotten(px - body.xy) : texture(sheet, UV);
@@ -92,7 +106,7 @@ void fragment() {
 		discard;
 	}
 	ALBEDO = mix(c.rgb * to_linear(COLOR.rgb), vec3(1.0, 0.96, 0.88), flash);
-	EMISSION = vec3(1.0, 0.94, 0.82) * flash * 0.5;
+	EMISSION = vec3(1.0, 0.94, 0.82) * flash * 0.5 + ALBEDO * firelight * firelit * (fire_near + flame_glow(px));
 	NORMAL = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
@@ -100,5 +114,6 @@ void fragment() {
 
 void light() {
 	float ndl = dot(NORMAL, LIGHT) * 0.5 + 0.5;
-	DIFFUSE_LIGHT += ndl * ATTENUATION * LIGHT_COLOR / PI;
+	float share = LIGHT_IS_DIRECTIONAL ? 1.0 : 1.0 - firelit;
+	DIFFUSE_LIGHT += ndl * ATTENUATION * LIGHT_COLOR / PI * share;
 }

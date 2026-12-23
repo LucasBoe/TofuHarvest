@@ -138,6 +138,10 @@ enum CliffTexture { CLASSIC, FISSURED, LAYERED, WEATHERED, LAYERED_WEATHERED, MO
 @export_range(1.0, 20.0, 0.1) var lake_radius: float = 6.9
 ## How far the shore wanders in and out (fraction of lake_radius).
 @export_range(0.0, 0.5, 0.01) var lake_wobble: float = 0.2
+## How raggedly the shore is cut (cells): coves, spits and small inlets on
+## top of the wobble, some stretches wild and others smooth, the shallows now
+## steep and now a wide shelf. Calm by the town's hearth and the decks.
+@export_range(0.0, 1.5, 0.05) var lake_ragged: float = 0.0
 ## Depth of the lake floor below the water level.
 @export_range(0.2, 6.0, 0.05) var lake_depth: float = 2.2
 ## The lake's shore traced as a polygon (cells, x east, y south); empty:

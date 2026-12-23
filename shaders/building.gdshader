@@ -61,6 +61,7 @@ uniform vec2 town_gap = vec2(0.06, 0.55); // between deck boards: width, brightn
 uniform vec3 town_board : source_color = vec3(0.58, 0.435, 0.32);
 
 varying float scale;
+varying float up_y;
 varying float model_y;
 varying float build_clip;
 varying float build_at;
@@ -69,6 +70,7 @@ varying float under_construction;
 void vertex() {
 	scale = length(MODEL_MATRIX[0].xyz);
 	model_y = VERTEX.y;
+	up_y = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz).y;
 	build_at = build_coord(VERTEX, CUSTOM1.x);
 	float clip;
 	VERTEX = build_vertex(VERTEX, CUSTOM0, scale, clip);
@@ -286,6 +288,15 @@ void fragment() {
 	ALBEDO = col * COLOR.rgb;
 	if (town && (mat <= 4 || mat == 7 || mat == 10 || mat == 13 || mat == 14 || mat == 21)) {
 		ALBEDO = mix(vec3(dot(ALBEDO, vec3(0.3, 0.59, 0.11))), ALBEDO, mat == 3 ? mix(1.0, town_brown, 0.5) : town_brown);
+	}
+	ALBEDO *= mix(1.0, 0.72, weather_now.x * smoothstep(-0.2, 0.6, up_y));
+	// Snow on roofs and everything flat, thinning toward the eaves.
+	if (season.y > 0.0 && up_y > 0.3 && mat != 18) {
+		float lump = h21(floor(T / vec2(5.0, 3.0)) + 71.0) * 0.5 + h21(floor(T / vec2(11.0, 6.0)) + 13.0) * 0.5;
+		float edge_y = smoothstep(0.0, 0.5, U.y) * 0.25;
+		if (lump * 0.75 + h21(T) * 0.08 < season.y * (0.45 + edge_y) + (up_y - 0.6) * 0.15 * smoothstep(0.0, 0.2, season.y)) {
+			ALBEDO = snow_tone(0.55 + lump * 0.5, h21(T)) * (0.94 + 0.06 * h21(vec2(T.x, 1.0)));
+		}
 	}
 	EMISSION = emit;
 	if (!FRONT_FACING) {

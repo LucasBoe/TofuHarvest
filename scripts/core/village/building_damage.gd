@@ -109,8 +109,9 @@ func _wreck(a: PackedStringArray) -> String:
 
 ## A beast's blow of `amount` (as Palisades.butt) at building `b`, coming from
 ## `from`. False: nothing to break there.
-func strike(b: PlacedBuilding, amount: float, from: Vector2) -> bool:
-	if not can_strike(b) or amount <= 0.0:
+## `by_men`: a battering ram's, on any map.
+func strike(b: PlacedBuilding, amount: float, from: Vector2, by_men := false) -> bool:
+	if not can_strike(b, by_men) or amount <= 0.0:
 		return false
 	var h: Harm = _hurt.get(b)
 	if h == null:
@@ -127,17 +128,21 @@ func strike(b: PlacedBuilding, amount: float, from: Vector2) -> bool:
 		broke.emit(b)
 	_show(b, h)
 	_bar(b, h)
-	_shake(b, h)
+	if by_men:
+		_shove(b, h, from)
+	else:
+		_shake(b, h)
 	var work := land.town_of(b).construction
-	if work and Time.get_ticks_msec() - h.dust > DUST:
+	# (A ram by night: no pale cloud, its own dust and splinters are enough.)
+	if work and Time.get_ticks_msec() - h.dust > DUST and not (by_men and land.heat().night > DARK):
 		h.dust = Time.get_ticks_msec()
 		work.hammer_puff(wall_point(b, from))
 	return true
 
 
 ## Whether a blow would do anything to `b`.
-func can_strike(b: PlacedBuilding) -> bool:
-	return on and b != null and not b.unbreakable and b.def_id != "fire" and not broken(b) \
+func can_strike(b: PlacedBuilding, by_men := false) -> bool:
+	return (on or by_men) and b != null and not b.unbreakable and b.def_id != "fire" and not broken(b) \
 		and is_instance_valid(b.node) and land.village().buildings.has(b)
 
 
@@ -373,3 +378,18 @@ func _shake(b: PlacedBuilding, h: Harm) -> void:
 	node.scale = rest * Vector3(1.02, 0.965, 1.02)
 	h.shake = node.create_tween()
 	h.shake.tween_property(node, "scale", rest, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+## A ram's blow: the whole building leans away from it and comes back.
+const SHOVE := 0.05
+func _shove(b: PlacedBuilding, h: Harm, from: Vector2) -> void:
+	var node := b.node
+	if h.shake and h.shake.is_valid():
+		h.shake.custom_step(10.0)
+	var rest := node.basis
+	var dir := (Vector2(node.global_position.x, node.global_position.z) - from).normalized()
+	var axis := Vector3(dir.y, 0.0, -dir.x)
+	h.shake = node.create_tween()
+	h.shake.tween_method(func(t: float) -> void:
+		node.basis = Basis(axis, SHOVE * exp(-5.0 * t) * cos(t * 17.0)) * rest, 0.0, 0.9, 0.9)
+	h.shake.tween_callback(func() -> void: node.basis = rest)

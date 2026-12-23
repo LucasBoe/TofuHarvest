@@ -23,8 +23,13 @@ It replaces the options in [chapter_2_drawing_board.md](chapter_2_drawing_board.
    night; stepping into the circle hurts them and they flee (2026-12-20).
 8. **Each place gets its own carpenter.** For the Quarry, the lord may talk to
    one in the Last Watch, who then comes along.
+   (2026-12-22: with a second village his, he can ask anyone in any village to come
+   along, up to 6 following at a time. The mason lives at the Refuge. The Quarry starts
+   with nobody, 14 reed and a broken hut.)
 9. Archers also come up in Aremol. Skipping this map is not a worry now.
 10. The name is **Splintered Bog**.
+    (2026-12-22: the Refuge is called the **swamp village** in the game now; this
+    document still says Refuge. All spoken lines: `chapter_2_script.md`.)
 11. **The map is rebuilt and larger.**
 12. **The Quarry sits at a rock wall.** The stone is cut from it; the higher
     ground on top of that wall is the second level there.
@@ -41,6 +46,10 @@ It replaces the options in [chapter_2_drawing_board.md](chapter_2_drawing_board.
 19. **Neskon's people:** a mix of fates. His father is in the Refuge, with a solid
     role there.
 20. **Neskon comes with the lord.** Maybe he becomes the first axeman.
+    (2026-12-22: the Refuge has a smith, so axes can be forged and Neskon trains
+    axemen. Its people tell the lord of the beast in the mire, differently if he has
+    met it; the goal is then to defeat it. Proposals: the smith is Neskon's father,
+    Osmund. Axemen are optional, the only step is to defeat it.)
 21. Nobody from Chapter I comes to help yet.
 
 ### The opening (built 2026-12-19, words in `chapter_2_transcript.md`)

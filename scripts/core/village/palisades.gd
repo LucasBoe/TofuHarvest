@@ -603,6 +603,45 @@ func bars(a: Vector2, b: Vector2) -> bool:
 	return false
 
 
+## A battering ram is at the wall (Rams): where, and the clock time of its
+## last blow. Nobody mends stakes near it meanwhile.
+const RAM_HOLDS := 8.0
+var rammed := Vector2.INF
+var rammed_at := -INF
+
+
+## The wall takes a ram's blow at `at` along `dir`: for JAR s the stakes that
+## still stand within JAR_FAR of it lean away and shiver back. Only a picture.
+const JAR := 0.9
+const JAR_FAR := 2.6
+var _jar_at := Vector2.INF
+var _jar_dir := Vector2.ZERO
+var _jar_t := INF
+
+
+func jar(at: Vector2, dir: Vector2) -> void:
+	if _jar_at.is_finite():
+		_jar_t = INF
+		_shiver() # (the last one's at rest)
+	_jar_at = at
+	_jar_dir = dir.normalized()
+	_jar_t = 0.0
+
+
+func _shiver() -> void:
+	var over := _jar_t >= JAR
+	for row: Array in _standing.values():
+		for s: Stake in row:
+			if s.p.distance_squared_to(_jar_at) < JAR_FAR * JAR_FAR:
+				_place(s)
+	if over:
+		_jar_at = Vector2.INF
+
+
+func under_ram(p := Vector2.INF) -> bool:
+	return _clock - rammed_at < RAM_HOLDS and (not p.is_finite() or p.distance_to(rammed) < 6.0)
+
+
 ## A beast's blow of `amount` at p, coming from `from`: the nearest stake
 ## leans, and gives way at last. Whether there was one to hit.
 func butt(p: Vector2, amount: float, from: Vector2) -> bool:
@@ -1732,6 +1771,9 @@ func _new_stake(p: Vector2, gate: bool) -> Stake:
 
 func _process(delta: float) -> void:
 	_clock += delta
+	if _jar_at.is_finite():
+		_jar_t += delta
+		_shiver()
 	if not _moving.is_empty():
 		var beams := {}
 		var gone := false
@@ -1875,6 +1917,11 @@ func _place(s: Stake) -> void:
 		# Battered: leaning away from the blows; broken, it goes right over.
 		var over := s.hurt * 0.35 if not s.down else lerpf(1.5, 0.35, s.h)
 		bs = Basis(Vector3(s.give.y, 0.0, -s.give.x).normalized(), over) * bs
+	if _jar_t < JAR and not s.down:
+		var far := s.p.distance_to(_jar_at) / JAR_FAR
+		if far < 1.0:
+			var give := (1.0 - far) * exp(-5.0 * _jar_t) * cos(_jar_t * 26.0) * 0.3
+			bs = Basis(Vector3(_jar_dir.y, 0.0, -_jar_dir.x), give) * bs
 	if not (s.down and s.hurt >= 1.0):
 		at.y -= (1.0 - smoothstep(0.0, 1.0, s.h)) * (hgt + STAKE_DEEP)
 	mm.set_instance_transform(s.slot, Transform3D(bs * Basis.from_scale(Vector3(thick, hgt / MESH_H, thick)), at))

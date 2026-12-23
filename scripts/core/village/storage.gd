@@ -414,15 +414,14 @@ func can_haul() -> bool:
 
 ## A haul for a villager at `from`, reserved for them: the nearest loose
 ## goods and the storage with room nearest to them, [Pile, resource, units,
-## storage], or [] if there is none. Only those lying within `reach` of
-## `near`, if given (a quarry's face: Villagers._face_haul).
-func take_haul(from: Vector2, near := Vector2.INF, reach := INF) -> Array:
+## storage], or [] if there is none.
+func take_haul(from: Vector2) -> Array:
 	var best: Pile = null
 	var best_res := ""
 	var best_d := INF
 	for pile in _piles:
 		var d := from.distance_to(pile.pos)
-		if d >= best_d or (near.is_finite() and pile.pos.distance_to(near) > reach):
+		if d >= best_d:
 			continue
 		for r: String in Buildings.STORED:
 			if pile.available(r) > 0 and storage_with_room(pile.pos, r) != null:
@@ -439,6 +438,29 @@ func take_haul(from: Vector2, near := Vector2.INF, reach := INF) -> Array:
 	best.reserved[best_res] = int(best.reserved.get(best_res, 0)) + n
 	_incoming[into] = int(_incoming.get(into, 0)) + n
 	return [best, best_res, n, into]
+
+
+## Units of `res` lying loose within `reach` of `at`, not promised to haulers.
+func lying(res: String, at: Vector2, reach: float) -> int:
+	var n := 0
+	for pile in _piles:
+		if pile.pos.distance_to(at) <= reach:
+			n += maxi(pile.available(res), 0)
+	return n
+
+
+## The loose pile nearest to `from` with some `res` free (null: none).
+func nearest_pile(res: String, from: Vector2) -> Pile:
+	var best: Pile = null
+	for pile in _piles:
+		if pile.available(res) > 0 and (best == null or from.distance_to(pile.pos) < from.distance_to(best.pos)):
+			best = pile
+	return best
+
+
+## Promises `n` units of `res` in `pile` to a hauler (pick_up, cancel_haul).
+func reserve(pile: Pile, res: String, n: int) -> void:
+	pile.reserved[res] = int(pile.reserved.get(res, 0)) + n
 
 
 ## The hauler picks the reserved goods up (they stay in the stock while

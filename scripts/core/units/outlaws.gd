@@ -141,8 +141,9 @@ const YIELD_LEAVE := 40.0
 ## Too close to another of them: pushed apart (map units; per second).
 const ROOM := 0.5
 ## The same in a fight, as the screen shows it (FightMotion.apart).
-const FIGHT_ROOM := 0.95
+const FIGHT_ROOM := 1.3
 const PUSH := 1.2
+const FIGHT_PUSH := 3.2
 ## After the man he went at fell or ran: the next of the band within FOLLOW_ON
 ## of the lord (lord_attack) - see also Spearmen.attack.
 const FOLLOW_ON := 7.0
@@ -196,6 +197,10 @@ class Outlaw:
 	var arm := ""
 	var shield: bool:
 		get: return arm == "shield" and not bare
+	## His shield is up for so many seconds more (Spearmen.Spearman.raise_t).
+	var raise_t := 0.0
+	var raised: bool:
+		get: return raise_t > 0.0
 	## His shield smashed (Spearman.bare, dents).
 	var bare := false
 	var dents := 0
@@ -204,8 +209,13 @@ class Outlaw:
 	var sprite: Sprite3D
 	var bar: Sprite3D
 	var zz: Sprite3D
+	## A soldier's torch by night (null: he has none).
+	var flame: CPUParticles3D
+	var light: OmniLight3D
 	var bar_lift := 12.0
 	var pos := Vector2.ZERO
+	## The battering ram he helps carry (Rams: it moves him).
+	var haul: Rams.Ram
 	## His guard spot, where he sleeps, which way he looks on guard.
 	var home := Vector2.ZERO
 	var bed := Vector2.ZERO
@@ -224,6 +234,11 @@ class Outlaw:
 	var path_i := 0
 	var goal := Vector2.INF
 	var stuck_t := 0.0
+	## Held up running in, as our men (Spearmen.HELD_UP).
+	var held_t := 0.0
+	var held_wait := 0.0
+	var step_from := Vector2.ZERO
+	var pressed := false
 	var moving := false
 	var cooldown := 0.0
 	## The blow under way: seconds in, landed yet.
@@ -293,7 +308,7 @@ func clear() -> void:
 	lord_stop()
 	select(-1)
 	for o in _all:
-		for n: Node in [o.sprite, o.bar]:
+		for n: Node in [o.sprite, o.bar, o.flame, o.light]:
 			if is_instance_valid(n):
 				n.queue_free()
 	_all.clear()
@@ -400,6 +415,10 @@ func reinforce(b: Band, arm: String, at: Vector2, front: Vector2) -> Outlaw:
 	add_child(o.sprite)
 	o.bar = Villagers.health_bar()
 	add_child(o.bar)
+	o.flame = Villagers.torch_flame()
+	add_child(o.flame)
+	o.light = Villagers.torch_light()
+	add_child(o.light)
 	o.zz = Villagers.sleep_mark()
 	o.sprite.add_child(o.zz)
 	o.pos = o.home
@@ -516,6 +535,9 @@ func remove(o: Outlaw) -> void:
 	o.state = St.GONE
 	o.sprite.visible = false
 	o.bar.visible = false
+	if o.flame:
+		o.flame.visible = false
+		o.light.visible = false
 
 
 ## Out here for the monsters (Monsters.prey) - the men up and about. (Not
@@ -541,6 +563,11 @@ func targetable(o: Object) -> bool:
 ## Whether `o` is fighting (going for someone, striking).
 func fighting(o: Object) -> bool:
 	return targetable(o) and (o as Outlaw).state in [St.FIGHT, St.STRIKE]
+
+
+## Those on their feet (Spearmen.crowd).
+func about() -> Array[Outlaw]:
+	return _all.filter(func(o: Outlaw) -> bool: return o.state not in [St.DOWN, St.GONE, St.SLEEP] and not o.rotted)
 
 
 ## Those fighting (going for someone, striking).
@@ -601,6 +628,7 @@ func hurt(o: Object, amount: float, from := Vector2.INF, by: Object = null) -> v
 		return
 	var x := o as Outlaw
 	x.hit_by = by
+	x.raise_t = Spearmen.CALM_AFTER
 	var caught := false
 	if x.shield and by is Spearmen.Spearman and (by as Spearmen.Spearman).archer:
 		caught = from.is_finite() and x.state != St.SLEEP
@@ -745,10 +773,14 @@ func _process(delta: float) -> void:
 	for o in _all:
 		if o.state == St.GONE or o.rotted:
 			continue
-		_think(o, delta, foes)
-		_separate(o, delta)
+		if o.haul == null:
+			o.step_from = o.pos
+			_think(o, delta, foes)
+			_separate(o, delta)
 		_place(o)
 		_animate(o, delta, cam)
+		if o.flame:
+			_update_torch(o, cam)
 		_update_bar(o, cam)
 	_lord_tick(delta)
 	_update_marker(cam)
@@ -810,6 +842,10 @@ func _rouse(b: Band) -> void:
 
 func _think(o: Outlaw, delta: float, foes: Array) -> void:
 	o.cooldown -= delta
+	if o.shield:
+		o.raise_t = maxf(0.0, o.raise_t - delta)
+		if o.state == St.STRIKE or (o.state == St.FIGHT and _target_pos(o.target).distance_to(o.pos) <= Spearmen.RAISE_NEAR):
+			o.raise_t = Spearmen.CALM_AFTER
 	o.moving = false
 	match o.state:
 		St.DOWN:
@@ -992,6 +1028,10 @@ func _fight(o: Outlaw, delta: float, foes: Array) -> void:
 		return
 	if at.distance_to(o.goal) > REPLAN or o.path_i >= o.path.size():
 		_set_out(o, paths.walkable_position(at))
+	o.held_wait -= delta
+	if o.held_wait > 0.0:
+		_face(o, at - o.pos) # (no room up there yet)
+		return
 	_walk(o, Spearmen.RUN if o.soldier else RUN, delta) # (soldiers: as our men)
 
 
@@ -1024,8 +1064,10 @@ func _soldier_strike(o: Outlaw) -> void:
 		_face(o, at - o.pos)
 		if cam:
 			o.aim = spearmen.aim_row(o.sprite.position, _body_of(o.target, at), cam)
-	if at.is_finite() and not o.hit and not o.archer \
-			and o.pos.distance_to(at) > Spearmen.room_of(o.arm, Spearmen.arm_of(o.target)):
+	var room := Spearmen.room_of(o.arm, Spearmen.arm_of(o.target))
+	if o.pressed:
+		room = maxf(room, Spearmen.reach_of(o.arm, Spearmen.arm_of(o.target)) - Spearmen.REACH_SLACK)
+	if at.is_finite() and not o.hit and not o.archer and o.pos.distance_to(at) > room:
 		# The last step in, as our men take it (Spearmen._stab).
 		var next := o.pos + (at - o.pos).limit_length(Spearmen.RUN * Spearmen.pace_of(o) * get_process_delta_time())
 		if paths.walkable_position(next) == next:
@@ -1279,30 +1321,38 @@ func _walk(o: Outlaw, speed: float, delta: float) -> bool:
 	return o.path_i >= o.path.size() or o.stuck_t > STUCK
 
 
-## Those standing (not walking a path) step apart from another of them too
-## close.
+## On his way to his place at the ram; true once he gets no nearer.
+func haul_walk(o: Outlaw, to: Vector2, delta: float) -> bool:
+	if to.distance_to(o.goal) > 0.01:
+		_set_out(o, to)
+	return _walk(o, Spearmen.SPEED, delta)
+
+
+## They step apart from others too close: soldiers as our men do
+## (Spearmen._keep_room), outlaws only standing, from one another.
 func _separate(o: Outlaw, delta: float) -> void:
 	if o.state not in [St.FIGHT, St.STRIKE, St.GUARD] or (o.moving and not o.soldier):
 		return
-	var push := Vector2.ZERO
-	var cam := get_viewport().get_camera_3d()
-	for x in _all:
-		if x == o or x.state in [St.DOWN, St.GONE, St.SLEEP]:
-			continue
-		var d := o.pos - x.pos
-		if d.length() < ROOM or (o.state != St.GUARD and FightMotion.apart(d, cam) < (Spearmen.ASIDE_WALK if o.moving else FIGHT_ROOM)):
-			push += d.normalized() if d.length() > 0.01 else Vector2.from_angle(_all.find(o) * 2.4)
-	if o.soldier and not o.moving and o.state != St.GUARD:
-		# (From our men too, as they do from him: Spearmen._keep_room.)
-		for s: Spearmen.Spearman in map.spearmen().people():
-			var d := o.pos - s.pos
-			if d.length() < 2.0 and d.length() > 0.01 and FightMotion.apart(d, cam) < Spearmen.FOE_APART:
-				push += d.normalized()
-	if push == Vector2.ZERO:
-		return
-	var to := o.pos + push.normalized() * PUSH * delta
-	if paths.walkable_position(to) == to:
-		o.pos = to
+	var going := o.moving
+	var fights := o.state != St.GUARD
+	var push := spearmen.crowd().part(o, o.pos, false, going, FIGHT_ROOM if fights else ROOM,
+		Spearmen.FOE_APART if fights and o.soldier and not going else 0.0, o.target)
+	o.pressed = push.length() > Spearmen.PRESSED
+	if o.state == St.STRIKE and not o.hit:
+		var at := _target_pos(o.target)
+		if at.is_finite():
+			push = Spearmen.not_back(push, o.pos - at)
+	if push.length() >= 0.04:
+		var pace := Spearmen.RUN * Spearmen.pace_of(o)
+		var most := PUSH if not fights else (pace if going else FIGHT_PUSH)
+		var to := o.pos + (push * minf(Spearmen.PART * delta, 1.0)).limit_length(most * delta)
+		if paths.walkable_position(to) == to:
+			o.pos = to
+	if going and fights:
+		o.held_t = Spearmen.held(o.held_t, o.pos.distance_to(o.step_from), Spearmen.RUN * Spearmen.pace_of(o) * delta, delta)
+		if o.held_t > Spearmen.HELD_FOR:
+			o.held_t = 0.0
+			o.held_wait = _rng.randf_range(Spearmen.HELD_WAIT.x, Spearmen.HELD_WAIT.y)
 
 
 # ---------------------------------------------------------------------------
@@ -1369,10 +1419,33 @@ func _animate(o: Outlaw, delta: float, cam: Camera3D) -> void:
 			+ mini(int(o.act_t * (Spearmen.BOW_FPS if o.archer else Spearmen.STAB_FPS)), Spearmen.FRAMES - 1)
 	elif o.state == St.STRIKE:
 		o.sprite.frame = int(villagers.work_frame_at(o.kind, o.act_t)[0])
-	elif o.moving:
-		o.sprite.frame = int(o.anim) % Villagers.FRAMES
 	else:
-		o.sprite.frame = 0
+		o.sprite.frame = (int(o.anim) % Villagers.FRAMES if o.moving else 0) \
+			+ (int(sh[8]) * Spearmen.FRAMES if o.haul != null or (o.shield and not o.raised) else 0)
+
+
+## A soldier's torch, as our men's (Spearmen._update_torch).
+func _update_torch(o: Outlaw, cam: Camera3D) -> void:
+	var lit := cam != null and night > Villagers.TORCH_ON and o.sprite.visible \
+		and o.state in [St.GUARD, St.FIGHT, St.STRIKE] and not o.motion.falling()
+	var sh: Array = o.sprite.get_meta("sheet")
+	o.sprite.texture = sh[9] if lit else sh[0]
+	o.flame.emitting = lit
+	o.flame.visible = lit
+	o.light.visible = lit
+	if not lit:
+		return
+	var tip: Vector2i = sh[10][o.sprite.frame]
+	var px := CameraController.SPRITE_PIXEL
+	var x := tip.x + 0.5 - float(sh[3]) * 0.5
+	if o.sprite.flip_h:
+		x = -x
+	var y := float(int(sh[4]) - int(sh[6]) - tip.y) - 0.5
+	var b := cam.global_basis
+	var p := o.sprite.position + b.x * x * px + b.y * y * px + b.z * 0.08
+	o.flame.position = p
+	o.light.position = p + Vector3(0, 0.2, 0)
+	o.light.light_energy = lerpf(0.6, 1.6, clampf((night - Villagers.TORCH_ON) / 0.5, 0.0, 1.0))
 
 
 func _update_bar(o: Outlaw, cam: Camera3D) -> void:

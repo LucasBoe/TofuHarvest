@@ -7,8 +7,8 @@ uniform vec2 field_origin = vec2(0.0);
 uniform float field_size = 1.0;
 // Carried torches (player, workers): soft lit circles on top of the heat.
 // Each: (x, z, radius, strength).
-const int MAX_TORCHES = 12;
-uniform vec4 torches[12];
+const int MAX_TORCHES = 48;
+uniform vec4 torches[48];
 uniform int torch_count = 0;
 
 void heat_vertex(vec3 v, out vec4 pos) {

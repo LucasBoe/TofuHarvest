@@ -135,7 +135,7 @@ const PLACE := {
 		[[27, -13, 25.2, -9.5, 22.6, -5.4, 17.6, 0.6, 15.4, 4.4, 15.8, 8.6, 19.4, 11.4, 24, 12.4], 1.7]],
 	"feet": [[[3.6, 3.6, 0.8, 5.0, -2.2, 7.4], 2], [[-7.4, 2.0, -5.4, 4.2, -3.6, 7.6], 2], [[-5.0, -3.4, -3.8, 0.6, -3.2, 5.0], 2]],
 	"up": [[-1.4, -1.2, -1.6, 1.8, -2.8, 4.8, -3.6, 8.4, -3.2, 12.4, -1.9, 17.3], 5],
-	"finds": [["food", STORE_FOOD, 11.2, 5.4], ["wood", 4, -11.4, -4.9], ["tools", 2, -11.6, 0.4]],
+	"finds": [["food", STORE_FOOD, 11.2, 5.4], ["wood", 12, -11.4, -4.9], ["tools", 4, -11.6, 0.4]],
 	"crows": [Vector3(10.2, 2.2, 2.3), Vector3(-13.4, -6.4, 1.6), Vector3(-13.6, 0.2, 3.5)],
 }
 
@@ -961,12 +961,17 @@ func food_fetched() -> int:
 
 ## The food not yet home: in the store, on the soldiers' heads, on his horse.
 func food_left() -> int:
-	var n := _lord_food
+	return left("food")
+
+
+## So much of `res` not yet home (other goods than food: off his horse too).
+func left(res: String) -> int:
+	var n := _lord_food if res == "food" else 0
 	for f in finds:
-		if f.res == "food":
+		if f.res == res:
 			n += f.n
 	for job: Array in _fetchers.values():
-		if (job[0] as Find).res == "food":
+		if (job[0] as Find).res == res:
 			n += int(job[1])
 	return n
 

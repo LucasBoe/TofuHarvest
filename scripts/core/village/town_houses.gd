@@ -300,8 +300,9 @@ static func fishing(gen: LandGenerator, piers: Array[Dictionary], houses: Array[
 					out.append({"kind": "prop", "at": q, "y": y, "heap": 7, "yaw": 0.0})
 		var along := atan2(o.y, o.x)
 		# [side, off the hut's wall, in from the rim, heap, yaw]
+		# (Goods waiting at the pier too: crates, sacks.)
 		for e: Array in [[1.0, 0.4, 1.2, 6, along], [-1.0, 0.45, 0.6, 4, along], [-1.0, 0.5, 1.5, 1, along + 0.4],
-				[1.0, 0.5, 2.6, 4, along + 0.2]]:
+				[1.0, 0.5, 2.6, 4, along + 0.2], [-1.0, 0.5, 2.5, 0, along + 0.3], [1.0, 0.45, 3.5, 5, along]]:
 			var side := t * float(e[0])
 			var p := (s.at as Vector2) + side * (hw * 0.5 + float(e[1])) - o * float(e[2])
 			var reach := 0.85 if int(e[3]) == 6 else 0.4
@@ -520,11 +521,20 @@ static func _along(poly: PackedVector2Array, s: float) -> Vector2:
 # Mesh
 # ---------------------------------------------------------------------------
 
-## All houses as one mesh, null if none.
+## The windows and doors of the last build: [{at (the pane's middle, world),
+## al (along the wall), n (out of it), w, h, door}] - lit at night by TownLife, not by the
+## buildings' glow (their panes are dark).
+static var _windows: Array[Dictionary] = []
+static var _wl := 0.0
+
+
+## All houses as one mesh, null if none. Its mesh's meta "windows": _windows.
 static func build(gen: LandGenerator, houses: Array[Dictionary], seed_: int) -> MeshInstance3D:
 	if houses.is_empty():
 		return null
 	var wl := gen.settings.water_level
+	_windows = []
+	_wl = wl
 	var b := B._B.new()
 	b.rng.seed = seed_
 	for h in houses:
@@ -539,6 +549,7 @@ static func build(gen: LandGenerator, houses: Array[Dictionary], seed_: int) -> 
 	var mi := MeshInstance3D.new()
 	mi.name = "TownHouses"
 	mi.mesh = b.commit(LOOK.material())
+	mi.mesh.set_meta("windows", _windows.duplicate())
 	mi.position = Vector3(0, wl, 0)
 	return mi
 
@@ -727,7 +738,11 @@ static func _framed(b: B._B, w: Array, t: float, y: float, width: float, height:
 	var al := Vector3(e.x - a.x, 0, e.y - a.y).normalized()
 	var nn := Vector3(o.x, 0, o.y)
 	var base := Vector3(p.x, y, p.y)
-	B._rect_on(b, base + nn * 0.025, al, nn, width, height, mat)
+	# (A window's pane dark: TownLife lights it, some and not all, at night.)
+	B._rect_on(b, base + nn * 0.025, al, nn, width, height, B.Mat.DARK if mat == B.Mat.WINDOW else mat)
+	if mat == B.Mat.WINDOW or mat == B.Mat.DOOR:
+		_windows.append({"at": base + nn * 0.03 + Vector3(0, _wl + height * 0.5, 0), "al": al, "n": nn, "w": width, "h": height,
+			"door": mat == B.Mat.DOOR})
 	var f := nn * 0.04
 	var hw := al * (width * 0.5 + 0.025)
 	var r := 0.026 if mat == B.Mat.WINDOW else 0.04

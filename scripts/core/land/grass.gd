@@ -245,11 +245,16 @@ func _scatter_row(zi: int) -> void:
 	var road_lines: Array[PackedVector2Array] = strip[1]
 	var decked := not gen.deck_cells.is_empty()
 	var ledges := gen.cliff_tops
+	var lake := s.map_type == LandSettings.MapType.LAKE_TOWN
 	var town := _village.cells
 	var spots: Array = []
 	for cs: Array in _village.clear_spots:
+		# (Typed first: Godot 4.5 can crash when worker threads run sums or
+		# comparisons on untyped values, `match` too, for the first time at once.)
 		var at: Vector2 = cs[0]
-		if at.y + cs[1] * 0.6 >= _origin.y + zi * STEP and at.y - cs[1] * 0.6 <= _origin.y + (zi + 1) * STEP:
+		var wide: float = cs[1]
+		var bare := wide * 0.6
+		if at.y + bare >= _origin.y + zi * STEP and at.y - bare <= _origin.y + (zi + 1) * STEP:
 			spots.append(cs)
 	for xi in _side:
 		var p := _origin + (Vector2(xi, zi) + Vector2(rng.randf(), rng.randf())) * STEP
@@ -264,7 +269,8 @@ func _scatter_row(zi: int) -> void:
 		# Swamps: scattered reed tufts between the pools, not a carpet.
 		var d := maxf(smoothstep(0.3, 0.65, n) * (1.0 - b2.g * 0.5), b2.r * 0.7)
 		var keep := d * 0.9 + 0.1
-		if rng.randf() > keep:
+		var thin := rng.randf() > keep
+		if thin and not lake:
 			continue
 		if decked and gen.on_deck(p):
 			continue # planks (LandGenerator decks)
@@ -279,10 +285,18 @@ func _scatter_row(zi: int) -> void:
 			y = ledge
 		var river := gen.water_at(p)
 		var water := maxf(s.water_level, river)
-		if (highland and y < water - 0.2) or (not highland and (river > -INF or y < water - 0.05)):
+		# The great lake's reed beds: thick stands in patches along its shore,
+		# out into the shallows; open bank between them.
+		var bed := 0.0
+		if lake and river == -INF and y < water + 0.45 and y > water - 0.45:
+			if gen.lake_mask(p / s.cell_size) > 0.04: # (the marsh behind keeps its own)
+				bed = smoothstep(0.42, 0.6, _kind.get_noise_2d(p.x + 300.0, p.y) * 0.5 + 0.5)
+		if thin and bed < 0.35:
 			continue
-		var bank := y < water + (0.32 if highland else 0.15)
-		if bank and rng.randf() > 0.7:
+		if (highland and y < water - 0.2) or (not highland and (river > -INF or (y < water - 0.05 and bed < 0.5))):
+			continue
+		var bank := y < water + (0.32 if highland else 0.15) or bed > 0.35
+		if bank and rng.randf() > 0.7 + bed * 0.3:
 			continue # sparse reeds along the banks
 		var slope := absf(gen.surface_at(p + Vector2(0.5, 0)) - y) + absf(gen.surface_at(p + Vector2(0, 0.5)) - y)
 		if ledge > -INF:
@@ -323,7 +337,8 @@ func _scatter_row(zi: int) -> void:
 				continue
 		var spot := false
 		for cs: Array in spots:
-			if p.distance_to(cs[0]) < cs[1] * 0.6:
+			var wide: float = cs[1]
+			if p.distance_to(cs[0]) < wide * 0.6:
 				spot = true
 				break
 		if spot:
@@ -348,6 +363,12 @@ func _scatter_row(zi: int) -> void:
 		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc * rng.randf_range(0.85, 1.15), sc))
 		if ledge == -INF and gen.cliff_at(p, id):
 			continue
+		if bed > 0.35 and not (id >= 0 and town.has(id)):
+			for j in 2: # (a bed's stands: closer than the raster, taller)
+				var q := p + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(0.25, 0.6)
+				var tall := rng.randf_range(0.95, 1.5) * lerpf(0.8, 1.15, bed)
+				out.append([WILD, Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(tall * 0.8, tall, tall * 0.8)),
+					Vector3(q.x, gen.surface_at(q) - 0.03, q.y))])
 		out.append([t, Transform3D(basis, Vector3(p.x, y - 0.03, p.y))])
 	_rows[zi] = out
 

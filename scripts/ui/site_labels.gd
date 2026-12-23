@@ -125,8 +125,7 @@ func _process(_delta: float) -> void:
 		t.status.visible = on
 		var town: Settlement = level.map.town_of(b)
 		var info: Dictionary = town.construction.site_info(b)
-		var work_site := not info.is_empty() # (not a damaged building's mending)
-		if not work_site:
+		if info.is_empty(): # (a damaged building's mending)
 			info = town.construction.repair_info(b)
 		var total := maxi(int(info.get("total", 0)), 1)
 		var fill := BAR_W - 2
@@ -138,7 +137,7 @@ func _process(_delta: float) -> void:
 			t.bar.texture = _bar(drawn.x, drawn.y)
 		if on:
 			t.status.text = status(info, town)
-		_show_short(t, short_of(info, town) if work_site else {})
+		_show_short(t, short_of(info, town)) # (a damaged one too: the user, 2026-12-22)
 		t.box.reset_size()
 		var size := t.box.get_combined_minimum_size()
 		# (The name keeps its place: the bar hangs under it, the popup sits over
