@@ -75,6 +75,9 @@ const JUMP := 5.0
 const GONE := 700
 ## A tree felled by a neighbour lies this long (s) before it is carried off.
 const TREE_LIES := 40.0
+## No building stands farther from the middle of its cell (m), nor is bigger.
+const SITE_FAR := 60.0
+const SITE_BIG := 5.0
 ## The lord hands over within this of the building's edge (m), or once he has
 ## stopped within this.
 const GIVE_NEAR := 1.6
@@ -931,8 +934,25 @@ static func _is(d: Array, types: Array) -> bool:
 	if d.size() != types.size():
 		return false
 	for i in types.size():
-		if typeof(d[i]) != types[i]:
+		if typeof(d[i]) != types[i] or not _number_ok(d[i]):
 			return false
+	return true
+
+
+## (No "not a number", nor an endless amount: they would eat their way into
+## health, paths and places. An endless place says "from nowhere", as here.)
+static func _number_ok(x: Variant) -> bool:
+	match typeof(x):
+		TYPE_FLOAT:
+			return is_finite(x)
+		TYPE_VECTOR2:
+			return not is_nan(x.x) and not is_nan(x.y)
+		TYPE_VECTOR3:
+			return not is_nan(x.x) and not is_nan(x.y) and not is_nan(x.z)
+		TYPE_PACKED_VECTOR2_ARRAY:
+			for q: Vector2 in x:
+				if not q.is_finite():
+					return false
 	return true
 
 
@@ -993,7 +1013,10 @@ func _site_in(a: Apart, d: Array) -> void:
 	var def: String = d[1]
 	var path: String = d[2]
 	if a.mirrors.has(d[0]) or not Buildings.PLACEABLE.has(def) or not _cell_ok(d[3]) \
-			or not (path.begins_with("gen://") or ResourceLoader.exists(path)):
+			or not (path == Buildings.DEFS[def].mesh or path.begins_with(Buildings.DEFS[def].mesh + "/")):
+		return
+	# (On or beside its cell, and no giant: walls and paths are laid round it.)
+	if Vector2(d[4].x, d[4].y).distance_to(map.generator.cells[d[3]].centroid) > SITE_FAR or not is_finite(d[4].z) or d[5] > SITE_BIG:
 		return
 	var m := Mirror.new()
 	m.wb = map.village().mirror_site(d[3], def, path, d[4], clampf(d[5], 0.01, 20.0))
