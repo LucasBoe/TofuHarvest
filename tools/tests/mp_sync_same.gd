@@ -165,6 +165,37 @@ func _act(what: String, k: int) -> void:
 						map.palisades().add_cell(id, 0)
 						n += 1
 				print("CLOSE %d of %d cells" % [n, map.generator.cells[hall].neighbors.size()])
+		"army": # (five men of each by 1's hall; 0's fall upon the others)
+			if me < 2:
+				var st := map.village().starts
+				for i in 5:
+					var man := map.spearmen().post(map.player_paths.walkable_position(st[1].spawn + Vector2(i * 1.2 - 2.4, 4.0 + me * 2.5)),
+						["spear", "axe", "shield", "bow", "spear"][i])
+					_army.append(man)
+		"war": # (the first blow by hand: a fifth of one man's health)
+			if me == 0:
+				for o: Outlaws.Outlaw in level.neighbours._apart[1].foes.values():
+					if o.soldier:
+						level.outlaws.far_hurt.emit(o, 8.0, o.pos + Vector2(1, 0), _army[0])
+						break
+		"blows": # (0 at 1's hall and houses)
+			if me == 0:
+				for k2 in 3:
+					var b: PlacedBuilding = map.village().starts[1].buildings[0]
+					map.damage.strike(b, 9.0, Vector2(b.node.position.x + 5.0, b.node.position.z), true)
+		"butt": # (0 at 1's palisade: one place, nine blows)
+			if me == 0:
+				for id: int in nb_walls(1):
+					var c := map.generator.cells[id].centroid
+					for loop: Array in map.palisades()._loops:
+						for st2: Palisades.Stake in loop:
+							if not st2.gate and st2.h >= 1.0 and st2.p.distance_to(c) < 11.0 and _butts < 9:
+								_butts += 1
+								map.palisades().butt(st2.p, 30.0, st2.p + (st2.p - c).normalized())
+								if _butts % 3 != 0:
+									map.palisades().butt(st2.p, 30.0, st2.p + (st2.p - c).normalized())
+		"wait":
+			pass
 		"heal": # (0: two hurt men, one by 1's fire, one out in the cold)
 			if me == 0:
 				var st := map.village().starts
@@ -184,6 +215,8 @@ func _act(what: String, k: int) -> void:
 
 var _stolen := []
 var _healing := []
+var _army := []
+var _butts := 0
 
 func nb_walls(slot: int) -> Array:
 	var w := level.neighbours._their_walls

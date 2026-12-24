@@ -5,6 +5,7 @@ extends Node
 ## shows of each other player's, and what of the world is everyone's.
 ## tools/tests/mp_sync_compare.py lines the players' lines up.
 ##   --bot=peace|war|idle  tools/mp_bot.gd plays along
+##   --sync-nogo           the host's word to go never reaches the others (lost on the way)
 ##   --sync-throttle       the line's send throttle held open (ENet)
 ##   --sync-pause=n        every n real seconds one player (by turns) pauses for 3
 ##   --sync-hop=n          the bot's lord walks about too (every n s)
@@ -27,7 +28,7 @@ var _speed_was := 1.0
 
 
 func _ready() -> void:
-	process_mode = PROCESS_MODE_ALWAYS
+	process_mode = PROCESS_MODE_ALWAYS # (everyone waits paused for the start)
 	process_priority = 100
 	_every = float(args.get("sync-every", "2"))
 	_pause = float(args.get("sync-pause", "0"))
@@ -39,7 +40,17 @@ func _ready() -> void:
 		add_child((load("res://tools/mp_bot.gd") as GDScript).new())
 
 
+var _go_at := 0
 func _process(_d: float) -> void:
+	if args.has("sync-nogo") and Net.hosting() and Net.playing and _go_at >= 0:
+		if Net._ready_slots.has(0):
+			_go_at = Time.get_ticks_msec() + 12000
+		Net._ready_slots.clear() # (never all there at once: nothing is sent)
+		if _go_at > 0 and Time.get_ticks_msec() > _go_at:
+			_go_at = -1
+			print("NOGO the host goes alone, the others are not told")
+			Net._go(true)
+		return
 	if level == null:
 		var l := get_tree().current_scene as MultiplayerLevel
 		if l == null or not Net.running or l.neighbours == null:
