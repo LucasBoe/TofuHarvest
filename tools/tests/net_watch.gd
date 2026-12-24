@@ -178,7 +178,7 @@ func _play(t: int) -> void:
 			_made = 2
 			if Net.my_slot == 1:
 				sp.batter(range(sp.count()).filter(func(i: int) -> bool: return not sp.man(i).companion), hall)
-	if args.has("build") and _made < 6 and t > 2000 + _made * 3000 and Net.running:
+	if args.has("sites") and _made < 6 and t > 2000 + _made * 3000 and Net.running:
 		_made += 1
 		var t_0 := Time.get_ticks_msec()
 		var home := map.village().hearth_cell
