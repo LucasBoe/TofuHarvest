@@ -918,6 +918,21 @@ func take_over() -> void:
 		if m.state not in [St.DIE, St.HURT]:
 			_play(m, "fly")
 			_idle(m)
+	# Those out are tonight's: no second lot rises. Whose nest one guards was
+	# not told: the nearest to each are its guards.
+	_tonight = _out()
+	if nests == null or not guarded:
+		return
+	for n in nests.list():
+		if not n.alive:
+			continue
+		var near := _monsters.filter(func(m: Monster) -> bool:
+			return m.guards == null and alive(m) and m.pos.distance_to(n.pos) < GUARD_LEASH)
+		near.sort_custom(func(a: Monster, b: Monster) -> bool:
+			return a.pos.distance_squared_to(n.pos) < b.pos.distance_squared_to(n.pos))
+		for m: Monster in near.slice(0, GUARDS):
+			m.guards = n
+			m.nest = n
 
 
 # ---------------------------------------------------------------------------
