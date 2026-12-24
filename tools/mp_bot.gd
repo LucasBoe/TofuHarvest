@@ -244,6 +244,13 @@ func _fight() -> void:
 			v.queue_training(camps[0], 1, ARMS[v.guard_count() % ARMS.size()])
 			if v._queued(camps[0], "spear") == 0:
 				v.queue_training(camps[0], 1, "spear")
+		# (Recruits drill only while a veteran of their arm stands at the camp.)
+		var all := range(sp.count())
+		if not all.any(func(i: int) -> bool: return sp.man(i).charge == camps[0] and not sp.man(i).down):
+			for i: int in all:
+				if sp.man(i).companion and sp.man(i).veteran and not sp.man(i).down:
+					sp.assign(i, camps[0], true)
+					break
 	var men := _men()
 	if _enemy >= 0 and (men.size() < 2 or not Net.players.has(_enemy) or _t > _war_at + 240.0):
 		_enemy = -1 # (enough: home)
