@@ -221,6 +221,9 @@ func _patient(id: int) -> void:
 	var p := peer.get_peer(id)
 	if p:
 		p.set_timeout(0, PATIENCE, PATIENCE)
+		# (Else it sends ever less at a time after a loss or a hitch, and all that
+		# is told comes many seconds late.)
+		p.throttle_configure(5000, 2, 0)
 
 
 func _on_peer(id: int) -> void:
