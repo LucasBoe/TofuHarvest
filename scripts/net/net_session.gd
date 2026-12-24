@@ -75,6 +75,10 @@ var playing := false
 ## Everyone has loaded.
 var running := false
 
+## Dev (command line): --port=n plays there (and is found at n + 1) instead of
+## PORT, for several games on one computer; --net-script=<path> adds that
+## script's node here, from the start to the end of the program (tools/mplab.py).
+var port := PORT
 var _ready_slots := {}
 var _finder: PacketPeerUDP # looks for games
 var _teller: PacketPeerUDP # answers those who look (the host)
@@ -90,11 +94,20 @@ func _ready() -> void:
 	my_name = clean_name(str(cfg.get_value("player", "name", "")))
 	if my_name == "":
 		my_name = "Player"
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--port="):
+			port = clampi(int(a.trim_prefix("--port=")), 1024, 65000)
+		elif a.begins_with("--net-script=") and OS.is_debug_build():
+			add_child.call_deferred((load(a.trim_prefix("--net-script=")) as GDScript).new())
 	multiplayer.peer_connected.connect(_on_peer)
 	multiplayer.peer_disconnected.connect(_on_peer_gone)
 	multiplayer.connected_to_server.connect(func() -> void: _hello.rpc_id(1, VERSION, my_name))
 	multiplayer.connection_failed.connect(func() -> void: _end("No answer from that address."))
 	multiplayer.server_disconnected.connect(func() -> void: _end("The host has left the game."))
+
+
+func _find_port() -> int:
+	return FIND_PORT if port == PORT else port + 1
 
 
 func active() -> bool:
@@ -143,13 +156,13 @@ func colours_of(slot: int) -> Array:
 func host() -> String:
 	leave()
 	var peer := ENetMultiplayerPeer.new()
-	if peer.create_server(PORT, MAX_PLAYERS - 1) != OK:
+	if peer.create_server(port, MAX_PLAYERS - 1) != OK:
 		return "Could not open a game. Is one running on this computer already?"
 	multiplayer.multiplayer_peer = peer
 	my_slot = 0
 	players = {0: {"peer": 1, "name": my_name, "slot": 0}}
 	_teller = PacketPeerUDP.new()
-	if _teller.bind(FIND_PORT) != OK:
+	if _teller.bind(_find_port()) != OK:
 		_teller = null # (it can still be joined by address)
 	players_changed.emit()
 	return ""
@@ -163,7 +176,7 @@ func join(address: String) -> String:
 	if address == "":
 		return "Type the host's address first."
 	var peer := ENetMultiplayerPeer.new()
-	if peer.create_client(address, PORT) != OK:
+	if peer.create_client(address, port) != OK:
 		return "That is no address."
 	multiplayer.multiplayer_peer = peer
 	_join_by = Time.get_ticks_msec() + int(JOIN_TIMEOUT * 1000.0)
@@ -438,7 +451,7 @@ func _process(_delta: float) -> void:
 		if now >= _call_at:
 			_call_at = now + int(CALL_EVERY * 1000.0)
 			for a in _everyone():
-				_finder.set_dest_address(a, FIND_PORT)
+				_finder.set_dest_address(a, _find_port())
 				_finder.put_packet(CALL.to_utf8_buffer())
 		while _finder and _finder.get_available_packet_count() > 0:
 			_heard(_finder.get_packet(), _finder.get_packet_ip())
