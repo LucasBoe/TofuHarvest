@@ -370,8 +370,9 @@ func _process(delta: float) -> void:
 		if Net.hosting() and now >= _next_at[CLOCK]:
 			_next_at[CLOCK] = now + int(CLOCK_EVERY * 1000.0)
 			var b := PackedByteArray()
-			b.resize(4)
+			b.resize(8)
 			b.encode_float(0, level.day_night.time_of_day)
+			b.encode_float(4, Engine.time_scale)
 			Net.stream(CLOCK, b)
 			Net.stream(NESTS, map.nests().snapshot())
 	var cam := get_viewport().get_camera_3d()
@@ -730,6 +731,8 @@ func _on_streamed(slot: int, kind: int, data: PackedByteArray) -> void:
 		CLOCK:
 			if slot == 0 and not Net.hosting() and data.size() >= 4:
 				_set_clock(data.decode_float(0))
+				if data.size() >= 8 and level is MultiplayerLevel:
+					(level as MultiplayerLevel).follow_speed(data.decode_float(4))
 
 
 func _set_clock(t: float) -> void:

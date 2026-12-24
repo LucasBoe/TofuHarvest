@@ -74,11 +74,27 @@ func _on_closed(why: String) -> void:
 	game_hud.say("%s You play on alone." % why)
 
 
+## A speed just set here holds against the host's for so long (ms): it is
+## still on its way there.
+const SPEED_HOLDS := 1500
+var _speed_set_at := -SPEED_HOLDS
+
+
 ## Alone again, the clock is one's own; else everyone's.
 func set_game_speed(s: float) -> void:
 	super(s)
+	_speed_set_at = Time.get_ticks_msec()
 	if Net.running:
 		Net.tell(&"speed", [s])
+
+
+## The host's speed, told with its clock: two changes that crossed on the way
+## would leave the machines at different ones for good.
+func follow_speed(s: float) -> void:
+	if s == Engine.time_scale or Time.get_ticks_msec() - _speed_set_at < SPEED_HOLDS \
+			or (s != 0.0 and not GAME_SPEEDS.has(s)):
+		return
+	super.set_game_speed(s)
 
 
 func _on_told(slot: int, kind: StringName, d: Array) -> void:
