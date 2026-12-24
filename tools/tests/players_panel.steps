@@ -1,0 +1,13 @@
+all: until level != null and level.is_inside_tree() and Net.running
+all: wait 1
+Ada: keys Space
+Ada: wait 0.5
+Ada: get ["nothing packed: the list at (74), clear of the cards (true)", level.game_hud._list.get_parent().position.y, level.game_hud._list.get_parent().position.y >= level.ui.get_node("PlayerPortrait").get_rect().end.y]
+Ada: do level.player.carry("food", 5);;level.player.carry("wood", 5)
+Ada: wait 0.5
+Ada: get ["goods packed: clear of the cards (true)", level.game_hud._list.get_parent().position.y, level.game_hud._list.get_parent().position.y >= level.ui.get_node("PlayerPortrait").get_rect().end.y]
+Ada: shot packed
+Ada: keys Escape
+Ada: wait 0.5
+Ada: get ["nobody selected: back at (74)", level.game_hud._list.get_parent().position.y]
+Ada: do h.get_tree().quit()

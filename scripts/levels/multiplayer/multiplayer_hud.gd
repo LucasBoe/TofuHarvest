@@ -8,6 +8,9 @@ extends Control
 
 const LINE_TIME := 5.0
 const LINES := 4
+## The list of players from here down (under the soldiers' icons), or lower if
+## more shows there: many men's health, the lord's pack, the camera's hint.
+const UNDER_CARDS := 74.0
 const P := preload("res://scripts/ui/ui_palette.gd")
 
 var level: MultiplayerLevel
@@ -27,7 +30,7 @@ func _init() -> void:
 	panel.mouse_filter = MOUSE_FILTER_IGNORE
 	panel.set_anchors_preset(PRESET_TOP_RIGHT)
 	panel.grow_horizontal = GROW_DIRECTION_BEGIN
-	panel.offset_top = 74 # (under the soldiers' icons)
+	panel.offset_top = UNDER_CARDS
 	panel.offset_right = -6
 	add_child(panel)
 	_list = VBoxContainer.new()
@@ -126,6 +129,8 @@ func _process(_delta: float) -> void:
 		_wait_label.text = "Waiting for %s ..." % ("the other players" if who.is_empty() else ", ".join(who))
 	if level == null:
 		return
+	var cards := level.ui.get_node_or_null("PlayerPortrait") as Control
+	(_list.get_parent() as Control).position.y = maxf(UNDER_CARDS, cards.get_rect().end.y + 4.0) if cards and cards.visible else UNDER_CARDS
 	var tags := level.neighbours.name_tags()
 	var cam := level.rig.camera
 	for i in maxi(tags.size(), _tags.size()):
