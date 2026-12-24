@@ -16,7 +16,7 @@ extends Node
 ##   get <expression> | do <GDScript; ;; for a new line>   (set-up and questions only)
 ## T (where): x,y  btn:Text  tip:Text  text:Text  field:  ring:hut  w:x,z  hall:0
 ##   lord:0  man:0:0  folk:0:0  site:0:0  wall:0  myman:0  mylord  myfolk:0
-##   mine:hut  peg:1  ram:0
+##   mine:hut  peg:1  ram:0  boat:0  sea:12
 
 var args := Level.user_args()
 var dir: String = args.get("hands", "/private/tmp/claude-501/mplab/hands")
@@ -315,6 +315,18 @@ func _ground(where: String) -> Vector3:
 				return o.far and o.slot == i and o.sprite.visible and o.id != 0 and o.soldier == (s[0] == "man"))
 			if j < all.size():
 				return _mid(all[j].sprite)
+		"boat":
+			var b: Boats.Boat = map.boat_folk().boats.fleet[i] if map.boat_folk().boats.fleet.size() > i else null
+			if b:
+				var q := b.pos + b.dir * map.boat_folk().boats.hull_length(b) * 0.3 # (its bow: amidships stands the captain)
+				return Vector3(q.x, b.node.position.y + 0.2, q.y)
+		"sea": # (water so many metres from the first boat it can sail to)
+			var boats := map.boat_folk().boats
+			for k in 960 if not boats.fleet.is_empty() else 0:
+				var q: Vector2 = boats.fleet[0].pos + Vector2.from_angle(k * TAU / 96.0) * (i - floori(k / 96.0))
+				if map.generator.is_water(q, -0.05) and boats.clear_spot(boats.fleet[0], q).distance_to(boats.fleet[0].pos) > i * 0.4 \
+						and not boats.water_path(boats.fleet[0].pos, q).is_empty():
+					return Vector3(q.x, boats.water_y(q), q.y)
 		"ram":
 			var r: Rams.Ram = level.rams.all[i]
 			return r.node.global_position + Vector3.UP * 0.4
