@@ -2,8 +2,9 @@
 """Games of 1-4 players on this computer, for tests: starts them, waits, says
 what went wrong. Several of these can run side by side: each game has a port
 of its own, all of them together share SLOTS instances (it waits for free
-ones), and the players' files (names, progress) go to a folder of the lab, not
-to the real ones.
+ones: whoever holds the fewest goes next, SHARE at most for one worktree while
+it has some running), and the players' files (names, progress) go to a folder
+of the lab, not to the real ones. --queue shows who runs and who waits.
 
   tools/mplab.py --players 3 --time 40 --script tools/mp_bot.gd -- --bot=war
   tools/mplab.py --players 2 --time 30 --lag 80 --jitter 30 --loss 5 ...
@@ -15,13 +16,17 @@ Player 0 hosts, the others join and the game starts once all are there
 The script (a Node, in every player; path in the project or absolute) lives
 beside Net from the program's start to its end. Logs: <out>/p0.log ...
 """
-import argparse, collections, fcntl, heapq, os, random, re, select, shlex, shutil
+import argparse, collections, fcntl, heapq, json, os, random, re, select, shlex, shutil
 import signal, socket, subprocess, sys, threading, time
 
-GODOT = "/Applications/Godot.app/Contents/MacOS/Godot"
+GODOT = os.environ.get("MPLAB_GODOT", "/Applications/Godot.app/Contents/MacOS/Godot")
 LAB = os.environ.get("MPLAB", "/private/tmp/claude-501/mplab")
 SLOTS = int(os.environ.get("MPLAB_SLOTS", "14"))
+SHARE = int(os.environ.get("MPLAB_SHARE", "5"))
+# (Whose runs these are: the worktree this file lies in.)
+WHO = os.environ.get("MPLAB_WHO") or os.path.basename(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 NAMES = ["Ada", "Bo", "Cy", "Di"]
+INF = float("inf")
 # (Seen as players quit; nothing of ours.)
 HARMLESS = ("Unable to send packet on channel", "resources still in use at exit",
             "ObjectDB instances leaked", "were leaked", "was leaked", "RID allocations")
@@ -37,10 +42,74 @@ def lock(path, wait):
         return None
 
 
-def take_slots(n):
-    """n of the SLOTS, in the order asked; let go when this program ends."""
-    gate = lock(f"{LAB}/gate.lock", True)
+def alive(pid):
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def queue(change):
+    """The queue (process id -> its run) read, `change`d and written back,
+    with nobody else in between; what `change` returns."""
+    with open(f"{LAB}/queue.lock", "w") as gate:
+        fcntl.flock(gate, fcntl.LOCK_EX)
+        try:
+            was = json.load(open(f"{LAB}/queue.json"))
+        except (OSError, ValueError):
+            was = {}
+        q = {p: dict(r) for p, r in was.items() if alive(p)}
+        out = change(q)
+        if q != was:
+            with open(f"{LAB}/queue.json.new", "w") as f:
+                json.dump(q, f)
+            os.replace(f"{LAB}/queue.json.new", f"{LAB}/queue.json")
+    return out
+
+
+def order(q):
+    """Those waiting (process ids), the next one first: whoever already takes
+    slots; then by how many its worktree holds and how long it has been waiting,
+in one worktree --first and then the oldest.
+    Without those whose worktree has its SHARE."""
+    held = collections.Counter()
+    for r in q.values():
+        held[r["who"]] += r["n"] if r["runs"] else 0
+    may = [p for p, r in q.items() if not r["runs"] and
+           (r["takes"] or not held[r["who"]] or held[r["who"]] + r["n"] <= SHARE)]
+    oldest = {}
+    for p in may:
+        oldest[q[p]["who"]] = min(oldest.get(q[p]["who"], INF), q[p]["since"])
+
+    def key(p):
+        r = q[p]
+        return (not r["takes"], held[r["who"]], oldest[r["who"]], r["who"], not r["first"], r["since"])
+    return sorted(may, key=key)
+
+
+def take_slots(n, name, first=False):
+    """n of the SLOTS, when it is this run's turn (order); let go when this
+    program ends."""
+    me = str(os.getpid())
+
+    def ask(q):
+        q[me] = {"who": WHO, "name": name, "n": n, "first": first, "since": time.time(), "takes": False, "runs": False}
+
+    def my_turn(q):
+        if order(q)[:1] == [me]:
+            q[me]["takes"] = True
+        return q[me]["takes"]
+
+    queue(ask)
     held, said = {}, False
+    while not queue(my_turn):
+        if not said:
+            print("[lab] waiting for its turn (--queue shows who is before it) ...", flush=True)
+            said = True
+        time.sleep(random.uniform(1.0, 2.0))
     while len(held) < n:
         for i in range(SLOTS):
             if i not in held and len(held) < n:
@@ -48,12 +117,22 @@ def take_slots(n):
                 if f:
                     held[i] = f
         if len(held) < n:
-            if not said:
-                print(f"[lab] waiting for {n - len(held)} free slot(s) ...", flush=True)
-                said = True
-            time.sleep(0.5)
-    gate.close()
+            time.sleep(0.3)
+    queue(lambda q: q[me].update(takes=False, runs=True, since=time.time()))
     return held
+
+
+def show_queue():
+    def tell(q):
+        for p in sorted((p for p in q if q[p]["runs"]), key=lambda p: (q[p]["who"], q[p]["since"])):
+            r = q[p]
+            print(f"  runs   {r['who']:28} {r['n']} slots  {(time.time() - r['since']) / 60:5.1f} min  {r['name']} (process {p})")
+        up = order(q)
+        for p in up + [p for p in q if not q[p]["runs"] and p not in up]:
+            r = q[p]
+            print(f"  waits  {r['who']:28} {r['n']} slots  {(time.time() - r['since']) / 60:5.1f} min  {r['name']} (process {p})"
+                  + ("" if p in up else "  - its worktree has its share"))
+    queue(tell)
 
 
 def take_port():
@@ -159,6 +238,9 @@ def main():
     ap.add_argument("--jitter", type=float, default=0)
     ap.add_argument("--loss", type=float, default=0, help="percent")
     ap.add_argument("--alone", action="store_true", help="take all slots (measuring speed)")
+    ap.add_argument("--slots", type=int, help="count as so many slots (else one per player); two for one that keeps several cores busy")
+    ap.add_argument("--first", action="store_true", help="before the other waiting runs of this worktree")
+    ap.add_argument("--queue", action="store_true", help="show who runs and who waits, then end")
     ap.add_argument("--tail", type=int, default=0, help="print the last so many lines of each log")
     ap.add_argument("--grep", help="print the log lines with this in them")
     for i in range(4):
@@ -173,7 +255,9 @@ def main():
     o = ap.parse_args(argv)
 
     os.makedirs(f"{LAB}/runs", exist_ok=True)
-    slots = take_slots(SLOTS if o.alone else o.players)
+    if o.queue:
+        return show_queue()
+    slots = take_slots(SLOTS if o.alone else o.slots or o.players, o.name, o.first)
     port, port_lock = take_port()
     run = f"{o.name}-{time.strftime('%H%M%S')}-{port}"
     out = o.out or f"{LAB}/runs/{run}"
@@ -260,4 +344,5 @@ def main():
             print("\n".join(l[:400] for l in text[-o.tail:]))
 
 
-main()
+if __name__ == "__main__":
+    main()
