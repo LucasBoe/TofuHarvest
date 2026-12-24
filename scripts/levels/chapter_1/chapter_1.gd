@@ -246,6 +246,14 @@ func _level_ready() -> void:
 			night_fight.on = not night_fight.on
 			return "Night fights: moonlight, firelight and brighter soldiers." if night_fight.on else "Night fights as they were.",
 			"Switches the look of fights by night on and off, to compare.", "nightlook", Callable(), self)
+		con.add_command("juice", func(a: PackedStringArray) -> String:
+			if not a.is_empty() and a[0].is_valid_float():
+				FightMotion.power = clampf(a[0].to_float(), 0.5, FightMotion.POWER_MOST)
+				FightMotion.juice = true
+			else:
+				FightMotion.juice = not FightMotion.juice
+			return "Weighty blows, strength %.1f: freeze, streaks, white blink, arrows that stay." % FightMotion.power if FightMotion.juice else "Blows as they were.",
+			"Switches the weight of blows on and off, or sets how strong they are (0.5 to 3).", "juice [strength]", Callable(), self)
 		con.add_command("ram", func(a: PackedStringArray) -> String:
 			var hit: Variant = world_input.ground_at(get_viewport().get_visible_rect().size * 0.5)
 			if hit == null:

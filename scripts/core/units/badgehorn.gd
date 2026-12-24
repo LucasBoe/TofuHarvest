@@ -814,6 +814,8 @@ func hurt(o: Object, amount: float, from: Vector2, by: Object = null) -> void:
 	b.motion.hit(dir, cam)
 	var fx := map.spearmen().fx
 	fx.blood(b.root.position, dir)
+	if by != null:
+		map.spearmen()._impact(by, b.sprite, b.health <= 0.0)
 	if b.health <= 0.0:
 		_shut = false
 		_die(b, dir)

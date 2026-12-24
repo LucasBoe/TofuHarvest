@@ -117,6 +117,7 @@ var economy := Economy.new()
 var settlements: Array[Settlement] = []
 ## Paths for the player (whole playable map; water, forest, buildings blocked).
 var player_paths := WalkPaths.new()
+var _boulders_gone: Array[Rect2] = []
 ## The lord's own rides: the same, but planned on the land he knows (the
 ## fog of war's explored ground) - land never seen is open ground to him,
 ## learned as the fog lifts (LandGround.ride_path).
@@ -226,6 +227,10 @@ func regenerate() -> void:
 	_props.blocked_cells = _village.cells
 	_props.clear_spots = _village.clear_spots
 	_props.build(generator, overlay)
+	# (The villagers' ways were laid before the boulders lay there.)
+	for f in folks():
+		for box in _props.boulders.boxes_in(f._paths.bounds()):
+			f._paths.refresh(box)
 	_vision.build(generator, _props.tree_spots())
 	_grass.build(generator, overlay, _village)
 	_rebuild_player_paths()
@@ -508,6 +513,28 @@ func _refresh_paths(area: Rect2) -> void:
 		p.refresh(area)
 	lord_paths.refresh(area)
 	_vision.refresh_walls(area) # (a clearing opened in the forest: sight too)
+
+
+## A boulder is cleared away (InstanceFader): the way over its ground opens,
+## for everyone - once a frame, however many go.
+func _on_boulder_went(mm: MultiMesh, i: int) -> void:
+	var o := mm.get_instance_transform(i).origin
+	var box := _props.boulders.box_of(mm, i, Vector2(o.x, o.z))
+	if not box.has_area():
+		return
+	if _boulders_gone.is_empty():
+		_open_boulder_ground.call_deferred()
+	_boulders_gone.append(box)
+
+
+func _open_boulder_ground() -> void:
+	var boxes := _boulders_gone
+	_boulders_gone = []
+	for box in boxes:
+		_refresh_paths(box)
+		for f in folks():
+			if f._paths.bounds().intersects(box):
+				f._paths.refresh(box)
 
 
 ## Forest nobody walks through (WalkPaths' block_forest rule: dark forest,
@@ -1027,6 +1054,9 @@ func _ensure_nodes() -> void:
 	wmat.shader = WATER_SHADER
 	_water.material_override = wmat
 	_water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Drawn before whatever else is see-through: smoke and fire write no depth,
+	# so a lake drawn after them painted over them.
+	_water.sorting_offset = -100000.0
 	add_child(_water)
 
 	# Ground fog: the GroundFog node placed in the scene (editable layers),
@@ -1065,6 +1095,7 @@ func _ensure_nodes() -> void:
 	_fader.name = "GroundFader"
 	add_child(_fader)
 	_props.fader = _fader
+	_fader.went.connect(_on_boulder_went)
 	_grass.fader = _fader
 	_timber = Timber.new()
 	_timber.name = "Timber"
@@ -1091,6 +1122,7 @@ func _ensure_nodes() -> void:
 
 	_village = Village.new()
 	_village.name = "Village"
+	_village.boulders = _props.boulders
 	add_child(_village)
 	_village.field_changed.connect(_on_field_changed)
 	_village.fence_moved.connect(_refresh_paths)

@@ -647,6 +647,7 @@ func hurt(o: Object, amount: float, from := Vector2.INF, by: Object = null) -> v
 		else:
 			x.motion.hit(dir, get_viewport().get_camera_3d())
 			spearmen.fx.blood(x.sprite.position, dir)
+		spearmen._impact(by, x.sprite, x.health <= 0.0)
 		if x.health <= 0.0 and x.state != St.SLEEP:
 			x.motion.topple(dir, get_viewport().get_camera_3d())
 	if smashed and x.health > 0.0:
@@ -1075,6 +1076,8 @@ func _soldier_strike(o: Outlaw) -> void:
 			_place(o)
 	if not o.hit and int(o.act_t * fps) >= Spearmen.FRAMES - 1:
 		o.hit = true
+		if o.arm == "spear" and at.is_finite():
+			spearmen.fx.jab(o.sprite, spearmen.aim_angle(o.aim))
 		if at.is_finite() and o.archer:
 			_loose(o, at, cam)
 		elif at.is_finite() and o.pos.distance_to(at) <= Spearmen.reach_of(o.arm, Spearmen.arm_of(o.target)):
@@ -1392,6 +1395,7 @@ func _animate(o: Outlaw, delta: float, cam: Camera3D) -> void:
 	var blood: MeshInstance3D = null
 	if was_falling and o.sprite.visible:
 		spearmen.fx.dust(o.sprite.position)
+		Arrows.settle(o.sprite)
 		if not o.taken:
 			blood = spearmen.fx.stain(o.sprite.position)
 	if o.state == St.DOWN and not o.taken and not o.laid:
@@ -1422,6 +1426,7 @@ func _animate(o: Outlaw, delta: float, cam: Camera3D) -> void:
 	else:
 		o.sprite.frame = (int(o.anim) % Villagers.FRAMES if o.moving else 0) \
 			+ (int(sh[8]) * Spearmen.FRAMES if o.haul != null or (o.shield and not o.raised) else 0)
+	o.sprite.frame = o.motion.held(o.sprite.frame)
 
 
 ## A soldier's torch, as our men's (Spearmen._update_torch).

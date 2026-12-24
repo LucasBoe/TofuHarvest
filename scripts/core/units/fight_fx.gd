@@ -35,6 +35,9 @@ const STAIN_GONE := 0.6
 const SWING_TIME := 0.22
 const SWING_TRAIL := 2.2
 const SWING_FRAMES := 6
+## A thrust's streak (jab): seconds it is there (times FightMotion.power).
+const JAB_TIME := 0.09
+const PALE := Color(0.93, 0.92, 0.85)
 
 class Drop:
 	var node: MeshInstance3D
@@ -62,6 +65,13 @@ class Rot:
 	## Called once nothing is left of it.
 	var over := Callable()
 
+## A picture there for a moment, then its next (jab).
+class Flick:
+	var node: Sprite3D
+	var pics: Array[ImageTexture] = []
+	var time := 0.1
+	var t := 0.0
+
 class Swing:
 	var node: MeshInstance3D
 	var mat: StandardMaterial3D
@@ -74,6 +84,8 @@ var _last_tod := -1.0
 var _rots: Array[Rot] = []
 var _swings: Array[Swing] = []
 static var _arcs := {}
+var _flicks: Array[Flick] = []
+static var _pics := {}
 var _drops: Array[Drop] = []
 var _fallen: Array[Fallen] = []
 static var _cube: BoxMesh
@@ -83,7 +95,64 @@ static var _mats := {}
 ## A hit on someone standing at `at` (world, his feet), struck along map
 ## direction `dir`.
 func blood(at: Vector3, dir: Vector2) -> void:
-	_throw(at + Vector3.UP * BODY_PX * CameraController.SPRITE_PIXEL, dir, BLOOD, DROPS, 1.0)
+	_throw(at + Vector3.UP * BODY_PX * CameraController.SPRITE_PIXEL, dir, BLOOD,
+		roundi(DROPS * FightMotion.power) if FightMotion.juice else DROPS, 1.0)
+
+
+## The streak of a spear thrust by the man drawn as `man`, `angle` degrees
+## above level: from his hand to the point.
+func jab(man: Sprite3D, angle: float) -> void:
+	if not FightMotion.juice:
+		return
+	var cam := get_viewport().get_camera_3d()
+	if cam == null or not man.is_visible_in_tree():
+		return
+	var n := _flick([_jab(roundi(angle), 0), _jab(roundi(angle), 1)], JAB_TIME * FightMotion.power,
+		man.global_position + cam.global_basis.y * (BODY_PX + 1.0) * CameraController.SPRITE_PIXEL)
+	n.flip_h = man.flip_h
+
+
+func _flick(pics: Array, time: float, at: Vector3) -> Sprite3D:
+	var f := Flick.new()
+	f.pics.assign(pics)
+	f.time = time
+	f.node = Sprite3D.new()
+	f.node.texture = pics[0]
+	f.node.pixel_size = CameraController.SPRITE_PIXEL
+	f.node.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	f.node.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	f.node.modulate = Color.WHITE.darkened(0.6 * (1.0 - FightMotion.glare))
+	f.node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var cam := get_viewport().get_camera_3d()
+	f.node.position = at + cam.global_basis.z * 0.6 # (before the men there)
+	add_child(f.node)
+	_flicks.append(f)
+	return f.node
+
+
+## The thrust's streak, `angle` degrees above level, its picture's middle at
+## his shoulder: three lines thick at the point, thin at his hand; `f` 1: what
+## is left of it.
+static func _jab(angle: int, f: int) -> ImageTexture:
+	var key := Vector4(angle, f, FightMotion.power, 1)
+	if not _pics.has(key):
+		var n := 53
+		var img := Image.create_empty(n, n, false, Image.FORMAT_RGBA8)
+		var d := Vector2.from_angle(-deg_to_rad(angle))
+		for y in n:
+			for x in n:
+				var p := Vector2(x + 0.5, y + 0.5) - Vector2.ONE * n * 0.5 - Vector2(4, 0)
+				var along := p.dot(d)
+				var off := absf(p.dot(d.orthogonal()))
+				var k := (along - 3.0) / minf(8.0 + 6.0 * FightMotion.power, 19.0)
+				if k < 0.0 or k > 1.0:
+					continue
+				# (A long leaf: widest two thirds out, a point at its end.)
+				var wide := 1.5 * minf(FightMotion.power, 1.4) * (k / 0.66 if k < 0.66 else (1.0 - k) / 0.34)
+				if off <= wide and (f == 0 or (k > 0.4 and off > wide - 1.0)):
+					img.set_pixel(x, y, Color(PALE, 0.85 if f == 0 else 0.45))
+		_pics[key] = ImageTexture.create_from_image(img)
+	return _pics[key]
 
 
 ## Splinters off a shield that stopped an arrow coming along `dir`.
@@ -100,7 +169,7 @@ func swing(at: Vector3, r: float, left: bool) -> void:
 	s.mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	s.mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	s.mat.albedo_texture = _arc(r, 0)
-	s.mat.albedo_color = Color.WHITE.darkened(0.75 * (1.0 - FightMotion.glare))
+	s.mat.albedo_color = Color.WHITE.darkened((0.55 if FightMotion.juice else 0.75) * (1.0 - FightMotion.glare))
 	s.node = MeshInstance3D.new()
 	var q := QuadMesh.new()
 	q.orientation = PlaneMesh.FACE_Y
@@ -119,7 +188,7 @@ func swing(at: Vector3, r: float, left: bool) -> void:
 ## The streak's picture `f` of SWING_FRAMES for a swing `r` far, in sprite
 ## pixels: bright at the blade, thinning out behind it.
 static func _arc(r: float, f: int) -> ImageTexture:
-	var key := Vector2(r, f)
+	var key := Vector3(r, f, FightMotion.power if FightMotion.juice else 0.0)
 	if not _arcs.has(key):
 		var n := roundi(r * 2.0 / CameraController.SPRITE_PIXEL)
 		var img := Image.create_empty(n, n, false, Image.FORMAT_RGBA8)
@@ -132,7 +201,11 @@ static func _arc(r: float, f: int) -> ImageTexture:
 				if back < 0.0 or back > SWING_TRAIL or d < 0.0:
 					continue
 				var k := 1.0 - back / SWING_TRAIL
-				if d < 0.8 + 2.6 * k:
+				# (With `juice` a thick crescent, thin at its tail.)
+				if FightMotion.juice:
+					if d < 1.0 + 6.0 * FightMotion.power * k * k:
+						img.set_pixel(x, y, Color(PALE, 0.9 if d < 2.0 or k > 0.75 else 0.5))
+				elif d < 0.8 + 2.6 * k:
 					img.set_pixel(x, y, Color(0.93, 0.92, 0.85, snappedf(0.15 + 0.7 * k, 0.2)))
 		_arcs[key] = ImageTexture.create_from_image(img)
 	return _arcs[key]
@@ -313,6 +386,7 @@ func clear() -> void:
 		c.queue_free()
 	_drops.clear()
 	_swings.clear()
+	_flicks.clear()
 	_fallen.clear()
 	_rots.clear()
 
@@ -327,6 +401,13 @@ func _process(delta: float) -> void:
 			s.node.queue_free()
 		else:
 			s.mat.albedo_texture = _arc(snappedf(s.node.mesh.size.x * 0.5, 0.01), int(s.t / SWING_TIME * SWING_FRAMES))
+	for k: Flick in _flicks.duplicate():
+		k.t += delta
+		if k.t >= k.time:
+			_flicks.erase(k)
+			k.node.queue_free()
+		else:
+			k.node.texture = k.pics[int(k.t / k.time * k.pics.size())]
 	for d: Drop in _drops.duplicate():
 		d.t -= delta
 		d.v.y -= GRAVITY * delta
@@ -345,6 +426,7 @@ func _process(delta: float) -> void:
 		if not f.down and not f.motion.falling():
 			f.down = true
 			f.sprite.frame = f.frame
+			Arrows.settle(f.sprite)
 			dust(f.sprite.position)
 			f.stain = stain(f.sprite.position)
 			_decay_fallen(f)

@@ -128,6 +128,25 @@ const WALK_HAND := [Vector2i(9, 8), Vector2i(10, 9), Vector2i(9, 8), Vector2i(9,
 const STAB_HAND := [Vector2i(9, 7), Vector2i(9, 5), Vector2i(9, 3), Vector2i(10, 6)]
 ## Where along the shaft (from its butt) the hand grips it.
 const GRIP := 0.3
+## The soldiers' own weapons, drawn here (_long_spear, _axe_pose, _war_bow;
+## the user's pick, 2026-12-23: a longer spear held slanted before him, a
+## short axe upright by his face, a big bow and a quiver): image size, its
+## middle the grip; the slant; the room a cell leaves for every arm from the
+## body frame's top-left (one canvas for all of them).
+const ARM_PX := 31
+const ARM_MID := Vector2i(15, 15)
+const SPEAR_CARRY := 32.0
+const ROOM_LO := Vector2i(-4, -8)
+const ROOM_HI := Vector2i(24, 20)
+## The axe upright, its edge forward: H haft, I iron, E edge (the hand's
+## place on the haft: 8 rows below the first).
+const AXE_ART := ["H..E", "HIIE", "HIIE", "H.IE", "H..E", "H", "H", "H", "H", "H", "H", "H"]
+const AXE_HAND := 8
+const BOW_HALF := 7
+const BOW_LEAN := 24.0
+const BOW_LIMB := Color("de946a")
+const QUIVER := Color("3e2c1e")
+const QUIVER_SHADE := Color("604834")
 
 ## The archers' bodies (LOOK, LOOK_PORTRAIT), held in SHEET's cells with a
 ## bow for the spear.
@@ -1745,6 +1764,8 @@ func _stab(s: Spearman, delta: float, cam: Camera3D) -> void:
 				_place(s, next)
 	if not s.struck and int(s.stab_t * _fps(s)) >= FRAMES - 1:
 		s.struck = true
+		if s.arm == "spear" and alive:
+			fx.jab(s.sprite, _aims[s.aim_row - 1])
 		if s.archer:
 			if alive:
 				_shoot(s, cam)
@@ -2558,6 +2579,8 @@ func hurt(target: Object, amount: float, from := Vector2.INF, by: Object = null)
 		s.motion.hit(dir, get_viewport().get_camera_3d())
 	if from.is_finite() and not caught:
 		fx.blood(s.sprite.position, dir)
+	if from.is_finite():
+		_impact(by, s.sprite, s.health <= 0.0)
 	if smashed and s.health > 0.0:
 		s.dents += 1
 		if s.dents >= SMASH:
@@ -2572,6 +2595,20 @@ func hurt(target: Object, amount: float, from := Vector2.INF, by: Object = null)
 			felled.emit(_men.find(s))
 			return
 		_die(s, dir)
+
+
+## How `by`'s blow on the man drawn as `sprite` looks (both sides', on beasts too):
+## `by` held in it for a moment; an arrow stays in him.
+func _impact(by: Object, sprite: Sprite3D, deadly: bool) -> void:
+	if not FightMotion.juice:
+		return
+	var arm := arm_of(by)
+	if arm == "bow":
+		arrows.into = sprite
+	if by is Spearman and not (by as Spearman).archer:
+		(by as Spearman).motion.freeze(FightMotion.HOLD_KILL if deadly else FightMotion.HOLD_AXE if arm == "axe" else FightMotion.HOLD)
+	elif by is Outlaws.Outlaw and not (by as Outlaws.Outlaw).archer:
+		(by as Outlaws.Outlaw).motion.freeze(FightMotion.HOLD_KILL if deadly else FightMotion.HOLD_AXE if arm == "axe" else FightMotion.HOLD)
 
 
 ## What a soldier carries (Villagers.KITS), "" for anyone else.
@@ -3373,29 +3410,24 @@ func _make_sheet(sheet := SHEET, arm := "spear", rival := false) -> void:
 	rows.append(bend)
 	_march_row = rows.size()
 	rows.append(walk.duplicate(true))
-	# Canvas: everything in every frame, the body centered, 1 px for the outline.
-	var lo := Vector2i.ZERO
-	var hi := CELL
-	for row: Array in rows:
-		for c: Array in row:
-			if (c[3] as Dictionary).img == null:
-				continue
-			var at: Vector2i = c[2] - (c[3] as Dictionary).grip
-			lo = lo.min(at)
-			hi = hi.max(at + Vector2i(SPEAR_PX, SPEAR_PX))
+	# Canvas: the room every arm needs, the body centered, 1 px for the outline.
 	# (Room too for him lying, his torch planted at his head, and his spear
 	# laid before him: 2 rows below the feet.)
-	# (An archer's frames are laid out as a spearman's: the bow now, the
-	# canvas is the spears'.)
+	var lo := ROOM_LO
+	var hi := ROOM_HI
 	if arm == "bow":
 		_give_bow(rows, stab_row)
-		poses = [_bow_pose(90.0)]
+		poses = [_war_bow(0.0)]
+		(poses[0].img as Image).rotate_90(COUNTERCLOCKWISE) # (laid flat, the string down)
 	elif arm in ["shield", "sword"]: # ("sword": his shield gone)
 		_give_shield(rows)
 		poses = [_sword_pose(0.0)]
 	elif arm == "axe":
 		_give_axe(rows)
 		poses = [_axe_pose(0.0)]
+	else:
+		_give_spear(rows)
+		poses = [_long_spear(0.0)]
 	var shield := _shield_image(rival) if arm == "shield" else null
 	if shield == null: # (his hands free: a ram's bearer)
 		for f in FRAMES:
@@ -3422,11 +3454,16 @@ func _make_sheet(sheet := SHEET, arm := "spear", rival := false) -> void:
 			# end disappears behind the body.
 			var pose: Dictionary = c[3]
 			for im: Image in [img, torch]:
-				if pose.img != null:
-					im.blend_rect(pose.img, Rect2i(0, 0, SPEAR_PX, SPEAR_PX), o + c[2] - pose.grip)
+				if arm == "bow" and c[0] != bend_row:
+					_put_quiver(im, npc, c[0], c[1], o)
+				if pose.img != null and not pose.has("front"):
+					_put_arm(im, pose, o + c[2])
 				if shield != null and r == _march_row:
 					im.blend_rect(slung, Rect2i(Vector2i.ZERO, slung.get_size()), o + c[4])
 				im.blend_rect(npc, Rect2i(c[1] * CELL.x, c[0] * CELL.y, CELL.x, CELL.y), o)
+				if pose.img != null and pose.has("front"): # (the hand over it)
+					_put_arm(im, pose, o + c[2])
+					im.set_pixelv(o + c[2] + (pose.front as Vector2i), npc.get_pixel(c[1] * CELL.x + c[2].x, c[0] * CELL.y + c[2].y))
 				if shield != null and c.size() > 4 and r != _march_row:
 					im.blend_rect(shield, Rect2i(Vector2i.ZERO, SHIELD_PX), o + c[4])
 			# Torch: a stick held up in the back hand (as the villagers do:
@@ -3484,15 +3521,68 @@ func aim_row(at: Vector3, target: Vector3, cam: Camera3D) -> int:
 	return best + 1
 
 
+## A weapon's pose with its grip at `hand`.
+static func _put_arm(im: Image, pose: Dictionary, hand: Vector2i) -> void:
+	var img: Image = pose.img
+	im.blend_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), hand - (pose.grip as Vector2i))
+
+
+## An archer's quiver on his back, its feathers over his shoulder: just
+## behind body frame (`row`, `frame`), whose cell has its corner at `o`.
+static func _put_quiver(im: Image, npc: Image, row: int, frame: int, o: Vector2i) -> void:
+	var back := CELL.x
+	for y in range(4, 9):
+		for x in CELL.x:
+			if npc.get_pixel(frame * CELL.x + x, row * CELL.y + y).a > 0.5:
+				back = mini(back, x)
+				break
+	var at := o + Vector2i(back - 1, 0)
+	for i in 5:
+		im.set_pixelv(at + Vector2i(0, 9 - i), QUIVER)
+		im.set_pixelv(at + Vector2i(1, 9 - i), QUIVER_SHADE)
+	for p: Vector2i in [Vector2i(-1, 3), Vector2i(0, 4), Vector2i(1, 3), Vector2i(0, 2)]:
+		im.set_pixelv(at + p, AXE_EDGE)
+
+
+## The long spear in a sheet's rows: slanted before him, lowered, thrust.
+func _give_spear(rows: Array) -> void:
+	for f in FRAMES:
+		rows[0][f][3] = _long_spear(SPEAR_CARRY, 5, 6)
+	for r in _aims.size():
+		for f in FRAMES:
+			rows[r + 1][f][3] = _long_spear(float(rows[r + 1][f][3].angle))
+
+
+## A long spear, `angle` degrees above level: `back` px of shaft behind the
+## hand, `fore` before it, then the leaf of its head.
+static func _long_spear(angle: float, back := 4, fore := 7) -> Dictionary:
+	var img := Image.create_empty(ARM_PX, ARM_PX, false, Image.FORMAT_RGBA8)
+	var d := Vector2.from_angle(-deg_to_rad(angle))
+	d /= maxf(absf(d.x), absf(d.y))
+	var beside := Vector2(1, 0) if absf(d.y) > absf(d.x) else Vector2(0, 1)
+	for i in range(-back, fore + 1):
+		img.set_pixelv(ARM_MID + Vector2i((d * i).round()), AXE_SHAFT)
+	for i in range(fore + 1, fore + 4):
+		img.set_pixelv(ARM_MID + Vector2i((d * i).round()), AXE_EDGE)
+	for i in range(fore + 1, fore + 3):
+		img.set_pixelv(ARM_MID + Vector2i((d * i + beside).round()), AXE_IRON)
+	return {"img": img, "grip": ARM_MID, "angle": angle}
+
+
+## How far above level (degrees) the thrust of sheet row `row` (aim_row) goes.
+func aim_angle(row: int) -> float:
+	return _aims[clampi(row - 1, 0, _aims.size() - 1)]
+
+
 ## The bow in a sheet's rows (_make_sheet's cells) for the spear: carried
-## upright in the walk row; in each aim's row held low, raised with an arrow
+## upright in the walk row, an arrow on the string; in each aim's row held low, raised with an arrow
 ## nocked, drawn, loosed - the arm out from the second on.
 func _give_bow(rows: Array, stab_row: int) -> void:
 	for f in FRAMES:
-		rows[0][f][3] = _bow_pose(0.0)
+		rows[0][f][3] = _war_bow(0.0, 0, true)
 	for r in _aims.size():
 		for f in FRAMES:
-			var pose := _bow_pose(0.0) if f == 0 else _bow_pose(_aims[r], [0, 1, 2, 0][f], f < FRAMES - 1)
+			var pose := _war_bow(0.0, 0, true) if f == 0 else _war_bow(_aims[r], [0, 1, 3, 0][f], f < FRAMES - 1)
 			var k := 0 if f == 0 else FRAMES - 1
 			rows[r + 1][f] = [stab_row, k, STAB_HAND[k], pose]
 
@@ -3511,12 +3601,13 @@ func _give_shield(rows: Array) -> void:
 			c.append(SHIELD_AT + [Vector2i.ZERO, Vector2i(1, 0), Vector2i(1, 0), Vector2i(-2, 1)][f])
 
 
-## The two-handed axe in a sheet's rows: on his shoulder, swung back behind
+## The axe in a sheet's rows: upright by his face, swung back behind
 ## him, then round at the height of his waist (the rest of the swing:
 ## FightMotion.spin, FightFx.swing).
 func _give_axe(rows: Array) -> void:
 	for f in FRAMES:
-		rows[0][f][3] = _axe_pose(115.0)
+		rows[0][f][3] = _axe_pose(90.0)
+		rows[0][f][3].front = Vector2i(1, 0)
 	for r in _aims.size():
 		for f in FRAMES:
 			rows[r + 1][f][3] = _axe_pose([125.0, 150.0, 180.0, clampf(_aims[r], -12.0, 12.0)][f])
@@ -3540,26 +3631,22 @@ static func _sword_pose(angle: float) -> Dictionary:
 	return {"img": img, "grip": Vector2i(grip), "angle": angle}
 
 
-## A two-handed axe as a spear pose (_spear_pose), `angle` degrees above
-## level, gripped near its butt.
+## The axe (AXE_ART) as a spear pose (_spear_pose), `angle` degrees above
+## level: turned about the hand, its edge leading as it comes over and down.
 static func _axe_pose(angle: float) -> Dictionary:
-	var img := Image.create_empty(SPEAR_PX, SPEAR_PX, false, Image.FORMAT_RGBA8)
-	var d := Vector2.from_angle(-deg_to_rad(angle))
-	var edge := d.orthogonal() * (-1.0 if d.orthogonal().x < -0.01 or (absf(d.orthogonal().x) <= 0.01 and d.orthogonal().y < 0.0) else 1.0)
-	var mid := Vector2.ONE * (SPEAR_PX / 2)
-	var grip := (mid - d * 3.0).round()
-	var put := func(p: Vector2, c: Color) -> void:
-		var q := Vector2i(p.round())
-		if Rect2i(0, 0, SPEAR_PX, SPEAR_PX).has_point(q):
-			img.set_pixelv(q, c)
-	for i in range(-2, 8):
-		put.call(grip + d * i, AXE_SHAFT)
-	for i in [4, 5, 6, 7]:
-		put.call(grip + d * i + edge, AXE_IRON)
-		put.call(grip + d * i + edge * 2.0, AXE_IRON)
-	for i in [3, 4, 5, 6, 7, 8]:
-		put.call(grip + d * i + edge * 3.0, AXE_EDGE)
-	return {"img": img, "grip": Vector2i(grip), "angle": angle}
+	var img := Image.create_empty(ARM_PX, ARM_PX, false, Image.FORMAT_RGBA8)
+	var turn := deg_to_rad(90.0 - angle)
+	var ink := {"H": AXE_SHAFT, "I": AXE_IRON, "E": AXE_EDGE}
+	for y in ARM_PX:
+		for x in ARM_PX:
+			var p := Vector2i(Vector2(Vector2i(x, y) - ARM_MID).rotated(-turn).round())
+			# (Upright he holds it a pixel before his hand: his face stays clear.)
+			var at := Vector2i(p.x - (1 if angle == 90.0 else 0), p.y + AXE_HAND)
+			if at.y >= 0 and at.y < AXE_ART.size() and at.x >= 0 and at.x < (AXE_ART[at.y] as String).length():
+				var c := (AXE_ART[at.y] as String)[at.x]
+				if ink.has(c):
+					img.set_pixel(x, y, ink[c])
+	return {"img": img, "grip": ARM_MID, "angle": angle}
 
 
 ## The shield, SHIELD_PX: an iron rim, the clan's two colours on the boards
@@ -3595,9 +3682,27 @@ static func _slung_image(rival: bool) -> Image:
 	return img
 
 
-## A bow as a spear pose (_spear_pose), held at its middle.
-static func _bow_pose(angle: float, pull := 0, nocked := false) -> Dictionary:
-	return {"img": Villagers.bow_image(angle, pull, nocked), "grip": Vector2i.ONE * Villagers.BOW_GRIP, "angle": angle}
+## The big bow as a spear pose (_spear_pose), aimed `angle` degrees above
+## level, the string drawn `pull` px back; drawn over him, his hand on it.
+## It leans no farther than BOW_LEAN (steeper it lay across his face), each
+## row pushed sideways, not turned: its limbs stay thin.
+static func _war_bow(angle: float, pull := 0, nocked := false) -> Dictionary:
+	var img := Image.create_empty(ARM_PX, ARM_PX, false, Image.FORMAT_RGBA8)
+	var lean := tan(deg_to_rad(clampf(angle, -BOW_LEAN, BOW_LEAN)))
+	var put := func(x: float, y: float, c: Color) -> void:
+		img.set_pixelv(ARM_MID + Vector2i(roundi(x + y * lean) + 2, roundi(y)), c)
+	for y in range(-BOW_HALF, BOW_HALF + 1):
+		var t := absf(y) / BOW_HALF
+		var belly := roundf(3.0 * (1.0 - t * t))
+		if belly > 0.0 and y != 0:
+			put.call(belly - 3.0, y, AXE_SHAFT)
+		put.call(belly - 2.0, y, BOW_LIMB if t < 0.8 else AXE_SHAFT)
+	for y in range(-BOW_HALF + 1, BOW_HALF):
+		put.call(-2.0 - roundf(pull * (1.0 - absf(y) / BOW_HALF)), y, AXE_EDGE)
+	if nocked:
+		for x in range(-2 - pull, 5):
+			img.set_pixelv(ARM_MID + Vector2i(x + 2, roundi(-x * lean)), QUIVER_SHADE if x < 3 else AXE_EDGE)
+	return {"img": img, "grip": ARM_MID, "angle": angle, "front": Vector2i(2, 0)}
 
 
 ## The row at rest (_lie_row, every frame alike): his sleeping pose

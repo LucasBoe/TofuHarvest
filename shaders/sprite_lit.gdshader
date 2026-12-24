@@ -12,6 +12,8 @@ render_mode cull_disabled, skip_vertex_transform;
 uniform sampler2D sheet : source_color, filter_nearest;
 // Lit up as he is hit (0..1: toward white; FightMotion).
 uniform float flash = 0.0;
+// Then his outline and darkest lines stay dark (0 or 1), so his shape shows.
+uniform float flash_lines = 0.0;
 // Amid a fight by night (`firelit` 0..1; NightFight): firelight of the color
 // `firelight` in place of the torches' lights, of which a figure takes only 8,
 // whichever came first: falling off from the flame he carries (`flame`: its
@@ -105,8 +107,10 @@ void fragment() {
 	if (fract(sin(dot(px, vec2(12.9898, 78.233))) * 43758.5453) < fade) {
 		discard;
 	}
-	ALBEDO = mix(c.rgb * to_linear(COLOR.rgb), vec3(1.0, 0.96, 0.88), flash);
-	EMISSION = vec3(1.0, 0.94, 0.82) * flash * 0.5 + ALBEDO * firelight * firelit * (fire_near + flame_glow(px));
+	// (Villagers.outlined's ink is 0.07 at most, as it comes in here.)
+	float lit = max(c.r, max(c.g, c.b)) < 0.1 ? flash * (1.0 - flash_lines) : flash;
+	ALBEDO = mix(c.rgb * to_linear(COLOR.rgb), vec3(1.0, 0.96, 0.88), lit);
+	EMISSION = vec3(1.0, 0.94, 0.82) * lit * 0.5 + ALBEDO * firelight * firelit * (fire_near + flame_glow(px));
 	NORMAL = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
