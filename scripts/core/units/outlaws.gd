@@ -1122,7 +1122,7 @@ func _swing(o: Outlaw) -> void:
 ## whether a rival shield-bearer catches it (as Spearmen.catch_arrow).
 func catch_arrow(at: Vector3, foe: Object, from: Vector2, s: Spearmen.Spearman) -> bool:
 	for x in _all:
-		if x != foe and x.shield and targetable(x) and x.state != St.SLEEP and Spearmen.catches(x.sprite.position, at):
+		if x != foe and x.shield and not _let_be(x) and targetable(x) and x.state != St.SLEEP and Spearmen.catches(x.sprite.position, at):
 			hurt(x, Spearmen.ARROW_DAMAGE, from, s)
 			return true
 	return false
@@ -1131,8 +1131,14 @@ func catch_arrow(at: Vector3, foe: Object, from: Vector2, s: Spearmen.Spearman) 
 ## Our axeman s swings: everyone within `r` of him that can be gone for.
 func swept(s: Spearmen.Spearman, r: float) -> void:
 	for x: Outlaw in _all.duplicate():
-		if targetable(x) and x.pos.distance_to(s.pos) <= r:
+		if (x == s.prey or not _let_be(x)) and targetable(x) and x.pos.distance_to(s.pos) <= r:
 			hurt(x, Spearmen.FOE_DAMAGE, s.pos, s)
+
+
+## Another player's `x`, at peace with us or a villager: no blow meant for
+## someone else falls on him (a swing, an arrow on its way past).
+func _let_be(x: Outlaw) -> bool:
+	return x.far and (x.civil or not x.band.alarm)
 
 
 ## The middle of a man standing at map point `p` (world).
