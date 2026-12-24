@@ -891,9 +891,11 @@ func _on_told(slot: int, kind: StringName, d: Array) -> void:
 		&"rammed":
 			if _is(d, [TYPE_INT, TYPE_FLOAT, TYPE_VECTOR2]) and Net.my_slot >= 0:
 				var b := _building(Net.my_slot, d[0])
-				if b and map.damage.strike(b, clampf(d[1], 0.0, BLOW_MOST), d[2], true):
+				if b:
+					# (at war even if it was broken by then: the striker is too)
 					_at_war(a, false)
-					_crash(map.damage.wall_point(b, d[2]), d[1])
+					if map.damage.strike(b, clampf(d[1], 0.0, BLOW_MOST), d[2], true):
+						_crash(map.damage.wall_point(b, d[2]), d[1])
 		&"harm":
 			if _is(d, [TYPE_INT, TYPE_FLOAT, TYPE_VECTOR2]):
 				var b := _building(slot, d[0])
