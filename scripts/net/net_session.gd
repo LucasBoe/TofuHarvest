@@ -244,6 +244,8 @@ func _hello(version: int, who: String) -> void:
 	if not multiplayer.is_server():
 		return
 	var id := multiplayer.get_remote_sender_id()
+	if _slot_of(id) >= 0:
+		return # (he is here already: one place each)
 	var why := ""
 	if version != VERSION:
 		why = "The host plays another version of the game."
