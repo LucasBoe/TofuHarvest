@@ -314,6 +314,10 @@ func start(p_seed := -1) -> void:
 
 @rpc("authority", "call_local", "reliable")
 func _start(p_seed: int, all: Dictionary) -> void:
+	# (It goes to everyone connected, also to one whose hello came too late.)
+	if not all.values().any(func(p: Dictionary) -> bool: return p.peer == multiplayer.get_unique_id()):
+		_end("That game has begun already.")
+		return
 	players = all
 	_names.clear()
 	for s: int in all:
