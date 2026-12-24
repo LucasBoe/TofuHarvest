@@ -6,6 +6,7 @@ extends Node
 ## tools/tests/mp_sync_compare.py lines the players' lines up.
 ##   --bot=peace|war|idle  tools/mp_bot.gd plays along
 ##   --sync-nogo           the host's word to go never reaches the others (lost on the way)
+##   --sync-nosettle       without Net's small messages before the start (SETTLE)
 ##   --sync-throttle       the line's send throttle held open (ENet)
 ##   --sync-pause=n        every n real seconds one player (by turns) pauses for 3
 ##   --sync-hop=n          the bot's lord walks about too (every n s)
@@ -36,10 +37,19 @@ func _ready() -> void:
 		var h: Array = _heard.get_or_add(String(kind), [0, 0])
 		h[0] += 1
 		h[1] += (d[1] as PackedByteArray).size() if kind == &"look" else 20)
+	Net.told.connect(func(slot: int, kind: StringName, d: Array) -> void:
+		if kind == &"sync_beat":
+			var was: Array = _beats.get(slot, [0, Time.get_ticks_msec(), 0.0, 0])
+			var gap: float = (Time.get_ticks_msec() - int(was[1])) / 1000.0
+			_beats[slot] = [d[0], Time.get_ticks_msec(), maxf(gap, float(was[2])), Time.get_ticks_msec() if gap > float(was[2]) else int(was[3])])
+	Net.settling = not args.has("sync-nosettle")
 	if args.has("bot"):
 		add_child((load("res://tools/mp_bot.gd") as GDScript).new())
 
 
+var _beats := {} # slot -> [number of its last, when, longest wait (s), when that ended]
+var _beat_n := 0
+var _beat_next := 0
 var _go_at := 0
 func _process(_d: float) -> void:
 	if args.has("sync-nogo") and Net.hosting() and Net.playing and not Net.running and _go_at >= 0: # (no NOGO line in the log: it went the ordinary way, the run shows nothing)
@@ -58,6 +68,10 @@ func _process(_d: float) -> void:
 		level = l
 	if not is_instance_valid(level):
 		return
+	if Time.get_ticks_msec() >= _beat_next: # (rarely, so that it does not mend what it measures)
+		_beat_next = Time.get_ticks_msec() + 3000
+		_beat_n += 1
+		Net.tell(&"sync_beat", [_beat_n])
 	var t: float = level.map.settlements[0].villagers.time_of_day
 	if _last >= 0.0:
 		var d := fposmod(t - _last, 1.0)
@@ -101,7 +115,8 @@ func _line() -> Dictionary:
 			p.set_meta("held", true)
 			p.throttle_configure(1000, 32, 0)
 		out[id] = [p.get_statistic(ENetPacketPeer.PEER_PACKET_THROTTLE), p.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME),
-			snappedf(p.get_statistic(ENetPacketPeer.PEER_PACKET_LOSS) / 65536.0, 0.001)]
+			snappedf(p.get_statistic(ENetPacketPeer.PEER_PACKET_LOSS) / 65536.0, 0.001),
+			p.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME) + 4.0 * p.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME_VARIANCE)]
 	return out
 
 
@@ -125,7 +140,7 @@ func _dump(slice: int) -> Dictionary:
 	var v := map.village()
 	var me := Net.my_slot
 	var full := _full % int(args.get("sync-full", "3")) == 1
-	var out := {"t": slice, "line": _line(), "heard": _heard, "slot": me, "ms": Time.get_ticks_msec(), "speed": Engine.time_scale, "tod": snappedf(level.day_night.time_of_day, 0.0001),
+	var out := {"t": slice, "line": _line(), "heard": _heard, "beats": _beats, "now": Time.get_ticks_msec(), "slot": me, "ms": Time.get_ticks_msec(), "speed": Engine.time_scale, "tod": snappedf(level.day_night.time_of_day, 0.0001),
 		"days": snappedf(_days, 0.0001), "cdays": snappedf(_clock_days, 0.0001), "back": _back, "noons": _noons, "dawns": _dawns, "night_no": map.spearmen()._night,
 		"tooldays": snappedf(map.villagers().tools._day, 0.0001), "players": Net.players.keys(), "fps": Engine.get_frames_per_second()}
 	# Our own.
