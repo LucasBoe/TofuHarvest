@@ -344,4 +344,5 @@ def main():
             print("\n".join(l[:400] for l in text[-o.tail:]))
 
 
-main()
+if __name__ == "__main__":
+    main()
