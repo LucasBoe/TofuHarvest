@@ -226,6 +226,9 @@ var prey: Callable
 ## radius, monsters it takes to brave it - CROWD_TORCH, CROWD_PLAYER). The
 ## fire's light is read from the heated cells.
 var lights: Callable
+## Optional: (slot) -> PackedVector2Array, another player's buildings: the
+## monsters lurk by theirs as by ours (Neighbours).
+var neighbour_places: Callable
 ## Optional: (AudioStreamPlayer3D) -> void, called with each monster's flap
 ## player (the AudioManager's register_3d: fades as the view widens).
 var register_sound: Callable
@@ -1146,13 +1149,13 @@ func _next_target(m: Monster, people: Dictionary) -> Vector2:
 		return _unlit(person + Vector2.from_angle(m.orbit) * _rng.randf_range(ORBIT.x, ORBIT.y), not _fierce(m))
 	if m.raider:
 		return _unlit(village.center + Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(RAID_ROUND.x, RAID_ROUND.y))
-	var places := _places()
+	var places := _places(m.pos)
 	if not places.is_empty() and _rng.randf() < LURK:
 		var at := places[_rng.randi() % places.size()]
 		return _unlit(at + Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(LURK_RADIUS.x, LURK_RADIUS.y))
 	var p := m.pos + Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(ROAM.x, ROAM.y)
 	if not gen.cells[gen.cell_at(p)].playable and village:
-		p = m.pos.move_toward(village.center, ROAM.y)
+		p = m.pos.move_toward(_home_near(m.pos), ROAM.y)
 	return _unlit(p)
 
 
@@ -1187,9 +1190,30 @@ func _person_for(m: Monster, people: Dictionary) -> Object:
 	return null
 
 
-## The settlement's buildings (houses, workplaces, the fire).
-func _places() -> PackedVector2Array:
+## The player's slot whose home is nearest to `p` (a game with others), -1:
+## ours, or the only one.
+func _slot_near(p: Vector2) -> int:
+	if village == null or village.starts.is_empty() or not neighbour_places.is_valid():
+		return -1
+	var best := 0
+	for k in village.starts.size():
+		if (village.starts[k].center as Vector2).distance_squared_to(p) < (village.starts[best].center as Vector2).distance_squared_to(p):
+			best = k
+	return -1 if best == gen.settings.player_slot else best
+
+
+func _home_near(p: Vector2) -> Vector2:
+	var k := _slot_near(p)
+	return village.center if k < 0 else village.starts[k].center
+
+
+## The buildings (houses, workplaces, the fire) of the settlement nearest to
+## `p`.
+func _places(p: Vector2) -> PackedVector2Array:
 	var out := PackedVector2Array()
+	var k := _slot_near(p)
+	if k >= 0:
+		return neighbour_places.call(k)
 	if village:
 		for b in village.buildings:
 			if is_instance_valid(b.node):
