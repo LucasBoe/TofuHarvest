@@ -331,6 +331,9 @@ func _by_the_lake(c: Cell) -> bool:
 ## Ours is the home village as ever; the others' are solid ground, closed to
 ## us, their buildings nobody's here (Neighbours keeps them).
 var starts: Array[Dictionary] = []
+## The other players' finished buildings (a wall goes round them as round ours:
+## Palisades lays the same line on every machine).
+var others_buildings: Array[PlacedBuilding] = []
 ## How far out they lie (share of the map's radius), and the least between two
 ## of them (cells).
 const STARTS_OUT := 0.55
@@ -418,6 +421,7 @@ func _build_starts(sc: float) -> void:
 		if k == mine:
 			buildings.append_array(into)
 			continue
+		others_buildings.append_array(into)
 		for b in into:
 			_keep_off(b)
 	hearth_cell = home
@@ -462,6 +466,7 @@ func mirror_site(cell_id: int, b: String, path: String, at: Vector3, sc: float) 
 func finish_mirror(wb: PlacedBuilding) -> void:
 	var node := wb.node as MeshInstance3D
 	_site_shapes.erase(wb.footprint)
+	others_buildings.append(wb)
 	if wb.def_id == "digpit":
 		_fit_pit(node)
 	_solid.append(wb.footprint)
@@ -636,6 +641,7 @@ func plan(p_gen: LandGenerator) -> void:
 		c.buildings.clear()
 	var taken := {}
 	starts.clear()
+	others_buildings.clear()
 	if gen.settings.player_starts > 0:
 		places.clear()
 		closed_ids.clear()
