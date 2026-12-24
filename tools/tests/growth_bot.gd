@@ -7,11 +7,17 @@ extends "res://tools/mp_bot.gd"
 ##                   three sites at once, more carpenters, storage early, and
 ##                   nothing within NEST_FAR of a nest (its guards kill by day)
 ##   --grow-army=n   trains up to n soldiers from day 2 on
-##   --grow-safe     no Stingers (to see the economy alone)
+##   --grow-safe     no Stingers (to see the economy alone; only without a host)
 ## Lines "GROW {json}" every quarter of a day; "GROWN n day" at 10, 20 ...;
 ## "FELL"/"HUNGER" as they happen.
 
-const NEST_FAR := 17.0
+const NEST_FAR := 11.0
+## For those whose people walk far from it.
+const NEST_FAR_OUT := 17.0
+const FAR_OUT := ["gatherers", "reedcamp", "woodcamp"]
+## The order of --grow=plan, until all of it stands; then by need.
+const ORDER := ["carpenter", "woodcamp", "gatherers", "reedcamp", "digpit", "farm", "hut", "fishers", "storage", "hut", "food_storage",
+	"gatherers", "hut", "farm", "hut", "hut", "fishers", "hut"]
 
 var _solo := false
 var _q := -1
@@ -36,6 +42,10 @@ func _process(d: float) -> void:
 			_on = true
 			_began = Time.get_ticks_msec()
 			_war_at = 1e9
+			if not args.has("grow-safe") and l.map.monsters().mirror:
+				# (Nobody hosts: the Stingers are ours to run, as once a host has left.)
+				l.map.monsters().take_over()
+				l.map.nests().mirror = false
 			if args.has("bot-speed"):
 				level.set_game_speed(float(args["bot-speed"]))
 			_hook()
@@ -59,7 +69,15 @@ static func even_speed(most: float) -> float:
 
 func _hook() -> void:
 	var v := level.map.villagers()
-	v.fell.connect(func(_p: String, _at: Vector2) -> void: _fell["hungry" if v.hungry else "other"] += 1)
+	var home: Vector2 = level.map.village().center
+	print("NESTS from home: ", level.map.nests().list().map(func(n: Nests.Nest) -> float: return snappedf(n.pos.distance_to(home), 0.1)).filter(func(m: float) -> bool: return m < 60.0))
+	v.fell.connect(func(p: String, at: Vector2) -> void:
+		_fell["hungry" if v.hungry else "other"] += 1
+		var near := INF
+		for n: Nests.Nest in level.map.nests().list():
+			if n.alive:
+				near = minf(near, n.pos.distance_to(at))
+		print("FELL_AT %s day %.2f, %.1f m from home, nest %.1f m" % [p, _days, at.distance_to(home), near]))
 	v.hunger_changed.connect(func(on: bool) -> void: print("HUNGER %s day %.2f people %d" % [on, _days, v.population()]))
 	level.map.economy.flowed.connect(func(r: String, n: int, act: String, site: bool) -> void:
 		var k := "%s:%s" % [r, "site" if site else act if act != "" else "made"]
@@ -73,10 +91,6 @@ func _watch() -> void:
 	_was_tod = tod
 	if dd > 0.5:
 		dd = 0.0
-	if args.has("grow-safe"):
-		for m in level.map.monsters()._monsters.duplicate():
-			if level.map.monsters().alive(m):
-				level.map.monsters().spear(m, m.pos + Vector2(1, 0))
 	if v.hungry:
 		_hungry_days += dd
 	var why := ""
@@ -84,7 +98,7 @@ func _watch() -> void:
 		why = "no_bed"
 	elif v.hungry:
 		why = "hungry"
-	elif not v.well_fed():
+	elif level.map.economy.amount("food") < (v.mouths() + 1) * Villagers.FOOD_PER_DAY * 3.0: # (Villagers.well_fed; not in older versions)
 		why = "food_below_3_days"
 	elif tod < Villagers.WORK_START or tod > v.work_end:
 		why = "night"
@@ -128,48 +142,43 @@ func _settle() -> void:
 		_army(int(args["grow-army"]))
 
 
-## Beds and food a step ahead of the people.
+## Along ORDER, then beds and food a step ahead of the people.
 func _settle_plan() -> void:
-	var map := level.map
-	var v := map.villagers()
-	var e := map.economy
+	var v := level.map.villagers()
 	var n := v.population()
-	var masters := maxi(v.carpenter_count(), 1)
-	if _sites() >= 2 + masters:
+	if _sites() >= 2 + maxi(v.carpenter_count(), 1):
 		return
-	var eaters := v.mouths()
-	var beds := v.housing() + _sites("hut") * 6
 	var want: Array[String] = []
-	if _own("carpenter").is_empty():
-		if _count("carpenter") == 0:
-			await _try(["carpenter"])
-		return
-	# (What goods come from, first; two food makers from the start.)
-	for b: String in ["woodcamp", "gatherers", "reedcamp", "digpit"]:
-		if _count(b) == 0:
+	var need := {}
+	for b: String in ORDER:
+		need[b] = int(need.get(b, 0)) + 1
+		if _count(b) < int(need[b]):
 			want.append(b)
-	var points := _count("gatherers") + _count("farm") * 2 + _count("fishers")
-	var soon := maxi(eaters, mini(beds, eaters + 6)) # who will eat before long
-	if points < ceili(soon / 5.0) + 1:
-		want.append_array(["farm", "fishers", "gatherers"] if _count("farm") <= _count("fishers") else ["fishers", "farm", "gatherers"])
-	if beds - n <= 5 and _sites("hut") < 2:
-		want.append("hut")
-	if _count("storage") < 1 + n / 14 and _t > 200.0:
-		want.append("storage")
-	if n >= 8 and _count("food_storage") < 1 + n / 25:
-		want.append("food_storage")
-	if n >= 10 and _count("reedcamp") < 2 or n >= 24 and _count("reedcamp") < 3:
-		want.append("reedcamp")
-	if n >= 14 and _count("woodcamp") < 2 or n >= 28 and _count("woodcamp") < 3:
-		want.append("woodcamp")
+	if v.carpenter_count() == 0 or _own("carpenter").is_empty():
+		want.clear()
+		if _count("carpenter") == 0:
+			want.append("carpenter")
+	if args.has("grow-army") and n >= 7 and _count("training_camp") == 0:
+		want.push_front("training_camp")
 	# (Another carpenter: one learns in the workshop, then has one of his own.)
 	if n >= 9 and v.carpenter_count() < 1 + n / 12:
 		for b: PlacedBuilding in _own("carpenter"):
 			v.queue_apprentice(b)
 	if v.carpenter_count() > _count("carpenter"):
-		want.append("carpenter")
-	if args.has("grow-army") and n >= 7 and _count("training_camp") == 0:
-		want.append("training_camp")
+		want.push_front("carpenter")
+	var beds := v.housing() + _sites("hut") * 6
+	var points := _count("gatherers") + _count("farm") * 2 + _count("fishers")
+	if points < ceili(maxi(v.mouths(), mini(beds, v.mouths() + 8)) / 5.0):
+		want.append_array(["farm", "fishers", "gatherers"] if _count("farm") <= _count("fishers") else ["fishers", "farm", "gatherers"])
+	if want.is_empty() or n >= 14:
+		if beds - n <= 8 and _sites("hut") < 2:
+			want.append("hut")
+		if _count("storage") < 1 + n / 15:
+			want.append("storage")
+		if _count("reedcamp") < 1 + n / 15:
+			want.append("reedcamp")
+		if _count("woodcamp") < 1 + n / 20:
+			want.append("woodcamp")
 	await _try(want)
 
 
@@ -193,8 +202,8 @@ func _army(most: int) -> void:
 	v.queue_training(camps[0], 1, "spear")
 
 
-func _near_nest(p: Vector2) -> bool:
-	return level.map.nests().list().any(func(n: Nests.Nest) -> bool: return n.alive and n.pos.distance_to(p) < NEST_FAR)
+func _near_nest(p: Vector2, far: float) -> bool:
+	return level.map.nests().list().any(func(n: Nests.Nest) -> bool: return n.alive and n.pos.distance_to(p) < far)
 
 
 ## As mp_bot's, but away from the nests (--grow=plan), and among the pegs of a
@@ -210,7 +219,7 @@ func _order(b: String) -> bool:
 			return false
 		var tries := 0
 		for s: Vector3 in level.spots.free_spots(id):
-			if not level.spots._offered(id, s) or _near_nest(Vector2(s.x, s.y)):
+			if not level.spots._offered(id, s) or _near_nest(Vector2(s.x, s.y), NEST_FAR_OUT if FAR_OUT.has(b) else NEST_FAR):
 				continue
 			for o: Dictionary in level.zones.options_at(id, s):
 				if o.id == b and o.ok:

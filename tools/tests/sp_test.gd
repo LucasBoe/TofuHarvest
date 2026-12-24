@@ -5,7 +5,7 @@ extends Node
 ##       --script tools/tests/sp_test.gd -- --sp-speed=16
 ## --sp-settle: lays out huts, food makers and the rest near the fire, as far
 ##   as the map's ring offers them; --sp-days=n: quits after so many days;
-## --sp-kept: arrivals on, four huts, three beds kept: nobody takes those.
+## --sp-kept: arrivals on, a hut, three beds kept: nobody takes those.
 ## A line "SP {json}" every half day (or 15 s, while the clock stands).
 
 const WANT := ["carpenter", "woodcamp", "gatherers", "reedcamp", "digpit", "farm", "hut", "fishers", "storage", "hut", "food_storage", "gatherers", "hut", "farm", "hut", "hut", "fishers", "hut"]
@@ -141,10 +141,11 @@ func _kept() -> void:
 	var v: Object = level.map.villagers()
 	var made := 0
 	for id: int in _near(3):
-		if made < 4 and level.zones.orderable(id) and level.construction.start(id, "hut"):
+		if made < 1 and level.zones.orderable(id) and level.construction.start(id, "hut"):
 			level.construction.finish_now(id)
 			made += 1
 	v.beds_kept = 3
 	v.arrivals = true
-	level.map.economy.add("food", 200)
+	var town: Object = level.map.settlements[0]
+	town.storage.deposit("food", 200, town.spawn_pos)
 	print("SP kept: %d huts, beds %d, people %d, free %d" % [made, v.housing(), v.villager_count(), v.free_beds()])
