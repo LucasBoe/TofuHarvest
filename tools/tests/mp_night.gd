@@ -131,7 +131,7 @@ func _begin() -> void:
 	if not args.has("nt-home"):
 		_choose_spots(maxi(int(args.get("nt-men", "4")), 0) + maxi(int(args.get("nt-out", "0")), 0))
 	_event("begin", {"nests": level.map.nests().list().size(), "home": str(level.map.village().center.snappedf(0.1)),
-		"night_count": mon._night_count(), "spots": _spots.size(), "seed": level.map.settings.world_seed,
+		"night_count": mon._night_count(), "spots": _spots.map(func(q: Vector2) -> int: return roundi(q.distance_to(level.map.village().center))), "seed": level.map.settings.world_seed,
 		"swamp_near": _swamp_near()})
 
 
@@ -147,15 +147,15 @@ func _swamp_near() -> Array:
 
 
 ## Places on dry ground out of any fire's light and no nest's guards near, all
-## round the hall, 17-45 m off: the first each way.
+## round the hall: the nearest from 17 m off, roughly each way.
 func _choose_spots(n: int) -> void:
 	var gen := level.map.generator
 	var at := level.map.village().center
 	for i in n:
 		var found := false
-		for k in 40:
-			var turn := (k + 1) / 2 * 0.15 * (1.0 if k % 2 else -1.0)
-			for r in range(17, 46):
+		for r in range(17, 46): # (as near as there is room: alike for every player)
+			for k in 40:
+				var turn := (k + 1) / 2 * 0.15 * (1.0 if k % 2 else -1.0)
 				var p := level.map.player_paths.walkable_position(at + Vector2.from_angle(TAU * i / n + turn) * r)
 				var c := gen.cells[gen.cell_at(p)]
 				var nest := level.map.nests().nearest(p)
