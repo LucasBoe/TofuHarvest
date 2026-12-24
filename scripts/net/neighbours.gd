@@ -182,6 +182,7 @@ func setup(p_level: Chapter1) -> void:
 			Net.tell(&"mushroom", [pos]))
 	map.village().field_changed.connect(_field_changed)
 	map.palisades().changed.connect(_walls_changed)
+	map.palisades().closed.connect(_walls_changed)
 	map.neighbour_torches = torch_points
 	_fights()
 	var mon := map.monsters()
@@ -689,7 +690,8 @@ func _walls_changed() -> void:
 	var walls := map.palisades()
 	var now := {}
 	for id: int in walls.cells():
-		if int(walls._cells[id]) >= 0:
+		# (One only ordered yet stands nowhere: it goes up at once over there.)
+		if int(walls._cells[id]) >= 0 and (_walls.has(id) or walls.stands_round(id)):
 			now[id] = true
 	var more := PackedInt32Array()
 	var less := PackedInt32Array()

@@ -47,6 +47,8 @@ extends Node3D
 signal stakes_started(points: PackedVector2Array)
 ## The fortified cells changed.
 signal changed
+## An ordered wall stands all round now (stands_round).
+signal closed
 ## A blow fell on it (butt) / the stake at p was mended or put back.
 signal butted(p: Vector2, amount: float, from: Vector2)
 signal set_right(p: Vector2)
@@ -700,6 +702,8 @@ func set_stake(s: Stake) -> void:
 				if o.comp == s.comp:
 					out.append(o)
 	_take_out(out)
+	if left <= 0:
+		closed.emit()
 
 
 ## A stake beaten down is put back, a battered one set right.
