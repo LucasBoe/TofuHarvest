@@ -158,7 +158,7 @@ func colours_of(slot: int) -> Array:
 func host() -> String:
 	leave()
 	var peer := ENetMultiplayerPeer.new()
-	if peer.create_server(port, MAX_PLAYERS - 1) != OK:
+	if peer.create_server(port, MAX_PLAYERS) != OK: # (one more than can play: to be told that it is full)
 		return "Could not open a game. Is one running on this computer already?"
 	multiplayer.multiplayer_peer = peer
 	my_slot = 0
