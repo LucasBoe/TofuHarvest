@@ -5,6 +5,8 @@ extends Node
 ## shows of each other player's, and what of the world is everyone's.
 ## tools/tests/mp_sync_compare.py lines the players' lines up.
 ##   --bot=peace|war|idle  tools/mp_bot.gd plays along
+##   --sync-throttle       the line's send throttle held open (ENet)
+##   --sync-pause=n        every n real seconds one player (by turns) pauses for 3
 ##   --sync-hop=n          the bot's lord walks about too (every n s)
 
 var level: MultiplayerLevel
@@ -18,12 +20,21 @@ var _clock_days := 0.0 # what the clock itself did, back and forth
 var _back := 0
 var _noons := 0
 var _dawns := 0
+var _pause := 0.0
+var _heard := {} # kind of message -> [how many, bytes]
+var _paused_at := -1
+var _speed_was := 1.0
 
 
 func _ready() -> void:
 	process_mode = PROCESS_MODE_ALWAYS
 	process_priority = 100
 	_every = float(args.get("sync-every", "2"))
+	_pause = float(args.get("sync-pause", "0"))
+	Net.told.connect(func(_slot: int, kind: StringName, d: Array) -> void:
+		var h: Array = _heard.get_or_add(String(kind), [0, 0])
+		h[0] += 1
+		h[1] += (d[1] as PackedByteArray).size() if kind == &"look" else 20)
 	if args.has("bot"):
 		add_child((load("res://tools/mp_bot.gd") as GDScript).new())
 
@@ -50,11 +61,37 @@ func _process(_d: float) -> void:
 		_clock_days += wrapf(t - _last, -0.5, 0.5)
 	_last = t
 	var now := Time.get_unix_time_from_system()
+	if _pause > 0.0:
+		var k := int(now / _pause)
+		if k % Net.starts == Net.my_slot and k != _paused_at and fposmod(now, _pause) < 3.0 and Engine.time_scale > 0.0:
+			_paused_at = k
+			_speed_was = Engine.time_scale
+			level.set_game_speed(0.0)
+		elif k == _paused_at and fposmod(now, _pause) >= 3.0 and Engine.time_scale == 0.0:
+			level.set_game_speed(_speed_was)
 	var slice := int(now / _every)
 	if slice != _slice:
 		_slice = slice
 		_full += 1
 		print("SYNC ", JSON.stringify(_dump(slice)))
+
+
+## How the line to each peer is: [throttle (of 32), round trip ms, loss 0..1].
+func _line() -> Dictionary:
+	var out := {}
+	var mp := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if mp == null:
+		return out
+	for id in multiplayer.get_peers():
+		var p := mp.get_peer(id) if multiplayer.is_server() or id == 1 else null
+		if p == null:
+			continue
+		if args.has("sync-throttle") and not p.has_meta("held"):
+			p.set_meta("held", true)
+			p.throttle_configure(1000, 32, 0)
+		out[id] = [p.get_statistic(ENetPacketPeer.PEER_PACKET_THROTTLE), p.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME),
+			snappedf(p.get_statistic(ENetPacketPeer.PEER_PACKET_LOSS) / 65536.0, 0.001)]
+	return out
 
 
 static func _r(p: Vector2) -> Array:
@@ -77,7 +114,7 @@ func _dump(slice: int) -> Dictionary:
 	var v := map.village()
 	var me := Net.my_slot
 	var full := _full % int(args.get("sync-full", "3")) == 1
-	var out := {"t": slice, "slot": me, "ms": Time.get_ticks_msec(), "speed": Engine.time_scale, "tod": snappedf(level.day_night.time_of_day, 0.0001),
+	var out := {"t": slice, "line": _line(), "heard": _heard, "slot": me, "ms": Time.get_ticks_msec(), "speed": Engine.time_scale, "tod": snappedf(level.day_night.time_of_day, 0.0001),
 		"days": snappedf(_days, 0.0001), "cdays": snappedf(_clock_days, 0.0001), "back": _back, "noons": _noons, "dawns": _dawns, "night_no": map.spearmen()._night,
 		"tooldays": snappedf(map.villagers().tools._day, 0.0001), "players": Net.players.keys(), "fps": Engine.get_frames_per_second()}
 	# Our own.

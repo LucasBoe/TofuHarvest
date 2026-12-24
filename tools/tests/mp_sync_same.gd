@@ -165,12 +165,25 @@ func _act(what: String, k: int) -> void:
 						map.palisades().add_cell(id, 0)
 						n += 1
 				print("CLOSE %d of %d cells" % [n, map.generator.cells[hall].neighbors.size()])
+		"heal": # (0: two hurt men, one by 1's fire, one out in the cold)
+			if me == 0:
+				var st := map.village().starts
+				for at: Vector2 in [st[1].spawn, (st[0].center + st[1].center) * 0.5]:
+					var man := map.spearmen().post(map.player_paths.walkable_position(at))
+					man.health = man.max_health * 0.4
+					_healing.append(man)
+		"cold": # (1 has no wood left: his fire goes out)
+			if me == 1:
+				var h := map.settlements[0].hearth
+				h.burn = func(_at: Vector2) -> bool: return false
+				h._due = 1.0
 		"census":
 			pass
 	print("SAME-ACT ", what)
 
 
 var _stolen := []
+var _healing := []
 
 func nb_walls(slot: int) -> Array:
 	var w := level.neighbours._their_walls
@@ -259,6 +272,12 @@ func _show(what: String) -> void:
 	var nb := level.neighbours
 	var out := {"what": what, "slot": Net.my_slot, "speed": Engine.time_scale, "tod": snappedf(level.day_night.time_of_day, 0.0001)}
 	match what:
+		"heal", "cold":
+			out["men"] = _healing.map(func(m: Spearmen.Spearman) -> Array:
+				return [snappedf(m.health / m.max_health, 0.001), [m.pos.x, m.pos.y], map.generator.cells[map.generator.cell_at(m.pos)].heat])
+			out["my_fire_low"] = map.settlements[0].fire.low
+			out["their_fire_low"] = map.neighbour_fires.map(func(f: CentralFire) -> float: return f.low)
+			out["wood"] = map.economy.amount("wood")
 		"peg", "near", "cancel", "finish":
 			var id := _middle()
 			var c := map.generator.cells[id]

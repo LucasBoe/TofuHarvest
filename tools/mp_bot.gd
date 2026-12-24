@@ -35,6 +35,9 @@ var _frames := 0
 var _born := 0
 var _lost := 0
 var _people := -1
+var _trained := 0
+var _soldiers := -1
+var _men_lost := 0
 
 
 func _ready() -> void:
@@ -52,6 +55,9 @@ func _process(d: float) -> void:
 		_war_at = 240.0 * float(args.get("bot-war-day", "2.0"))
 		if Net.hosting() and args.has("bot-speed"):
 			level.set_game_speed(float(args["bot-speed"]))
+		level.map.villagers().trained.connect(func(_who: String, _at: Vector2, _camp: PlacedBuilding, _arm: String) -> void:
+			_trained += 1
+			_lost -= 1) # (a soldier now, not lost)
 	if not is_instance_valid(level) or get_tree().paused:
 		return
 	_t += d
@@ -67,6 +73,12 @@ func _process(d: float) -> void:
 		_born += maxi(n - _people, 0)
 		_lost += maxi(_people - n, 0)
 	_people = n
+	var sp := level.map.spearmen()
+	if _soldiers >= 0 and sp.count() < _soldiers:
+		_men_lost += _soldiers - sp.count()
+		var war: bool = level.neighbours._others().any(func(a: Variant) -> bool: return a.war > 0.0)
+		print("MEN LOST %d (%d left), day %.2f, time %.2f, %s" % [_soldiers - sp.count(), sp.count(), _days, tod, "at war" if war else "no war"])
+	_soldiers = sp.count()
 	if _t > _think and how != "idle" and not _busy:
 		_think = _t + THINK
 		_plan()
@@ -244,6 +256,13 @@ func _fight() -> void:
 			v.queue_training(camps[0], 1, ARMS[v.guard_count() % ARMS.size()])
 			if v._queued(camps[0], "spear") == 0:
 				v.queue_training(camps[0], 1, "spear")
+		# (Recruits drill only while a veteran of their arm stands at the camp.)
+		var all := range(sp.count())
+		if not all.any(func(i: int) -> bool: return sp.man(i).charge == camps[0] and not sp.man(i).down):
+			for i: int in all:
+				if sp.man(i).companion and sp.man(i).veteran and not sp.man(i).down:
+					sp.assign(i, camps[0], true)
+					break
 	var men := _men()
 	if _enemy >= 0 and (men.size() < 2 or not Net.players.has(_enemy) or _t > _war_at + 240.0):
 		_enemy = -1 # (enough: home)
@@ -253,8 +272,9 @@ func _fight() -> void:
 		return
 	if _enemy < 0:
 		var to := _others()
-		if _t < _war_at or men.size() < 4 or to.is_empty():
-			return
+		var tod: float = level.day_night.time_of_day
+		if _t < _war_at or men.size() < 4 or to.is_empty() or tod < 0.24 or tod > 0.42:
+			return # (out in the morning, not into the night)
 		_enemy = to[_raids % to.size()]
 		_raids += 1
 		_war_at = _t
@@ -300,7 +320,7 @@ func _tell() -> void:
 	print("BOT ", JSON.stringify({"who": Net.my_name, "slot": Net.my_slot, "real": (Time.get_ticks_msec() - _began) / 1000,
 		"day": snappedf(_days, 0.01), "tod": snappedf(level.day_night.time_of_day, 0.003), "speed": Engine.time_scale,
 		"fps": Engine.get_frames_per_second(), "slowest_ms": snappedf(_slowest * 1000.0, 0.1),
-		"people": v.population(), "beds": v.housing(), "soldiers": v.guard_count(), "came": _born, "lost": _lost, "hungry": v.hungry,
+		"people": v.population(), "beds": v.housing(), "soldiers": v.guard_count(), "came": _born, "lost": _lost, "trained": _trained, "men_lost": _men_lost, "hungry": v.hungry,
 		"food": e.amount("food"), "wood": e.amount("wood"), "reed": e.amount("reed"), "mud": e.amount("mud"), "tools": e.amount("tools"),
 		"built": built, "sites": _sites(), "lord": roundi(level.player.health), "raids": _raids,
 		"stingers": map.monsters().count(), "seen": seen,
