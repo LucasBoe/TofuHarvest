@@ -21,7 +21,7 @@ func _enter_tree() -> void:
 	super()
 	var s := ($Land as Land).settings
 	s.player_starts = maxi(Net.starts, 1)
-	s.player_slot = maxi(Net.my_slot, 0)
+	s.player_slot = Net.seat
 	s.map_radius = RADIUS[clampi(s.player_starts, 1, 4)]
 
 
@@ -50,6 +50,9 @@ func _level_ready() -> void:
 		get_tree().paused = true
 		game_hud.wait(true)
 		Net.loaded.call_deferred(fingerprint())
+	elif Net.starts > 1 and not Net.active(): # (the host went while this map was loading)
+		neighbours.alone()
+		_say_gone()
 	if OS.get_cmdline_user_args().has("--mp-probe"):
 		add_child((load("res://tools/mp_probe.gd") as GDScript).new())
 	if Level.user_args().has("mp-partner"):
@@ -66,6 +69,15 @@ func _on_go() -> void:
 	if Net.maps_differ:
 		push_warning("Multiplayer: the maps are not alike")
 		game_hud.say("Careful: the maps of this game are not quite alike on all computers.")
+
+
+## Only once the map is to be seen: the frame after its building counts as many
+## seconds long, and the line's time would be over in it.
+func _say_gone() -> void:
+	for i in 3:
+		await get_tree().process_frame
+	await get_tree().create_timer(1.0, true, false, true).timeout
+	_on_closed("The host has left the game.")
 
 
 func _on_closed(why: String) -> void:

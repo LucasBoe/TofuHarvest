@@ -158,7 +158,7 @@ func setup(p_level: Chapter1) -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS # (what comes in while the start is awaited)
 	for s in Net.starts:
 		var a: Apart = null
-		if s != Net.my_slot:
+		if s != Net.seat:
 			a = Apart.new()
 			a.slot = s
 		_apart.append(a)
@@ -1274,6 +1274,10 @@ func _empty(a: Apart) -> void:
 
 ## The connection is gone: we go on alone.
 func _on_closed(_why: String) -> void:
+	alone()
+
+
+func alone() -> void:
 	for a in _others():
 		_empty(a)
 	if map.monsters().mirror:

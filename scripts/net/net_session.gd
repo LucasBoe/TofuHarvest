@@ -70,6 +70,8 @@ var my_name := ""
 var seed_ := 0
 ## How many settlements the map starts with (those who leave later: too).
 var starts := 0
+## This player's slot in the game last started, also once it is over.
+var seat := 0
 ## The map is being made or played.
 var playing := false
 ## Everyone has loaded.
@@ -318,6 +320,7 @@ func _start(p_seed: int, all: Dictionary) -> void:
 		_names[s] = str(all[s].name)
 		if all[s].peer == multiplayer.get_unique_id():
 			my_slot = s
+			seat = s
 	starts = all.size()
 	stop_looking()
 	seed_ = p_seed
