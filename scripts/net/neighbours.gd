@@ -73,6 +73,8 @@ const HEAVY := 5.0
 const EASE := 12.0
 const JUMP := 5.0
 const GONE := 700
+## A lord this far (m) from where he just was has fallen and come to at home.
+const LORD_FELL := 20.0
 ## A tree felled by a neighbour lies this long (s) before it is carried off.
 const TREE_LIES := 40.0
 ## The lord hands over within this of the building's edge (m), or once he has
@@ -750,6 +752,9 @@ func _figures_in(a: Apart, data: PackedByteArray) -> void:
 		var id := data.decode_u16(i)
 		var p: Puppet = a.puppets.get(id)
 		var at := Vector3(data.decode_s16(i + 8), data.decode_s16(i + 10), data.decode_s16(i + 12)) / 100.0
+		if p and id == LORD and p.goal.distance_to(at) > LORD_FELL:
+			_drop_puppet(a, id) # (whoever was after him lets him be)
+			p = null
 		p = p if p else _new_puppet(a, id, data.decode_u8(i + 6), at)
 		p.heard = now
 		p.goal = at

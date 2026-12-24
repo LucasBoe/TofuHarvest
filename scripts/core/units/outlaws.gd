@@ -1197,7 +1197,11 @@ func _deal(o: Outlaw, t: Object) -> void:
 
 ## `o`'s blow of `amount` on the lord.
 func strike_lord(o: Outlaw, amount: float) -> void:
+	var falls := amount * LORD_TAKES >= player.health
 	player.hurt(amount * LORD_TAKES)
+	if falls and player.respawn:
+		lord_stop() # (he comes to at home: not straight back into the fight)
+		return
 	var busy := lord_busy.is_valid() and bool(lord_busy.call())
 	if o != null and lord_target == null and not busy and not player.is_moving() and not player.is_striking():
 		lord_attack(o)
