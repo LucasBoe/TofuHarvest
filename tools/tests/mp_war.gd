@@ -449,13 +449,28 @@ func _run_visit() -> void:
 		nb._errand = {"slot": 1 - me, "wb": _hall(1 - me)}
 		nb._orders = lord.walk_orders
 		sp.send(range(sp.count()), _home(1 - me) + Vector2(4, k * 2))
-		await wait(35.0)
-		_log("there", {"lord_from_door": snappedf(lord.map_position().distance_to(Storage.door(_hall(1 - me))), 0.1), "moving": lord.is_moving(),
-			"errand": not nb._errand.is_empty(), "homes_apart": snappedf(_home(0).distance_to(_home(1)), 0.1),
-			"men_from": range(sp.count()).map(func(i: int) -> float: return snappedf(sp.man(i).pos.distance_to(_home(1 - me)), 0.1))})
-		sp.send(range(sp.count()), _home(me) + Vector2(5, 0))
-		await wait(15.0)
-		_log("visit", {"n": k, "war": nb.at_war(1 - me), "out": _hits_out.duplicate(true), "gave": lord.carried() == 0})
+		# (till he is there and has handed it over; who is lost on the way, and to what)
+		var men := range(sp.count()).map(sp.man)
+		var last := {}
+		var there := -1.0
+		var given := -1.0
+		for q in 360:
+			await wait(0.5)
+			for m: Spearmen.Spearman in men.duplicate():
+				if sp.index_of(m) < 0:
+					men.erase(m)
+					_log("lost", {"n": k, "s": q * 0.5, "arm": m.arm, "last": last.get(m, "?")})
+				else:
+					last[m] = "at %s hp%.0f %s after %s" % [m.pos.snappedf(0.1), m.health, Spearmen.St.keys()[m.state], _what(m.prey)]
+			if there < 0.0 and lord.map_position().distance_to(Storage.door(_hall(1 - me))) < 3.0:
+				there = q * 0.5
+			if lord.carried() == 0:
+				given = q * 0.5
+				break
+		_log("visit", {"n": k, "war": nb.at_war(1 - me), "out": _hits_out.duplicate(true), "there": there, "given": given, "men_left": men.size(),
+			"lord_from_door": snappedf(lord.map_position().distance_to(Storage.door(_hall(1 - me))), 0.1), "errand": not nb._errand.is_empty(),
+			"homes_apart": snappedf(_home(0).distance_to(_home(1)), 0.1),
+			"men_from": men.map(func(m: Spearmen.Spearman) -> float: return snappedf(m.pos.distance_to(_home(1 - me)), 0.1))})
 	await _all()
 
 
@@ -543,17 +558,24 @@ func _run_raid() -> void:
 			if args.has("with-lord"):
 				level.player.teleport(_home(0) + Vector2(12, 5))
 		else:
-			_line(["spear", "axe", "spear", "bow"], _home(0) + Vector2(12, 0), Vector2.RIGHT)
+			_line(str(args.get("men", "spear+axe+spear+bow")).split("+"), _home(0) + Vector2(12, 0), Vector2.RIGHT)
 	await wait(2.0)
 	await _all()
 	var v := map.villagers()
 	var till := int(args.get("raid-s", "90"))
+	var fell := [0]
+	var count := func() -> void: fell[0] += 1
+	if me == 0: # (--at-lord: is he worth striking down at his own hall?)
+		level.player.teleport(_home(0) + Vector2(4, 0))
+		level.player.fell.connect(count)
 	for k in till:
 		if me == 1:
 			for i in sp.count():
 				if sp.man(i).prey == null and not sp.man(i).down:
 					var foe := _foe_near(0, sp.man(i).pos, 40.0, false)
 					var guard := _foe_near(0, sp.man(i).pos, 8.0, true)
+					if args.has("at-lord"):
+						guard = nb._apart[0].foes.get(0)
 					if guard or foe:
 						sp.attack(i, guard if guard else foe)
 			if args.has("with-lord") and out.lord_target == null:
@@ -566,9 +588,11 @@ func _run_raid() -> void:
 			for i in v.villager_count():
 				down += int(v.worker(i).state == Villagers.St.DOWN)
 			_log("raid", {"s": k + 1, "people": v.villager_count(), "down": down, "soldiers": sp.count(), "hp": range(sp.count()).map(func(i: int) -> int: return roundi(sp.man(i).health)),
-				"lord": roundi(level.player.health), "sees": nb._apart[1 - me].puppets.size(),
+				"lord": roundi(level.player.health), "lord_fell": fell[0], "sees": nb._apart[1 - me].puppets.size(),
 				"sees_down": nb._apart[1 - me].foes.values().filter(func(o: Outlaws.Outlaw) -> bool: return o.state == Outlaws.St.DOWN).size(),
 				"bodies": sp.fx.lying().size(), "tod": snappedf(level.day_night.time_of_day, 0.01), "war": nb.at_war(1 - me)})
+	if me == 0:
+		level.player.fell.disconnect(count)
 	if args.has("till-dawn"):
 		if me == 0:
 			level.day_night.time_of_day = 0.24
