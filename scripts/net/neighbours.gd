@@ -230,7 +230,9 @@ func _fights() -> void:
 		Net.tell_one(o.slot, &"hit", [o.id, amount, from, _id_of(by) if by else -1]))
 	map.damage.asked.connect(func(b: PlacedBuilding, amount: float, from: Vector2) -> void:
 		var at := _whose(b)
-		if not at.is_empty():
+		if not at.is_empty() and not Net.players.has(at[0]): # (gone: nobody else reckons it)
+			map.damage.mirror(b, map.damage.hurt(b) + amount / map.damage.stands(b), from)
+		elif not at.is_empty():
 			_at_war(_apart[at[0]], true)
 			Net.tell_one(at[0], &"rammed", [at[1], amount, from]))
 	map.damage.changed.connect(func(b: PlacedBuilding, from: Vector2) -> void:
@@ -268,7 +270,7 @@ func _fights() -> void:
 
 ## Blows fall between us and `a` (`ours`: we struck).
 func _at_war(a: Apart, ours: bool) -> void:
-	if a == null:
+	if a == null or not Net.players.has(a.slot): # (what one who left has built is nobody's now)
 		return
 	var new := a.war <= 0.0
 	a.war = WAR
