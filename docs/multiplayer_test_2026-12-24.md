@@ -1,12 +1,12 @@
 # Multiplayer test, 24 December 2026
 
-About 370 test runs with 1 to 4 players, all on this Mac, by seven test sessions side by side: connection, maps, shared world, war, nights, growth, screens. The parent session repeated the most important findings itself, mostly on other maps ("checked twice" below).
+About 400 test runs with 1 to 4 players, all on this Mac, by seven test sessions side by side: connection, maps, shared world, war, nights, growth, screens. The parent session repeated the most important findings itself, mostly on other maps ("checked twice" below).
 
 Tested: the branch `multiplayer` at 44145e3. The game on that branch is unchanged, only test tools and this report were added. Every fix lies on the branch of the session that made it. Nothing is merged or pushed.
 
 ## In short
 
-- **The network part is sound.** I searched the logs of 258 normal runs: the game never crashed and raised no script error. Everybody sees the same map, people, fights, Stingers and time. (Three programs fell over while closing, after a test had fed them broken messages on purpose.)
+- **The network part is sound.** Everybody sees the same map, people, fights, Stingers and time, and the game never crashed in play. I searched the logs of 286 runs for this. 26 of them hold script errors: in 16 the test script itself was wrong, in 10 a test had fed the game broken messages on purpose. (Three of those ten also fell over while closing.)
 - **What spoils a game today is mostly the rules:** neighbours who cannot reach each other, people who die at nests by day, wars nobody can win.
 - **26 fixes are ready** for things that were plainly wrong. They need your OK.
 - **On poor Wi-Fi, news from the others comes up to 20 seconds late.** A cure is known and was tried outside the game. It is not built.
@@ -26,7 +26,7 @@ A road from home to home opened every such way that was tried (39 of 39), but no
 
 **Cause:** `Village._plan_starts` (`scripts/core/village/village.gd:343`) picks the homes by distance and ground and never asks for a way.
 
-**Cure, measured on 180 maps:** a path from home to home when the map is made, out of the game's own roads and bridges. Then no two homes are cut off, no way is longer than 1.6 times the straight line, no home moves, and loading takes no longer. The price: an attacker has an open road from the first day. Choosing other homes instead is not enough: 20 of 180 maps stay cut off.
+**Cure, measured on 180 maps:** a path from home to home when the map is made, out of the game's own roads and bridges. Then no two homes are cut off, no way is longer than 1.6 times the straight line, no home moves, and loading takes no longer. The price: an attacker has an open road from the first day. Most of the paths also pass close enough to a nest to wake its guards. Nests could be kept away from the paths; that was not tried. Choosing other homes instead is not enough: 20 of 180 maps stay cut off.
 
 ### 2. Guards at the nests kill people by day, in the end the carpenter too - your decision
 People fall in daylight at the same one to three spots. Newcomers take the empty jobs there and fall as well. No message says so.
@@ -54,6 +54,7 @@ The same games with the nests' guards as they are, and with the guards kept in (
 - **The lord at his own hall cannot be beaten** (checked twice). Ten spearmen against him and his two companions: all ten dead within 20 to 40 seconds, in 6 of 6 fights. If he falls, he is back at once with full health.
 - **A ram that loses one of its six men** stands useless, and nothing says why.
 - **Armies come early:** 12 soldiers after 6 minutes, out of the starting stock.
+- **The exception is a player with empty stores.** Nothing is mended then, and people go hungry from the first evening. On one map 26 people became 12 by the second morning. No message says that the game is lost.
 
 ### 4. A crashed player is noticed only after one to two minutes - not fixed
 If somebody's game crashes or the line is cut, their people stand like statues for 62 to 140 seconds, without a message. If it was the host, all Stingers hang still in the air as well. Seen in 8 of 8 tries. (Leaving by the menu or closing the window is noticed at once. On a bad line that goodbye can get lost, then it takes a minute as well.)
@@ -175,7 +176,7 @@ Each branch belongs to one session. "Checked twice" means that the parent sessio
 
 ## Smaller things to decide
 
-- **Tools** run out between day 5 and 8. No smith can be had in multiplayer or the sandbox, so woodcutting then stays at half speed. The same goes for masons and boatwrights: no quarry, no boats.
+- **Tools** run out between day 5 and 8. No smith can be had in multiplayer or the sandbox, so woodcutting then stays at half speed. The same goes for masons and boatwrights: no quarry, no boats. Without a smith there are no battle-axes either, so no axemen.
 - **One click starts a war.** With the lord selected a neighbour's villager offers only "Attack". With soldiers selected, any right click on a neighbour's building is an order to batter it. Should the game ask before the first blow at peace?
 - **An attack is easy to miss:** one line for 5 seconds, without a place.
 - **Soldiers near a fight do not help** their comrades 8 m away, and men told to hold are shot standing.
@@ -196,6 +197,11 @@ Each branch belongs to one session. "Checked twice" means that the parent sessio
 - **Goods lie on their owner's screen only.** A neighbour's stores and yards look empty ([picture](multiplayer_test_2026-12-24/pictures/goods_owner-above_neighbour-below.jpg)).
 - **At 8x on a slow picture, memory fills up,** also when playing alone. Below 16 pictures a second the small bursts of chips and earth are never cleared away. In the endurance game the memory grew from 413 to 631 MB in 40 days. Cause: the engine never reports a burst as finished when one step of the game is longer than the burst's half second (`villagers.gd:5200`; the same pattern in `construction.gd:1159`, `watch_fire.gd:158` and `nests.gd:492`). Cure: clear them by the clock.
 - **Neighbours' people walk less evenly than your own.** Their places come ten times a second, and the figures hurry after each one.
+- **A boat does not always sail.** In 3 of 6 orders it had not left after 90 seconds, and its panel said the captain was on the way. Nobody has looked into it yet. It may be the same when playing alone.
+- **A joined player's soldiers strike a Stinger just after it has stung,** the host's soldiers before. That is about one sting a night, and no soldier fell from it.
+- **Villagers killed by a neighbour's soldiers** lie there on their own player's screen only.
+- **Whoever stands still with a torch counts as being in the dark,** also when playing alone. Single Stingers dive at them, and most break off.
+- **Typing `reload` in the developer console** throws a joined player out of the shared game, and no more Stingers come on their map.
 
 ## What held up
 
