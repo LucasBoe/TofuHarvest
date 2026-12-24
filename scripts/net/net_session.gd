@@ -367,6 +367,8 @@ var maps_differ := false
 @rpc("authority", "call_local", "reliable")
 func _go(same: bool) -> void:
 	maps_differ = not same
+	if running and same:
+		return # (it was under way already, see _stream)
 	running = true
 	go.emit()
 
@@ -418,6 +420,8 @@ func _tell(kind: StringName, data: Array) -> void:
 @rpc("any_peer", "call_remote", "unreliable", 2)
 func _stream(kind: int, data: PackedByteArray) -> void:
 	var slot := _slot_of(multiplayer.get_remote_sender_id())
+	if slot == 0 and playing and not running and not hosting():
+		_go(true) # (the host plays already: its word to go was lost, and comes again only after many seconds)
 	if slot >= 0 and playing:
 		streamed.emit(slot, kind, data)
 
