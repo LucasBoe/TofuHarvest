@@ -16,6 +16,8 @@ extends Node
 ##                            the nearest peg; =wise: the farms first, with all
 ##                            their fields, and the rest off the meadow
 ##   --maps-no-parts          no hashes (quicker)
+##   --maps-nestclear=5.5,3.5   with these nest_clear, nest_quiet in the
+##                            settings (as in Chapter I's scene)
 ##   --maps-again=n           every map n times over
 ##   --maps-only=sites | cells   quick, for many seeds: just where the cells'
 ##                            middles are strewn, or the land without plants
@@ -113,6 +115,9 @@ func _all() -> void:
 					s.player_starts = n
 					s.player_slot = k
 					s.map_radius = MultiplayerLevel.RADIUS[n]
+					if args.has("maps-nestclear"):
+						s.nest_clear = float(args["maps-nestclear"].get_slice(",", 0))
+						s.nest_quiet = float(args["maps-nestclear"].get_slice(",", 1))
 					var t := Time.get_ticks_msec()
 					map.regenerate()
 					t = Time.get_ticks_msec() - t
@@ -511,6 +516,7 @@ func _fair(sd: int, n: int, k: int) -> void:
 	for b: String in KINDS:
 		fits[b] = 0
 	var pegs := 0
+	var to_nest := [] # (each peg's way to the nearest nest, world units)
 	for id in _cells_near([shop], BuildRange.CELLS + 0.8):
 		if v.foreign(id):
 			continue
@@ -521,6 +527,7 @@ func _fair(sd: int, n: int, k: int) -> void:
 				continue
 			some = true
 			pegs += 1
+			to_nest.append(snappedf(_to_nest(Vector2(s.x, s.y)), 0.1))
 			for o: Dictionary in z.options_at(id, s):
 				if o.ok and fits.has(o.id):
 					best[o.id] = int(best.get(o.id, 0)) + 1
@@ -528,11 +535,20 @@ func _fair(sd: int, n: int, k: int) -> void:
 			var cap := Buildings.slots(Buildings.PLACEABLE[b].type)
 			fits[b] += mini(best[b], cap)
 	out["pegs"] = pegs
+	out["pegs_to_nest"] = to_nest
+	out["shop_to_nest"] = snappedf(_to_nest(shop), 0.1)
 	out["fits"] = fits
 	if args.has("maps-grow"):
 		_grow(out, near)
 	out["ms"] = Time.get_ticks_msec() - t0
 	_write(out)
+
+
+func _to_nest(p: Vector2) -> float:
+	var d := 999.0
+	for ne in map.nests().list():
+		d = minf(d, ne.pos.distance_to(p))
+	return d
 
 
 ## Could one walk from a to b if only the water (`river`) or only the dark
