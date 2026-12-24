@@ -33,6 +33,7 @@ func _init() -> void:
 	add_child(_dim)
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE # (beside the panel: the dimmed screen takes the clicks)
 	add_child(center)
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = Vector2(120, 0)
@@ -189,6 +190,16 @@ func add_toggle(key: String, label: String, default: bool, apply: Callable) -> v
 		_config.set_value(SECTION, key, v)
 		_config.save(SAVE_PATH))
 	_toggles.add_child(c)
+
+
+## The game running on behind it, its controls would get the keys first: Esc
+## would never close the menu, the others would order people about.
+func _input(event: InputEvent) -> void:
+	var k := event as InputEventKey
+	if not visible or pauses or k == null or DevConsole.is_open() or DevConsole.is_toggle_key(k):
+		return
+	_unhandled_input(k)
+	get_viewport().set_input_as_handled()
 
 
 func _unhandled_input(event: InputEvent) -> void:
