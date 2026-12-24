@@ -104,6 +104,7 @@ var _boat_ids := {}
 ## Where the lord takes a gift: {slot, wb}; empty: nowhere.
 var _errand := {}
 var _orders := -1
+var _fire_out := false # (as last told)
 
 
 ## What there is of one other player.
@@ -119,6 +120,8 @@ class Apart:
 	var band := Outlaws.Band.new() # (alarm: at war with us)
 	var war := 0.0
 	var rams := {} # number -> [Node3D, goal: Transform3D, heard]
+	var fire: CentralFire
+	var fire_out := false # (no wood left for it)
 
 
 class Look:
@@ -158,6 +161,7 @@ func setup(p_level: Chapter1) -> void:
 		if s != Net.my_slot:
 			a = Apart.new()
 			a.slot = s
+			a.fire = map.neighbour_fires[s if s < Net.my_slot else s - 1]
 		_apart.append(a)
 	Net.told.connect(_on_told)
 	Net.streamed.connect(_on_streamed)
@@ -376,12 +380,17 @@ func _process(delta: float) -> void:
 			b.encode_float(4, Engine.time_scale)
 			Net.stream(CLOCK, b)
 			Net.stream(NESTS, map.nests().snapshot())
+		var hearth := map.settlements[0].hearth
+		if hearth and hearth.starving != _fire_out:
+			_fire_out = hearth.starving
+			Net.tell(&"fire", [_fire_out])
 	var cam := get_viewport().get_camera_3d()
 	for a in _others():
 		_follow(a, real, now, cam)
 		_grow(a, delta)
 		_sail(a, real, delta)
 		_carry_rams(a, real)
+		a.fire.low = move_toward(a.fire.low, 1.0 if a.fire_out else 0.0, Hearth.FADE * delta)
 		if a.war > 0.0:
 			a.war -= delta
 			if a.war <= 0.0:
@@ -929,6 +938,9 @@ func _on_told(slot: int, kind: StringName, d: Array) -> void:
 		&"fall":
 			if _is(d, [TYPE_INT, TYPE_INT, TYPE_VECTOR3, TYPE_VECTOR2, TYPE_BOOL, TYPE_VECTOR2]):
 				_fall_in(a, d)
+		&"fire":
+			if _is(d, [TYPE_BOOL]):
+				a.fire_out = d[0]
 		&"gift":
 			if _is(d, [TYPE_STRING, TYPE_INT]):
 				_gift_in(a, d[0], d[1])
