@@ -241,6 +241,7 @@ func _fights() -> void:
 	var owner := walls.owner_of
 	walls.owner_of = func(id: int, p: Vector2) -> int:
 		return -1 if _their_walls.has(id) else int(owner.call(id, p))
+	walls.theirs = func(id: int) -> bool: return _their_walls.has(id) and not _walls.has(id)
 	walls.butted.connect(func(p: Vector2, amount: float, from: Vector2) -> void:
 		if _applying:
 			return
@@ -699,6 +700,9 @@ func _walls_changed() -> void:
 		if not now.has(id):
 			less.append(id)
 	_walls = now
+	for id in less:
+		if _their_walls.has(id): # (both of us had walled it in: theirs still stands)
+			walls.add_cell.call_deferred(id, -1)
 	if not more.is_empty() or not less.is_empty():
 		Net.tell(&"walls", [more, less])
 
@@ -867,7 +871,8 @@ func _on_told(slot: int, kind: StringName, d: Array) -> void:
 				map.palisades().add_cells(more, -1)
 				for id: int in d[1]:
 					_their_walls.erase(id)
-					map.palisades().remove_cell(id)
+					if not _walls.has(id): # (both of us walled it in: ours stays)
+						map.palisades().remove_cell(id)
 		&"roads":
 			if _is(d, [TYPE_PACKED_INT32_ARRAY, TYPE_BOOL]):
 				var edges := PackedInt32Array(Array(d[0]).filter(func(e: int) -> bool:

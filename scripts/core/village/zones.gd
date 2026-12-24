@@ -334,7 +334,7 @@ func options(id: int) -> Array:
 			reason = BuildRange.REASON
 		out.append({"id": b, "ok": reason == "", "reason": reason,
 			"slots": free, "max_slots": cap, "needs_people": waits, "far": far, "full": full})
-	if palisades != null:
+	if palisades != null and not (palisades.theirs.is_valid() and palisades.theirs.call(id)):
 		if palisades.has_cell(id):
 			out.append({"id": PALISADE_OFF, "ok": true, "reason": "", "slots": 0, "max_slots": 0,
 				"cost": map.wall_works.cost(id, false) if map else {}})
@@ -514,7 +514,7 @@ func plan(id: int, building: String, at := Vector3.INF) -> void:
 			if building == PALISADE:
 				take(id)
 				palisades.add_cell(id, town().id if town() else -1)
-			else:
+			elif not (palisades.theirs.is_valid() and palisades.theirs.call(id)):
 				palisades.remove_cell(id)
 		changed.emit()
 		return

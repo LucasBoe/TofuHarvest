@@ -211,6 +211,9 @@ var _cells: Dictionary = {}
 ## Callable(cell: int, p: Vector2) -> int: whose wall runs by there (-1:
 ## nobody's who could build). Set by WallWorks.
 var owner_of: Callable
+## Callable(cell: int) -> bool: another player's (a game with others), not
+## ours to pull down.
+var theirs: Callable
 ## Stakes of an older line, up till the new one of their enclosure stands:
 ## runs of neighbours (Array[Stake] each).
 var _leaving: Array = []
