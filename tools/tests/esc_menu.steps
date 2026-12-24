@@ -1,0 +1,18 @@
+all: until level != null and level.is_inside_tree() and Net.running
+all: wait 1
+Ada: keys Space
+Ada: keys Escape Escape
+Ada: get ["menu open (true)", level.pause_menu.is_open()]
+Ada: keys 3
+Ada: get ["speed behind the menu (1)", Engine.time_scale]
+Ada: keys Space
+Ada: get ["lord selected behind the menu (false)", level.player.selected]
+Ada: rclick 250,420
+Ada: wait 0.3
+Ada: get ["lord rides behind the menu (false)", level.player.is_moving()]
+Ada: keys Escape
+Ada: keys Escape
+Ada: get ["still open after two more Esc? opens and closes in turn: (true)", level.pause_menu.is_open()]
+Ada: keys Escape
+Ada: get ["menu open after Esc (false)", level.pause_menu.is_open()]
+Ada: do h.get_tree().quit()

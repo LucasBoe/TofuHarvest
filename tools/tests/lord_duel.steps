@@ -1,0 +1,18 @@
+all: until level != null and level.is_inside_tree() and Net.running
+all: wait 1
+Ada: do level.player.teleport(map.player_paths.walkable_position(map.village().starts[1].center + Vector2(4, 5)));;level.player.health = 10.0
+Ada: do var f = [0];;level.player.fell.connect(func(): h._say("FELL"))
+Bo: do level.player.fell.connect(func(): h._say("FELL"))
+all: wait 1.5
+Ada: keys Space
+Ada: look lord:1 20
+Ada: rclick lord:1
+Ada: wait 0.5
+Ada: keys 4
+all: wait 10
+all: get ["10 s", level.player.map_position().distance_to(map.village().center), level.player.is_moving(), level.outlaws.lord_target != null, nb._apart.map(func(a): return a != null and a.war > 0)]
+all: wait 10
+all: get ["20 s", level.player.map_position().distance_to(map.village().center), level.player.is_moving(), level.outlaws.lord_target != null, nb._apart.map(func(a): return a != null and a.war > 0)]
+all: wait 20
+all: get ["40 s", level.player.map_position().distance_to(map.village().center), level.player.is_moving(), level.outlaws.lord_target != null, nb._apart.map(func(a): return a != null and a.war > 0)]
+all: do h.get_tree().quit()
