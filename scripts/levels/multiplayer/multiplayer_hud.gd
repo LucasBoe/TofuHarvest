@@ -116,8 +116,18 @@ func wait(on: bool) -> void:
 	add_child(_wait)
 	var p := PanelContainer.new()
 	_wait.add_child(p)
+	var box := VBoxContainer.new()
+	p.add_child(box)
 	_wait_label = Label.new()
-	p.add_child(_wait_label)
+	_wait_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_wait_label)
+	# (Esc does nothing yet: everything stands still. One who waits for a
+	# player who is gone must get out all the same.)
+	var leave := Button.new()
+	leave.text = "Leave"
+	leave.focus_mode = FOCUS_NONE
+	leave.pressed.connect(Campaign.open_book)
+	box.add_child(leave)
 
 
 func _process(_delta: float) -> void:
