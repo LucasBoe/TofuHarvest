@@ -4,12 +4,14 @@ extends Node
 ## Player 1 (Bo) gives, 0 and 2 receive (2 gives too in "two givers"; 2 quits
 ## in "receiver leaves", 0 at the very end). A line for each case:
 ##   GIFT ok|WRONG <case>: packed .. received .. still on the horse ..
-## --gift-only=<case,case>: just those.
+## --gift-only=<case,case>: just those. --gift-wait=<s>: so much longer before
+## it is counted (a bad line brings the words late, not never).
 
 const GOODS := ["wood", "planks", "reed", "stone", "turf", "mud", "ore", "tools", "bows", "shields", "battle_axes", "food"]
 
 var level: MultiplayerLevel
 var args := Level.user_args()
+var patience := float(args.get("gift-wait", 0.0))
 var _on := false
 var _got := {} # received since the case began
 var _answer: Variant = null
@@ -18,6 +20,12 @@ var _said: Array[String] = []
 
 func _ready() -> void:
 	process_mode = PROCESS_MODE_ALWAYS
+	var t0 := Time.get_ticks_msec()
+	var note := func(what: String) -> void: print("GIFT note: %s after %.1f s, %d players" % [what, (Time.get_ticks_msec() - t0) / 1000.0, Net.players.size()])
+	Net.joined.connect(func() -> void: note.call("joined"))
+	Net.starting.connect(func() -> void: note.call("starting"))
+	Net.go.connect(func() -> void: note.call("go"))
+	Net.closed.connect(func(why: String) -> void: note.call("closed (%s)" % why))
 
 
 func _process(_d: float) -> void:
@@ -132,10 +140,10 @@ func _begin(slot: int) -> void:
 
 
 func _check(what: String, slot: int, packed: Dictionary, more := "", back := {}) -> void:
-	await _wait(1.6 / maxf(minf(Engine.time_scale, 1.0), 0.5))
+	await _wait(1.6 / maxf(minf(Engine.time_scale, 1.0), 0.5) + patience)
 	_answer = null
 	Net.tell_one(slot, &"t_ask")
-	for i in 30:
+	for i in 30 + int(patience * 10.0):
 		if _answer != null:
 			break
 		await _wait(0.1)
