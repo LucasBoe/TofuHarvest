@@ -1,0 +1,14 @@
+Bo: until h.get_tree().current_scene != null and not h.get_tree().current_scene.scene_file_path.contains("lobby")
+Bo: do OS.delay_msec(9000)
+Ada: until level != null and not Net.running
+Ada: wait 0.5
+Ada: texts
+Ada: keys Escape
+Ada: wait 0.3
+Ada: get ["waiting, menu open after Esc", Net.running, level.pause_menu.is_open()]
+Ada: texts
+Ada: get ["still waiting", Net.running]
+Ada: until Net.running
+Ada: wait 1
+Ada: get ["running, menu", level.pause_menu.is_open()]
+all: do h.get_tree().quit()
