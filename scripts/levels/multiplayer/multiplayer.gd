@@ -119,4 +119,8 @@ func fingerprint() -> int:
 	for n in map.nests().list():
 		parts.append(roundi(n.pos.x * 4.0))
 	parts.append(map.vegetation().tree_spots().size())
+	# (Roads are told by their number in the road graph: numbered otherwise,
+	# a neighbour's road would lie somewhere else here.)
+	parts.append_array(map.generator.road_edge_a)
+	parts.append_array(map.generator.road_edge_b)
 	return hash(parts)
