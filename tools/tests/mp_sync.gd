@@ -42,7 +42,7 @@ func _ready() -> void:
 
 var _go_at := 0
 func _process(_d: float) -> void:
-	if args.has("sync-nogo") and Net.hosting() and Net.playing and _go_at >= 0:
+	if args.has("sync-nogo") and Net.hosting() and Net.playing and not Net.running and _go_at >= 0: # (no NOGO line in the log: it went the ordinary way, the run shows nothing)
 		if Net._ready_slots.has(0):
 			_go_at = Time.get_ticks_msec() + 12000
 		Net._ready_slots.clear() # (never all there at once: nothing is sent)
