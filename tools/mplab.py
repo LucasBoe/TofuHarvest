@@ -20,7 +20,7 @@ import signal, socket, subprocess, sys, threading, time
 
 GODOT = "/Applications/Godot.app/Contents/MacOS/Godot"
 LAB = os.environ.get("MPLAB", "/private/tmp/claude-501/mplab")
-SLOTS = int(os.environ.get("MPLAB_SLOTS", "16"))
+SLOTS = int(os.environ.get("MPLAB_SLOTS", "14"))
 NAMES = ["Ada", "Bo", "Cy", "Di"]
 # (Seen as players quit; nothing of ours.)
 HARMLESS = ("Unable to send packet on channel", "resources still in use at exit",
