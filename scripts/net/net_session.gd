@@ -133,10 +133,14 @@ func set_my_name(n: String) -> void:
 
 static func clean_name(n: String) -> String:
 	var out := ""
-	for c in n.strip_edges():
-		if c.unicode_at(0) >= 32:
+	for c in n:
+		var u := c.unicode_at(0)
+		# (Nothing that is not to be seen, or turns the writing round: a name
+		# of only that would look like none.)
+		if u >= 32 and not (u >= 127 and u < 160) and not (u >= 0x200b and u <= 0x200f) \
+				and not (u >= 0x2028 and u <= 0x202e) and not (u >= 0x2060 and u <= 0x206f) and u != 0xfeff:
 			out += c
-	return out.left(NAME_MAX)
+	return out.strip_edges().left(NAME_MAX)
 
 
 func name_of(slot: int) -> String:
