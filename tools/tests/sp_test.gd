@@ -6,6 +6,8 @@ extends Node
 ## --sp-settle: lays out huts, food makers and the rest near the fire, as far
 ##   as the map's ring offers them; --sp-days=n: quits after so many days;
 ## --sp-kept: arrivals on, a hut, three beds kept: nobody takes those.
+## --no-guards: the nests keep their guards in; also on multiplayer.tscn (alone).
+## "NESTS": how far they are from home; "FELL_AT": where someone fell.
 ## A line "SP {json}" every half day (or 15 s, while the clock stands).
 
 const WANT := ["carpenter", "woodcamp", "gatherers", "reedcamp", "digpit", "farm", "hut", "fishers", "storage", "hut", "food_storage", "gatherers", "hut", "farm", "hut", "hut", "fishers", "hut"]
@@ -25,6 +27,7 @@ var _lost := 0
 var _people := -1
 var _most := {}
 var _kept_done := false
+var _hooked := false
 
 
 func _ready() -> void:
@@ -64,6 +67,8 @@ func _process(d: float) -> void:
 	var v: Object = level.map.villagers() if level.get("map") else null
 	if v == null:
 		return
+	if not _hooked and now - _began > 3000:
+		_hook(v)
 	var n: int = v.villager_count()
 	if _people >= 0:
 		_came += maxi(n - _people, 0)
@@ -149,3 +154,23 @@ func _kept() -> void:
 	var town: Object = level.map.settlements[0]
 	town.storage.deposit("food", 200, town.spawn_pos)
 	print("SP kept: %d huts, beds %d, people %d, free %d" % [made, v.housing(), v.villager_count(), v.free_beds()])
+
+
+func _hook(v: Object) -> void:
+	_hooked = true
+	var nests: Object = level.map.nests()
+	if nests == null:
+		return
+	if level.map.monsters().get("mirror"):
+		level.map.monsters().take_over()
+		nests.mirror = false
+	if args.has("no-guards"):
+		level.map.monsters().guarded = false
+	var home: Vector2 = level.map.village().center
+	print("NESTS from home: ", nests.list().map(func(n: Object) -> float: return snappedf(n.pos.distance_to(home), 0.1)).filter(func(m: float) -> bool: return m < 60.0))
+	v.fell.connect(func(p: String, at: Vector2) -> void:
+		var near := INF
+		for n: Object in nests.list():
+			if n.alive:
+				near = minf(near, n.pos.distance_to(at))
+		print("FELL_AT %s day %.2f, %.1f m from home, nest %.1f m" % [p, _days, at.distance_to(home), near]))

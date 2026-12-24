@@ -7,6 +7,7 @@ extends "res://tools/mp_bot.gd"
 ##                   three sites at once, more carpenters, storage early, and
 ##                   nothing within NEST_FAR of a nest (its guards kill by day)
 ##   --grow-army=n   trains up to n soldiers from day 2 on
+##   --no-guards     the nests keep their guards in (by day nobody is attacked there)
 ##   --grow-safe     no Stingers (to see the economy alone; only without a host)
 ## Lines "GROW {json}" every quarter of a day; "GROWN n day" at 10, 20 ...;
 ## "FELL"/"HUNGER" as they happen.
@@ -69,7 +70,10 @@ static func even_speed(most: float) -> float:
 
 func _hook() -> void:
 	var v := level.map.villagers()
+	if args.has("no-guards"):
+		level.map.monsters().guarded = false
 	var home: Vector2 = level.map.village().center
+	print("NESTS_AT ", level.map.nests().list().map(func(n: Nests.Nest) -> String: return "%.1f,%.1f" % [n.pos.x, n.pos.y]), " HOME %.1f,%.1f" % [home.x, home.y])
 	print("NESTS from home: ", level.map.nests().list().map(func(n: Nests.Nest) -> float: return snappedf(n.pos.distance_to(home), 0.1)).filter(func(m: float) -> bool: return m < 60.0))
 	v.fell.connect(func(p: String, at: Vector2) -> void:
 		_fell["hungry" if v.hungry else "other"] += 1
