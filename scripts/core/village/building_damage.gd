@@ -18,6 +18,9 @@ extends Node
 ## listed). Each unit worked in makes it look better; with the last it is
 ## whole and works again. Without the material or free hands it waits.
 ##
+## Men strike them on every map (`by_men`): a ram hard (Rams), a soldier's own
+## weapon weakly (Spearmen.batter, Outlaws._raze).
+##
 ## Made by Land (`map.damage`). The old tower (PlacedBuilding.unbreakable),
 ## the fire, sites going up and buildings that are nobody's yet can't be
 ## harmed. Walls in between are the beast's matter (Palisades.bars).
@@ -62,11 +65,19 @@ var on := false
 var land: Land
 var _hurt := {} # PlacedBuilding -> Harm
 var _in := 0.0
+## Nobody mends a building within so many (game) seconds of men striking at it
+## (as at a rammed wall, Palisades.RAM_HOLDS).
+const HOLD_MENDING := 8.0
+var _clock := 0.0
+## A blow this strong makes the whole building lean (a ram's), a weaker one
+## only shake.
+const HEAVY := 5.0
 
 
 class Harm:
 	var share := 0.0
 	var broken := false
+	var struck_at := -INF
 	## Where the first blow came from (the building's own direction).
 	var side := Vector2.ZERO
 	## Shown now (0 whole, 1 damaged, 2 badly) and its own meshes.
@@ -120,6 +131,11 @@ func strike(b: PlacedBuilding, amount: float, from: Vector2, by_men := false) ->
 	if h.stage == 0:
 		var at := b.node.to_local(Vector3(from.x, b.node.global_position.y, from.y))
 		h.side = Vector2(at.x, at.z).normalized()
+	if by_men:
+		h.struck_at = _clock
+		if h.site and land.town_of(b).construction:
+			land.town_of(b).construction.drop_repair(h.site)
+			h.site = null
 	h.share = minf(h.share + amount / stands(b) + 1e-6, 1.0) # (so many blows of a share add up to all)
 	struck.emit(b, from)
 	if h.share >= 1.0 and not h.broken:
@@ -128,7 +144,7 @@ func strike(b: PlacedBuilding, amount: float, from: Vector2, by_men := false) ->
 		broke.emit(b)
 	_show(b, h)
 	_bar(b, h)
-	if by_men:
+	if by_men and amount >= HEAVY:
 		_shove(b, h, from)
 	else:
 		_shake(b, h)
@@ -206,6 +222,7 @@ static func material_of(def_id: String) -> String:
 
 ## By day: the damaged buildings ordered mended. Their bars kept over them.
 func _process(delta: float) -> void:
+	_clock += delta
 	if _hurt.is_empty():
 		return
 	_place_bars()
@@ -222,7 +239,7 @@ func _process(delta: float) -> void:
 				work.drop_repair(h.site)
 			_drop_bar(h)
 			_hurt.erase(b)
-		elif day and work:
+		elif day and work and _clock - h.struck_at > HOLD_MENDING:
 			if h.site == null:
 				h.site = work.start_repair(b, units_for(b), _worked_in.bind(b), not h.broken, material_of(b.def_id))
 			else:
