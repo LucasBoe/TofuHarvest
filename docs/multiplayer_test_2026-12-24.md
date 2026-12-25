@@ -2,7 +2,16 @@
 
 About 400 test runs with 1 to 4 players, all on this Mac, by seven test sessions side by side: connection, maps, shared world, war, nights, growth, screens. The parent session repeated the most important findings itself, mostly on other maps ("checked twice" below).
 
-Tested: the branch `multiplayer` at 44145e3. The game on that branch is unchanged, only test tools and this report were added. Every fix lies on the branch of the session that made it. Nothing is merged or pushed.
+Tested: the branch `multiplayer` at 44145e3. On the 24th every fix lay on the branch of the session that made it, and nothing was merged.
+
+**Merged on 25 December,** on the user's yes. All seven branches are in `multiplayer` now, nothing is pushed.
+
+- **23 of the 26 fixes are in as they were.** `f71c252` and `8102b40` fell away with the wars (below). `8fd61ac` made way for the cure named under problem 6, which is built now: the game repeats its news until the others confirm it (`scripts/net/news_line.gd`). With 2 to 10 of 100 packets lost and everybody building, the latest news came 1.8 s late; before, 5 to 13 s in 5 of 8 games.
+- **Cured besides,** because the fixes got into each other's way or left a gap: two players' walls round the same piece of land; a felled lord struck again at home by a late blow or by an arrow already in the air; an old version that got no proper answer; a game that began before everybody's map was running; a guest who was turned away when the host began at that very moment on a bad line.
+- **Left out:** the trial `c66239b` (ways from home to home). It belongs to problem 1.
+- **Everybody needs the same new version** (number 4).
+- **`main` has no multiplayer,** but problem 9 (in the Sandbox) and problem 11 (payments) were there too. Their fixes lie on the branch `fixes-for-main`. Problem 10 cannot happen there: the menu always stops the whole game.
+- **Still open:** problems 1 to 5 and the two lists of smaller things. Also, on a computer that cannot keep up, a joined player's food and tools age faster than the clock (up to 19 % seen; under 0.5 % otherwise).
 
 **Changed since (25 December):** there is no war between players any more, on the user's decision. Soldiers defend themselves, their comrades near by and their own buildings against whoever strikes them and the armed people with him, and nobody else fights. No timer, no "You are at war", no mark in the player list. That settles problem 7, and the fixes `f71c252` and `8102b40` are no longer needed. What an attack can achieve (problem 3) is still open. The text below is as it was on the 24th.
 
