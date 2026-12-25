@@ -42,8 +42,9 @@ extends Node3D
 ## him (FOLLOW_ON) - else back to his charge.
 ##
 ## Another player's people (Outlaw.far) are let be. Only whoever of them
-## struck one of ours, or what is ours, is gone for, by every free man within
-## RAID_REACT of that spot, until he is let be again (Neighbours).
+## struck one of ours, or what is ours, and those with him are gone for, by
+## every free man within RAID_REACT of that spot, until they are let be again
+## (Neighbours).
 ##
 ## Trainers: any spearman given a training camp as his charge (the player's
 ## right-click; a man trained there comes out with it as his) takes his
@@ -2004,8 +2005,8 @@ func _answer_hit(s: Spearman) -> void:
 
 ## The outlaw fighting within `r` of him to go for: the nearest, those the
 ## other men already go for counting SPREAD farther each (a line, not a
-## heap). Farther off too, if he is another player's and struck one of ours
-## within `raid` of him.
+## heap). Farther off too, if he is another player's and one of ours was
+## struck within `raid` of him.
 func _foe_for(s: Spearman, r: float, raid := 0.0) -> Outlaws.Outlaw:
 	var best: Outlaws.Outlaw = null
 	var best_d := INF

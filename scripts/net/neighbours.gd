@@ -20,10 +20,10 @@ extends Node3D
 ## Fighting: a neighbour's people are there to be struck (Outlaws.Outlaw.far,
 ## one for each Puppet of a person), but nobody goes for them untold. There is
 ## no war between players, only defence: whoever of theirs strikes one of ours,
-## a building or a palisade of ours is gone for by our soldiers near
-## (Outlaw.struck_at, Spearmen._foe_for) - he alone, not his friends - until he
-## is down, indoors or gone (LET_BE). A blow is told to whoever was struck,
-## whose machine reckons it (wounds, death, who answers).
+## a building or a palisade of ours, and the armed people there with him, are
+## gone for by our soldiers near (Outlaw.struck_at, Spearmen._foe_for) until
+## they are down, indoors or gone (LET_BE). A blow is told to whoever was
+## struck, whose machine reckons it (wounds, death, who answers).
 ## Buildings and palisades are broken with a ram, as everywhere (Rams), or
 ## slowly by any soldier (Spearmen.batter), and
 ## mended by their own people; how damaged they are is told to all.
@@ -60,12 +60,12 @@ const F_THING := 16
 ## What a soldier carries, as a number (0: nothing; the last: a shield-bearer
 ## whose shield is smashed).
 const ARMS := ["", "spear", "bow", "shield", "axe", "sword"]
-## Whoever struck us is let be once he, or all of ours, are this far (m) from
-## where he did. (More than Spearmen.RAID_REACT.)
+## Their armed people within this (m) of where a blow fell, or came from, are at
+## us: whoever struck and those with him.
+const WITH := 6.0
+## They are let be once they, or all of ours, are this far (m) from there.
+## (More than Spearmen.RAID_REACT.)
 const LET_BE := 20.0
-## A blow that names nobody (a ram's, a soldier's at a building) is that of
-## their armed people within this (m) of where it came from.
-const BESIDE := 4.0
 ## "... attacks you!" is said again only after so long (ms) without a blow
 ## between the two, theirs or ours.
 const QUIET := 30000
@@ -269,25 +269,20 @@ func _fights() -> void:
 			Net.tell(&"fall", [_look_of(s), frame, s.global_position, s.offset, s.flip_h, dir]))
 
 
-## One of ours, or what is ours, was struck at `at` by `who` of theirs.
-func _struck(a: Apart, at: Vector2, who: Array) -> void:
+## One of ours, or what is ours, was struck at `at`, by someone at `from`.
+func _struck(a: Apart, at: Vector2, from: Vector2) -> void:
 	var now := Time.get_ticks_msec()
 	if now - a.blow > QUIET:
 		noticed.emit("%s attacks you!" % Net.name_of(a.slot))
 	a.blow = now
-	for o: Outlaws.Outlaw in who:
-		if not o.civil:
+	for id: int in a.foes:
+		var o: Outlaws.Outlaw = a.foes[id]
+		if not o.civil and minf(o.pos.distance_to(at), o.pos.distance_to(from)) <= WITH:
 			o.struck_at = at
-			_set_foe(o, a.puppets[o.id])
+			_set_foe(o, a.puppets[id])
 
 
-## Their armed people at `from`, where a blow came from that names nobody.
-func _beside(a: Apart, from: Vector2) -> Array:
-	return a.foes.values().filter(func(o: Outlaws.Outlaw) -> bool:
-		return not o.civil and o.state != Outlaws.St.DOWN and o.pos.distance_to(from) <= BESIDE)
-
-
-## Those who struck us are let be once they, or all of ours, have gone from there.
+## Those at us are let be once they, or all of ours, have gone from there.
 func _let_be() -> void:
 	var ours := PackedVector2Array() # (looked up once, if anybody is at us)
 	for a in _others():
@@ -923,7 +918,7 @@ func _on_told(slot: int, kind: StringName, d: Array) -> void:
 				var b := _building(Net.my_slot, d[0])
 				if b:
 					var at := map.damage.wall_point(b, d[2])
-					_struck(a, at, _beside(a, d[2]))
+					_struck(a, at, d[2])
 					if map.damage.strike(b, clampf(d[1], 0.0, BLOW_MOST), d[2], true):
 						_crash(at, d[1])
 		&"harm":
@@ -941,7 +936,7 @@ func _on_told(slot: int, kind: StringName, d: Array) -> void:
 				walls.rammed = d[0]
 				walls.rammed_at = walls._clock
 				if ours:
-					_struck(a, d[0], _beside(a, d[2]))
+					_struck(a, d[0], d[2])
 				_crash(d[0], d[1])
 		&"mend":
 			if _is(d, [TYPE_VECTOR2]):
@@ -1082,18 +1077,18 @@ func _stung(id: int, damage: float) -> void:
 
 ## `by` (theirs) struck one of ours.
 func _hit_in(a: Apart, id: int, amount: float, from: Vector2, by: Outlaws.Outlaw) -> void:
-	var whose := [by] if by else _beside(a, from)
+	var there := by.pos if by else from
 	if id == LORD:
-		_struck(a, level.player.map_position(), whose)
+		_struck(a, level.player.map_position(), there)
 		level.outlaws.strike_lord(by, amount)
 		map.spearmen().fx.blood(level.player.sprite().global_position, level.player.map_position() - from)
 		return
 	var who: Object = _by_id.get(id)
 	if who is Spearmen.Spearman:
-		_struck(a, who.pos, whose)
+		_struck(a, who.pos, there)
 		map.spearmen().hurt(who, amount, from, by)
 	elif who is Villagers.Worker:
-		_struck(a, who.pos, whose)
+		_struck(a, who.pos, there)
 		map.hurt_villager(who, amount)
 		map.spearmen().fx.blood(who.sprite.global_position, who.pos - from)
 

@@ -262,9 +262,9 @@ class Outlaw:
 	## struck only when told to.
 	var far := false
 	var civil := false
-	## (Theirs.) Where he last struck one of ours, or what is ours: our men near
-	## go for him unasked till he is let be (Neighbours). INF: he does nothing
-	## to us.
+	## (Theirs.) Where he, or one of theirs beside him, last struck one of ours
+	## or what is ours: our men near go for him unasked till he is let be
+	## (Neighbours). INF: he does nothing to us.
 	var struck_at := Vector2.INF
 	var slot := -1
 	var id := 0
