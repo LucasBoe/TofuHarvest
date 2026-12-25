@@ -213,6 +213,9 @@ var _cells: Dictionary = {}
 ## Callable(cell: int, p: Vector2) -> int: whose wall runs by there (-1:
 ## nobody's who could build). Set by WallWorks.
 var owner_of: Callable
+## Callable(cell: int) -> bool: another player's (a game with others), not
+## ours to pull down.
+var theirs: Callable
 ## Stakes of an older line, up till the new one of their enclosure stands:
 ## runs of neighbours (Array[Stake] each).
 var _leaving: Array = []
@@ -945,7 +948,7 @@ func _building_shapes() -> Array[PackedVector2Array]:
 	if _village == null:
 		return out
 	var feet: Array = _village.site_shapes().duplicate()
-	for b in _village.buildings:
+	for b in _village.buildings + _village.others_buildings:
 		feet.append(b.footprint)
 	for fp: PackedVector2Array in feet:
 		if fp.size() >= 3:
@@ -1168,7 +1171,7 @@ func _round_buildings(region: PackedVector2Array, outer: bool) -> PackedVector2A
 		return region
 	var box := _box(region).grow(ROOM + LANE + 1.0)
 	var feet: Array = []
-	for b in _village.buildings:
+	for b in _village.buildings + _village.others_buildings:
 		if _cells.has(b.cell_id):
 			feet.append([_with_door(b), true, LANE])
 		else:
@@ -1398,7 +1401,7 @@ func _gates(pts: PackedVector2Array, region: PackedVector2Array, outer: bool, gr
 	# one gets through. (Not a wall that stood from the start: as laid out.)
 	var ground := {}
 	for t: float in found.slice(out.size()):
-		if int(_cells.get(_cell_by(pts[int(t / DS) % pts.size()]), -1)) < 0:
+		if (_village == null or _village.starts.is_empty()) and int(_cells.get(_cell_by(pts[int(t / DS) % pts.size()]), -1)) < 0:
 			out.append(t)
 			continue
 		if ground.is_empty():
@@ -1412,8 +1415,16 @@ func _gates(pts: PackedVector2Array, region: PackedVector2Array, outer: bool, gr
 		# Toward the home fire, else the camera; where the ground is open on
 		# both sides (no water, no thick forest), if there is such a place.
 		var to := Vector2(0.0, 1.0e4)
-		if _village and Geometry2D.is_point_in_polygon(_village.fire_pos, region) != outer:
-			to = _village.fire_pos
+		if _village:
+			# (With other players about: the fire in there, whosever it is - the
+			# line must come out alike on every machine.)
+			var fires := [_village.fire_pos]
+			if not _village.starts.is_empty():
+				fires = _village.starts.map(func(st: Dictionary) -> Vector2: return st.fire)
+			for f: Vector2 in fires:
+				if Geometry2D.is_point_in_polygon(f, region) != outer:
+					to = f
+					break
 		var best := -1
 		var best_d := INF
 		var m := pts.size()
@@ -1610,9 +1621,15 @@ func _gate_ground(region: PackedVector2Array) -> Dictionary:
 		for fp: PackedVector2Array in _village.site_shapes():
 			if fp.size() >= 3:
 				shapes.append_array(Geometry2D.offset_polygon(fp, GATE_HOUSE))
-		for b in _village.buildings + _village.hamlet_buildings:
+		for b in _village.buildings + _village.others_buildings + _village.hamlet_buildings:
 			shapes.append_array(Geometry2D.offset_polygon(b.footprint, GATE_HOUSE))
-		for fp in _village.deco_footprints:
+		var lies := _village.deco_footprints
+		if not _village.starts.is_empty(): # (as the others have ours: Village._keep_off)
+			lies = lies.duplicate()
+			for b in _village.buildings:
+				if b.def_id != "fire":
+					lies.append_array(Geometry2D.offset_polygon(b.footprint, 0.3))
+		for fp in lies:
 			shapes.append_array(Geometry2D.offset_polygon(fp, GATE_ROOM))
 	for poly in shapes:
 		if poly.size() < 3 or not box.intersects(_box(poly)):

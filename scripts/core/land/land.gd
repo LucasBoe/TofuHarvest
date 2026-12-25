@@ -297,6 +297,7 @@ func _light_neighbours() -> void:
 		neighbour_fires.append(fire)
 		_heat.add_source(generator, st.cell)
 		_village.fires.append(st.fire)
+		_village.others_buildings.append(_fire_building(fire, st.cell, st.fire)) # (as ours is among ours)
 
 
 ## The fire is selectable like a building.

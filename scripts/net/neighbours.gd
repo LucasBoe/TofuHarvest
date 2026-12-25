@@ -115,6 +115,7 @@ var _boat_ids := {}
 ## Where the lord takes a gift: {slot, wb}; empty: nowhere.
 var _errand := {}
 var _orders := -1
+var _fire_out := false # (as last told)
 
 
 ## What there is of one other player.
@@ -130,6 +131,8 @@ class Apart:
 	var band := Outlaws.Band.new() # (whose people they are)
 	var blow := -1000000 # ms of the last blow between them and us
 	var rams := {} # number -> [Node3D, goal: Transform3D, heard]
+	var fire: CentralFire
+	var fire_out := false # (no wood left for it)
 
 
 class Look:
@@ -169,6 +172,7 @@ func setup(p_level: Chapter1) -> void:
 		if s != Net.seat:
 			a = Apart.new()
 			a.slot = s
+			a.fire = map.neighbour_fires[s if s < Net.seat else s - 1]
 		_apart.append(a)
 	Net.told.connect(_on_told)
 	Net.streamed.connect(_on_streamed)
@@ -271,6 +275,7 @@ func _fights() -> void:
 	var owner := walls.owner_of
 	walls.owner_of = func(id: int, p: Vector2) -> int:
 		return -1 if _their_walls.has(id) else int(owner.call(id, p))
+	walls.theirs = func(id: int) -> bool: return _their_walls.has(id) and not _walls.has(id)
 	walls.butted.connect(func(p: Vector2, amount: float, from: Vector2) -> void:
 		if _applying:
 			return
@@ -423,16 +428,22 @@ func _process(delta: float) -> void:
 		if Net.hosting() and now >= _next_at[CLOCK]:
 			_next_at[CLOCK] = now + int(CLOCK_EVERY * 1000.0)
 			var b := PackedByteArray()
-			b.resize(4)
+			b.resize(8)
 			b.encode_float(0, level.day_night.time_of_day)
+			b.encode_float(4, Engine.time_scale)
 			Net.stream(CLOCK, b)
 			Net.stream(NESTS, map.nests().snapshot())
+		var hearth := map.settlements[0].hearth
+		if hearth and hearth.starving != _fire_out:
+			_fire_out = hearth.starving
+			Net.tell(&"fire", [_fire_out])
 	var cam := get_viewport().get_camera_3d()
 	for a in _others():
 		_follow(a, real, now, cam)
 		_grow(a, delta)
 		_sail(a, real, delta)
 		_carry_rams(a, real)
+		a.fire.low = move_toward(a.fire.low, 1.0 if a.fire_out else 0.0, Hearth.FADE * delta)
 	_errand_step()
 
 
@@ -748,6 +759,9 @@ func _walls_changed() -> void:
 		if not now.has(id):
 			less.append(id)
 	_walls = now
+	for id in less:
+		if _their_walls.has(id): # (both of us had walled it in: theirs still stands)
+			walls.add_cell.call_deferred(id, -1)
 	if not more.is_empty() or not less.is_empty():
 		Net.tell(&"walls", [more, less])
 
@@ -780,6 +794,8 @@ func _on_streamed(slot: int, kind: int, data: PackedByteArray) -> void:
 		CLOCK:
 			if slot == 0 and not Net.hosting() and data.size() >= 4:
 				_set_clock(data.decode_float(0))
+				if data.size() >= 8 and level is MultiplayerLevel:
+					(level as MultiplayerLevel).follow_speed(data.decode_float(4))
 
 
 func _set_clock(t: float) -> void:
@@ -917,7 +933,8 @@ func _on_told(slot: int, kind: StringName, d: Array) -> void:
 				map.palisades().add_cells(more, -1)
 				for id: int in d[1]:
 					_their_walls.erase(id)
-					map.palisades().remove_cell(id)
+					if not _walls.has(id): # (both of us walled it in: ours stays)
+						map.palisades().remove_cell(id)
 		&"roads":
 			if _is(d, [TYPE_PACKED_INT32_ARRAY, TYPE_BOOL]):
 				var edges := PackedInt32Array(Array(d[0]).filter(func(e: int) -> bool:
@@ -979,6 +996,9 @@ func _on_told(slot: int, kind: StringName, d: Array) -> void:
 		&"fall":
 			if _is(d, [TYPE_INT, TYPE_INT, TYPE_VECTOR3, TYPE_VECTOR2, TYPE_BOOL, TYPE_VECTOR2]):
 				_fall_in(a, d)
+		&"fire":
+			if _is(d, [TYPE_BOOL]):
+				a.fire_out = d[0]
 		&"gift":
 			if _is(d, [TYPE_STRING, TYPE_INT]):
 				_gift_in(a, d[0], d[1])

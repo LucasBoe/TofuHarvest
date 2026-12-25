@@ -48,6 +48,16 @@ const NAME_MAX := 14
 ## A machine making its map answers nobody for a while: only gone for good
 ## after this long (ms).
 const PATIENCE := 60000
+## Everyone has the map: so long (s) many small messages go there and back
+## before the game begins. A lost message is sent again after a time that goes
+## by the round trip as last measured, twice as long each time. A machine making
+## its map answers nobody, which leaves that at 5 to 12 s; only messages that
+## must arrive bring it down again.
+const SETTLE := 0.8
+const SETTLE_BEATS := 3 # (a frame)
+var settling := true
+var _hurry_till := 0
+var _start_at := 0
 ## An answer to the first hello is due within this (s).
 const JOIN_TIMEOUT := 8.0
 ## The settlements' colours by slot, [cloth, its shade]: what a player's
@@ -204,6 +214,7 @@ func leave() -> void:
 	running = false
 	_join_by = 0
 	_ready_slots.clear()
+	_start_at = 0
 
 
 ## (Deferred: not while the connection is being read.)
@@ -340,6 +351,7 @@ func _start(p_seed: int, all: Dictionary) -> void:
 	playing = true
 	running = false
 	_ready_slots.clear()
+	_start_at = 0
 	starting.emit()
 	(func() -> void:
 		Level.next_args = Level.user_args().merged({"seed": str(p_seed)}, true)
@@ -367,8 +379,20 @@ func _got_map(slot: int, fingerprint: int) -> void:
 	_check_ready()
 
 
+func _all_ready() -> bool:
+	return hosting() and playing and not running and players.keys().all(func(s: int) -> bool: return _ready_slots.has(s))
+
+
+## (Everyone has the map: a moment for the line to settle, then off.)
 func _check_ready() -> void:
-	if not hosting() or not playing or running or not players.keys().all(func(s: int) -> bool: return _ready_slots.has(s)):
+	if not _all_ready() or _start_at > 0:
+		return
+	_start_at = Time.get_ticks_msec() + int(SETTLE * 1000.0) if settling else 1
+	_hurry_till = _start_at
+
+
+func _set_off() -> void:
+	if not _all_ready():
 		return
 	var same := true
 	for s: int in _ready_slots:
@@ -383,6 +407,8 @@ var maps_differ := false
 @rpc("authority", "call_local", "reliable")
 func _go(same: bool) -> void:
 	maps_differ = not same
+	if running and same:
+		return # (it was under way already, see _stream)
 	running = true
 	go.emit()
 
@@ -434,8 +460,17 @@ func _tell(kind: StringName, data: Array) -> void:
 @rpc("any_peer", "call_remote", "unreliable", 2)
 func _stream(kind: int, data: PackedByteArray) -> void:
 	var slot := _slot_of(multiplayer.get_remote_sender_id())
+	if slot == 0 and playing and not running and not hosting():
+		_go(true) # (the host plays already: its word to go was lost, and comes again only after many seconds)
 	if slot >= 0 and playing:
 		streamed.emit(slot, kind, data)
+
+
+## (On a channel of its own: it must not wait behind the news.)
+@rpc("any_peer", "call_remote", "reliable", 3)
+func _beat() -> void:
+	if not hosting():
+		_hurry_till = Time.get_ticks_msec() + 200
 
 
 # ---------------------------------------------------------------------------
@@ -463,6 +498,15 @@ func _process(_delta: float) -> void:
 	var now := Time.get_ticks_msec()
 	if _join_by > 0 and now > _join_by:
 		_end("No answer from that address.")
+	if now < _hurry_till and playing and active():
+		for i in SETTLE_BEATS:
+			if not hosting():
+				_beat.rpc_id(1)
+			elif not multiplayer.get_peers().is_empty():
+				_beat.rpc()
+	if _start_at > 0 and now >= _start_at:
+		_start_at = 0
+		_set_off()
 	if _finder:
 		if now >= _call_at:
 			_call_at = now + int(CALL_EVERY * 1000.0)
