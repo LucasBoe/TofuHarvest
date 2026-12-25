@@ -23,6 +23,9 @@ GODOT = os.environ.get("MPLAB_GODOT", "/Applications/Godot.app/Contents/MacOS/Go
 LAB = os.environ.get("MPLAB", "/private/tmp/claude-501/mplab")
 SLOTS = int(os.environ.get("MPLAB_SLOTS", "14"))
 SHARE = int(os.environ.get("MPLAB_SHARE", "5"))
+# The first network port tried. (Another lab beside this one, with a folder of
+# its own: give it others - a port looks free until the game has loaded.)
+PORTS = int(os.environ.get("MPLAB_PORTS", "25000"))
 # (Whose runs these are: the worktree this file lies in.)
 WHO = os.environ.get("MPLAB_WHO") or os.path.basename(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 NAMES = ["Ada", "Bo", "Cy", "Di"]
@@ -136,7 +139,7 @@ def show_queue():
 
 
 def take_port():
-    for p in range(25000, 29000, 20):
+    for p in range(PORTS, PORTS + 4000, 20):
         f = lock(f"{LAB}/port{p}.lock", False)
         if not f:
             continue

@@ -301,10 +301,10 @@ func _war(now: int) -> void:
 		for loop: Array in map.palisades()._loops:
 			for x: Palisades.Stake in loop:
 				down += int(x.down)
-		print("MP war %s t%d men %d hp %s lord %.0f | foes %d fighting %d at war %s | hall gone %.2f broken %s, stakes down %d, dead %d, rams %s" % [
+		print("MP war %s t%d men %d hp %s lord %.0f | foes %d fighting %d attackers %s | hall gone %.2f broken %s, stakes down %d, dead %d, rams %s" % [
 			Net.my_name, t / 1000, sp.count(), range(sp.count()).map(func(i: int) -> int: return roundi(sp.man(i).health)),
 			level.player.health, foes.size(), level.outlaws.fighters().size(),
-			range(Net.starts).map(func(k: int) -> bool: return level.neighbours.at_war(k)),
+			range(Net.starts).map(func(k: int) -> int: return level.neighbours.attackers(k)),
 			map.damage.hurt(hall), map.damage.broken(hall), down, sp.fx.lying().size(),
 			level.neighbours._others().map(func(a: Neighbours.Apart) -> int: return a.rams.size())])
 

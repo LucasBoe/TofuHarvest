@@ -76,8 +76,8 @@ func _process(d: float) -> void:
 	var sp := level.map.spearmen()
 	if _soldiers >= 0 and sp.count() < _soldiers:
 		_men_lost += _soldiers - sp.count()
-		var war: bool = level.neighbours._others().any(func(a: Variant) -> bool: return a.war > 0.0)
-		print("MEN LOST %d (%d left), day %.2f, time %.2f, %s" % [_soldiers - sp.count(), sp.count(), _days, tod, "at war" if war else "no war"])
+		var at_us: int = level.neighbours._others().reduce(func(n: int, a: Variant) -> int: return n + level.neighbours.attackers(a.slot), 0)
+		print("MEN LOST %d (%d left), day %.2f, time %.2f, %d attackers" % [_soldiers - sp.count(), sp.count(), _days, tod, at_us])
 	_soldiers = sp.count()
 	if _t > _think and how != "idle" and not _busy:
 		_think = _t + THINK
@@ -316,7 +316,7 @@ func _tell() -> void:
 	for a in level.neighbours._others():
 		seen.append({"slot": a.slot, "figures": a.puppets.size(), "sites": a.mirrors.size(),
 			"done": a.mirrors.values().filter(func(m: Neighbours.Mirror) -> bool: return m.done).size(),
-			"war": snappedf(a.war, 0.1), "hall_harm": snappedf(map.damage.hurt(_hall(a.slot)), 0.01)})
+			"attackers": level.neighbours.attackers(a.slot), "hall_harm": snappedf(map.damage.hurt(_hall(a.slot)), 0.01)})
 	print("BOT ", JSON.stringify({"who": Net.my_name, "slot": Net.my_slot, "real": (Time.get_ticks_msec() - _began) / 1000,
 		"day": snappedf(_days, 0.01), "tod": snappedf(level.day_night.time_of_day, 0.003), "speed": Engine.time_scale,
 		"fps": Engine.get_frames_per_second(), "slowest_ms": snappedf(_slowest * 1000.0, 0.1),

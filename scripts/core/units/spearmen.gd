@@ -41,6 +41,10 @@ extends Node3D
 ## was sent at is down or runs off, he goes on to the next of the band near
 ## him (FOLLOW_ON) - else back to his charge.
 ##
+## Another player's people (Outlaw.far) are let be. Only whoever of them
+## struck one of ours, or what is ours, is gone for, by every free man within
+## RAID_REACT of that spot, until he is let be again (Neighbours).
+##
 ## Trainers: any spearman given a training camp as his charge (the player's
 ## right-click; a man trained there comes out with it as his) takes his
 ## place in front of one of its dummies (_drill_spot - one man a dummy; any
@@ -1324,7 +1328,8 @@ func _think(s: Spearman, delta: float, cam: Camera3D) -> void:
 		var hurt_bad := _wounded(s)
 		var m: Object = _diver_near(s, START if hurt_bad else (BOW_REACT + _high(s) if s.archer else REACT)) if monsters else null
 		if m == null and outlaws:
-			m = _foe_for(s, START if hurt_bad else (BOW_REACT + _high(s) if s.archer else FOE_REACT))
+			m = _foe_for(s, START if hurt_bad else (BOW_REACT + _high(s) if s.archer else FOE_REACT),
+				0.0 if hurt_bad or s.hold or s.perch != null else RAID_REACT)
 		if m == null and beasts:
 			m = beasts.fighter_near(s.pos, START if hurt_bad else (BOW_REACT + _high(s) if s.archer else FOE_REACT))
 			if m == null and not hurt_bad and s.perch == null:
@@ -1999,19 +2004,25 @@ func _answer_hit(s: Spearman) -> void:
 
 ## The outlaw fighting within `r` of him to go for: the nearest, those the
 ## other men already go for counting SPREAD farther each (a line, not a
-## heap).
-func _foe_for(s: Spearman, r: float) -> Outlaws.Outlaw:
+## heap). Farther off too, if he is another player's and struck one of ours
+## within `raid` of him.
+func _foe_for(s: Spearman, r: float, raid := 0.0) -> Outlaws.Outlaw:
 	var best: Outlaws.Outlaw = null
 	var best_d := INF
 	for o in outlaws.fighters():
 		var d := s.pos.distance_to(o.pos)
-		if d >= r:
+		if d >= r and not (o.far and s.pos.distance_to(o.struck_at) < raid):
 			continue
 		d += _gone_for(o, s)
 		if d < best_d:
 			best = o
 			best_d = d
 	return best
+
+
+## Whether any of the men goes for `o`.
+func after(o: Object) -> bool:
+	return _men.any(func(s: Spearman) -> bool: return s.prey == o)
 
 
 ## How much farther `o` counts for s: SPREAD for each man like him who

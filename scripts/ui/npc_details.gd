@@ -23,6 +23,7 @@ var _index := -1
 var _title: Label
 var _badge: TextureRect
 var _subtitle: Label
+var _line: HSeparator # (above the story)
 var _story: Label
 var _timer := 0.0
 
@@ -53,7 +54,8 @@ func _ready() -> void:
 	_subtitle.theme_type_variation = "DimLabel"
 	_subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(_subtitle)
-	box.add_child(HSeparator.new())
+	_line = HSeparator.new()
+	box.add_child(_line)
 	_story = Label.new()
 	_story.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_story.add_theme_color_override("font_color", STORY_TINT)
@@ -90,6 +92,8 @@ func _refresh() -> void:
 		_badge.tooltip_text = Spearmen.badge_words(int(d.badge))
 	_subtitle.text = _job_line(d.job)
 	_story.text = d.text
+	_story.visible = d.text != "" # (nothing to say of a neighbour's people at rest)
+	_line.visible = _story.visible
 
 
 ## The job line as shown: on one line where it fits the panel's text

@@ -1334,7 +1334,7 @@ func _ram_click(pos: Vector2) -> bool:
 		var beside := (to - from).normalized().orthogonal() * 3.0 if to.distance_to(from) > 0.5 else Vector2.ZERO
 		sp.send(rest, to - (to - from).limit_length(3.0 if does == "strike" else 0.0) + beside, true)
 		rams.escort(mine[0], rest.map(sp.man))
-	if player.selected and does != "strike": # (no gift to the one he is at war with)
+	if player.selected and does != "strike": # (no gift to the one he attacks)
 		ride_click(pos)
 	elif player.selected:
 		player.walk_to(to - (to - mine[0].pos).limit_length(6.0))
@@ -1415,13 +1415,13 @@ func _batter_prompt() -> void:
 	prompts.put("batter", "[RMB] Attack", _batter_mark, 2.6)
 
 
-## "[RMB] Attack" over another player's people under the cursor, with whom
-## there is no war yet.
+## "[RMB] Attack" over another player's people under the cursor, unless they
+## are at us already.
 func _attack_prompt() -> void:
 	var o: Outlaws.Outlaw = null
 	if others_building.is_valid() and enabled and not _mouse_over_ui:
 		o = _enemy_at(_mouse_pos) as Outlaws.Outlaw
-	if o == null or not o.far or o.band.alarm:
+	if o == null or not o.far or outlaws.fighting(o):
 		if prompts and prompts.has("attack"):
 			prompts.remove("attack")
 		return

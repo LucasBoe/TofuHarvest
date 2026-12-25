@@ -38,7 +38,7 @@ const PORT := 24570
 const FIND_PORT := 24571
 const MAX_PLAYERS := 4
 ## Both sides must play the same: raise it with every change to what is sent.
-const VERSION := 1
+const VERSION := 2
 const LEVEL := "res://scenes/levels/multiplayer.tscn"
 const LOBBY := "res://scenes/lobby.tscn"
 const CALL := "tofu-harvest?"

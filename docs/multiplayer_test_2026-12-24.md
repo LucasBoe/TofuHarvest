@@ -4,6 +4,8 @@ About 400 test runs with 1 to 4 players, all on this Mac, by seven test sessions
 
 Tested: the branch `multiplayer` at 44145e3. The game on that branch is unchanged, only test tools and this report were added. Every fix lies on the branch of the session that made it. Nothing is merged or pushed.
 
+**Changed since (25 December):** there is no war between players any more, on the user's decision. Soldiers defend themselves, their comrades near by and their own buildings against whoever strikes them, and nobody else fights. No timer, no "You are at war", no mark in the player list. That settles problem 7, and the fixes `f71c252` and `8102b40` are no longer needed. What an attack can achieve (problem 3) is still open. The text below is as it was on the 24th.
+
 ## In short
 
 - **The network part is sound.** Everybody sees the same map, people, fights, Stingers and time, and the game never crashed in play. I searched the logs of 286 runs for this. 26 of them hold script errors: in 16 the test script itself was wrong, in 10 a test had fed the game broken messages on purpose. (Three of those ten also fell over while closing.)

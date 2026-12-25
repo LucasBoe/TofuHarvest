@@ -124,11 +124,11 @@ func _status() -> void:
 	var map := level.map
 	var sp := map.spearmen()
 	var v := map.village()
-	print("PARTNER %s t%d fps %d x%.0f wood %d food %d people %d/%d men %d hp %s lord %.0f sites %d walls %d | war %s hall0 %.2f hall1 %.2f | sees %s differ %s" % [
+	print("PARTNER %s t%d fps %d x%.0f wood %d food %d people %d/%d men %d hp %s lord %.0f sites %d walls %d | attackers %d hall0 %.2f hall1 %.2f | sees %s differ %s" % [
 		Net.my_name, _t, Engine.get_frames_per_second(), Engine.time_scale, map.economy.amount("wood"), map.economy.amount("food"),
 		map.villagers().villager_count(), map.villagers().housing(),
 		sp.count(), range(sp.count()).map(func(i: int) -> int: return roundi(sp.man(i).health)), level.player.health,
-		level.construction.sites().size(), map.palisades().cells().size(), level.neighbours.at_war(_them()),
+		level.construction.sites().size(), map.palisades().cells().size(), level.neighbours.attackers(_them()),
 		map.damage.hurt(v.starts[0].buildings[0]), map.damage.hurt(v.starts[1].buildings[0]),
 		level.neighbours._others().map(func(a: Neighbours.Apart) -> String:
 			return "%d people %d sites" % [a.puppets.size(), a.mirrors.size()]), Net.maps_differ])

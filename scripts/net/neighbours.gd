@@ -18,11 +18,12 @@ extends Node3D
 ## (Monsters.RemotePerson); a sting is told to whoever's they are.
 ##
 ## Fighting: a neighbour's people are there to be struck (Outlaws.Outlaw.far,
-## one for each Puppet of a person). It is peace until someone strikes; from
-## the first blow both are at war (Apart.war) - their soldiers and lords go for
-## each other unasked within their usual reach, villagers are struck only when
-## told to - until no blow has fallen between them for WAR s. A blow is told
-## to whoever was struck, whose machine reckons it (wounds, death, who answers).
+## one for each Puppet of a person), but nobody goes for them untold. There is
+## no war between players, only defence: whoever of theirs strikes one of ours,
+## a building or a palisade of ours is gone for by our soldiers near
+## (Outlaw.struck_at, Spearmen._foe_for) - he alone, not his friends - until he
+## is down, indoors or gone (LET_BE). A blow is told to whoever was struck,
+## whose machine reckons it (wounds, death, who answers).
 ## Buildings and palisades are broken with a ram, as everywhere (Rams), or
 ## slowly by any soldier (Spearmen.batter), and
 ## mended by their own people; how damaged they are is told to all.
@@ -32,8 +33,6 @@ extends Node3D
 
 ## Someone did something worth a line on screen.
 signal noticed(text: String)
-## War or peace with someone.
-signal war_changed
 
 const FIGURES := 1
 const MONSTERS := 2
@@ -61,8 +60,15 @@ const F_THING := 16
 ## What a soldier carries, as a number (0: nothing; the last: a shield-bearer
 ## whose shield is smashed).
 const ARMS := ["", "spear", "bow", "shield", "axe", "sword"]
-## Peace again after so many (game) seconds without a blow.
-const WAR := 60.0
+## Whoever struck us is let be once he, or all of ours, are this far (m) from
+## where he did. (More than Spearmen.RAID_REACT.)
+const LET_BE := 20.0
+## A blow that names nobody (a ram's, a soldier's at a building) is that of
+## their armed people within this (m) of where it came from.
+const BESIDE := 4.0
+## "... attacks you!" is said again only after so long (ms) without a blow
+## between the two, theirs or ours.
+const QUIET := 30000
 ## No single blow told by another machine counts for more.
 const BLOW_MOST := 40.0
 const RAM_BYTES := 30
@@ -116,8 +122,8 @@ class Apart:
 	var boats := {} # number -> Boats.Boat
 	var heard := 0 # ms of the last figures
 	var foes := {} # number -> Outlaws.Outlaw (its people, to be fought)
-	var band := Outlaws.Band.new() # (alarm: at war with us)
-	var war := 0.0
+	var band := Outlaws.Band.new() # (whose people they are)
+	var blow := -1000000 # ms of the last blow between them and us
 	var rams := {} # number -> [Node3D, goal: Transform3D, heard]
 
 
@@ -223,12 +229,12 @@ func _people_for(mon: Monsters) -> void:
 ## Blows, both ways.
 func _fights() -> void:
 	level.outlaws.far_hurt.connect(func(o: Outlaws.Outlaw, amount: float, from: Vector2, by: Object) -> void:
-		_at_war(_apart[o.slot], true)
+		_apart[o.slot].blow = Time.get_ticks_msec()
 		Net.tell_one(o.slot, &"hit", [o.id, amount, from, _id_of(by) if by else -1]))
 	map.damage.asked.connect(func(b: PlacedBuilding, amount: float, from: Vector2) -> void:
 		var at := _whose(b)
 		if not at.is_empty():
-			_at_war(_apart[at[0]], true)
+			_apart[at[0]].blow = Time.get_ticks_msec()
 			Net.tell_one(at[0], &"rammed", [at[1], amount, from]))
 	map.damage.changed.connect(func(b: PlacedBuilding, from: Vector2) -> void:
 		var key := _own_key(b)
@@ -247,7 +253,7 @@ func _fights() -> void:
 		Net.tell(&"butt", [p, amount, from])
 		var a := _wall_of(p)
 		if a:
-			_at_war(a, true))
+			a.blow = Time.get_ticks_msec())
 	walls.set_right.connect(func(p: Vector2) -> void:
 		if not _applying:
 			Net.tell(&"mend", [p]))
@@ -263,41 +269,68 @@ func _fights() -> void:
 			Net.tell(&"fall", [_look_of(s), frame, s.global_position, s.offset, s.flip_h, dir]))
 
 
-## Blows fall between us and `a` (`ours`: we struck).
-func _at_war(a: Apart, ours: bool) -> void:
-	if a == null:
-		return
-	var new := a.war <= 0.0
-	a.war = WAR
-	a.band.alarm = true
-	if new:
-		_set_foes(a)
-		noticed.emit("You are at war with %s." % Net.name_of(a.slot) if ours else "%s attacks you!" % Net.name_of(a.slot))
-		war_changed.emit()
+## One of ours, or what is ours, was struck at `at` by `who` of theirs.
+func _struck(a: Apart, at: Vector2, who: Array) -> void:
+	var now := Time.get_ticks_msec()
+	if now - a.blow > QUIET:
+		noticed.emit("%s attacks you!" % Net.name_of(a.slot))
+	a.blow = now
+	for o: Outlaws.Outlaw in who:
+		if not o.civil:
+			o.struck_at = at
+			_set_foe(o, a.puppets[o.id])
 
 
-func _peace(a: Apart) -> void:
-	a.war = 0.0
-	a.band.alarm = false
-	_set_foes(a)
-	war_changed.emit()
+## Their armed people at `from`, where a blow came from that names nobody.
+func _beside(a: Apart, from: Vector2) -> Array:
+	return a.foes.values().filter(func(o: Outlaws.Outlaw) -> bool:
+		return not o.civil and o.state != Outlaws.St.DOWN and o.pos.distance_to(from) <= BESIDE)
 
 
-func at_war(slot: int) -> bool:
-	return slot < _apart.size() and _apart[slot] != null and _apart[slot].war > 0.0
+## Those who struck us are let be once they, or all of ours, have gone from there.
+func _let_be() -> void:
+	var ours := PackedVector2Array() # (looked up once, if anybody is at us)
+	for a in _others():
+		for id: int in a.foes:
+			var o: Outlaws.Outlaw = a.foes[id]
+			if not o.struck_at.is_finite():
+				continue
+			if ours.is_empty():
+				ours = _ours_out()
+			if o.pos.distance_to(o.struck_at) > LET_BE or not _any_near(ours, o.struck_at, LET_BE):
+				o.struck_at = Vector2.INF
+				_set_foe(o, a.puppets[id])
 
 
-func _set_foes(a: Apart) -> void:
-	for id: int in a.foes:
-		_set_foe(a, a.foes[id], a.puppets[id])
+## Where ours are: the lord, soldiers, people out of doors.
+func _ours_out() -> PackedVector2Array:
+	var out := PackedVector2Array([level.player.map_position()])
+	for all: Dictionary in [map.spearmen().people(), map.outdoor()]:
+		out.append_array(PackedVector2Array(all.values()))
+	return out
 
 
-## Whether he fights, can be struck, what he carries, how he fares.
-func _set_foe(a: Apart, o: Outlaws.Outlaw, p: Puppet) -> void:
+static func _any_near(those: PackedVector2Array, p: Vector2, r: float) -> bool:
+	for q in those:
+		if q.distance_to(p) <= r:
+			return true
+	return false
+
+
+## How many of player `slot`'s people are at us just now.
+func attackers(slot: int) -> int:
+	if slot >= _apart.size() or _apart[slot] == null:
+		return 0
+	return _apart[slot].foes.values().filter(func(o: Outlaws.Outlaw) -> bool: return o.struck_at.is_finite()).size()
+
+
+## Whether he is at us, can be struck, what he carries, how he fares.
+func _set_foe(o: Outlaws.Outlaw, p: Puppet) -> void:
 	if not p.flags & F_PREY:
 		o.state = Outlaws.St.DOWN # (indoors, or down: let be)
+		o.struck_at = Vector2.INF
 	else:
-		o.state = Outlaws.St.FIGHT if a.war > 0.0 and not o.civil else Outlaws.St.GUARD
+		o.state = Outlaws.St.FIGHT if o.struck_at.is_finite() else Outlaws.St.GUARD
 	var arm: String = ARMS[clampi(p.arm, 0, ARMS.size() - 1)]
 	o.bare = arm == "sword"
 	o.arm = "shield" if o.bare else arm
@@ -361,6 +394,7 @@ func _process(delta: float) -> void:
 		if now >= _next_at[FIGURES]:
 			_next_at[FIGURES] = now + int(FIGURES_EVERY * 1000.0)
 			_send_figures()
+			_let_be()
 			if Net.hosting():
 				Net.stream(MONSTERS, map.monsters().snapshot())
 			_send_rams()
@@ -380,11 +414,6 @@ func _process(delta: float) -> void:
 		_grow(a, delta)
 		_sail(a, real, delta)
 		_carry_rams(a, real)
-		if a.war > 0.0:
-			a.war -= delta
-			if a.war <= 0.0:
-				_peace(a)
-				noticed.emit("The fighting with %s is over." % Net.name_of(a.slot))
 	_errand_step()
 
 
@@ -431,7 +460,8 @@ func _follow(a: Apart, real: float, now: int, cam: Camera3D) -> void:
 		if p.bar:
 			p.bar.visible = p.health < 255
 			if p.bar.visible:
-				p.bar.texture = Villagers.health_bar_texture(p.health, 255.0, a.war > 0.0)
+				p.bar.texture = Villagers.health_bar_texture(p.health, 255.0, foe != null \
+					and (foe.struck_at.is_finite() or level.outlaws.lord_target == foe or map.spearmen().after(foe)))
 				p.bar.position = b.y * 20.0 * px
 
 
@@ -759,7 +789,7 @@ func _figures_in(a: Apart, data: PackedByteArray) -> void:
 		p.health = data.decode_u8(i + 18)
 		p.arm = data.decode_u8(i + 19)
 		if a.foes.has(id):
-			_set_foe(a, a.foes[id], p)
+			_set_foe(a.foes[id], p)
 		var s := p.sprite
 		if s.texture != look.texture:
 			s.frame = 0
@@ -891,9 +921,11 @@ func _on_told(slot: int, kind: StringName, d: Array) -> void:
 		&"rammed":
 			if _is(d, [TYPE_INT, TYPE_FLOAT, TYPE_VECTOR2]) and Net.my_slot >= 0:
 				var b := _building(Net.my_slot, d[0])
-				if b and map.damage.strike(b, clampf(d[1], 0.0, BLOW_MOST), d[2], true):
-					_at_war(a, false)
-					_crash(map.damage.wall_point(b, d[2]), d[1])
+				if b:
+					var at := map.damage.wall_point(b, d[2])
+					_struck(a, at, _beside(a, d[2]))
+					if map.damage.strike(b, clampf(d[1], 0.0, BLOW_MOST), d[2], true):
+						_crash(at, d[1])
 		&"harm":
 			if _is(d, [TYPE_INT, TYPE_FLOAT, TYPE_VECTOR2]):
 				var b := _building(slot, d[0])
@@ -909,7 +941,7 @@ func _on_told(slot: int, kind: StringName, d: Array) -> void:
 				walls.rammed = d[0]
 				walls.rammed_at = walls._clock
 				if ours:
-					_at_war(a, false)
+					_struck(a, d[0], _beside(a, d[2]))
 				_crash(d[0], d[1])
 		&"mend":
 			if _is(d, [TYPE_VECTOR2]):
@@ -1050,15 +1082,18 @@ func _stung(id: int, damage: float) -> void:
 
 ## `by` (theirs) struck one of ours.
 func _hit_in(a: Apart, id: int, amount: float, from: Vector2, by: Outlaws.Outlaw) -> void:
-	_at_war(a, false)
+	var whose := [by] if by else _beside(a, from)
 	if id == LORD:
+		_struck(a, level.player.map_position(), whose)
 		level.outlaws.strike_lord(by, amount)
 		map.spearmen().fx.blood(level.player.sprite().global_position, level.player.map_position() - from)
 		return
 	var who: Object = _by_id.get(id)
 	if who is Spearmen.Spearman:
+		_struck(a, who.pos, whose)
 		map.spearmen().hurt(who, amount, from, by)
 	elif who is Villagers.Worker:
+		_struck(a, who.pos, whose)
 		map.hurt_villager(who, amount)
 		map.spearmen().fx.blood(who.sprite.global_position, who.pos - from)
 
@@ -1245,8 +1280,6 @@ func _empty(a: Apart) -> void:
 	for r: Array in a.rams.values():
 		r[0].queue_free()
 	a.rams.clear()
-	if a.war > 0.0:
-		_peace(a)
 
 
 ## The connection is gone: we go on alone.

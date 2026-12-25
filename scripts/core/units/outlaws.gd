@@ -262,6 +262,10 @@ class Outlaw:
 	## struck only when told to.
 	var far := false
 	var civil := false
+	## (Theirs.) Where he last struck one of ours, or what is ours: our men near
+	## go for him unasked till he is let be (Neighbours). INF: he does nothing
+	## to us.
+	var struck_at := Vector2.INF
 	var slot := -1
 	var id := 0
 
@@ -296,6 +300,9 @@ var _marker: Sprite3D
 ## The lord's attack: whom, his walk orders as of our last own one, where he
 ## rides, the blow's cooldown, his speed before.
 var lord_target: Outlaw
+## Sent at him; else he strikes back - at another player's man only as long as
+## that one is at us.
+var _lord_asked := false
 var _lord_orders := 0
 var _lord_goal := Vector2.INF
 var _lord_cd := 0.0
@@ -715,13 +722,14 @@ func outlaw(index: int) -> Outlaw:
 
 ## Sends the lord at outlaw `o`: he gallops at him and strikes (PlayerRider
 ## .strike); once `o` is down or gone, at the next of the band near him.
-## Any other order (a ride, LordStrike) ends it.
-func lord_attack(o: Outlaw) -> void:
+## Any other order (a ride, LordStrike) ends it. (Not `asked`: he strikes back.)
+func lord_attack(o: Outlaw, asked := true) -> void:
 	if player == null or not targetable(o):
 		return
 	if lord_target == null:
 		_lord_speed = player.speed
 	lord_target = o
+	_lord_asked = asked
 	_lord_goal = Vector2.INF
 	_lord_orders = player.walk_orders
 	player.speed = _lord_speed * LORD_GALLOP
@@ -741,8 +749,10 @@ func _lord_tick(delta: float) -> void:
 	if player.walk_orders != _lord_orders:
 		lord_stop() # (sent elsewhere)
 		return
-	if not targetable(lord_target):
-		var next := next_near(lord_target, player.map_position(), FOLLOW_ON)
+	var asked := _lord_asked or not lord_target.far
+	if not (targetable(lord_target) if asked else fighting(lord_target)):
+		var next := next_near(lord_target, player.map_position(), FOLLOW_ON) if asked \
+			else fighter_near(player.map_position(), FOLLOW_ON)
 		if next == null:
 			lord_stop()
 			return
@@ -1122,7 +1132,8 @@ func _swing(o: Outlaw) -> void:
 ## whether a rival shield-bearer catches it (as Spearmen.catch_arrow).
 func catch_arrow(at: Vector3, foe: Object, from: Vector2, s: Spearmen.Spearman) -> bool:
 	for x in _all:
-		if x != foe and x.shield and targetable(x) and x.state != St.SLEEP and Spearmen.catches(x.sprite.position, at):
+		if x != foe and x.shield and _in_it(x, foe) and targetable(x) and x.state != St.SLEEP \
+				and Spearmen.catches(x.sprite.position, at):
 			hurt(x, Spearmen.ARROW_DAMAGE, from, s)
 			return true
 	return false
@@ -1131,8 +1142,15 @@ func catch_arrow(at: Vector3, foe: Object, from: Vector2, s: Spearmen.Spearman) 
 ## Our axeman s swings: everyone within `r` of him that can be gone for.
 func swept(s: Spearmen.Spearman, r: float) -> void:
 	for x: Outlaw in _all.duplicate():
-		if targetable(x) and x.pos.distance_to(s.pos) <= r:
+		if _in_it(x, s.prey) and targetable(x) and x.pos.distance_to(s.pos) <= r:
 			hurt(x, Spearmen.FOE_DAMAGE, s.pos, s)
+
+
+## Whether a blow of ours meant for `foe` may fall on `x` too. Another player's
+## people it passes by, unless they are foe's own comrades or fight us (a
+## villager standing there: always) - nobody is drawn into a fight by accident.
+func _in_it(x: Outlaw, foe: Object) -> bool:
+	return not x.far or x == foe or (not x.civil and (fighting(x) or (foe is Outlaw and (foe as Outlaw).band == x.band)))
 
 
 ## The middle of a man standing at map point `p` (world).
@@ -1200,7 +1218,7 @@ func strike_lord(o: Outlaw, amount: float) -> void:
 	player.hurt(amount * LORD_TAKES)
 	var busy := lord_busy.is_valid() and bool(lord_busy.call())
 	if o != null and lord_target == null and not busy and not player.is_moving() and not player.is_striking():
-		lord_attack(o)
+		lord_attack(o, false)
 
 
 ## Another player's `o` is among those to be fought / no longer.
@@ -1586,7 +1604,7 @@ func describe(index: int) -> Dictionary:
 	if o.far:
 		var job := {"spear": "Spearman", "bow": "Archer", "shield": "Shield-bearer", "axe": "Axeman"}.get(o.arm, "Villager" if o.civil else "Lord") as String
 		return {"name": o.name, "job": job + (" · [RMB] with your men: attack" if targetable(o) else ""),
-			"text": "At war with you." if o.band.alarm else "At peace with you."}
+			"text": "Fighting you." if fighting(o) else ""}
 	var text := ""
 	match o.state:
 		St.SLEEP:
