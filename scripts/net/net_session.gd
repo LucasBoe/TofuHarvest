@@ -38,7 +38,7 @@ const PORT := 24570
 const FIND_PORT := 24571
 const MAX_PLAYERS := 4
 ## Both sides must play the same: raise it with every change to what is sent.
-const VERSION := 2
+const VERSION := 3
 const LEVEL := "res://scenes/levels/multiplayer.tscn"
 const LOBBY := "res://scenes/lobby.tscn"
 const CALL := "tofu-harvest?"
@@ -467,8 +467,10 @@ func _stream(kind: int, data: PackedByteArray) -> void:
 
 
 ## (On a channel of its own: it must not wait behind the news.)
+## Its name comes last on purpose: Godot numbers these functions by name, and an
+## older game must understand our _hello and _refused to be told that it is one.
 @rpc("any_peer", "call_remote", "reliable", 3)
-func _beat() -> void:
+func _tick() -> void:
 	if not hosting():
 		_hurry_till = Time.get_ticks_msec() + 200
 
@@ -501,9 +503,9 @@ func _process(_delta: float) -> void:
 	if now < _hurry_till and playing and active():
 		for i in SETTLE_BEATS:
 			if not hosting():
-				_beat.rpc_id(1)
+				_tick.rpc_id(1)
 			elif not multiplayer.get_peers().is_empty():
-				_beat.rpc()
+				_tick.rpc()
 	if _start_at > 0 and now >= _start_at:
 		_start_at = 0
 		_set_off()

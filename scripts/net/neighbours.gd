@@ -275,7 +275,7 @@ func _fights() -> void:
 	var owner := walls.owner_of
 	walls.owner_of = func(id: int, p: Vector2) -> int:
 		return -1 if _their_walls.has(id) else int(owner.call(id, p))
-	walls.theirs = func(id: int) -> bool: return _their_walls.has(id) and not _walls.has(id)
+	walls.theirs = func(id: int) -> bool: return _their_walls.has(id) and not _own_wall(id)
 	walls.butted.connect(func(p: Vector2, amount: float, from: Vector2) -> void:
 		if _applying:
 			return
@@ -741,6 +741,11 @@ func _field_changed(id: int) -> void:
 		v.field_size(id), work, v.field_drained.has(id)])
 
 
+## Whether we have a palisade of our own round cell `id`, be it only ordered.
+func _own_wall(id: int) -> bool:
+	return int(map.palisades()._cells.get(id, -1)) >= 0
+
+
 func _walls_changed() -> void:
 	if _applying:
 		return
@@ -759,8 +764,8 @@ func _walls_changed() -> void:
 		if not now.has(id):
 			less.append(id)
 	_walls = now
-	for id in less:
-		if _their_walls.has(id): # (both of us had walled it in: theirs still stands)
+	for id: int in _their_walls:
+		if not walls.has_cell(id): # (ours, or our order, was all to be seen there: theirs still stands)
 			walls.add_cell.call_deferred(id, -1)
 	if not more.is_empty() or not less.is_empty():
 		Net.tell(&"walls", [more, less])
@@ -933,7 +938,7 @@ func _on_told(slot: int, kind: StringName, d: Array) -> void:
 				map.palisades().add_cells(more, -1)
 				for id: int in d[1]:
 					_their_walls.erase(id)
-					if not _walls.has(id): # (both of us walled it in: ours stays)
+					if not _own_wall(id): # (both of us walled it in: ours stays, or stays ordered)
 						map.palisades().remove_cell(id)
 		&"roads":
 			if _is(d, [TYPE_PACKED_INT32_ARRAY, TYPE_BOOL]):
@@ -1150,6 +1155,8 @@ func _stung(id: int, damage: float) -> void:
 func _hit_in(a: Apart, id: int, amount: float, from: Vector2, by: Outlaws.Outlaw) -> void:
 	var there := by.pos if by else from
 	if id == LORD:
+		if there.distance_to(level.player.map_position()) > LORD_FELL:
+			return # (told late: he has fallen and come to at home since)
 		_struck(a, level.player.map_position(), there)
 		level.outlaws.strike_lord(by, amount)
 		map.spearmen().fx.blood(level.player.sprite().global_position, level.player.map_position() - from)
