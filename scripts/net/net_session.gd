@@ -70,6 +70,8 @@ var my_name := ""
 var seed_ := 0
 ## How many settlements the map starts with (those who leave later: too).
 var starts := 0
+## This player's slot in the game last started, also once it is over.
+var seat := 0
 ## The map is being made or played.
 var playing := false
 ## Everyone has loaded.
@@ -131,10 +133,14 @@ func set_my_name(n: String) -> void:
 
 static func clean_name(n: String) -> String:
 	var out := ""
-	for c in n.strip_edges():
-		if c.unicode_at(0) >= 32:
+	for c in n:
+		var u := c.unicode_at(0)
+		# (Nothing that is not to be seen, or turns the writing round: a name
+		# of only that would look like none.)
+		if u >= 32 and not (u >= 127 and u < 160) and not (u >= 0x200b and u <= 0x200f) \
+				and not (u >= 0x2028 and u <= 0x202e) and not (u >= 0x2060 and u <= 0x206f) and u != 0xfeff:
 			out += c
-	return out.left(NAME_MAX)
+	return out.strip_edges().left(NAME_MAX)
 
 
 func name_of(slot: int) -> String:
@@ -156,7 +162,7 @@ func colours_of(slot: int) -> Array:
 func host() -> String:
 	leave()
 	var peer := ENetMultiplayerPeer.new()
-	if peer.create_server(port, MAX_PLAYERS - 1) != OK:
+	if peer.create_server(port, MAX_PLAYERS) != OK: # (one more than can play: to be told that it is full)
 		return "Could not open a game. Is one running on this computer already?"
 	multiplayer.multiplayer_peer = peer
 	my_slot = 0
@@ -215,6 +221,9 @@ func _patient(id: int) -> void:
 	var p := peer.get_peer(id)
 	if p:
 		p.set_timeout(0, PATIENCE, PATIENCE)
+		# (Else it sends ever less at a time after a loss or a hitch, and all that
+		# is told comes many seconds late.)
+		p.throttle_configure(5000, 2, 0)
 
 
 func _on_peer(id: int) -> void:
@@ -242,6 +251,8 @@ func _hello(version: int, who: String) -> void:
 	if not multiplayer.is_server():
 		return
 	var id := multiplayer.get_remote_sender_id()
+	if _slot_of(id) >= 0:
+		return # (he is here already: one place each)
 	var why := ""
 	if version != VERSION:
 		why = "The host plays another version of the game."
@@ -312,12 +323,17 @@ func start(p_seed := -1) -> void:
 
 @rpc("authority", "call_local", "reliable")
 func _start(p_seed: int, all: Dictionary) -> void:
+	# (It goes to everyone connected, also to one whose hello came too late.)
+	if not all.values().any(func(p: Dictionary) -> bool: return p.peer == multiplayer.get_unique_id()):
+		_end("That game has begun already.")
+		return
 	players = all
 	_names.clear()
 	for s: int in all:
 		_names[s] = str(all[s].name)
 		if all[s].peer == multiplayer.get_unique_id():
 			my_slot = s
+			seat = s
 	starts = all.size()
 	stop_looking()
 	seed_ = p_seed
