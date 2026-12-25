@@ -57,6 +57,9 @@ var _shown := {}
 var _icons := {}
 ## Items taken out and still in the air (they count against the pack's room).
 var _flying := 0
+## Items handed over (hand_over) and still in the pack until each one's turn
+## to fly comes (resource -> units): given already, not to be given again.
+var _leaving := {}
 ## Items to put back once he is at _target (put_back while away from it).
 var _pending: Array[String] = []
 ## Items put back and still in the air, per storage (they count against its
@@ -231,7 +234,7 @@ func row_rect(res: String) -> Rect2:
 ## is at one that takes it and has room, else he rides to the nearest that
 ## does and puts it back there (nothing happens if no storage can take it).
 func put_back(res: String) -> void:
-	if int(_lord.cargo.get(res, 0)) - _pending.count(res) <= 0:
+	if to_give(res) - _pending.count(res) <= 0:
 		return
 	if _target != null and Buildings.storage_accepts(_target.def_id, res):
 		if _bubble.visible:
@@ -254,13 +257,19 @@ func put_back(res: String) -> void:
 	_pending.append(res)
 
 
+## Units of `res` in his pack that are not handed over already.
+func to_give(res: String) -> int:
+	return int(_lord.cargo.get(res, 0)) - int(_leaving.get(res, 0))
+
+
 ## Hands up to `n` of `res` off the lord's horse to `to` (a payment: out of
 ## the village for good - the stock lost it when it was packed). One after
 ## another, HAND_GAP s apart, each comes off the pack as it leaves and flies
 ## in an arc to `to` (followed as it moves), gone once it lands. Returns how
 ## many go.
 func hand_over(res: String, n: int, to: Node3D) -> int:
-	var count := mini(n, int(_lord.cargo.get(res, 0)))
+	var count := maxi(mini(n, to_give(res)), 0)
+	_leaving[res] = int(_leaving.get(res, 0)) + count
 	for k in count:
 		var flyer := _storage.item_sprite(res)
 		flyer.visible = false
@@ -268,6 +277,7 @@ func hand_over(res: String, n: int, to: Node3D) -> int:
 		var tw := create_tween()
 		tw.tween_interval(k * HAND_GAP)
 		tw.tween_callback(func() -> void:
+			_leaving[res] = int(_leaving[res]) - 1
 			if not is_instance_valid(flyer):
 				return
 			from.at = _lord.back_position()
