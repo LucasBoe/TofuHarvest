@@ -1,0 +1,52 @@
+all: until level != null and level.is_inside_tree() and Net.running
+all: wait 1
+all: do map.fog_of_war().polo = true
+all: do Engine.max_fps = 60
+Ada: do level.day_night.time_of_day = 0.35
+all: do var taken = {};;for b in ["carpenter","training_camp","hut","storage","farm","boatyard","woodcamp","hut"]:;;	var ring = {map.village().hearth_cell: 1};;	for k in 3:;;		for id in ring.keys():;;			for n in map.generator.cells[id].neighbors:;;				ring[n] = 1;;	for id in ring:;;		if not taken.has(id) and id != map.village().hearth_cell and level.construction.start(id, b):;;			level.construction.finish_now(id);;			taken[id] = b;;			break;;h._say(["built", taken.values(), taken.keys()])
+all: do for b in map.village().buildings:;;	if b.def_id == "boatyard":;;		map.villagers().boats.launch(b, Boats.kind_of(&"war"))
+all: wait 1
+all: mark set
+all: until map.boat_folk().boats.fleet.is_empty() or map.boat_folk().boats.fleet[0].captain != null
+all: get ["boat, captain", map.boat_folk().boats.fleet.map(func(b): return [b.kind, b.captain != null])]
+all: do for b in map.boat_folk().boats.fleet:;;	level.rig.set_view(Vector3(b.pos.x, 0, b.pos.y), deg_to_rad(30.0), 26.0)
+all: wait 0.5
+Bo: click boat:0
+all: wait 0.3
+Bo: get ["selected by the click", map.boat_folk().boats.selected != null]
+Bo: rclick sea:14
+all: wait 0.5
+Bo: until map.boat_folk().boats.fleet.is_empty() or map.boat_folk().boats.fleet[0].sailing
+Bo: mark sailing
+Ada: do for b in nb._apart[1].boats.values():;;	level.rig.set_view(Vector3(b.pos.x, 0, b.pos.y), deg_to_rad(30.0), 26.0)
+Ada: await sailing
+Ada: wait 1
+Ada: burst sail_theirs 6 400
+Bo: wait 1
+Bo: get ["sails", map.boat_folk().boats.fleet.map(func(b): return b.sailing)]
+all: do var f = FileAccess.open(h.dir.path_join("sail_%s_x1.csv" % h.who), FileAccess.WRITE);;var mine = map.boat_folk().boats.fleet;;for n in 600:;;	await h.get_tree().process_frame;;	var t = int(Time.get_unix_time_from_system() * 1000.0);;	if not mine.is_empty():;;		f.store_line("%d,own,0,%.3f,%.3f" % [t, mine[0].pos.x, mine[0].pos.y]);;	for a in nb._apart:;;		if a == null:;;			continue;;		for b in a.boats.values():;;			f.store_line("%d,theirs,0,%.3f,%.3f" % [t, b.pos.x, b.pos.y]);;		for id in a.puppets:;;			var s = a.puppets[id].sprite;;			f.store_line("%d,folk,%d,%.3f,%.3f" % [t, id, s.position.x, s.position.z])
+Ada: do for b in nb._apart[1].boats.values():;;	level.rig.set_view(Vector3(b.pos.x, 0, b.pos.y), deg_to_rad(30.0), 26.0)
+Bo: get ["foreign soldiers before", level.outlaws._all.filter(func(o): return o.far and o.soldier).size()]
+Bo: mark counted
+Ada: await counted
+Ada: keys ^
+Ada: wait 0.2
+Ada: type npc spearman 2
+Ada: keys Enter
+Ada: wait 0.3
+Ada: keys ^
+Ada: wait 1.5
+Ada: mark added
+Bo: await added
+Bo: get ["foreign soldiers after npc spearman 2", level.outlaws._all.filter(func(o): return o.far and o.soldier).size()]
+Bo: mark counted2
+Ada: await counted2
+Ada: keys 4
+all: wait 2
+Bo: click boat:0
+Bo: rclick sea:22
+all: do var f = FileAccess.open(h.dir.path_join("sail_%s_x8.csv" % h.who), FileAccess.WRITE);;var mine = map.boat_folk().boats.fleet;;for n in 600:;;	await h.get_tree().process_frame;;	var t = int(Time.get_unix_time_from_system() * 1000.0);;	if not mine.is_empty():;;		f.store_line("%d,own,0,%.3f,%.3f" % [t, mine[0].pos.x, mine[0].pos.y]);;	for a in nb._apart:;;		if a == null:;;			continue;;		for b in a.boats.values():;;			f.store_line("%d,theirs,0,%.3f,%.3f" % [t, b.pos.x, b.pos.y]);;		for id in a.puppets:;;			var s = a.puppets[id].sprite;;			f.store_line("%d,folk,%d,%.3f,%.3f" % [t, id, s.position.x, s.position.z])
+all: get ["speed", Engine.time_scale]
+Bo: mark bye
+Ada: await bye
+all: do h.get_tree().quit()

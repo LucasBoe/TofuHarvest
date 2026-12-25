@@ -1,0 +1,21 @@
+all: until level != null and level.is_inside_tree() and Net.running
+all: wait 1
+Ada: do map.palisades().add_cells([map.village().hearth_cell], 0)
+Ada: wait 1
+Ada: get ["its owner: stands all round (false)", map.palisades().stands_round(map.village().hearth_cell)]
+Ada: mark ordered
+Bo: await ordered
+Bo: wait 1
+Bo: get ["the neighbour, only ordered: stands there (false)", map.palisades().stands_round(map.village().starts[0].cell)]
+Bo: mark seen
+Ada: await seen
+Ada: do for loop in map.palisades()._loops:;;	for s in loop:;;		map.palisades().set_stake(s)
+Ada: wait 1
+Ada: get ["its owner, set: stands all round (true)", map.palisades().stands_round(map.village().hearth_cell)]
+Ada: mark stands
+Bo: await stands
+Bo: wait 1
+Bo: get ["the neighbour, set: stands there (true)", map.palisades().stands_round(map.village().starts[0].cell)]
+Bo: do h.get_tree().quit()
+Ada: wait 3
+Ada: do h.get_tree().quit()

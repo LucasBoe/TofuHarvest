@@ -1,0 +1,11 @@
+all: until level != null and level.is_inside_tree() and Net.running
+all: do map.fog_of_war().polo = true
+all: do Engine.max_fps = 60
+all: wait 1
+Ada: keys 1
+all: wait 1.5
+Ada: do var f = FileAccess.open(h.dir.path_join("trk_%s.csv" % "x1"), FileAccess.WRITE);;var v = map.villagers();;var n0 = 3;;for n in 360:;;	await h.get_tree().process_frame;;	var t = Time.get_ticks_usec() / 1000;;	for id in nb._apart[1].puppets:;;		var p = nb._apart[1].puppets[id];;		f.store_line("%d,%d,1,%d,%.3f,%.3f,%.3f,%.3f" % [t, n, id, p.sprite.position.x, p.sprite.position.z, p.goal.x, p.goal.z]);;	for i in n0:;;		var s = v.worker(i).sprite;;		if s != null:;;			f.store_line("%d,%d,0,%d,%.3f,%.3f,%.3f,%.3f" % [t, n, i, s.position.x, s.position.z, s.position.x, s.position.z])
+Ada: keys 4
+all: wait 1.5
+Ada: do var f = FileAccess.open(h.dir.path_join("trk_%s.csv" % "x8"), FileAccess.WRITE);;var v = map.villagers();;var n0 = 3;;for n in 360:;;	await h.get_tree().process_frame;;	var t = Time.get_ticks_usec() / 1000;;	for id in nb._apart[1].puppets:;;		var p = nb._apart[1].puppets[id];;		f.store_line("%d,%d,1,%d,%.3f,%.3f,%.3f,%.3f" % [t, n, id, p.sprite.position.x, p.sprite.position.z, p.goal.x, p.goal.z]);;	for i in n0:;;		var s = v.worker(i).sprite;;		if s != null:;;			f.store_line("%d,%d,0,%d,%.3f,%.3f,%.3f,%.3f" % [t, n, i, s.position.x, s.position.z, s.position.x, s.position.z])
+Ada: do h.get_tree().quit()
