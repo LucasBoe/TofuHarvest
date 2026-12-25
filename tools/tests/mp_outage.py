@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """tools/mplab.py with a line that is dead for CUT seconds each time the host's
 tools/tests/mp_outage.gd writes its file. Same options as mplab.py, e.g.
-  tools/tests/mp_outage.py --players 2 --time 75 --lag 60 --script res://tools/tests/mp_outage.gd --grep '^OUT' -- [--no-settle]
+  tools/tests/mp_outage.py --players 2 --time 75 --lag 60 --script res://tools/tests/mp_outage.gd --grep '^OUT'
 """
 import os, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

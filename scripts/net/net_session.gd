@@ -38,7 +38,7 @@ const PORT := 24570
 const FIND_PORT := 24571
 const MAX_PLAYERS := 4
 ## Both sides must play the same: raise it with every change to what is sent.
-const VERSION := 3
+const VERSION := 4
 const LEVEL := "res://scenes/levels/multiplayer.tscn"
 const LOBBY := "res://scenes/lobby.tscn"
 const CALL := "tofu-harvest?"
@@ -48,16 +48,8 @@ const NAME_MAX := 14
 ## A machine making its map answers nobody for a while: only gone for good
 ## after this long (ms).
 const PATIENCE := 60000
-## Everyone has the map: so long (s) many small messages go there and back
-## before the game begins. A lost message is sent again after a time that goes
-## by the round trip as last measured, twice as long each time. A machine making
-## its map answers nobody, which leaves that at 5 to 12 s; only messages that
-## must arrive bring it down again.
-const SETTLE := 0.8
-const SETTLE_BEATS := 3 # (a frame)
-var settling := true
-var _hurry_till := 0
-var _start_at := 0
+## A guest who has the map says so again and again (ms) until the game begins.
+const MAP_AGAIN := 300
 ## An answer to the first hello is due within this (s).
 const JOIN_TIMEOUT := 8.0
 ## The settlements' colours by slot, [cloth, its shade]: what a player's
@@ -92,6 +84,9 @@ var running := false
 ## script's node here, from the start to the end of the program (tools/mplab.py).
 var port := PORT
 var _ready_slots := {}
+var _my_map := [] # [what loaded() was told]
+var _my_map_at := 0
+var _lines := {} # slot -> NewsLine
 var _finder: PacketPeerUDP # looks for games
 var _teller: PacketPeerUDP # answers those who look (the host)
 var _call_at := 0
@@ -101,6 +96,7 @@ var _seen := {} # address -> true (found, this search)
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	process_priority = 1000 # (what is told in a frame goes out in it)
 	var cfg := ConfigFile.new()
 	cfg.load(SAVE_PATH)
 	my_name = clean_name(str(cfg.get_value("player", "name", "")))
@@ -211,10 +207,16 @@ func leave() -> void:
 	players = {}
 	my_slot = -1
 	playing = false
-	running = false
 	_join_by = 0
+	_new_game()
+
+
+## Nothing left of the game before.
+func _new_game() -> void:
+	running = false
 	_ready_slots.clear()
-	_start_at = 0
+	_my_map.clear()
+	_lines.clear()
 
 
 ## (Deferred: not while the connection is being read.)
@@ -232,8 +234,8 @@ func _patient(id: int) -> void:
 	var p := peer.get_peer(id)
 	if p:
 		p.set_timeout(0, PATIENCE, PATIENCE)
-		# (Else it sends ever less at a time after a loss or a hitch, and all that
-		# is told comes many seconds late.)
+		# (Else it sends ever less after a loss or a hitch, and keeps back a part
+		# of what may get lost.)
 		p.throttle_configure(5000, 2, 0)
 
 
@@ -249,6 +251,7 @@ func _on_peer_gone(id: int) -> void:
 		var who := name_of(slot)
 		players.erase(slot)
 		_ready_slots.erase(slot)
+		_lines.erase(slot)
 		players_changed.emit()
 		if playing and slot > 0: # (the host: the whole game is over, _end says so)
 			left.emit(slot, who)
@@ -349,9 +352,7 @@ func _start(p_seed: int, all: Dictionary) -> void:
 	stop_looking()
 	seed_ = p_seed
 	playing = true
-	running = false
-	_ready_slots.clear()
-	_start_at = 0
+	_new_game()
 	starting.emit()
 	(func() -> void:
 		Level.next_args = Level.user_args().merged({"seed": str(p_seed)}, true)
@@ -361,13 +362,13 @@ func _start(p_seed: int, all: Dictionary) -> void:
 ## This machine has the map; `fingerprint`: what it looks
 ## like (Multiplayer.fingerprint), the same everywhere if all is well.
 func loaded(fingerprint: int) -> void:
+	_my_map = [fingerprint]
 	if hosting():
 		_got_map(0, fingerprint)
-	elif active():
-		_loaded.rpc_id(1, fingerprint)
 
 
-@rpc("any_peer", "call_remote", "reliable")
+## (Said until the game begins: it may get lost.)
+@rpc("any_peer", "call_remote", "unreliable")
 func _loaded(fingerprint: int) -> void:
 	var slot := _slot_of(multiplayer.get_remote_sender_id())
 	if hosting() and slot > 0:
@@ -379,20 +380,8 @@ func _got_map(slot: int, fingerprint: int) -> void:
 	_check_ready()
 
 
-func _all_ready() -> bool:
-	return hosting() and playing and not running and players.keys().all(func(s: int) -> bool: return _ready_slots.has(s))
-
-
-## (Everyone has the map: a moment for the line to settle, then off.)
 func _check_ready() -> void:
-	if not _all_ready() or _start_at > 0:
-		return
-	_start_at = Time.get_ticks_msec() + int(SETTLE * 1000.0) if settling else 1
-	_hurry_till = _start_at
-
-
-func _set_off() -> void:
-	if not _all_ready():
+	if not hosting() or not playing or running or not players.keys().all(func(s: int) -> bool: return _ready_slots.has(s)):
 		return
 	var same := true
 	for s: int in _ready_slots:
@@ -408,9 +397,16 @@ var maps_differ := false
 func _go(same: bool) -> void:
 	maps_differ = not same
 	if running and same:
-		return # (it was under way already, see _stream)
+		return # (it was under way already, see _host_plays)
 	running = true
 	go.emit()
+
+
+## Something of the game came from the host: they play already. (Their word to
+## go was lost, and comes again only after many seconds.)
+func _host_plays(slot: int) -> void:
+	if slot == 0 and not running and not hosting():
+		_go(true)
 
 
 ## Who this machine still waits for before the start (names; only the host
@@ -436,13 +432,17 @@ func _slot_of(peer: int) -> int:
 
 ## (Nothing goes out before everyone is there: they could not place it.)
 func tell(kind: StringName, data: Array = []) -> void:
-	if running and players.size() > 1:
-		_tell.rpc(kind, data)
+	if not running or players.size() < 2:
+		return
+	var message := var_to_bytes([kind, data])
+	for slot: int in players:
+		if slot != my_slot:
+			_line(slot).tell(message)
 
 
 func tell_one(slot: int, kind: StringName, data: Array = []) -> void:
 	if running and slot != my_slot and players.has(slot):
-		_tell.rpc_id(players[slot].peer, kind, data)
+		_line(slot).tell(var_to_bytes([kind, data]))
 
 
 func stream(kind: int, data: PackedByteArray) -> void:
@@ -450,29 +450,31 @@ func stream(kind: int, data: PackedByteArray) -> void:
 		_stream.rpc(kind, data)
 
 
-@rpc("any_peer", "call_remote", "reliable", 1)
-func _tell(kind: StringName, data: Array) -> void:
+func _line(slot: int) -> NewsLine:
+	if not _lines.has(slot):
+		_lines[slot] = NewsLine.new()
+	return _lines[slot]
+
+
+## A piece of what a player tells (NewsLine).
+@rpc("any_peer", "call_remote", "unreliable", 1)
+func _tell(at: int, bytes: PackedByteArray, confirmed: int) -> void:
 	var slot := _slot_of(multiplayer.get_remote_sender_id())
-	if slot >= 0 and playing:
-		told.emit(slot, kind, data)
+	if slot < 0 or not playing:
+		return
+	_host_plays(slot)
+	for message in _line(slot).hear(at, bytes, confirmed, Time.get_ticks_msec()):
+		var news: Variant = bytes_to_var(message)
+		if playing and news is Array and news.size() == 2 and news[0] is StringName and news[1] is Array:
+			told.emit(slot, news[0], news[1])
 
 
 @rpc("any_peer", "call_remote", "unreliable", 2)
 func _stream(kind: int, data: PackedByteArray) -> void:
 	var slot := _slot_of(multiplayer.get_remote_sender_id())
-	if slot == 0 and playing and not running and not hosting():
-		_go(true) # (the host plays already: its word to go was lost, and comes again only after many seconds)
 	if slot >= 0 and playing:
+		_host_plays(slot)
 		streamed.emit(slot, kind, data)
-
-
-## (On a channel of its own: it must not wait behind the news.)
-## Its name comes last on purpose: Godot numbers these functions by name, and an
-## older game must understand our _hello and _refused to be told that it is one.
-@rpc("any_peer", "call_remote", "reliable", 3)
-func _tick() -> void:
-	if not hosting():
-		_hurry_till = Time.get_ticks_msec() + 200
 
 
 # ---------------------------------------------------------------------------
@@ -500,15 +502,14 @@ func _process(_delta: float) -> void:
 	var now := Time.get_ticks_msec()
 	if _join_by > 0 and now > _join_by:
 		_end("No answer from that address.")
-	if now < _hurry_till and playing and active():
-		for i in SETTLE_BEATS:
-			if not hosting():
-				_tick.rpc_id(1)
-			elif not multiplayer.get_peers().is_empty():
-				_tick.rpc()
-	if _start_at > 0 and now >= _start_at:
-		_start_at = 0
-		_set_off()
+	if playing and not running and not hosting() and not _my_map.is_empty() and now >= _my_map_at:
+		_my_map_at = now + MAP_AGAIN
+		_loaded.rpc_id(1, _my_map[0])
+	if running:
+		for slot: int in _lines:
+			if players.has(slot):
+				for piece: Array in _lines[slot].due(now):
+					_tell.rpc_id(players[slot].peer, piece[0], piece[1], piece[2])
 	if _finder:
 		if now >= _call_at:
 			_call_at = now + int(CALL_EVERY * 1000.0)

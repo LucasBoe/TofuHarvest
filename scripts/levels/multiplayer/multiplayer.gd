@@ -49,7 +49,7 @@ func _level_ready() -> void:
 	if Net.active() and not Net.running:
 		get_tree().paused = true
 		game_hud.wait(true)
-		Net.loaded.call_deferred(fingerprint())
+		_say_loaded(fingerprint())
 	elif Net.starts > 1 and not Net.active(): # (the host went while this map was loading)
 		neighbours.alone()
 		_say_gone()
@@ -71,11 +71,20 @@ func _on_go() -> void:
 		game_hud.say("Careful: the maps of this game are not quite alike on all computers.")
 
 
-## Only once the map is to be seen: the frame after its building counts as many
-## seconds long, and the line's time would be over in it.
-func _say_gone() -> void:
+## The frame after the map's building takes as long as the building did: only
+## then is it to be seen, and only then may a game begin.
+func _map_runs() -> void:
 	for i in 3:
 		await get_tree().process_frame
+
+
+func _say_loaded(the_map: int) -> void:
+	await _map_runs()
+	Net.loaded(the_map)
+
+
+func _say_gone() -> void:
+	await _map_runs()
 	await get_tree().create_timer(1.0, true, false, true).timeout
 	_on_closed("The host has left the game.")
 

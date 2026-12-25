@@ -3,7 +3,6 @@ extends Node
 ## news stays away when the line is dead for a moment, right as the game begins
 ## and again 15 s later.
 ##   --outage-file=...  written by the host at each of the two moments
-##   --no-settle        without Net's small messages before the start (SETTLE)
 ## At the end "OUT <slot> ...": how late the words of the other came (ms).
 
 var args := Level.user_args()
@@ -15,7 +14,6 @@ var _late := [] # [s after the start when sent, ms late]
 
 func _ready() -> void:
 	process_mode = PROCESS_MODE_ALWAYS
-	Net.settling = not args.has("no-settle")
 	Net.go.connect(func() -> void:
 		if _began == 0:
 			_began = Time.get_ticks_msec()
@@ -44,6 +42,6 @@ func _process(_d: float) -> void:
 	if t > 40.0:
 		var first := _late.filter(func(l: Array) -> bool: return l[0] < 10.0).map(func(l: Array) -> int: return l[1])
 		var then := _late.filter(func(l: Array) -> bool: return l[0] >= 14.0).map(func(l: Array) -> int: return l[1])
-		print("OUT slot %d settle %s: words %d of 50; worst after the start %s ms, after the second cut %s ms" % [
-			Net.my_slot, Net.settling, _late.size(), first.max(), then.max()])
+		print("OUT slot %d: words %d of 50; worst after the start %s ms, after the second cut %s ms" % [
+			Net.my_slot, _late.size(), first.max(), then.max()])
 		get_tree().quit()

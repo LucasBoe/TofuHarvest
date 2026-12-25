@@ -54,8 +54,7 @@ func _start(p_seed: int, all: Dictionary) -> void:
 	starts = all.size()
 	seed_ = p_seed
 	playing = true
-	running = false
-	_ready_slots.clear()
+	_new_game()
 	starting.emit()
 
 

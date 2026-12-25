@@ -14,7 +14,7 @@ extends Node
 ##   --at=8            ... so many seconds after the game has begun
 ##   --raid            player 1's soldiers are at player 0's hall, two of his
 ##                     own stand there
-##   --build           everyone puts up a building every 3 s, walls and a road
+##   --sites           everyone puts up a building every 3 s, walls and a road
 ##   --secs=30         quits that long after the game has begun (or the drop)
 ## Each second a line "W <s since the lab's day> <name> ...". Words go to and
 ## fro all the while (kind "watch"): how late they are is said at the end.

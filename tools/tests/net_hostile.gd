@@ -134,7 +134,7 @@ func run(c: Array) -> bool:
 			if c[1] is int:
 				f.stream(c[1], d)
 			else:
-				f._tell.rpc_id(1 if Net.hosting() else Net.multiplayer.get_unique_id(), c[1], d)
+				f.tell_one(Net.my_slot, c[1], d)
 			n += 1
 	await wait(float(c[3]) if c.size() > 3 else 0.5)
 	if not is_instance_valid(level) or tree.current_scene != level:
@@ -317,13 +317,25 @@ func all_cases(around: Array, edges: PackedInt32Array) -> Array:
 		["stream clock", 4, [PackedByteArray([0, 0, 0, 63])]],
 		["stream nests", 5, [PackedByteArray([0, 0, 0, 0, 0, 0, 0, 0])]],
 		["stream unknown", 77, [junk]],
-		["huge words", func() -> void:
+		["flood", many_words, null, 3.0],
+		["words junk", func() -> void:
+			for x: PackedByteArray in [junk, PackedByteArray(), var_to_bytes(5), var_to_bytes([]), var_to_bytes([&"speed"]), var_to_bytes([5, [1.0]]),
+					var_to_bytes([&"speed", 1.0]), var_to_bytes([&"speed", [1.0], 3]), var_to_bytes_with_objects([&"speed", [Node2D.new()]]), var_to_bytes([&"speed", [2.0]]).slice(0, 20)]:
+				f._line(Net.my_slot).tell(x)],
+		["words good", &"speed", [[2.0]]], # (must be heard)
+		["pieces junk", func() -> void:
+			var to: int = f.players[Net.my_slot].peer
+			for x: Array in [[-1, junk.slice(0, 50), -1], [1 << 62, junk.slice(0, 50), 1 << 62], [-(1 << 62), PackedByteArray(), -(1 << 62)], [0, junk, 0], [0, junk.slice(0, 1100), 0]]:
+				f._tell.rpc_id(to, x[0], x[1], x[2])
+			for i in 2000:
+				f._tell.rpc_id(to, 5000000 + i * 1100, junk.slice(0, 1100), 0)],
+		["words after", &"speed", [[1.0]]], # (must be heard)
+		["huge words", func() -> void: # (30 MB in one: from now on nobody listens to him)
 			var big := PackedByteArray()
 			big.resize(30000000)
-			f.tell(&"nonsense", [big])
-			f.tell(&"walls", [big, big])
-			f.tell(&"look", [9, big, 1, 1]), 8.0],
-		["flood", many_words, null, 3.0],
+			big.encode_u32(0, big.size() - 4)
+			f._line(Net.my_slot)._out.append_array(big), 8.0],
+		["words then", &"speed", [[4.0]]], # (must not be heard)
 	].map(func(x: Array) -> Array: return [x[0], x[1], null, x[2]] if x[1] is Callable and x.size() == 3 else x)
 
 

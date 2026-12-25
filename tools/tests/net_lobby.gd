@@ -423,7 +423,7 @@ func case_hello() -> void:
 	a._start.rpc_id(1, 1, {})
 	a._go.rpc_id(1, true)
 	a._loaded.rpc_id(1, 5)
-	a._tell.rpc_id(1, &"speed", [4.0])
+	a._tell.rpc_id(1, 0, PackedByteArray([1, 2, 3]), 0)
 	a._stream.rpc_id(1, 1, PackedByteArray([1, 2]))
 	a.rpc_id(1, &"_hello", "x", 5)
 	a.rpc_id(1, &"_hello")

@@ -6,7 +6,6 @@ extends Node
 ## tools/tests/mp_sync_compare.py lines the players' lines up.
 ##   --bot=peace|war|idle  tools/mp_bot.gd plays along
 ##   --sync-nogo           the host's word to go never reaches the others (lost on the way)
-##   --sync-nosettle       without Net's small messages before the start (SETTLE)
 ##   --sync-throttle       the line's send throttle held open (ENet)
 ##   --sync-pause=n        every n real seconds one player (by turns) pauses for 3
 ##   --sync-hop=n          the bot's lord walks about too (every n s)
@@ -42,7 +41,6 @@ func _ready() -> void:
 			var was: Array = _beats.get(slot, [0, Time.get_ticks_msec(), 0.0, 0])
 			var gap: float = (Time.get_ticks_msec() - int(was[1])) / 1000.0
 			_beats[slot] = [d[0], Time.get_ticks_msec(), maxf(gap, float(was[2])), Time.get_ticks_msec() if gap > float(was[2]) else int(was[3])])
-	Net.settling = not args.has("sync-nosettle")
 	if args.has("bot"):
 		add_child((load("res://tools/mp_bot.gd") as GDScript).new())
 
