@@ -342,7 +342,7 @@ func _show(what: String) -> void:
 			out.merge(_census())
 		"wall", "unwall", "unwall0", "adjoin", "up", "home", "townwall", "upown", "steal", "close":
 			var w := map.palisades()
-			out["cells"] = w._cells
+			out["cells"] = w._cells.duplicate() # (the ring's costs below try cells out in it)
 			out["told_ours"] = nb._walls.keys()
 			out["theirs"] = nb._their_walls
 			var n := [0, 0, 0]

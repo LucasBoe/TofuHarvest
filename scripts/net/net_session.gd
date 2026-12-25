@@ -50,7 +50,8 @@ const NAME_MAX := 14
 const PATIENCE := 60000
 ## A guest who has the map says so again and again (ms) until the game begins.
 const MAP_AGAIN := 300
-## An answer to the first hello is due within this (s).
+## Somebody must be at the address within this (s). Once there is, the answer to
+## the first hello may take PATIENCE: a host who begins just then is busy.
 const JOIN_TIMEOUT := 8.0
 ## The settlements' colours by slot, [cloth, its shade]: what a player's
 ## people wear on the others' screens. One's own stay in the clan's crimson.
@@ -109,7 +110,9 @@ func _ready() -> void:
 			add_child.call_deferred((load(a.trim_prefix("--net-script=")) as GDScript).new())
 	multiplayer.peer_connected.connect(_on_peer)
 	multiplayer.peer_disconnected.connect(_on_peer_gone)
-	multiplayer.connected_to_server.connect(func() -> void: _hello.rpc_id(1, VERSION, my_name))
+	multiplayer.connected_to_server.connect(func() -> void:
+		_join_by = Time.get_ticks_msec() + PATIENCE
+		_hello.rpc_id(1, VERSION, my_name))
 	multiplayer.connection_failed.connect(func() -> void: _end("No answer from that address."))
 	multiplayer.server_disconnected.connect(func() -> void: _end("The host has left the game."))
 

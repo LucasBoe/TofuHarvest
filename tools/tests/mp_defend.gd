@@ -9,6 +9,7 @@ extends Node
 ##   folk    one of Ada's is sent at a villager of Bo's: Bo's free man near comes
 ##   chase   Ada's is called off: they let him go, walk back, and leave him alone
 ##           when he comes by again
+##           (with --seed 23: on 11 three players' homes are cut off from each other)
 ##   hall    two of Ada's strike Bo's hall: Bo's free men near come (ram: with a ram)
 ##   stray   an axe and an arrow going past people who have no part in it
 ##   lords   Ada's lord is sent at Bo's: how often each of them falls

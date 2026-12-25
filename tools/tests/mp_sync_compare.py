@@ -159,7 +159,7 @@ for s in slots:
     b = x["own"]["b"]
     print(f"  p{s}: speed {x['speed']}, tod {x['tod']}, days {x['days']} (clock {x['cdays']}, tools {x['tooldays']}), set back {x['back']}x, noons {x['noons']}, dawns {x['dawns']}, nights {x['night_no']}; "
           f"{len(b)} buildings ({sum(1 for q in b.values() if not q[5])} sites, {sum(1 for q in b.values() if q[7] > 0)} hurt), {len(x['own']['p'])} people out, {len(x['own']['f'])} fields, "
-          f"{len(x['own']['s'])} boats, {len(x['wallours'])} walled cells, {len(x['roads'])} roads, war {x['own']['war']}, {len(x['mon'])} stingers, {x['dead']} dead")
+          f"{len(x['own']['s'])} boats, {len(x['wallours'])} walled cells, {len(x['roads'])} roads, {len(x['mon'])} stingers, {x['dead']} dead")
 m = max((abs((looks[t][s]['tod'] - looks[t][slots[0]]['tod'] + .5) % 1 - .5) for t in ts for s in slots), default=0)
 print(f"  the clocks' greatest gap: {m:.4f} days")
 if not kinds:
