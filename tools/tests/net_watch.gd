@@ -12,7 +12,7 @@ extends Node
 ##   --when=load       ... while the map is being made (--at: s after the start;
 ##                     slow: with --at=0 before it is made, a slow computer)
 ##   --at=8            ... so many seconds after the game has begun
-##   --war             player 1's soldiers are at player 0's hall, two of his
+##   --raid            player 1's soldiers are at player 0's hall, two of his
 ##                     own stand there
 ##   --build           everyone puts up a building every 3 s, walls and a road
 ##   --secs=30         quits that long after the game has begun (or the drop)
@@ -156,14 +156,14 @@ func status() -> String:
 		range(sp.count()).filter(func(i: int) -> bool: return not sp.man(i).companion).map(func(i: int) -> String:
 			var m := sp.man(i)
 			return "%d%s" % [roundi(m.health), "w" if m.work else "f" if m.prey else ""]),
-		level.neighbours._others().map(func(a: Neighbours.Apart) -> String: return "%d:%dfig%s" % [a.slot, a.puppets.size(), " war%d" % a.war if a.war > 0.0 else ""]),
+		level.neighbours._others().map(func(a: Neighbours.Apart) -> String: return "%d:%dfig%s" % [a.slot, a.puppets.size(), " %d at us" % level.neighbours.attackers(a.slot) if level.neighbours.attackers(a.slot) > 0 else ""]),
 		map.damage.hurt(map.village().starts[0].buildings[0]), says]
 
 
 func _play(t: int) -> void:
 	var map := level.map
 	var sp := map.spearmen()
-	if args.has("war"):
+	if args.has("raid"):
 		var hall: PlacedBuilding = map.village().starts[0].buildings[0]
 		var at: Vector2 = map.village().starts[0].center
 		if _made == 0 and t > 1500:

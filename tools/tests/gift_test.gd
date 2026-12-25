@@ -258,13 +258,13 @@ func _all() -> void:
 		await _click(2)
 		await _wait(3.0)
 		print("GIFT note: clicked on the hall of one who left: on the horse %s, reads %s" % [level.player.cargo, _said])
-	if _is_on("war"):
-		level.neighbours._at_war(level.neighbours._apart[0], true)
+	if _is_on("struck"): # (his people have struck one of ours just now)
+		level.neighbours._struck(level.neighbours._apart[0], level.player.map_position(), level.player.map_position())
 		await _begin(0)
 		_pack({"wood": 5})
 		_stand(0)
 		_order(0)
-		await _check("at war", 0, {"wood": 5}, ", at war %s" % level.neighbours.at_war(0))
+		await _check("they have struck us", 0, {"wood": 5}, ", %d at us" % level.neighbours.attackers(0))
 	if _is_on("broken"):
 		Net.tell_one(0, &"t_do", ["break"])
 		await _wait(1.0)

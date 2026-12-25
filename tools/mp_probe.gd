@@ -212,6 +212,7 @@ func _siege(now: int) -> void:
 		if Net.my_slot == 0 and how in ["", "click"]:
 			map.palisades().add_cell(map.village().hearth_cell, 0)
 			map.palisades().finish_now()
+			map.palisades().closed.emit() # (finish_now tells the others nothing)
 		if Net.my_slot == 1:
 			level.set_game_speed(4.0)
 			for arm: String in {"one": ["spear"], "bows": ["bow", "bow", "bow"]}.get(how, ["spear", "shield", "axe", "spear", "shield", "axe", "bow", "bow"]):
@@ -259,6 +260,7 @@ func _war(now: int) -> void:
 		if me == 0:
 			map.palisades().add_cell(map.village().hearth_cell, 0)
 			map.palisades().finish_now()
+			map.palisades().closed.emit() # (finish_now tells the others nothing)
 			for i in 2:
 				sp.post(map.player_paths.walkable_position(ada + Vector2(5, 2 + i)), "spear")
 	elif _war_step == 1 and t > 4000:

@@ -178,8 +178,7 @@ func _dump(slice: int) -> Dictionary:
 	var rams := {}
 	for r in level.rams.all:
 		rams[str(r.get_instance_id() & 0xffff)] = _r(Vector2(r.node.position.x, r.node.position.z))
-	out["own"] = {"b": own, "p": people, "f": fields, "s": boats, "r": rams,
-		"war": range(Net.starts).filter(func(k: int) -> bool: return nb.at_war(k))}
+	out["own"] = {"b": own, "p": people, "f": fields, "s": boats, "r": rams}
 	# The others, as shown here.
 	var seen := {}
 	for a in nb._others():
@@ -211,7 +210,7 @@ func _dump(slice: int) -> Dictionary:
 		var ar := {}
 		for id: int in a.rams:
 			ar[str(id)] = _r(Vector2(a.rams[id][0].position.x, a.rams[id][0].position.z))
-		seen[str(a.slot)] = {"b": ab, "p": ap, "f": af, "s": as_, "r": ar, "war": nb.at_war(a.slot)}
+		seen[str(a.slot)] = {"b": ab, "p": ap, "f": af, "s": as_, "r": ar}
 	out["seen"] = seen
 	# Everyone's.
 	var roads := map.generator.roads.keys()

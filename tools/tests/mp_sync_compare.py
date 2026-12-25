@@ -124,8 +124,6 @@ def diffs(t):
                             out[f"boat {i} of {tag}"] = (x, y)
                     elif far(x, y) > 1.5 * max(1, fast):
                         out[f"ram {i} of {tag}: place"] = (x, y)
-            if (w in own["war"]) != seen["war"] and o < w:
-                out[f"war {o} and {w}"] = (own["war"], seen["war"])
     return out
 
 prev_full = {}

@@ -131,6 +131,7 @@ func _act(what: String, k: int) -> void:
 						break
 		"up":
 			map.palisades().finish_now()
+			map.palisades().closed.emit() # (finish_now tells the others nothing)
 		"home": # (each his own cell)
 			level.zones.plan(map.village().hearth_cell, Zones.PALISADE)
 		"road": # (0 lays it, 1 takes the same away)
@@ -149,6 +150,7 @@ func _act(what: String, k: int) -> void:
 				level.zones.plan(id, Zones.PALISADE)
 		"upown": # (his own machine puts his own up; the others by themselves)
 			map.palisades().finish_now()
+			map.palisades().closed.emit() # (finish_now tells the others nothing)
 		"steal": # (0 pulls down what is 1's)
 			if me == 0:
 				_stolen = nb_walls(1)

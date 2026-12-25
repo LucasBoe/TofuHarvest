@@ -452,6 +452,6 @@ func _state() -> void:
 			"hover": con.hover_unit.get("kind", ""), "tod": snappedf(level.day_night.time_of_day, 0.01),
 			"lord": level.player.map_position().snappedf(0.1), "carries": level.player.cargo, "hp": level.player.health,
 			"prompts": con.prompts._prompts.keys() if con.prompts else [], "ring": _ring(),
-			"war": range(Net.starts).map(func(k: int) -> bool: return level.neighbours.at_war(k)),
+			"at_us": range(Net.starts).map(func(k: int) -> int: return level.neighbours.attackers(k)),
 			"fps": Engine.get_frames_per_second()})
 	_say(JSON.stringify(out))
