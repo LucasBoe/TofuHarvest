@@ -221,9 +221,25 @@ func _people_for(mon: Monsters) -> void:
 			if lord:
 				l.append(Vector4(lord.goal.x, lord.goal.z, HeatShade.TORCH_RADIUS, Monsters.CROWD_PLAYER))
 		return l
+	mon.neighbour_places = _places_of
+	mon.shrieked.connect(func(pos: Vector2) -> void: Net.tell(&"shriek", [pos]))
 	mon.stung.connect(func(who: Object, damage: float) -> void:
 		if who is Monsters.RemotePerson:
 			Net.tell_one(who.slot, &"stung", [who.id, damage]))
+
+
+## Where player `slot`'s buildings stand.
+func _places_of(slot: int) -> PackedVector2Array:
+	var all: Array = (map.village().starts[slot].buildings as Array).duplicate()
+	if _apart[slot]:
+		for m: Mirror in _apart[slot].mirrors.values():
+			if m.done:
+				all.append(m.wb)
+	var out := PackedVector2Array()
+	for b: PlacedBuilding in all:
+		if is_instance_valid(b.node):
+			out.append(Vector2(b.node.position.x, b.node.position.z))
+	return out
 
 
 ## Blows, both ways.
@@ -907,6 +923,9 @@ func _on_told(slot: int, kind: StringName, d: Array) -> void:
 		&"stung":
 			if slot == 0 and _is(d, [TYPE_INT, TYPE_FLOAT]):
 				_stung(d[0], clampf(d[1], 0.0, 50.0))
+		&"shriek":
+			if slot == 0 and not Net.hosting() and _is(d, [TYPE_VECTOR2]):
+				map.monsters().shrieked.emit(d[0])
 		&"spear", &"provoke", &"poke":
 			if Net.hosting():
 				_strike_in(a, kind, d)
