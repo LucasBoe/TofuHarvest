@@ -1178,9 +1178,12 @@ func _body_of(t: Object, p: Vector2) -> Vector3:
 func _loose(o: Outlaw, at: Vector2, cam: Camera3D) -> void:
 	var foe := o.target
 	var from := o.pos
+	var came_to := player.came_to if player else 0
 	var up := cam.global_basis.y if cam else Vector3.UP
 	spearmen.arrows.shoot(o.sprite.position + up * Spearmen.BODY_PX * CameraController.SPRITE_PIXEL, _body_of(foe, at),
 		func() -> Variant:
+			if foe == player and player and player.came_to != came_to:
+				return null # (felled since, he is at home)
 			var p := _target_pos(foe)
 			return _body_of(foe, p) if p.is_finite() else null,
 		func() -> void: _deal(o, foe),
