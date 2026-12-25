@@ -1145,9 +1145,12 @@ func _body_of(t: Object, p: Vector2) -> Vector3:
 func _loose(o: Outlaw, at: Vector2, cam: Camera3D) -> void:
 	var foe := o.target
 	var from := o.pos
+	var came_to := player.came_to if player else 0
 	var up := cam.global_basis.y if cam else Vector3.UP
 	spearmen.arrows.shoot(o.sprite.position + up * Spearmen.BODY_PX * CameraController.SPRITE_PIXEL, _body_of(foe, at),
 		func() -> Variant:
+			if foe == player and player and player.came_to != came_to:
+				return null # (felled since, he is at home)
 			var p := _target_pos(foe)
 			return _body_of(foe, p) if p.is_finite() else null,
 		func() -> void: _deal(o, foe),
@@ -1173,14 +1176,23 @@ func _target_pos(t: Object) -> Vector2:
 ## turns on him), a villager.
 func _deal(o: Outlaw, t: Object) -> void:
 	if t == player:
-		player.hurt(o.damage * LORD_TAKES)
-		var busy := lord_busy.is_valid() and bool(lord_busy.call())
-		if lord_target == null and not busy and not player.is_moving() and not player.is_striking():
-			lord_attack(o)
+		strike_lord(o, o.damage)
 	elif t is Spearmen.Spearman:
 		spearmen.hurt(t, o.damage, o.pos, o)
 	elif t is Villagers.Worker:
 		map.hurt_villager(t, o.damage)
+
+
+## `o`'s blow of `amount` on the lord.
+func strike_lord(o: Outlaw, amount: float) -> void:
+	var falls := amount * LORD_TAKES >= player.health
+	player.hurt(amount * LORD_TAKES)
+	if falls and player.respawn:
+		lord_stop() # (he comes to at home: not straight back into the fight)
+		return
+	var busy := lord_busy.is_valid() and bool(lord_busy.call())
+	if o != null and lord_target == null and not busy and not player.is_moving() and not player.is_striking():
+		lord_attack(o)
 
 
 ## Seconds of one blow (its tool's work cycle: Villagers.WORK_TIMES).

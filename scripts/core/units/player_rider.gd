@@ -475,6 +475,9 @@ func _go(p: Vector2, y := NAN) -> void:
 
 ## Felled, he comes to at home (set_home) - off: he only falls (`fell`).
 var respawn := true
+## How often he has come to there: an arrow loosed at him before does not follow
+## him home (Outlaws._loose).
+var came_to := 0
 
 
 ## Where he comes to again when he falls (hurt): his start, unless a story
@@ -492,6 +495,7 @@ func hurt(amount: float) -> void:
 		stagger = 0.0
 		fell.emit()
 		if respawn:
+			came_to += 1
 			teleport(_home)
 
 
