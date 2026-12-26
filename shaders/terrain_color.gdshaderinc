@@ -122,18 +122,24 @@ vec4 terrain_ground(vec3 world_pos, vec3 world_nrm, float foot) {
 	col = mix(col, mix(col, mud_color, 0.3), px_mask(worn, 0.8, r2));
 
 	vec4 b = texture(biome, (xz - biome_origin) / biome_size);
-	// Forest floor (mostly hidden under the trees).
-	// Forest floor: dark soil with leaf litter and needle-brown patches.
-	float lit = fbm(xz * 0.6 + 13.0);
-	vec3 floor_col = mix(forest_floor, vec3(0.34, 0.25, 0.15), px_mask(lit, 0.6, r) * 0.6);
-	floor_col = mix(floor_col, vec3(0.2, 0.26, 0.13), px_mask(fbm(xz * 0.3 + 3.0), 0.66, r2) * 0.5);
-	col = mix(col, floor_col, px_mask(b.r, 0.45, r));
-	// A forest felled to its last tree, meadow now: still a shade of its
-	// dark floor, in dithered patches that shrink as it fades.
 	vec2 scar_iron = texture(scar, (xz - biome_origin) / biome_size).rg;
 	float scar_v = scar_iron.r;
 	float iron = scar_iron.g;
-	col = mix(col, floor_col, px_mask(scar_v, 0.4, r) * SCAR_SHADE);
+	// (Each kind of ground's own patterns are worked out only where it shows:
+	// this runs for every pixel of the map.)
+	// Forest floor (mostly hidden under the trees).
+	// Forest floor: dark soil with leaf litter and needle-brown patches.
+	float on_floor = px_mask(b.r, 0.45, r);
+	float on_scar = px_mask(scar_v, 0.4, r);
+	if (on_floor + on_scar > 0.0) {
+		float lit = fbm(xz * 0.6 + 13.0);
+		vec3 floor_col = mix(forest_floor, vec3(0.34, 0.25, 0.15), px_mask(lit, 0.6, r) * 0.6);
+		floor_col = mix(floor_col, vec3(0.2, 0.26, 0.13), px_mask(fbm(xz * 0.3 + 3.0), 0.66, r2) * 0.5);
+		col = mix(col, floor_col, on_floor);
+		// A forest felled to its last tree, meadow now: still a shade of its
+		// dark floor, in dithered patches that shrink as it fades.
+		col = mix(col, floor_col, on_scar * SCAR_SHADE);
+	}
 	vec4 b2 = texture(biome2, (xz - biome_origin) / biome_size);
 	// Lush forest floor: mossy, brighter green with leaf litter.
 	col = mix(col, lush_floor * (0.92 + floor(r2 * 3.0) * 0.05), px_mask(b2.r, 0.4, r));
@@ -151,26 +157,34 @@ vec4 terrain_ground(vec3 world_pos, vec3 world_nrm, float foot) {
 	col = mix(col, vec3(0.36, 0.3, 0.22) * (0.93 + floor(r2 * 3.0) * 0.05), px_mask(b2.b, 0.5, r) * 0.85);
 	// Many small pools between the hummocks: dark water, a lighter rim.
 	// Larger, calm pools with clean edges (light dither only).
-	float pools = fbm(xz * 0.5 + 17.0) + fbm(xz * 1.4) * 0.12;
+	float pools = 0.0;
 	float pool_edge = 0.68 - sw * 0.05 - iron * 0.04;
-	float in_pool = step(pool_edge + (r - 0.5) * 0.08, pools) * step(0.33, sw);
-	float rim = step(pool_edge - 0.03 + (r - 0.5) * 0.04, pools) * step(0.33, sw) * (1.0 - in_pool);
-	col = mix(col, mix(mud_color * 0.75, rust * 1.25, iron), rim * 0.8);
+	float in_pool = 0.0;
+	if (sw >= 0.33) {
+		pools = fbm(xz * 0.5 + 17.0) + fbm(xz * 1.4) * 0.12;
+		in_pool = step(pool_edge + (r - 0.5) * 0.08, pools);
+		float rim = step(pool_edge - 0.03 + (r - 0.5) * 0.04, pools) * (1.0 - in_pool);
+		col = mix(col, mix(mud_color * 0.75, rust * 1.25, iron), rim * 0.8);
+	}
 	// Still water: calm slate with a soft band of reflected sky (no speckle).
 	// Reflected sky in soft bands, brighter toward the far (upper) side.
-	vec3 pw = swamp_water * (0.92 + px_band(fbm(xz * 1.4 + 51.0), 3.0) * 0.3);
-	// Red with iron, a dull skin like oil on it here and there.
-	vec3 red_water = vec3(0.245, 0.128, 0.088) * (0.82 + px_band(fbm(xz * 1.4 + 51.0), 3.0) * 0.36);
-	red_water = mix(red_water, vec3(0.30, 0.215, 0.175), step(0.60, fbm(xz * vec2(0.8, 1.9) + 77.0)) * 0.45);
-	pw = mix(pw, red_water, px_band(iron, 6.0));
-	col = mix(col, pw, in_pool);
+	if (in_pool > 0.0) {
+		float sky = px_band(fbm(xz * 1.4 + 51.0), 3.0);
+		vec3 pw = swamp_water * (0.92 + sky * 0.3);
+		// Red with iron, a dull skin like oil on it here and there.
+		vec3 red_water = vec3(0.245, 0.128, 0.088) * (0.82 + sky * 0.36);
+		red_water = mix(red_water, vec3(0.30, 0.215, 0.175), step(0.60, fbm(xz * vec2(0.8, 1.9) + 77.0)) * 0.45);
+		pw = mix(pw, red_water, px_band(iron, 6.0));
+		col = mix(col, pw, in_pool);
+	}
 	// Golden fields: irregular clumps of stubble and soil, no straight rows.
-	float st = fbm(xz * 0.9 + 41.0) + fbm(xz * 2.3) * 0.3;
-	vec3 fc = field_color * (0.9 + px_band(st, 3.0) * 0.14);
-	fc = mix(fc, dirt_color * 0.9, px_mask(fbm(xz * 0.35 + 9.0), 0.72, r) * 0.5);
-	// Weedy green creeping into the stubble.
-	fc = mix(fc, grass_low, px_mask(fbm(xz * 0.7 + 23.0), 0.62, r2) * 0.55);
-	col = mix(col, fc, px_mask(b.g, 0.45, r));
+	if (px_mask(b.g, 0.45, r) > 0.0) {
+		float st = fbm(xz * 0.9 + 41.0) + fbm(xz * 2.3) * 0.3;
+		vec3 fc = field_color * (0.9 + px_band(st, 3.0) * 0.14);
+		fc = mix(fc, dirt_color * 0.9, px_mask(fbm(xz * 0.35 + 9.0), 0.72, r) * 0.5);
+		// Weedy green creeping into the stubble.
+		col = mix(fc, grass_low, px_mask(fbm(xz * 0.7 + 23.0), 0.62, r2) * 0.55);
+	}
 	// Wildflower speckles: one texel each - white, pink, yellow.
 	float speck = step(0.88, r2) * step(0.45, n + 0.15);
 	vec3 flower = r < 0.4 ? vec3(0.80, 0.78, 0.68) : (r < 0.75 ? vec3(0.62, 0.42, 0.52) : vec3(0.80, 0.66, 0.30));

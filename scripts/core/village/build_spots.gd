@@ -47,6 +47,9 @@ const RISE_SPEED := 9.0
 const MOVE_STEP := 0.4
 ## Time per frame for working out spots (ms).
 const BUDGET_MS := 3.0
+## The same while nobody waits for a peg (working ahead, for a minute or two
+## after a map starts): every frame pays for it.
+const AHEAD_MS := 1.0
 ## An open cell's shore slot this close to a settlement slot is left out.
 const MERGE := 1.5
 const NONE := Vector3.INF
@@ -412,9 +415,12 @@ func _process(_delta: float) -> void:
 	_animate()
 	if _range_node:
 		_show_range()
-	while _queue_pos < _queue.size() and Time.get_ticks_usec() < deadline:
+	var ahead := deadline
+	if not show_all:
+		ahead = mini(deadline, Time.get_ticks_usec() + int(AHEAD_MS * 1000.0))
+	while _queue_pos < _queue.size() and Time.get_ticks_usec() < ahead:
 		var id := _queue[_queue_pos]
-		if not _ready_in_time(id, deadline):
+		if not _ready_in_time(id, ahead):
 			break # (goes on with this cell next frame)
 		_queue_pos += 1
 		if show_all and not (_spots[id] as PackedVector3Array).is_empty():
