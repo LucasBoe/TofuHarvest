@@ -1,8 +1,8 @@
 class_name SelectionBox
 extends Control
-## The rubber band of a box selection (left-drag, window pixels): a frame in
+## The rubber band of a box selection (left-drag, view pixels): a frame in
 ## the hover outline's warm white over a faint fill, on the game's pixel
-## grid (`grid` window pixels per low-res texel).
+## grid (`grid` view pixels per low-res texel).
 
 const LINE := Color(1.0, 0.94, 0.80, 0.9)
 const FILL := Color(1.0, 0.94, 0.80, 0.07)
@@ -29,7 +29,7 @@ func hide_box() -> void:
 	visible = false
 
 
-## The box (window pixels).
+## The box (view pixels).
 func box() -> Rect2:
 	return Rect2(_from, Vector2.ZERO).expand(_to)
 
