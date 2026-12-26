@@ -3492,6 +3492,28 @@ func dress(index: int, look: String) -> void:
 	s.sprite.texture = _looks[look][0]
 
 
+## `s` has a weapon of `arm` from now on, and starts over with it: no veteran of
+## it, and not its first man either (Guests: the widow's).
+func give_arm(s: Spearman, arm: String) -> void:
+	var i := _men.find(s)
+	if i < 0 or s.arm == arm:
+		return
+	s.health *= float(HEALTH.get(arm, MAX_HEALTH)) / s.max_health
+	s.max_health = float(HEALTH.get(arm, MAX_HEALTH))
+	s.arm = arm
+	s.bare = false
+	s.dents = 0
+	s.nights = 0
+	s.fought_on = -1
+	s.came_armed = true
+	dress(i, {"shield": SHIELD_LOOK, "axe": AXE_LOOK, "bow": ARCHER_LOOK}[arm])
+
+
+## An "act" step's (work()) frame that lies flat on the ground.
+func flat_frame() -> int:
+	return (_lie_row - _bend_row) * FRAMES
+
+
 func _draw_look(look: String, body: String, arm: String) -> void:
 	if _looks.has(look):
 		return
@@ -3516,7 +3538,7 @@ func arm_look(arm: String) -> Dictionary:
 	if not _looks.has(key):
 		var ours: Texture2D = _looks[look][0] if look != "" else _sheet
 		_looks[key] = [ImageTexture.create_from_image(_recoloured(ours.get_image(), FRIEND)), null, []]
-	return {"sheet": _looks[key][0], "rows": _climb_row + 1, "lie": _lie_row,
+	return {"sheet": _looks[key][0], "rows": _climb_row + 1, "lie": _lie_row, "bend": _bend_row,
 		"walk": _march_row if arm == "shield" else ROW_WALK, "offset": Vector2(-_fw * 0.5, -_feet), "lie_h": _lie_h}
 
 

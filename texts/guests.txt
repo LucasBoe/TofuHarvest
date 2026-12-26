@@ -54,6 +54,18 @@ Nest, says {name}
 :war
 Torches! On the road!
 
+// One of the raiders comes back, without his weapon.
+:face
+I know that face. From the raid.
+
+// The man in the fine mail runs.
+:ran
+{name}! Where are you going?
+
+// The band helped itself.
+:band took
+They took their pay. And left.
+
 // Someone comes home, from an apprenticeship or a war.
 :home
 {name}! Look at you!
@@ -1155,3 +1167,286 @@ Cheaper than a grave.
 :poor
 I'd ask for {tools} tools and {food} food.
 You don't have it. I looked.
+
+
+// 36. The young one. No weapon, no idea. As a field hand he asks again after
+// four days.
+[young]
+names = Emrik
+
+:hello
+I can start tonight.
+Fighting, I mean.
+> Take a spear. = spear
+> We need hands in the field. = field
+> Go home, boy. = no
+
+:spear
+Which end?
+
+:field
+For now.
+
+:no
+You'll hear of me.
+
+:again
+You have {n} soldiers, lord.
+I counted. I'd make one more.
+> Take a spear, then. = arm
+> The field needs you. = stays
+
+:arm
+I practiced. With the rake.
+
+:stays
+The field. Yes.
+
+
+// 37. The old fighter. Never fights again. Sits by the training camp, and
+// your recruits learn faster.
+[old]
+names = Osgar
+
+:hello
+Thirty years. Then the knee.
+Who's teaching those boys?
+> Sit with them. = yes
+> They manage. = no
+
+:yes
+Elbows. It's always the elbows.
+
+:no
+They don't.
+
+
+// 38. The widow. It was her husband's. You choose who carries it, and he
+// starts over with it, whatever he learned before.
+[widow]
+names = Marit
+
+:hello
+This {weapon} was my husband's.
+I don't sell it.
+Who here would carry it?
+> {name}. = give
+> Nobody here. = no
+
+// You have no soldiers.
+:nobody
+This {weapon} was my husband's.
+You have nobody to carry it.
+
+:give
+{who}. Good hands.
+You start over with it. So did he.
+
+:no
+Then it comes with me.
+
+
+// 39. The challenger. Fists, not iron. If he loses, he might stay.
+//   {man}   your best man
+[challenger]
+names = any
+
+:hello
+Who's your best man?
+{man}? That one?
+Fists. Here. Now.
+> {man}, show him. = yes
+> We don't do that here. = no
+
+// You have no soldiers.
+:nobody
+Nobody here to fight?
+Pity.
+
+:yes
+Hold my {weapon}.
+
+:no
+I'd have said that, too.
+
+// He lost.
+:loses
+Good. That was good.
+I'd like to stand next to that one.
+> Then stay. = stay
+> You lost. Go home. = go
+
+// He won.
+:wins
+He's good, your {man}.
+Not that good.
+
+:stay
+My jaw. Where do I sleep?
+
+:go
+Fair.
+
+
+// 40. The nest hunter. Sets out in the morning, with two of your best. He wants
+// the kill, nothing else.
+[hunter]
+names = any
+
+:hello
+There's a nest near here.
+Lend me two men. Your best.
+I don't promise you get them back.
+> Two men. At first light. = yes
+> Not my men. = no
+
+:yes
+Tell them to sleep. I won't.
+
+:no
+You'll hear it at night.
+
+// The nest is down, both men live.
+:done
+It's done. Smell that?
+The rest is yours.
+
+// The nest is down, at a price.
+:done dead
+It's done.
+They were good. I said so.
+
+// The nest still stands.
+:late
+Too many. Even for me.
+
+
+// 41. The fine mail. Great stories. Runs from the first real fight.
+[mail]
+names = any
+
+:hello
+You see this dent? A giant.
+I was at every battle you heard of.
+> We could use you. = yes
+> Which ones? = no
+
+:yes
+Of course you could.
+
+:no
+All of them. I must go.
+
+
+// Days after he ran: whose mail it was.
+[owner]
+names = Asmund
+
+:hello
+I'm looking for my mail.
+And for {man}, who is in it.
+> Ran at the first fight. = ran
+> Never heard of that one. = no
+
+:ran
+Ran! In my mail!
+> We have a spear for you. = stay
+> That way. = way
+
+:stay
+I don't run. I never could, in that.
+
+:way
+Can't be fast, in that.
+
+:no
+Everybody says that.
+
+
+// 42. The hired band. Three of them, paid after three nights. Then they want
+// their pay, or stay on. Unpaid they take it; refused, they are back by night.
+//   {n}   how many they are ({tools} and {food}: one tool and five food each)
+[band]
+names = Gerulf, Tilda, Anselm
+
+:hello
+Three of us. Three nights.
+After that {tools} tools and {food} food.
+Tilda: We're cheaper than graves.
+> You're hired. = yes
+> No. = no
+
+:yes
+Pay on the third morning. Don't forget.
+
+:no
+Anselm: Somebody else will.
+
+// The third morning.
+:due
+Three nights, lord.
+{tools} tools, {food} food.
+> Here. Three more nights. = more
+> Here. And goodbye. = pay
+> You get nothing. = refuse
+
+// ... and you don't have it.
+:due poor
+Three nights, lord. {tools} tools, {food} food.
+You don't have it.
+Then we take what's there.
+
+:more
+Good fire, good pay.
+
+:pay
+A pleasure, lord.
+
+:refuse
+We know where you keep it.
+
+
+// 43. The one-night man. Comes only on the day of a raid.
+[nightman]
+names = any
+
+:hello
+Tonight will be bad.
+One night. {tools} tool, {food} food.
+> Stay tonight. = yes
+> It looks quiet to me. = no
+
+:yes
+Close the gate.
+
+:no
+It always does.
+
+:poor
+Tonight will be bad.
+You can't pay me. Close the gate.
+
+// The morning after.
+:done
+Told you.
+
+
+// 44. The beaten one. From the raid you won. Comes the evening after, unarmed.
+[beaten]
+names = Ragnar
+
+:hello
+I was with them. Last night.
+There's nobody left to go back to.
+> Take a spear. For us, now. = spear
+> Take a hoe. = hoe
+> Get away from this fire. = no
+
+:spear
+You'd give me that back?
+
+:hoe
+Yes. That's better.
+
+:no
+I'd say the same.

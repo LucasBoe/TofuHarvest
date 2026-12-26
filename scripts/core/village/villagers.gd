@@ -1010,6 +1010,8 @@ class Worker:
 	var skill := 1.0
 	var eats := 1.0
 	var old := false
+	## Where an IDLER is about by day (INF: the fire).
+	var haunt := Vector2.INF
 	var taught := 0.0
 	## The craft building whose seat they hold - a master's (maybe still a
 	## site, kept for them) or an apprentice's; null: none (a master without
@@ -2281,7 +2283,7 @@ func _next_cycle(w: Worker) -> void:
 			# About the fire: a few steps, a while there.
 			w.site = null
 			w.idle = true
-			var fire := town.fire_pos if town.fire_pos.is_finite() else w.work
+			var fire := w.haunt if w.haunt.is_finite() else town.fire_pos if town.fire_pos.is_finite() else w.work
 			_go(w, St.TO_SOURCE, _paths.walkable_position(fire + Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(1.8, 4.5)))
 		Job.HELPER:
 			# An apprentice asked for at a craft's building comes first (they

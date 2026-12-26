@@ -87,6 +87,8 @@ class Figure:
 	var craft := ""
 	## Someone who knows them holds this (GuestDeeds): the kind of soldier.
 	var arm := ""
+	## ... and on how many nights he fought.
+	var nights := 0
 	## A soldier with his weapon on him (Spearmen.arm_look; {}: anyone else).
 	var kit := {}
 
@@ -426,7 +428,9 @@ func _party(p: Party, delta: float) -> void:
 			var talked := _talking and _meeting == p
 			for k in p.people.size():
 				var f := p.people[k]
-				if f.alive and not f.gone and not talked:
+				if p.flags.has("busy"):
+					pass # (a deed moves them: the fist fight)
+				elif f.alive and not f.gone and not talked:
 					_stay(p, f, k, delta)
 				elif f.alive and not f.gone:
 					_wake(f)
@@ -539,11 +543,35 @@ func walk_off(w: Villagers.Worker) -> Figure:
 
 ## A soldier leaves the lord's men: his figure, standing where he stood.
 func soldier_figure(man: Spearmen.Spearman) -> Figure:
-	var f := figure(man.name, village().folk_sheet(Color("7a2438"), Color("4a3426")))
+	var f := armed_figure(man.name, man.arm)
+	f.nights = man.nights
+	f.health = maxf(HEALTH * man.health / man.max_health, 1.0)
 	f.pos = man.pos
 	map.spearmen().send_off(man)
 	_place(f)
 	return f
+
+
+## Some of the lord's men are their own again, and by the fire with a word for
+## him (GuestDeeds: the band's pay). Null: no way for them to leave by.
+func muster(men: Array, id: String, word_: String, data := {}) -> Party:
+	var out := _way_in()
+	if not out.is_finite():
+		return null
+	var p := Party.new()
+	p.id = id
+	p.section = id
+	p.exit = out
+	p.stage = Stage.HERE
+	p.came = now
+	p.word = word_
+	p.data = data.duplicate()
+	for man: Spearmen.Spearman in men:
+		p.people.append(soldier_figure(man))
+	p.data["name"] = p.people[0].name
+	parties.append(p)
+	seat_all(p)
+	return p
 
 
 ## The deserter's morning: he goes, and says so if the lord catches up.
@@ -658,13 +686,17 @@ func armed_figure(person: String, arm: String) -> Figure:
 
 
 ## He is one of the lord's men from now on, as any other, where he stands.
-func enlist(f: Figure) -> void:
+func enlist(f: Figure) -> Spearmen.Spearman:
 	var sp := map.spearmen()
-	sp.enlist(f.name, f.pos, level.player, f.arm)
-	sp.man(sp.count() - 1).came_armed = true
+	sp.enlist(f.name, f.pos, level.player, f.arm if f.arm != "" else "spear")
+	var man := sp.man(sp.count() - 1)
+	man.came_armed = true
+	man.nights = f.nights
+	man.health = man.max_health * clampf(f.health / HEALTH, 0.05, 1.0)
 	_drop(f)
 	f.gone = true
 	level.audio.play("plop_high")
+	return man
 
 
 func _sprite(tex: Texture2D, rows: int) -> Sprite3D:
@@ -1221,9 +1253,11 @@ func _say_shouts() -> void:
 # A rival troop by night (the scout's)
 # ---------------------------------------------------------------------------
 
-## They come tonight (or `days` on): `n` soldiers.
-func raid_later(n: int, days := 1) -> void:
-	_raids.append({"at": floorf(now) + days + 0.76, "n": n, "band": null, "from": Vector2.INF, "home": 0.0})
+## They come tonight (or `days` on): `n` soldiers, or men with `names` and
+## `arms` of their own, for `loot` (good -> how many) they hold to be theirs.
+func raid_later(n: int, days := 1, arms := [], names := [], loot := {}) -> void:
+	_raids.append({"at": floorf(now) + days + 0.76, "n": n, "band": null, "from": Vector2.INF, "home": 0.0,
+		"arms": arms, "names": names, "loot": loot, "came": false})
 
 
 func raiding() -> bool:
@@ -1243,7 +1277,11 @@ func _raid_tick() -> void:
 				continue
 			r.from = from
 			r.home = morning() - 0.06
-			r.band = ol.spawn_troop(int(r.n), 0, from, fire() - from)
+			var ahead := (fire() - from).normalized()
+			r.band = ol.spawn_troop(int(r.n) if (r.arms as Array).is_empty() else 0, 0, from, ahead)
+			for k in (r.arms as Array).size():
+				var o := ol.reinforce(r.band, r.arms[k], from + ahead.orthogonal() * (k - 1.0) * 1.3, ahead)
+				o.name = r.names[k]
 			for o: Outlaws.Outlaw in (r.band as Outlaws.Band).men:
 				o.home = map.player_paths.walkable_position(fire() + (from - fire()).normalized() * 9.0)
 			shout("war", {}, 40.0)
@@ -1253,12 +1291,21 @@ func _raid_tick() -> void:
 			return o.state not in [Outlaws.St.DOWN, Outlaws.St.GONE])
 		if up.is_empty():
 			_raids.erase(r)
+			deeds.raid_beaten(r)
 			continue
 		if now < float(r.home):
 			if not band.alarm and up.any(func(o: Outlaws.Outlaw) -> bool: return o.pos.distance_to(fire()) < 26.0):
 				ol.alarm(band)
+				r.came = true
 			continue
-		# Morning: off the way they came.
+		# Morning: off the way they came, with what they came for.
+		if r.came and not (r.loot as Dictionary).is_empty():
+			var got := 0
+			for res: String in r.loot:
+				got += take(res, int(r.loot[res]))
+			r.loot = {}
+			if got > 0:
+				dates_shout(0.30, "robbed")
 		band.alarm = false
 		for o: Outlaws.Outlaw in up:
 			if o.home != r.from:

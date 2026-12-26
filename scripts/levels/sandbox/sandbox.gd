@@ -101,6 +101,13 @@ func story_on() -> bool:
 	return false
 
 
+## An old fighter by the camp (GuestDeeds): recruits learn faster. A veteran is
+## needed as ever.
+func _trained_by(camp: PlacedBuilding, arm: String, folk: Villagers) -> float:
+	var rate := super(camp, arm, folk)
+	return rate * guests.deeds.drill_help() if guests != null else rate
+
+
 ## Palisades round whole cells can be ordered here (not in Chapter I).
 func palisades_on() -> bool:
 	return true
