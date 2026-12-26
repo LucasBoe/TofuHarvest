@@ -267,7 +267,7 @@ func run() -> void:
 			dev = "march"
 		await _dev_start(dev)
 	while not (story.flee != null and story.flee.camp_known):
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 	if dev not in ["judge", "ride"]:
 		_spawn()
 		if dev == "camp":
@@ -322,7 +322,7 @@ func _march() -> void:
 			await _argument()
 			continue
 		_hint(men, d)
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 	_watch_band()
 	_show_goal(_band_men())
 	story.arrow.release(OWNER)
@@ -491,7 +491,7 @@ func _arrival_bark() -> void:
 		var doubt := "Just us? Gods help us." if marched == 0 else \
 			"%s %s? Gods help us." % [_count_word(marched), "man" if marched == 1 else "men"]
 		_bark(0, doubt)
-		await get_tree().create_timer(_hold(doubt) + 0.3).timeout
+		await get_tree().create_timer(_hold(doubt) + 0.3, false).timeout
 		if _taken:
 			return
 	if by_night:
@@ -703,27 +703,27 @@ func _lead() -> void:
 			elif held:
 				guide.order_go(t, goal)
 			held = false
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 	if _guiding != Guide.THERE:
 		return
 	# At his stop, he says so once the lord by him sees the ruin too (or
 	# has gone on past him).
 	while not _taken and is_instance_valid(guide) and not (t.path_i >= t.path.size() and \
 			((_with_guide() and _ruin_seen()) or _ahead_of_guide())):
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 	if _taken or not is_instance_valid(guide):
 		_guide_said = true
 		return
 	_guide_bark(t, "There. Their camp.")
-	await get_tree().create_timer(_hold("There. Their camp.") + 0.4).timeout
+	await get_tree().create_timer(_hold("There. Their camp.") + 0.4, false).timeout
 	# No man with the lord to say how it lies (_arrival_bark): Wido does.
 	if is_instance_valid(guide) and not _taken and _speaker(0) == null:
 		var how := "They're asleep." if level.outlaws.asleep(band) else "They're awake."
 		_guide_bark(t, how)
-		await get_tree().create_timer(_hold(how) + 0.4).timeout
+		await get_tree().create_timer(_hold(how) + 0.4, false).timeout
 	if is_instance_valid(guide) and not _taken:
 		_guide_bark(t, "I'll wait here.")
-		await get_tree().create_timer(_hold("I'll wait here.") + 0.4).timeout
+		await get_tree().create_timer(_hold("I'll wait here.") + 0.4, false).timeout
 	_guide_said = true
 
 
@@ -781,9 +781,9 @@ func _after_fight() -> void:
 	var ol := level.outlaws
 	var waited := 0.0
 	while ol.standing(band) > 0 and waited < SETTLE:
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 		waited += EVERY
-	await get_tree().create_timer(AFTER).timeout
+	await get_tree().create_timer(AFTER, false).timeout
 	# Fewer than the band asked for, and it was enough: Odo says so.
 	if marched >= 0 and marched < BAND:
 		_bark(1, "Just us. And it was enough." if marched == 0 else "%s was enough." % _count_word(marched))
@@ -793,7 +793,7 @@ func _after_fight() -> void:
 	story.prompts.put("captain", CAPTAIN.name, leader.sprite, 1.0)
 	while level.player.map_position().distance_to(leader.pos) > TALK_NEAR or story.talk.busy():
 		_set_hint("" if story.talk.busy() else CAPTAIN_HINT)
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 	_set_hint("")
 	story.prompts.remove("captain")
 	await story.talk.take_floor()
@@ -822,7 +822,7 @@ func _after_fight() -> void:
 	story.prompts.put("captive", "Captive", neskon.sprite, 1.9)
 	while level.player.map_position().distance_to(neskon.pos) > NEAR or story.talk.busy():
 		_set_hint("" if story.talk.busy() else CAPTIVE_HINT)
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 	_set_hint("")
 	story.prompts.remove("captive")
 	await story.talk.take_floor()
@@ -864,7 +864,7 @@ func _lead_home() -> void:
 		elif not far and lag:
 			lag = false
 			_set_hint("")
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 	_set_hint("")
 	story.arrow.release(OWNER)
 	story.goal(OWNER, HOME_GOAL, [[FREE_STEP, true], [LEAD_STEP, true]])
@@ -950,9 +950,9 @@ func _judgment() -> void:
 		t += get_process_delta_time()
 	rig.unframe()
 	if faded:
-		await get_tree().create_timer(maxf(0.0, dark + 1.8 - t)).timeout
+		await get_tree().create_timer(maxf(0.0, dark + 1.8 - t), false).timeout
 	else:
-		await get_tree().create_timer(maxf(0.0, dark - t)).timeout
+		await get_tree().create_timer(maxf(0.0, dark - t), false).timeout
 		await story.hud.fade(false, 1.8)
 	level.cutscene(false)
 	story.talk.end()
@@ -1061,7 +1061,7 @@ func _open(q: Vector2) -> bool:
 ## spearmen stay; Harl, Odo and the captive follow the lord out of the
 ## valley.
 func _ride_on() -> void:
-	await get_tree().create_timer(2.5).timeout
+	await get_tree().create_timer(2.5, false).timeout
 	await story.talk.take_floor()
 	# Harl and Odo go with him: called over, wherever he sent them (they
 	# walk up while the others talk).
@@ -1152,7 +1152,7 @@ func _ride_on() -> void:
 		elif not far and lag:
 			lag = false
 		_set_hint("" if story.talk.busy() else (LAG_HINT if lag else OUT_HINT))
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 	_set_hint("")
 	story.arrow.release(OWNER)
 
@@ -1287,7 +1287,7 @@ func _see_off(to: Vector2) -> void:
 			continue
 		if me.distance_to(at) > SEE_OFF_GONE and me.distance_to(fire) > at.distance_to(fire):
 			break
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 	_men_stay()
 	for m in marks:
 		m.queue_free()
@@ -1302,7 +1302,7 @@ func _see_off_calls(men: Array[Spearmen.Spearman], me: Vector2) -> void:
 	for k in mini(near.size(), lines.size()):
 		var text: String = lines[k]
 		story.talk.bark(_man_voice(near[k], k), text, _hold(text))
-		await get_tree().create_timer(_hold(text) * 0.7).timeout
+		await get_tree().create_timer(_hold(text) * 0.7, false).timeout
 
 
 ## Where he leaves the valley: on along his road home, past the outlaws'
@@ -1466,7 +1466,7 @@ func _on_fell() -> void:
 		if sp.man(i).pos.distance_to(at) < CARRIED:
 			out.append(sp.man(i))
 	# (RoadHome's fade, then he is home: the men with him.)
-	await get_tree().create_timer(RoadHome.FALL_FADE + 0.2).timeout
+	await get_tree().create_timer(RoadHome.FALL_FADE + 0.2, false).timeout
 	var me := level.player.map_position()
 	for k in out.size():
 		var i := sp.index_of(out[k])
@@ -1476,7 +1476,7 @@ func _on_fell() -> void:
 	if _guiding != Guide.NONE:
 		_guide_home(me + Vector2.from_angle(-0.6) * (RoadHome.WAKE_OFF + 1.6))
 	_calm(band)
-	await get_tree().create_timer(3.0).timeout
+	await get_tree().create_timer(3.0, false).timeout
 	# The men carried home with him say it, else Wido; none by him: nothing.
 	await story.talk.take_floor()
 	if _speaker(0):
@@ -1645,7 +1645,7 @@ func _dev_start(stage: String) -> void:
 			captain = _figure("Captain", CAPTAIN, map.player_paths.walkable_position(me + Vector2(-1.4, 1.2)), fire)
 			captive.follow()
 			captain.follow()
-			await get_tree().create_timer(1.0).timeout
+			await get_tree().create_timer(1.0, false).timeout
 		"ride":
 			_taken = true
 			captive = _figure("Captive", CAPTIVE, map.player_paths.walkable_position(me + Vector2(1.6, 1.0)), fire)

@@ -189,7 +189,14 @@ func regenerate() -> void:
 		_village.fire_pos = home_fire_at
 		_village.hearth_cell = generator.cell_at(home_fire_at)
 		_village.spawn_pos = home_fire_at + Vector2(0.0, 2.0)
+	# Iron in the bogs, red where it shows (once the fires' places are known).
+	BogIron.spread(generator, _village, ward.has)
+	overlay.paint_iron()
 	TOWN_LOOK.dress_water(_water.material_override, generator, _village.town_houses)
+	var water := _water.material_override as ShaderMaterial
+	water.set_shader_parameter("iron_map", overlay.scar_texture)
+	water.set_shader_parameter("iron_origin", overlay.biome_origin)
+	water.set_shader_parameter("iron_size", overlay.biome_size)
 	# A monster nest in each swamp, kept clear of trees and grass.
 	_nests.build(generator, _village)
 	# The wagon wrecked on the road in, by a nest (its clearing: clear_spots).

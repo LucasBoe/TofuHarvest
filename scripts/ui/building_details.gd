@@ -256,6 +256,10 @@ func _spec() -> Array:
 		return out
 	if _building.def_id == "fire":
 		out.append(["row", "Keeps the village warm", "", ""])
+		var hearth := map.town_of(_building).hearth
+		if hearth != null and hearth.word() != "":
+			out.append(["warn", hearth.word()])
+		out.append(["note", "Burns wood or peat, whichever there is more of."])
 		return out
 	if _building.def_id == "campfire":
 		return out # (no crew, no beds: a level's own rows tell its wood - ForwardFires)
@@ -485,6 +489,8 @@ func _seat_spec(out: Array, seats: Dictionary) -> void:
 		var tip := "%d of %d days" % [floori(float(apprentice[2])), roundi(float(apprentice[3]))]
 		if seats.get("stand_in", false):
 			tip += "\nStanding in: keeps it going alone."
+		elif seats.get("alone", false):
+			tip += "\nLearning alone: half as fast."
 		out.append(["seat", [apprentice[0], apprentice[1]], "Apprentice", tip])
 	elif seats.get("queued", false):
 		out.append(["action", "Apprentice coming", "Cancel", "Call it off: they stay a helper.", true, "cancel"])
@@ -529,15 +535,25 @@ func _bow_spec(out: Array) -> void:
 		out.append(["status", "Waiting for wood."])
 
 
-## A bog pit: what it digs, mud or bog ore (bog ore once a smith is about).
+## So few lumps left in a pit's reach: its panel says so.
+const IRON_LOW := 15
+
+## A bog pit: what it digs, mud or bog ore (bog ore once a smith is about);
+## peat comes along with either.
 func _dig_spec(out: Array) -> void:
 	var v := map.folk_at(_building)
 	var dig := v.dig_of(_building)
 	var opts: Array = []
 	for d: Array in [["mud", "mud", "Mud"], ["ore", "bog_ore", "Bog ore"]]:
-		var why := v.dig_reason(d[0])
+		var why := v.dig_reason(d[0], _building)
 		opts.append([d[1], "dig:" + String(d[0]), dig == d[0], why == "", d[2] if why == "" else "%s - %s." % [d[2], why]])
 	out.append(["pick", "Dig for:", opts])
+	if dig == "ore" and v.iron_left(_building) <= IRON_LOW:
+		out.append(["status", "The iron here is nearly dug out."])
+	elif v.iron_dug_out(_building):
+		out.append(["status", "The iron here is dug out."])
+	if v.economy.in_play(Economy.PEAT):
+		out.append(["note", "One load in %d is peat." % Villagers.PEAT_EVERY])
 
 
 ## A forge: what it makes (tools or battle-axes, where there are axemen) as
@@ -552,7 +568,7 @@ func _forge_spec(out: Array, seats: Dictionary) -> void:
 			var gd: Dictionary = Villagers.FORGE_GOODS[g]
 			var cost := PackedStringArray()
 			for r: String in gd.cost:
-				cost.append("%d %s" % [int(gd.cost[r]), "bog ore" if r == "ore" else r])
+				cost.append("%d %s" % [int(gd.cost[r]), "bog ore" if r == "ore" else Economy.good_name(r)])
 			opts.append([g, "forge:" + g, fi.makes == g, true, "%s - one takes %s" % [String(gd.many).capitalize(), ", ".join(cost)]])
 		out.append(["pick", "Makes:", opts])
 	if bool(fi.making) or float(fi.progress) > 0.0:
@@ -562,9 +578,9 @@ func _forge_spec(out: Array, seats: Dictionary) -> void:
 			"full":
 				out.append(["status", "Enough %s in store: the smith rests." % good.many])
 			"ore":
-				out.append(["status", "Waiting for bog ore: a bog pit can dig it."])
-			"wood":
-				out.append(["status", "Waiting for wood."])
+				out.append(["status", "Waiting for bog ore: dig where the water is red."])
+			Economy.PEAT:
+				out.append(["status", "Waiting for peat: every bog pit digs some."])
 
 
 ## "Ox Driver" -> "Ox drivers": a crew's name as a row's label.
@@ -934,7 +950,7 @@ func _add_needs(label: String, have: Dictionary, need: Dictionary, btn: Array) -
 		row.add_child(v)
 		var t := _icon_rect(r)
 		if t:
-			t.tooltip_text = r.capitalize()
+			t.tooltip_text = Economy.good_name(r).capitalize()
 			t.mouse_filter = Control.MOUSE_FILTER_PASS
 			row.add_child(t)
 		var g := Control.new()

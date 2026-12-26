@@ -171,7 +171,7 @@ func _talk(w: Villagers.Worker) -> void:
 	_talking = false
 	if bark != "" and is_instance_valid(who) and story._there(who):
 		talk.bark(who, bark, BARK)
-		await get_tree().create_timer(BARK + 0.6).timeout
+		await get_tree().create_timer(BARK + 0.6, false).timeout
 	if is_instance_valid(who):
 		who.queue_free()
 

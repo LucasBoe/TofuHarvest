@@ -219,11 +219,11 @@ func run() -> void:
 		await _visit()
 	story.prompts.remove("smiths")
 	while _trading:
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 	story.goal("smiths", HOME_GOAL)
 	while int(story.level.player.cargo.get("tools", 0)) > 0:
 		_put_hint(true)
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 	_put_hint(false)
 	stage = Stage.HOME
 	story.arrow.release("smiths")
@@ -235,7 +235,7 @@ func _show_trade() -> void:
 	while stage == Stage.TOLD:
 		if _trading:
 			# (The food flying off the horse to him: the count stays put.)
-			await get_tree().create_timer(EVERY).timeout
+			await get_tree().create_timer(EVERY, false).timeout
 			continue
 		var have := mini(int(story.level.player.cargo.get("food", 0)), PRICE_FOOD)
 		var lines: Array = [[FOOD_STEP % [have, PRICE_FOOD], have >= PRICE_FOOD]]
@@ -245,7 +245,7 @@ func _show_trade() -> void:
 		else:
 			lines.append([RIDE_STEP, met])
 		story.goal("smiths", TOLD_GOAL, lines)
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 
 
 ## Word of the smiths: once the farm and the woodcutter's camp stand and Jon
@@ -256,7 +256,7 @@ func _word() -> void:
 	var tools := story.map.villagers().tools
 	while not (story.level.args.has("smiths") or tools.is_low() or (_built(["farm", "woodcamp"]) and story.brother_home())) \
 			or story.thanks_due():
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 	var keeper := await story._meet(RoadHome.KEEPER.name, story.keeper_voice(), true)
 	if keeper:
 		await story.talk.say(keeper, "My lord, a word.")
@@ -311,7 +311,7 @@ func _guards_come() -> void:
 			elif s.pos.distance_to(lord.map_position()) < OFFER_NEAR and not story.talk.busy():
 				said[k] = true
 				story._bark(k, OFFERS[k])
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 		t += EVERY
 
 
@@ -353,7 +353,7 @@ func _apprentice_voice() -> RoadHome.Voice:
 func _rides_up() -> void:
 	var m := master()
 	while story.level.player.map_position().distance_to(m.pos) > NEAR or story.talk.busy():
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 
 
 ## A talk with the master: the trade if the food is on the horse, else the
@@ -400,7 +400,7 @@ func _visit() -> void:
 	story.talk.end()
 	if stage == Stage.TOLD:
 		while lord.map_position().distance_to(master().pos) < FAR:
-			await get_tree().create_timer(EVERY).timeout
+			await get_tree().create_timer(EVERY, false).timeout
 
 
 ## The burned bridge, while it stands burned: found once the lord comes near
@@ -409,7 +409,7 @@ func _visit() -> void:
 func _watch_bridge() -> void:
 	var lord := story.level.player
 	while crossing != Vector2.INF and (lord.map_position().distance_to(crossing) > BRIDGE_NEAR or story.talk.busy()):
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 	if crossing != Vector2.INF and not found:
 		await _at_bridge()
 
@@ -465,7 +465,7 @@ func _bridge_hint() -> void:
 			text = BRIDGE_HINT if stage == Stage.TOLD and not met and not _rounding else PEG_HINT
 		if story.hud.hint_of("bridge") != text:
 			story.hud.hint(text, "bridge", 1) # (about where he is: over the others)
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 	story.hud.hint("", "bridge")
 
 
@@ -512,7 +512,7 @@ func _watch_round() -> void:
 			_hasten_dusk(_length(way, k, maxi(at, k)))
 			_rouse_nests(way.slice(start))
 			return
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 
 
 ## At night on the way round (until the trade or the lord is past them),
@@ -534,7 +534,7 @@ func _rouse_nests(way: PackedVector2Array) -> void:
 				if lord.map_position().distance_to(n.pos) < ROUSE_NEAR:
 					nests.rouse(n)
 					near.erase(n)
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 
 
 ## How far `p` is from the line through `pts`.
@@ -716,7 +716,7 @@ func _show_rebuild() -> void:
 		if not all and story.map.economy.amount("wood") <= 0:
 			wood += NO_WOOD
 		story.goal("bridge", BRIDGE_GOAL, [[wood, all], [BUILD_STEP, false]])
-		await get_tree().create_timer(0.5).timeout
+		await get_tree().create_timer(0.5, false).timeout
 
 
 ## A site stood: the bridge's - it is laid over the river, the way short.
@@ -773,9 +773,9 @@ func _trade() -> void:
 	if visit:
 		_trading = true
 		visit.hand_over("food", PRICE_FOOD, from)
-		await get_tree().create_timer(PRICE_FOOD * StorageVisit.HAND_GAP + StorageVisit.FLY_TIME).timeout
+		await get_tree().create_timer(PRICE_FOOD * StorageVisit.HAND_GAP + StorageVisit.FLY_TIME, false).timeout
 		visit.receive(ToolWear.RES, TOOLS_FOR, from)
-		await get_tree().create_timer(TOOLS_FOR * StorageVisit.HAND_GAP + StorageVisit.FLY_TIME + 0.1).timeout
+		await get_tree().create_timer(TOOLS_FOR * StorageVisit.HAND_GAP + StorageVisit.FLY_TIME + 0.1, false).timeout
 		_trading = false
 		return
 	for k in PRICE_FOOD:

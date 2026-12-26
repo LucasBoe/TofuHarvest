@@ -264,6 +264,8 @@ static func short_of(info: Dictionary, town: Settlement) -> Dictionary:
 	if info.get("kept", false):
 		return short # (a story's own crew brings its own)
 	for r: String in info.get("todo", []): # (what is on its way is no longer in it)
+		if r == "wood" and info.get("hand_built", false):
+			continue # (cut by hand then: Construction.by_hand)
 		if town.economy == null or town.economy.amount(r) <= 0:
 			short[r] = int(short.get(r, 0)) + 1
 	return short
@@ -291,6 +293,8 @@ static func status(info: Dictionary, town: Settlement) -> String:
 	if not short.is_empty():
 		var r: String = short.keys()[0]
 		return "Needs %d %s - none in store" % [short[r], r]
+	if info.get("hand_built", false) and delivered < int(info.get("total", 0)) and economy.amount("wood") <= 0:
+		return "Cutting the wood by hand"
 	# Counted in the store but none to pick up yet (in a hauler's hands).
 	var construction := town.construction
 	if construction:

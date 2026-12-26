@@ -823,7 +823,7 @@ func card(title: String, sub: String, secs := 3.0, clear := true) -> void:
 	var tin := create_tween().set_parallel()
 	tin.tween_property(_title, "modulate:a", 1.0, 0.8)
 	tin.tween_property(_sub, "modulate:a", 0.75, 0.8).set_delay(0.5)
-	await get_tree().create_timer(secs + 1.3).timeout
+	await get_tree().create_timer(secs + 1.3, false).timeout
 	if not clear:
 		return
 	var tout := create_tween()

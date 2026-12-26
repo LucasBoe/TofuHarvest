@@ -330,7 +330,7 @@ func clang(pos: Vector2) -> void:
 	p.play()
 	var n := _clang_n
 	p.set_meta("clang", n)
-	get_tree().create_timer(CLANG_LEN).timeout.connect(func() -> void:
+	get_tree().create_timer(CLANG_LEN, false).timeout.connect(func() -> void:
 		# (unless it rang again since, or the level is gone meanwhile)
 		if is_instance_valid(p) and int(p.get_meta("clang", -1)) == n:
 			p.stop())

@@ -149,6 +149,7 @@ const OUT := {
 	"wood": ["charcoal", "the fire burns down"],
 	"tools": ["tools", "work at half speed"],
 	"ore": ["tools", "no new tools"],
+	"turf": ["tools", "the forge goes cold"],
 	"bows": ["bows", "no new archers"],
 	"shields": ["shields", "no new shield-bearers"],
 	"battle_axes": ["battle_axes", "no new axemen"],
@@ -384,7 +385,7 @@ func _update_flows() -> void:
 		for a: String in by_most:
 			if float(worn[a]) >= WORN_MIN:
 				rows += "\n{%s}%s %s" % [_activity_icon(a), a, _colored(_rounded_down(-float(worn[a])), UIPalette.XP)]
-		var tip := "{%s}%s: %d" % [ICON_FILE.get(r, r), r.capitalize(), economy.amount(r)]
+		var tip := "{%s}%s: %d" % [ICON_FILE.get(r, r), Economy.good_name(r).capitalize(), economy.amount(r)]
 		if rows != "":
 			var net_text := _rounded_down(net_f) if not worn.is_empty() else "%s%d" % ["+" if net > 0 else "", net]
 			var way := net_f if not worn.is_empty() else float(net)
@@ -701,7 +702,7 @@ func _add_entry(resource: String, icon_name := "") -> Dictionary:
 	var box := TooltipEntry.new()
 	box.bar = self
 	box.add_theme_constant_override("separation", 3)
-	box.tooltip_text = "{%s}%s" % [ICON_FILE.get(resource, resource) if icon_name == "" else icon_name, resource.capitalize()]
+	box.tooltip_text = "{%s}%s" % [ICON_FILE.get(resource, resource) if icon_name == "" else icon_name, Economy.good_name(resource).capitalize()]
 	box.mouse_filter = Control.MOUSE_FILTER_PASS
 	var h := PanelContainer.new()
 	h.theme_type_variation = "IconSlot"

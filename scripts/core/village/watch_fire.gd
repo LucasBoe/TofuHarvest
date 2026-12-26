@@ -113,7 +113,7 @@ func burning() -> bool:
 func go_out(delay := 0.0) -> void:
 	lit = false
 	if delay > 0.0:
-		await get_tree().create_timer(delay).timeout
+		await get_tree().create_timer(delay, false).timeout
 		if lit:
 			return # (lit again meanwhile)
 	_want = 0.0

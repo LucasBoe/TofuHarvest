@@ -5,7 +5,7 @@ render_mode unshaded, cull_back, fog_disabled;
 // into a slope) drop out of the silhouette. Black counts as "outside" in
 // outline.gdshader. Cuts the same round holes as terrain.gdshader.
 
-uniform vec3 holes[4];
+uniform vec3 holes[12];
 
 varying vec3 world_pos;
 
@@ -14,8 +14,11 @@ void vertex() {
 }
 
 void fragment() {
-	for (int i = 0; i < 4; i++) {
-		if (holes[i].z > 0.0 && distance(world_pos.xz, holes[i].xy) < holes[i].z) {
+	for (int i = 0; i < 12; i++) {
+		if (holes[i].z <= 0.0) {
+			break; // (they fill up from the first)
+		}
+		if (distance(world_pos.xz, holes[i].xy) < holes[i].z) {
 			discard;
 		}
 	}

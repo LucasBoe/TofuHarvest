@@ -15,6 +15,10 @@ uniform float town_mirror = 0.0;   // reflections (0 none)
 // sun as under the Bog's overcast sky.
 uniform vec3 tint = vec3(1.0);
 uniform float sheen = 0.25;
+// Red with iron (g; VegetationMasks.paint_iron), over its own square.
+uniform sampler2D iron_map : filter_linear, repeat_disable, hint_default_black;
+uniform vec2 iron_origin;
+uniform float iron_size = 1.0;
 // Round the lake town at night (TownLife): its lanterns' and windows' light,
 // broken warm strokes mirrored on the ripples and a soft spill. lamp_map:
 // R lanterns, G windows (points), B and A their spill.
@@ -87,7 +91,9 @@ void fragment() {
 	float ran_v = dot(world_pos.xz, TOWN_DOWN) - TIME * DRIFT;
 	float ran_u = floor(dot(world_pos.xz, vec2(TOWN_DOWN.y, -TOWN_DOWN.x)) / PIXEL) * PIXEL;
 	float crest = level_dashes(ran_u, ran_v, RIPPLE) * 0.75 * smoothstep(0.10, 0.38, depth);
-	vec3 col = mix(peat, vec3(0.21, 0.25, 0.255), cloud * 0.13 + crest * 0.37);
+	float iron = px_band(texture(iron_map, (q - iron_origin) / iron_size).g, 6.0);
+	peat = mix(peat, mix(vec3(0.27, 0.095, 0.040), vec3(0.20, 0.070, 0.035), d), iron * 0.9);
+	vec3 col = mix(peat, mix(vec3(0.21, 0.25, 0.255), vec3(0.40, 0.23, 0.15), iron), cloud * 0.13 + crest * 0.37);
 	// The swell's near sides lighter, its troughs darker, in flat steps.
 	col *= 1.0 + 0.16 * (px_band(swell(tu, tv) * 0.5 + 0.5 + (r - 0.5) * 0.2, 3.0) - 0.5)
 		* smoothstep(0.15, 0.5, depth);

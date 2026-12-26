@@ -412,7 +412,7 @@ func _on_damaged(pos: Vector2) -> void:
 		if w.pos.distance_to(pos) > 0.01:
 			continue
 		if not _hid.has(w) or _fled.has(w):
-			_fled[w] = Time.get_ticks_msec() / 1000.0
+			_fled[w] = PauseMenu.play_time()
 		if w.state == Villagers.St.TO_STORY:
 			w.story_pace = maxf(w.story_pace, HURT_PACE) # (already on the way: the faster)
 		if _hid.has(w) or circle and circle._folk.has(w) or not vg._about(w) or not _can_run(w):
@@ -444,7 +444,7 @@ func _settle(vg: Villagers) -> void:
 			_quiet.erase(w)
 			_belled.erase(w)
 			_out(vg, w)
-	var now := Time.get_ticks_msec() / 1000.0
+	var now := PauseMenu.play_time()
 	for w: Villagers.Worker in _fled.keys():
 		if not _hid.has(w) or not vg.has_worker(w):
 			_fled.erase(w)

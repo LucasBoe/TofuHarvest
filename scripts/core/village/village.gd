@@ -3192,7 +3192,7 @@ func _fit_pit(node: MeshInstance3D) -> void:
 ## Holes for the terrain shader's fixed array (unused ones zero).
 func terrain_holes() -> PackedVector3Array:
 	var out := holes.duplicate()
-	out.resize(4)
+	out.resize(12)
 	return out
 
 

@@ -24,6 +24,11 @@ extends Node
 ## `tree_felled`) and only then start bringing the materials - nothing falls
 ## on a building going up.
 ##
+## A settlement's first woodcamp, and the carpenter's workshop it needs near,
+## can always be built (by_hand): with no wood in the store its helpers cut
+## it by hand off the trees nearby - else a store run dry before a woodcamp
+## stood would end all building for good.
+##
 ## The model goes up piece by piece (BuildingGen build timeline, shown with
 ## the `build_progress` instance parameter, which only the sites' material
 ## has: BuildingGen.site_material, worn until the building stands): each unit hammered in moves the
@@ -642,20 +647,27 @@ func repair_info(b: PlacedBuilding) -> Dictionary:
 
 # --- a fire's wood (ForwardFires) --------------------------------------
 
-## Orders `wood` units carried to standing building `b` (a fire out in the
+## Orders `n` units of `fuel` (wood or peat) carried to standing building `b` (a fire out in the
 ## wild), with the repairs, before anything new is built; each one set down
 ## there goes on the fire at once (`told`: Site.feed) - no pile, no
 ## carpenter. more_repair orders more, drop_repair calls it off.
-func start_feed(b: PlacedBuilding, wood: int, told: Callable) -> Site:
+func start_feed(b: PlacedBuilding, n: int, told: Callable, fuel := "wood") -> Site:
 	var s := Site.new()
 	s.building = b
 	s.mends = true
 	s.feed = told
+	s.stuff = fuel
 	s.door = Villagers._door(b)
 	s.spots = _work_spots(b.footprint, s.door)
 	_sites.insert(_mend_at(), s)
-	more_repair(s, wood)
+	more_repair(s, n)
 	return s
+
+
+## What is still to be fetched for feed site `s` is `fuel` from now on.
+func set_fuel(s: Site, fuel: String) -> void:
+	s.stuff = fuel
+	s.todo.fill(fuel)
 
 
 ## Units still on their way to feed site `s` (ordered, not set down yet).
@@ -824,7 +836,7 @@ func take_task(economy: Economy, from := Vector2.ZERO, fell := true, only: Site 
 		if s.felling > 0:
 			continue # the materials come once the ground is clear
 		for i in s.todo.size():
-			if in_stock(economy, s.todo[i]):
+			if in_stock(economy, s.todo[i]) or by_hand(economy, s, s.todo[i]):
 				var res := s.todo[i]
 				s.todo.remove_at(i)
 				return [s, res]
@@ -890,9 +902,31 @@ func has_task(economy: Economy, fell := true) -> bool:
 		if s.felling > 0:
 			continue
 		for res in s.todo:
-			if in_stock(economy, res):
+			if in_stock(economy, res) or by_hand(economy, s, res):
 				return true
 	return false
+
+
+## Is a unit of `res` for site `s` cut by hand (Villagers._cut_by_hand)? The
+## wood for a settlement's first of each of HAND_BUILT, with none left in the
+## store.
+func by_hand(economy: Economy, s: Site, res: String) -> bool:
+	return res == "wood" and economy != null and economy.amount("wood") <= 0 and _hand_built(s)
+
+
+## No wood comes in without these two.
+const HAND_BUILT: Array[String] = ["carpenter", "woodcamp"]
+
+
+## The first of its kind (HAND_BUILT) going up in its settlement.
+func _hand_built(s: Site) -> bool:
+	return not s.mends and not s.wall and not s.kept and HAND_BUILT.has(s.building.def_id) \
+		and village != null and is_first_of(s.building.def_id, village.buildings, s.building.town)
+
+
+## Whether settlement `town_id` has no building `id` standing among `standing`.
+static func is_first_of(id: String, standing: Array[PlacedBuilding], town_id: int) -> bool:
+	return not standing.any(func(b: PlacedBuilding) -> bool: return b.def_id == id and b.town == town_id)
 
 
 ## Can a helper fetch a unit of `res` now? (to_hand, else the stock's count.)
@@ -1064,7 +1098,7 @@ func _info(b: PlacedBuilding, repair: bool) -> Dictionary:
 		if s.building == b and s.repair.is_valid() == repair and not s.feed.is_valid():
 			return {"delivered": s.delivered, "built": s.built, "total": s.total,
 				"todo": s.todo.duplicate(), "trees": s.fell.size() + s.felling, "taken": s.taken.size(),
-				"kept": s.kept, "mends": s.mends, "stuff": s.stuff}
+				"kept": s.kept, "mends": s.mends, "stuff": s.stuff, "hand_built": _hand_built(s)}
 	return {}
 
 

@@ -11,6 +11,9 @@ extends Node3D
 ## 0 outside, lightly blurred so the dithered edge rounds off) is read by the
 ## HeatShade screen pass, which darkens everything outside the heat. `emphasis`
 ## (H, or hovering the fire) deepens the contrast.
+##
+## A settlement's fire long out of fuel (Hearth.shrunk) heats its own cell
+## alone (dim): the cells round it go dark one by one, and light up again so.
 
 enum Level { COLD, MILD, WARM, HOT, SOURCE }
 const LEVEL_NAMES := {
@@ -32,6 +35,15 @@ var levels: Dictionary = {}
 var lone: Dictionary = {}
 ## The levels the settlements' fires give alone (build, add_source).
 var _base: Dictionary = {}
+## What each settlement's fire heats when it burns: its cell -> {cell id ->
+## level}; those shrunk to their own cell (dim).
+var _given: Dictionary = {}
+var _dimmed: Dictionary = {}
+## Cells whose heat is to be settled anew, one every DIM_STEP s (dim).
+var _todo: Array[int] = []
+var _todo_in := 0.0
+var _gen: LandGenerator
+const DIM_STEP := 0.5
 ## The field before the blur, and as the texture holds it (set_lone
 ## patches both round one cell); the blur's radius in texels.
 var _raw := PackedFloat32Array()
@@ -47,6 +59,9 @@ func build(gen: LandGenerator, source_cell: int) -> void:
 	levels.clear()
 	_base.clear()
 	lone.clear()
+	_given.clear()
+	_dimmed.clear()
+	_todo.clear()
 	for c in gen.cells:
 		c.heat = Level.COLD
 	if source_cell >= 0:
@@ -75,6 +90,49 @@ func set_lone(gen: LandGenerator, cell_id: int, on: bool) -> void:
 		_patch(gen, cell_id)
 
 
+## The fire on cell `source` shrinks to its own cell (`on`), or lights all it
+## did again: the cells farthest out go dark first, the nearest light up first.
+func dim(gen: LandGenerator, source: int, on: bool) -> void:
+	if on == _dimmed.has(source) or not _given.has(source):
+		return
+	if on:
+		_dimmed[source] = true
+	else:
+		_dimmed.erase(source)
+	_gen = gen
+	var given: Dictionary = _given[source]
+	var ids: Array = given.keys()
+	ids.erase(source)
+	ids.sort_custom(func(a: int, b: int) -> bool:
+		return given[a] < given[b] if on else given[a] > given[b])
+	for id: int in ids:
+		_todo.erase(id)
+		_todo.append(id)
+
+
+## Cell `id`'s heat as the settlements' fires give it now (dim), or a small
+## fire of its own.
+func _settle_cell(id: int) -> void:
+	var lvl: int = Level.COLD
+	for source: int in _given:
+		if id == source or not _dimmed.has(source):
+			lvl = maxi(lvl, int(_given[source].get(id, Level.COLD)))
+	if lvl == Level.COLD:
+		_base.erase(id)
+	else:
+		_base[id] = lvl
+	if lone.has(id):
+		lvl = Level.SOURCE
+	var was := levels.has(id)
+	if lvl == Level.COLD:
+		levels.erase(id)
+	else:
+		levels[id] = lvl
+	_gen.cells[id].heat = lvl
+	if was != levels.has(id):
+		_patch(_gen, id)
+
+
 ## One more fire (a settlement that joined) heats the cells round it.
 func add_source(gen: LandGenerator, source_cell: int) -> void:
 	if source_cell >= 0:
@@ -94,8 +152,11 @@ func _spread(gen: LandGenerator, source_cell: int) -> void:
 			if not dist.has(nb) and gen.cells[nb].playable:
 				dist[nb] = dist[cur] + 1
 				frontier.append(nb)
+	var given := {}
+	_given[source_cell] = given
 	for id: int in dist:
 		var lvl: int = Level.SOURCE if dist[id] == 0 else Level.HOT - (dist[id] - 1)
+		given[id] = lvl
 		if lvl > int(_base.get(id, Level.COLD)):
 			_base[id] = lvl
 		if lvl > int(levels.get(id, Level.COLD)):
@@ -239,4 +300,9 @@ static func level_name(level: int) -> String:
 
 
 func _process(delta: float) -> void:
+	if not _todo.is_empty():
+		_todo_in -= delta
+		if _todo_in <= 0.0:
+			_todo_in = DIM_STEP
+			_settle_cell(_todo.pop_front())
 	emphasis_strength = lerpf(emphasis_strength, 1.0 if emphasis else 0.0, 1.0 - exp(-8.0 * delta))

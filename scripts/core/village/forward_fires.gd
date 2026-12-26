@@ -11,7 +11,8 @@ extends Node
 ##          Miregrubs keep out of it, people standing in it are safe from
 ##          Stingers, the Mireworm minds it (it reads the WatchFire);
 ##          Badgehorns walk into fire (the user's rule).
-##   wood   a night burns NIGHT_WOOD (one as it is lit at dusk, one about
+##   wood   or peat, whichever its settlement has more of (Villagers.next_fuel).
+##          A night burns NIGHT_WOOD (one as it is lit at dusk, one about
 ##          midnight); it holds that much (HOLDS) and comes with its first
 ##          night's. By day helpers carry what it lacks from its settlement's
 ##          stock (Construction.start_feed). With none left it goes out, its
@@ -23,7 +24,7 @@ extends Node
 ## Console: `firewood [n]` sets every forward fire's wood (dev).
 
 const ID := "campfire"
-## Wood a night burns, and what it holds (one night's).
+## Wood (or peat) a night burns, and what it holds (one night's).
 const NIGHT_WOOD := 2
 const HOLDS := 2
 ## Lit at dusk, a little before the Stingers rise (Monsters.RISE_AT 0.70);
@@ -214,19 +215,26 @@ func _show(f: Fire, how: String) -> void:
 			f.flame.go_out()
 
 
-## By day: the wood it lacks for tonight ordered carried to it.
+## By day: the fuel it lacks for tonight ordered carried to it (wood or peat;
+## what is still to be fetched changes over if the store runs out of it).
 func _order(f: Fire) -> void:
-	var c := map.town_of(f.building).construction
+	var town := map.town_of(f.building)
+	var c := town.construction
 	if c == null:
 		return
 	var alive := f.feed != null and c.alive(f.feed)
 	var short := HOLDS - f.wood - (c.feed_coming(f.feed) if alive else 0)
+	if alive and not f.feed.todo.is_empty() and town.economy.amount(f.feed.stuff) <= 0:
+		var other := town.villagers.next_fuel()
+		if other != "" and other != f.feed.stuff:
+			c.set_fuel(f.feed, other)
 	if short <= 0:
 		return
 	if alive:
 		c.more_repair(f.feed, short)
 	else:
-		f.feed = c.start_feed(f.building, short, func(_res: String) -> void: f.wood += 1)
+		f.feed = c.start_feed(f.building, short, func(_res: String) -> void: f.wood += 1,
+				Economy.PEAT if town.villagers.next_fuel() == Economy.PEAT else "wood")
 
 
 ## Wood on its way to `f` (ordered, not there yet).
@@ -242,28 +250,28 @@ func rows_for(b: PlacedBuilding) -> Array:
 		return []
 	var dn: DayNightCycle = level.get("day_night")
 	var night := dn != null and night_at(dn.time_of_day)
-	var out: Array = [["row", "Wood", "%d / %d" % [f.wood, HOLDS], "wood"]]
+	var out: Array = [["row", "Fuel", "%d / %d" % [f.wood, HOLDS], "wood"]]
 	if night:
 		if f.lit:
 			out.append(["note", "Burning: its light keeps the beasts off its cell."])
 			if f.wood == 0 and f.burn < PER_WOOD * 0.5:
-				out.append(["warn", "Out of wood soon"])
+				out.append(["warn", "Out of fuel soon"])
 			elif f.wood == 0:
-				out.append(["note", "Its last wood is on - it goes out in the night."])
+				out.append(["note", "Its last fuel is on - it goes out in the night."])
 		else:
-			out.append(["warn", "Out - no wood"])
-			out.append(["note", "It burns again once wood is brought."])
+			out.append(["warn", "Out - no fuel"])
+			out.append(["note", "It burns again once wood or peat is brought."])
 	elif f.wood >= NIGHT_WOOD:
-		out.append(["note", "Wood for tonight."])
+		out.append(["note", "Fuel for tonight."])
 	else:
-		out.append(["warn", "Not enough wood for tonight" if f.wood > 0 else "No wood for tonight"])
+		out.append(["warn", "Not enough fuel for tonight" if f.wood > 0 else "No fuel for tonight"])
 		var coming := _coming(f)
 		var town := map.town_of(b)
-		if coming > 0 and town.economy and town.economy.amount("wood") <= 0:
-			out.append(["note", "Needs %d wood - none in store." % coming])
+		if coming > 0 and town.economy and town.economy.amount("wood") + town.economy.amount(Economy.PEAT) <= 0:
+			out.append(["note", "Needs %d wood or peat - none in store." % coming])
 		elif coming > 0:
-			out.append(["note", "Helpers are bringing %d wood." % coming])
-	out.append(["note", "Burns %d wood a night; helpers bring it by day." % NIGHT_WOOD])
+			out.append(["note", "Helpers are bringing %d %s." % [coming, Economy.good_name(f.feed.stuff)]])
+	out.append(["note", "Burns %d wood or peat a night; helpers bring it by day." % NIGHT_WOOD])
 	return out
 
 

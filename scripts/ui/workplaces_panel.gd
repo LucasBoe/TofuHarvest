@@ -136,7 +136,7 @@ func _spec() -> Array:
 		elif r.title == "Helper":
 			last.append(_row("@", "Helpers" if r.who.size() > 1 else "Helper", null, r.who))
 		else:
-			last.push_front(_row("@" + r.craft, r.title, null, r.who, ["no workplace", false]))
+			last.push_front(_row("@" + r.craft, r.title, null, r.who, ["no workplace", false] if r.craft != "" else []))
 	var places: Array = Array(town.buildings()).filter(func(b: PlacedBuilding) -> bool:
 		return is_instance_valid(b.node) and (Villagers.STAFF.has(b.def_id) or staffed.has(b)))
 	places.sort_custom(func(a: PlacedBuilding, b: PlacedBuilding) -> bool:

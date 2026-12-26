@@ -25,7 +25,8 @@ uniform vec2 biome_origin = vec2(0.0);
 uniform float biome_size = 1.0;
 // Second mask: r = lush forest, g = swamp.
 uniform sampler2D biome2 : filter_linear, repeat_disable;
-// Cleared forests' old dark floor, fading out (r; LandGenerator.scar_at).
+// Cleared forests' old dark floor, fading out (r; LandGenerator.scar_at);
+// g: how red the bogs and waters are with iron (VegetationMasks.paint_iron).
 uniform sampler2D scar : filter_linear, repeat_disable, hint_default_black;
 uniform sampler2D cliff_apron : filter_linear, repeat_disable, hint_default_black;
 // How far toward the forest floor a scar darkens the meadow.
@@ -129,7 +130,9 @@ vec4 terrain_ground(vec3 world_pos, vec3 world_nrm, float foot) {
 	col = mix(col, floor_col, px_mask(b.r, 0.45, r));
 	// A forest felled to its last tree, meadow now: still a shade of its
 	// dark floor, in dithered patches that shrink as it fades.
-	float scar_v = texture(scar, (xz - biome_origin) / biome_size).r;
+	vec2 scar_iron = texture(scar, (xz - biome_origin) / biome_size).rg;
+	float scar_v = scar_iron.r;
+	float iron = scar_iron.g;
 	col = mix(col, floor_col, px_mask(scar_v, 0.4, r) * SCAR_SHADE);
 	vec4 b2 = texture(biome2, (xz - biome_origin) / biome_size);
 	// Lush forest floor: mossy, brighter green with leaf litter.
@@ -139,6 +142,9 @@ vec4 terrain_ground(vec3 world_pos, vec3 world_nrm, float foot) {
 	float sw = px_band(smoothstep(0.05, 0.9, b2.g + (r - 0.5) * 0.3), 4.0);
 	vec3 bog_base = highland ? mix(vec3(0.21, 0.17, 0.13), vec3(0.29, 0.27, 0.17), px_band(m1, 4.0)) : swamp_mud;
 	vec3 bog = bog_base * (0.9 + floor(r2 * 3.0) * 0.06);
+	// Iron in the bog: rust in the mud, in patches (pools below run red).
+	vec3 rust = vec3(0.235, 0.145, 0.085) * (0.88 + floor(r2 * 3.0) * 0.08);
+	bog = mix(bog, rust, px_mask(iron + (m2 - 0.5) * 0.9, 0.62, r) * 0.5);
 	col = mix(col, bog, sw);
 	// Trampled footpaths: worn earth with tufts left at the edges.
 	// Trampled yards and footpaths: bare brown earth, tufts at the edges.
@@ -146,13 +152,17 @@ vec4 terrain_ground(vec3 world_pos, vec3 world_nrm, float foot) {
 	// Many small pools between the hummocks: dark water, a lighter rim.
 	// Larger, calm pools with clean edges (light dither only).
 	float pools = fbm(xz * 0.5 + 17.0) + fbm(xz * 1.4) * 0.12;
-	float pool_edge = 0.68 - sw * 0.05;
+	float pool_edge = 0.68 - sw * 0.05 - iron * 0.04;
 	float in_pool = step(pool_edge + (r - 0.5) * 0.08, pools) * step(0.33, sw);
 	float rim = step(pool_edge - 0.03 + (r - 0.5) * 0.04, pools) * step(0.33, sw) * (1.0 - in_pool);
-	col = mix(col, mud_color * 0.75, rim * 0.8);
+	col = mix(col, mix(mud_color * 0.75, rust * 1.25, iron), rim * 0.8);
 	// Still water: calm slate with a soft band of reflected sky (no speckle).
 	// Reflected sky in soft bands, brighter toward the far (upper) side.
 	vec3 pw = swamp_water * (0.92 + px_band(fbm(xz * 1.4 + 51.0), 3.0) * 0.3);
+	// Red with iron, a dull skin like oil on it here and there.
+	vec3 red_water = vec3(0.245, 0.128, 0.088) * (0.82 + px_band(fbm(xz * 1.4 + 51.0), 3.0) * 0.36);
+	red_water = mix(red_water, vec3(0.30, 0.215, 0.175), step(0.60, fbm(xz * vec2(0.8, 1.9) + 77.0)) * 0.45);
+	pw = mix(pw, red_water, px_band(iron, 6.0));
 	col = mix(col, pw, in_pool);
 	// Golden fields: irregular clumps of stubble and soil, no straight rows.
 	float st = fbm(xz * 0.9 + 41.0) + fbm(xz * 2.3) * 0.3;
@@ -172,6 +182,7 @@ vec4 terrain_ground(vec3 world_pos, vec3 world_nrm, float foot) {
 	col = mix(col, slope_col, px_mask(1.0 - up, 0.26, r) * 0.85);
 	// River banks / shores: dark, damp mud-green instead of pale pebbles.
 	vec3 bank = mix(swamp_mud, forest_floor, 0.5) * (0.92 + floor(r2 * 3.0) * 0.05);
+	bank = mix(bank, rust, iron * 0.7);
 	col = mix(col, bank, px_mask(b2.a, 0.5, r) * 0.8);
 	if (highland) {
 		float heather = smoothstep(0.46, 0.69, fbm(xz * 0.62 + 22.0));
@@ -301,7 +312,7 @@ vec4 terrain_ground(vec3 world_pos, vec3 world_nrm, float foot) {
 	}
 	// Mud band at the water line.
 	float above_mud = step(water_level + 0.25 + r * 0.15, world_pos.y);
-	col = mix(col, mud_color * 0.8, 1.0 - above_mud);
+	col = mix(col, mix(mud_color * 0.8, rust, iron * 0.7), 1.0 - above_mud);
 
 	return vec4(col, rock * above_mud);
 }

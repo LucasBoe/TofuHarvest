@@ -423,7 +423,7 @@ func _strike(f: Foe) -> void:
 	p.face_toward(f.fig.map_position())
 	p.play("attack", STRIKE_FPS)
 	_play(_whoosh, -12.0, randf_range(1.0, 1.2))
-	await get_tree().create_timer(STRIKE_LAND).timeout
+	await get_tree().create_timer(STRIKE_LAND, false).timeout
 	if over or f.state == DOWN or _dist(f) > REACH + 0.35 or not _clear(f):
 		return
 	if f.busy:
@@ -677,7 +677,7 @@ func _stab(f: Foe) -> void:
 	if next:
 		_attacker = next
 		next.circled = false
-	await get_tree().create_timer(0.15).timeout
+	await get_tree().create_timer(0.15, false).timeout
 	if f.state in [STAGGERED, RETREAT] and f.fig.pose == "attack":
 		f.fig.pose_frame("attack", 3)
 
@@ -947,7 +947,7 @@ func _flash_at(s: Sprite3D, at: Vector3, secs: float) -> void:
 	s.global_position = at
 	s.flip_h = not s.flip_h
 	s.visible = true
-	await get_tree().create_timer(secs, true, false, true).timeout
+	await get_tree().create_timer(secs, false, false, true).timeout
 	s.visible = false
 
 

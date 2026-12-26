@@ -6,10 +6,30 @@ extends CanvasLayer
 ## level sliders (add_slider) and on/off options (add_toggle), which are saved
 ## in user://settings.cfg and applied again on the next start. Esc goes back from Settings, then
 ## resumes.
+##
+## Nothing is saved yet: what would throw the running game away (Chronicle,
+## Quit, the levels' key for a new map) asks first, with what is lost
+## (`loses`, ask).
 
 const SAVE_PATH := "user://settings.cfg"
 const SECTION := "display"
 const DIM := Color(0.02, 0.015, 0.015, 0.6)
+
+## What leaving now throws away, in a few words (-> String; "" or unset:
+## nothing, no question). The level sets it (Level.leaving_loses).
+var loses: Callable
+
+## The question's page (ask), its words, its yes and what that does; asked
+## from play, not from the menu: a no goes back there.
+var _ask_page: VBoxContainer
+var _ask_text: Label
+var _ask_yes: Button
+var _on_yes: Callable
+var _from_play := false
+## The clock while the tree stood paused behind the menu (play_time): s in
+## all, and since when now (-1: it runs).
+static var _stood := 0.0
+static var _stopped_at := -1.0
 
 var _main_page: VBoxContainer
 var _settings_page: VBoxContainer
@@ -48,8 +68,16 @@ func _init() -> void:
 	box.add_child(_main_page)
 	_add_button(_main_page, "Resume", close)
 	_add_button(_main_page, "Settings", _show_settings.bind(true))
-	_add_button(_main_page, "Chronicle", Campaign.open_book)
-	_add_button(_main_page, "Quit", func() -> void: get_tree().quit())
+	_add_button(_main_page, "Chronicle", ask.bind("Chronicle", "Leave", Campaign.open_book))
+	_add_button(_main_page, "Quit", ask.bind("Quit", "Quit", func() -> void: get_tree().quit()))
+	_ask_page = VBoxContainer.new()
+	_ask_page.add_theme_constant_override("separation", 3)
+	box.add_child(_ask_page)
+	_ask_text = Label.new()
+	_ask_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ask_page.add_child(_ask_text)
+	_ask_yes = _add_button(_ask_page, "", func() -> void: _on_yes.call())
+	_add_button(_ask_page, "Stay", _stay)
 	_settings_page = VBoxContainer.new()
 	_settings_page.add_theme_constant_override("separation", 3)
 	box.add_child(_settings_page)
@@ -72,11 +100,62 @@ func open() -> void:
 	# (Paused, the controls don't set the cursor: hidden in a cutscene, it
 	# comes back here; they hide it again once play goes on.)
 	PixelCursor.show(&"pointer")
+	if get_tree().paused and _stopped_at < 0.0:
+		_stopped_at = _real_time()
 
 
 func close() -> void:
 	visible = false
 	get_tree().paused = false
+	_clock_on()
+
+
+## Asks before `yes` is done, with what it throws away (`loses`; nothing:
+## done at once). `title` heads the page, `yes_text` is the button that does
+## it; the other stays: back to the menu, or to play if it was asked there.
+func ask(title: String, yes_text: String, yes: Callable) -> void:
+	var text: String = loses.call() if loses.is_valid() else ""
+	if text == "":
+		yes.call()
+		return
+	_from_play = not visible
+	if _from_play:
+		open()
+	_ask_text.text = text
+	_ask_yes.text = yes_text
+	_on_yes = yes
+	_main_page.visible = false
+	_ask_page.visible = true
+	_title.text = title
+
+
+func _stay() -> void:
+	if _from_play:
+		close()
+	else:
+		_show_settings(false)
+
+
+## Seconds on the real clock (whatever the game's speed), less those the
+## game stood still behind this menu: what a story times by it doesn't run
+## on while it is open.
+static func play_time() -> float:
+	return (_stopped_at if _stopped_at >= 0.0 else _real_time()) - _stood
+
+
+static func _real_time() -> float:
+	return Time.get_ticks_msec() / 1000.0
+
+
+static func _clock_on() -> void:
+	if _stopped_at >= 0.0:
+		_stood += _real_time() - _stopped_at
+		_stopped_at = -1.0
+
+
+## (Left with the menu open: another scene follows.)
+func _exit_tree() -> void:
+	_clock_on()
 
 
 ## A setting: a 0..1 level under `key` in `section`, shown as a slider with
@@ -194,7 +273,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	var k := event as InputEventKey
 	if k and k.pressed and not k.echo and k.physical_keycode == KEY_ESCAPE:
-		if _settings_page.visible:
+		if _ask_page.visible:
+			_stay()
+		elif _settings_page.visible:
 			_show_settings(false)
 		else:
 			close()
@@ -202,15 +283,17 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _show_settings(on: bool) -> void:
+	_ask_page.visible = false
 	_settings_page.visible = on
 	_dim.color = DIM
 	_main_page.visible = not on
 	_title.text = "Settings" if on else "Paused"
 
 
-func _add_button(page: Control, text: String, pressed: Callable) -> void:
+func _add_button(page: Control, text: String, pressed: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE
 	b.pressed.connect(pressed)
 	page.add_child(b)
+	return b

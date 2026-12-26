@@ -128,6 +128,10 @@ func _night_goal() -> void:
 	opening.hud.urgent(NIGHT_GOAL if out and opening.home and not opening.night_shown() else "")
 
 
+func leaving_loses() -> String:
+	return "This chapter will start over." if opening != null else super()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	var k := event as InputEventKey
 	if opening and k and k.physical_keycode == KEY_N:

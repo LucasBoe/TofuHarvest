@@ -1008,9 +1008,9 @@ func _tower() -> void:
 	_shot("out", 2.0)
 	await _wait(4.5) # (one after the other, out of the door)
 	_meet_keeper()
-	var late := Time.get_ticks_msec() + 12000
+	var late := PauseMenu.play_time() + 12.0
 	while _there(_keeper) and _flat(_keeper.sprite().global_position).distance_to(_me()) > 4.0 \
-			and Time.get_ticks_msec() < late:
+			and PauseMenu.play_time() < late:
 		await get_tree().process_frame
 	await talk.take_floor()
 	await _come_near([_veit] + _men)
@@ -1270,7 +1270,7 @@ var _telling := false
 
 ## Says once what the open stage is about (NEXT).
 func _tell_next(t: Settlement) -> void:
-	var now := Time.get_ticks_msec() / 1000.0
+	var now := PauseMenu.play_time()
 	if _stage != _next:
 		_next = _stage
 		_next_since = now
@@ -1846,7 +1846,7 @@ static func _flat(p: Vector3) -> Vector2:
 
 
 func _wait(secs: float) -> void:
-	await get_tree().create_timer(secs).timeout
+	await get_tree().create_timer(secs, false).timeout
 
 
 ## Could the player see a beast at `p`? With room to spare round the view: a
@@ -1930,7 +1930,7 @@ func _shot(what: String, secs := 0.0) -> void:
 		return
 	_shots += 1
 	var path := "%s/%02d_%s.png" % [level.args.film, _shots, what]
-	await get_tree().create_timer(maxf(secs, 0.12)).timeout
+	await get_tree().create_timer(maxf(secs, 0.12), false).timeout
 	RenderingServer.force_draw() # (covered windows are not drawn by themselves)
 	get_viewport().get_texture().get_image().save_png(path)
 	print("FILM %s t=%.3f at %s" % [what, level.day_night.time_of_day, _me()])
