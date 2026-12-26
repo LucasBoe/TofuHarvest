@@ -44,6 +44,9 @@ void vertex() {
 	v_alpha = COLOR.a; // lifetime fade from the color ramp
 	v_age = INSTANCE_CUSTOM.y; // normalized particle lifetime
 	v_pick = INSTANCE_CUSTOM.z; // per-particle random (anim offset)
+	if (amount * v_alpha <= 0.0) {
+		VERTEX = vec3(0.0); // (nothing to see: no pixels to shade)
+	}
 }
 
 void fragment() {
@@ -57,16 +60,21 @@ void fragment() {
 	vec4 m = mix(mist_sample(uv, floor(frame), flip),
 		mist_sample(uv, min(floor(frame) + 1.0, 8.0), flip), fract(frame));
 
+	// Thin out where the wisp meets the ground (no hard cut lines).
+	float depth = texture(depth_tex, SCREEN_UV).r;
+	vec4 vp = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+	float soft = clamp((-vp.z / vp.w + VERTEX.z) / soft_distance, 0.0, 1.0);
+	// Too thin for the lowest band even uneroded (the empty rim, much of each
+	// quad, and where it meets the ground): spared the noise.
+	if (m.a * soft * density_steps < 0.49) {
+		discard;
+	}
+
 	// Slow erosion drifting through the wisp.
 	vec2 q = uv * vec2(6.0, 3.0) + v_pick * 37.0;
 	float e = mist_vnoise(q - vec2(TIME * erosion_speed, 0.0)) * 0.6
 		+ mist_vnoise(q * 2.3 + 4.1 - vec2(TIME * erosion_speed * 1.8, 0.0)) * 0.4;
 	float dens = m.a * mix(1.0, smoothstep(0.15, 0.6, e + 0.15), erosion);
-
-	// Thin out where the wisp meets the ground (no hard cut lines).
-	float depth = texture(depth_tex, SCREEN_UV).r;
-	vec4 vp = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
-	float soft = clamp((-vp.z / vp.w + VERTEX.z) / soft_distance, 0.0, 1.0);
 
 	float density = floor(clamp(dens * soft, 0.0, 1.0) * density_steps + 0.5) / density_steps;
 	// Keep time-of-day and lifetime fades continuous so bands do not pop.

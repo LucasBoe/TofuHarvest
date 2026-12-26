@@ -68,9 +68,20 @@ const BOOK := {
 	"fighter": {"way": "look", "often": 1.0, "after": 3, "arms": 1, "wants": ["foods", "peace"], "looks": [[]]},
 	"comrades": {"way": "stay", "often": 0.5, "once": true, "after": 6, "arms": 2, "looks": [[], []]},
 	"sworn": {"way": "stay", "often": 0.6, "once": true, "after": 2, "arms": 1, "looks": [[]]},
+	"young": {"way": "stay", "often": 0.9, "once": true, "looks": [["7a5636", "c8a060"]]},
+	"old": {"way": "stay", "often": 0.8, "once": true, "after": 4, "looks": [["4e5a5a", "b8b0a0"]]},
+	"widow": {"way": "take", "often": 0.6, "once": true, "after": 3, "arms": 1, "brings": true, "looks": [["3e3a38", "8a5a30"]]},
+	"challenger": {"way": "stay", "often": 0.8, "after": 4, "arms": 1, "looks": [[]]},
+	"hunter": {"way": "take", "often": 0.7, "after": 5, "arms": 1, "looks": [[]]},
+	"mail": {"way": "stay", "often": 0.7, "once": true, "after": 5, "armed": ["shield"], "looks": [[]]},
+	"band": {"way": "stay", "often": 0.7, "after": 8, "arms": 3, "looks": [[], [], []]},
+	# (These two not by chance: with a raid due, after a raid beaten.)
+	"nightman": {"way": "stay", "often": 0.0, "arms": 1, "looks": [[]]},
+	"beaten": {"way": "stay", "often": 0.0, "once": true, "looks": [["c8962c", "3a2a20"]]},
 	"hired": {"way": "stay", "often": 0.9, "after": 4, "arms": 1, "looks": [[]]},
 
 	"asker": {"way": "back", "section": "followed", "looks": [["2e2a30", "8a8478"]]},
+	"owner": {"way": "back", "looks": [["7a4a3a", "8a8478"]]},
 	"returned": {"way": "back", "looks": []},
 	"lost": {"way": "back", "section": "heir", "looks": [["5a5048", "b8b0a0"]]},
 	"debt": {"way": "back", "section": "neighbour", "looks": [["6a5a3a", "8a5a30"]]},
@@ -104,6 +115,15 @@ var g: Guests
 var settled: Array[Dictionary] = []
 ## Days in the village's life worth waiting for: {at, what, w, data}.
 var dates: Array[Dictionary] = []
+## Soldiers on terms: {id, men, at, data}: at `at` they are by the fire, their
+## own again (the band for its pay, the one-night man to go).
+var contracts: Array[Dictionary] = []
+## On their way to a nest: {hunter, men, nest, until}.
+var hunts: Array[Dictionary] = []
+## Those in mail that isn't theirs: gone at the first real fight.
+var cowards: Array = []
+## The old fighter by the camp.
+var _old: Villagers.Worker
 var _low_day := -INF
 var _death_day := -INF
 var _death_at := Vector2.INF
@@ -124,6 +144,10 @@ func setup(p_guests: Guests) -> void:
 func reset() -> void:
 	settled.clear()
 	dates.clear()
+	contracts.clear()
+	hunts.clear()
+	cowards.clear()
+	_old = null
 	_audience.clear()
 	_low_day = -INF
 	_death_day = -INF
@@ -198,6 +222,8 @@ func may(id: String) -> bool:
 
 func _on_the_way(id: String) -> bool:
 	return g.later.any(func(d: Dictionary) -> bool: return d.id == id) \
+		or contracts.any(func(c: Dictionary) -> bool: return c.id == id) \
+		or (id == "hunter" and not hunts.is_empty()) \
 		or g.parties.any(func(p: Guests.Party) -> bool: return p.id == id)
 
 
@@ -225,6 +251,17 @@ func _missing(id: String) -> String:
 		"recruiter":
 			if g.map.spearmen().count() < 2:
 				return "too few soldiers"
+		"widow", "challenger":
+			if _men().is_empty():
+				return "no soldiers"
+		"hunter":
+			if _men().size() < 2:
+				return "too few soldiers"
+			if g.map.nests().nearest(g.fire()) == null:
+				return "no nest left"
+		"old":
+			if _camp() == null:
+				return "no training camp"
 		"thief":
 			if not g.has("tools", 3):
 				return "no tools to steal"
@@ -299,6 +336,12 @@ func make(p: Guests.Party) -> bool:
 	if p.id == "returned":
 		return _make_returned(p)
 	var why := _missing(p.id) if b.way != "back" and not forced else ""
+	if forced and p.id in ["widow", "challenger", "hunter"]:
+		why = _missing(p.id)
+		if why == "every weapon is trained here":
+			why = ""
+	if forced and p.id == "nightman" and not _raid_tonight():
+		g.raid_later(2, 0) # (called by name: his kind of night with him)
 	if forced and p.id in ["suitor", "brother"] and _hands().is_empty():
 		why = "nobody here is free"
 	if why != "":
@@ -311,7 +354,7 @@ func make(p: Guests.Party) -> bool:
 		used[vg.worker(i).name] = true
 	for i in g.map.spearmen().count():
 		used[g.map.spearmen().man(i).name] = true
-	var arms: Array = _draw_arms(p) if b.has("arms") else []
+	var arms: Array = _draw_arms(p) if b.has("arms") or b.has("armed") else []
 	if p.data.has("who"):
 		names = PackedStringArray(p.data.who)
 	for k in (b.looks as Array).size():
@@ -323,7 +366,7 @@ func make(p: Guests.Party) -> bool:
 				if not used.has(person) and not names.has(person):
 					break
 		used[person] = true
-		if not arms.is_empty():
+		if not arms.is_empty() and not b.has("brings"):
 			var man := g.armed_figure(person, arms[k])
 			man.tag = tag
 			p.people.append(man)
@@ -336,7 +379,7 @@ func make(p: Guests.Party) -> bool:
 		var f := g.figure(person, g.child_sheet(sheet) if small else sheet)
 		f.tag = tag
 		f.child = small
-		f.old = p.id == "elder" or (p.id == "many" and k == 0)
+		f.old = p.id in ["elder", "old"] or (p.id == "many" and k == 0)
 		f.speed = 0.95 if f.old or p.id == "sick" or small or p.id in ["family", "many"] else Guests.SPEED
 		p.people.append(f)
 	var crafts: Array = b.get("crafts", [])
@@ -364,6 +407,8 @@ func make(p: Guests.Party) -> bool:
 			var w: Villagers.Worker = hands[g.rng.randi() % hands.size()]
 			p.flags["for"] = w
 			p.data["name"] = w.name
+		"widow":
+			g.load_up(p.people[0], Villagers._kit(arms[0]))
 		"pedlar":
 			_stock_cart(p)
 		"debt":
@@ -375,7 +420,7 @@ func make(p: Guests.Party) -> bool:
 ## A weapon for each of them, different ones while there are; those who come
 ## back have theirs. {weapon}, {other}: what the text calls them.
 func _draw_arms(p: Guests.Party) -> Array:
-	var out: Array = p.data.get("arms", [])
+	var out: Array = p.data.get("arms", (BOOK[p.id].get("armed", []) as Array).duplicate())
 	if out.is_empty():
 		var pool := []
 		for k in int(BOOK[p.id].arms):
@@ -384,7 +429,7 @@ func _draw_arms(p: Guests.Party) -> Array:
 				if pool.is_empty(): # (called by name)
 					pool = ["shield", "axe", "bow"]
 			out.append(pool.pop_at(g.rng.randi() % pool.size()))
-		p.data["arms"] = out
+	p.data["arms"] = out
 	p.data["weapon"] = out[0]
 	p.data["other"] = out[-1]
 	return out
@@ -421,6 +466,8 @@ func _make_returned(p: Guests.Party) -> bool:
 func in_sight(p: Guests.Party) -> void:
 	if p.id == "returned":
 		g.shout("home", p.data)
+	elif p.id == "beaten":
+		g.shout("face")
 	elif p.id == "master":
 		g.shout("famous", {"name": p.people[0].name})
 	else:
@@ -477,6 +524,18 @@ func arrived(p: Guests.Party) -> void:
 			p.leave_at = g.morning()
 		"sworn":
 			p.flags["awake"] = true # (he stands guard unasked)
+		"beaten":
+			p.edge = true
+			g.seat_all(p)
+		"band":
+			p.data["tools"] = p.people.size()
+			p.data["food"] = p.people.size() * 5
+			p.data["n"] = p.people.size()
+		"nightman":
+			p.data["tools"] = 1
+			p.data["food"] = 8
+			p.flags["awake"] = true
+			p.leave_at = g.morning()
 		"hired":
 			p.data["tools"] = 3
 			p.data["food"] = 12
@@ -506,9 +565,22 @@ func opening(p: Guests.Party, key: String) -> String:
 			"neighbour":
 				p.data["n"] = 8
 				return "hello" if g.has("food", 10) else "poor"
-			"hired":
+			"hired", "nightman":
 				if not _can_hire(p):
 					return "poor"
+			"widow":
+				p.flags["hands"] = _men().slice(0, 3)
+				if p.flags.hands.is_empty():
+					return "nobody"
+			"challenger":
+				var best := _best_man()
+				if best == null:
+					return "nobody"
+				p.data["man"] = best.name
+	if key == "due" and not _can_hire(p):
+		return "due poor"
+	if key == "again":
+		p.data["n"] = g.map.spearmen().count()
 	# (Soldiers: a moment for their weapon, if the text has one.)
 	if p.data.has("weapon") and g.lines.has(p.section, "%s %s" % [key, p.data.weapon]):
 		return "%s %s" % [key, p.data.weapon]
@@ -522,13 +594,13 @@ func _can_hire(p: Guests.Party) -> bool:
 ## The lord's answers in this moment; the heirless master's are the names of
 ## who could go.
 func answers(p: Guests.Party, written: Array) -> Array:
-	if p.id != "heir" or not p.flags.has("hands"):
+	if p.id not in ["heir", "widow"] or not p.flags.has("hands"):
 		return written
 	var out := []
 	for a: Array in written:
 		if String(a[0]).contains("{name}"):
-			for w: Villagers.Worker in p.flags.hands:
-				if g.village().has_worker(w):
+			for w: Object in p.flags.hands:
+				if _here(w) if w is Spearmen.Spearman else g.village().has_worker(w):
 					out.append([String(a[0]).replace("{name}", w.name), a[1], w])
 		else:
 			out.append(a)
@@ -540,8 +612,10 @@ func can(p: Guests.Party, key: String) -> bool:
 	match "%s %s" % [p.id, key]:
 		"foreman yes":
 			return _hands().size() >= 3
-		"hired yes":
+		"hired yes", "nightman yes", "band pay", "band more":
 			return _can_hire(p)
+		"hunter yes":
+			return _men().size() >= 2
 		"recruiter yes":
 			return g.map.spearmen().count() > 0
 		"pedlar first", "pedlar second":
@@ -573,9 +647,50 @@ func answer(p: Guests.Party, key: String) -> String:
 		"family yes", "brothers yes", "elder yes", "followed yes", "deserter hoe", "boaster yes", "many all", "comrades yes", "sworn yes":
 			p.after.append(_all_join.bind(p))
 		"hired yes":
-			g.take("tools", int(p.data.tools))
-			g.take("food", int(p.data.food))
+			_pay(p)
 			p.after.append(_all_join.bind(p))
+		"nightman yes":
+			_pay(p)
+			p.after.append(_sign.bind(p, g.morning()))
+		"band yes":
+			p.after.append(_sign.bind(p, _pay_day()))
+		"band more":
+			_pay(p)
+			p.after.append(_sign.bind(p, _pay_day()))
+		"band pay":
+			_pay(p)
+			p.leave_at = g.now
+		"band refuse":
+			p.leave_at = g.now
+			_band_wants_its_own(p)
+		"young spear", "beaten spear", "owner stay":
+			p.after.append(_to_arms.bind(p))
+		"young field", "beaten hoe", "old yes":
+			p.after.append(_all_join.bind(p))
+		"young arm":
+			p.after.append(_worker_to_arms.bind(p.flags.get("worker")))
+		"beaten no":
+			p.leave_at = soon
+			_grudge(0.3)
+		"mail yes":
+			p.after.append(func() -> void: cowards.append_array(_all_join(p)))
+		"widow give":
+			var s: Spearmen.Spearman = p.flags.chosen
+			p.data["who"] = s.name
+			p.leave_at = soon
+			p.after.append(func() -> void:
+				g.load_up(p.people[0], "")
+				_joined["widow"] = true
+				g.map.spearmen().give_arm(s, p.data.weapon))
+		"challenger yes":
+			p.after.append(_fist_fight.bind(p))
+		"challenger stay":
+			p.after.append(_all_join.bind(p))
+		"challenger go":
+			p.leave_at = soon
+		"hunter yes":
+			p.flags["hunt"] = true
+			p.leave_at = INF
 		"many some":
 			p.after.append(_some_join.bind(p, 4))
 			p.leave_at = soon
@@ -709,6 +824,8 @@ func follow(p: Guests.Party, key: String) -> String:
 				return "he stays"
 		"thief caught":
 			p.after.append(_give_back.bind(p))
+		"band due poor":
+			p.after.append(_take_owed.bind(p))
 		"debt pays":
 			p.after.append(func() -> void:
 				g.give("food", int(p.data.n), p.people[0].pos)
@@ -761,6 +878,10 @@ func party_tick(p: Guests.Party) -> void:
 			if p.flags.has("well_at") and g.now >= float(p.flags.well_at):
 				p.flags.erase("well_at")
 				p.word = "well"
+		"hunter":
+			if p.flags.has("hunt") and not g.by_night() and not g._talking:
+				p.flags.erase("hunt")
+				_hunt(p)
 		"sworn":
 			if not p.flags.has("asked") and not g.by_night() and g.now > p.came + 0.3:
 				p.flags["asked"] = true
@@ -791,6 +912,10 @@ func leaving(p: Guests.Party) -> void:
 				g.dates_shout(0.30, "robbed")
 		"heir", "foreman":
 			_sent(p)
+		"band":
+			# (Their day came and went, and nobody spoke to them.)
+			if p.flags.has("due") and not p.flags.has("answered") and not p.flags.has("took"):
+				_take_owed(p)
 		"suitor":
 			if p.flags.has("eloped"):
 				g.dates_shout(0.32, "eloped", "suitor", p.data)
@@ -829,6 +954,7 @@ func tick() -> void:
 	vg.late_start = 0.07 if floorf(g.now) == _late_from and g.tod() < 0.45 else 0.0
 	if not _audience.is_empty() and (g.now >= _audience_until):
 		_send_home()
+	_mind_soldiers()
 	for d: Dictionary in dates.duplicate():
 		if g.now >= float(d.at) and not g._talking:
 			dates.erase(d)
@@ -868,6 +994,8 @@ func _on_date(d: Dictionary) -> void:
 			var p := g.come("asker", {"name": g.lines.names("followed", "asker")[0] if not g.lines.names("followed", "asker").is_empty() else "Seward"})
 			if p != null:
 				p.flags["for"] = w
+		"itch":
+			g.word(w, "young", "again", {"name": w.name})
 		"praise":
 			g.word(w, "boaster", "praise", {"craft": Buildings.craft_name(w.craft).to_lower(), "name": w.name})
 
@@ -1011,17 +1139,20 @@ func _mind_settled() -> void:
 # Deeds
 # ---------------------------------------------------------------------------
 
-func _all_join(p: Guests.Party) -> void:
+## Returns the soldiers among them.
+func _all_join(p: Guests.Party) -> Array:
 	_joined[p.id] = true
+	var men: Array = []
 	var made: Array = []
 	for f in p.living():
 		if not f.kit.is_empty():
-			g.enlist(f)
+			men.append(g.enlist(f))
 			continue
 		var w := g.join(f, f.craft if p.id != "heir" else "")
 		if w != null:
 			made.append(w)
 			_new_here(p, f, w, made)
+	return men
 
 
 func _some_join(p: Guests.Party, n: int) -> void:
@@ -1063,6 +1194,13 @@ func _new_here(p: Guests.Party, f: Guests.Figure, w: Villagers.Worker, made: Arr
 		"followed":
 			w.skill = 1.25
 			_on(g.rng.randi_range(4, 6), "asked", w, {}, 0.55)
+		"young":
+			_on(4, "itch", w)
+		"old":
+			_old = w
+			var camp := _camp()
+			if camp != null:
+				w.haunt = Storage.door(camp)
 		"boaster":
 			w.skill = 0.4
 			_on(4, "praise", w)
@@ -1093,6 +1231,267 @@ func _as_soldier(p: Guests.Party) -> void:
 	g._drop(f)
 	f.gone = true
 	g.soldier_dates.append({"at": g.morning(g.rng.randi_range(3, 5)) - 0.03, "man": man})
+
+
+# ---------------------------------------------------------------------------
+# Soldiers on terms, and other soldiers' deeds
+# ---------------------------------------------------------------------------
+
+## The band is paid after so many nights; a hunt is given up after so long.
+const TERM := 3
+const HUNT_DAYS := 1.4
+## A stranger's fists against your best man's: his chance, and what every night
+## he fought adds. The loser's health after it.
+const FISTS := 0.4
+const FISTS_NIGHT := 0.08
+const BRUISED := 0.7
+## So much faster recruits learn with the old one by.
+const OLD_HELP := 1.5
+## The man in stolen mail runs from enemies this near, or once hurt so far.
+const COWARD_AT := 15.0
+const COWARD_HURT := 0.6
+
+
+## The lord's soldiers who could be asked for something: the least tried first.
+func _men() -> Array:
+	var sp := g.map.spearmen()
+	var out := []
+	for i in sp.count():
+		var s := sp.man(i)
+		if not s.down and not s.spared and not sp.is_character(s) and s.haul == null \
+				and not contracts.any(func(c: Dictionary) -> bool: return c.men.has(s)) \
+				and not hunts.any(func(h: Dictionary) -> bool: return h.men.has(s) or h.hunter == s):
+			out.append(s)
+	out.sort_custom(func(a: Spearmen.Spearman, b: Spearmen.Spearman) -> bool: return a.nights < b.nights)
+	return out
+
+
+func _best_man() -> Spearmen.Spearman:
+	var all := _men()
+	return all[-1] if not all.is_empty() else null
+
+
+func _here(s: Spearmen.Spearman) -> bool:
+	return s != null and g.map.spearmen().index_of(s) >= 0
+
+
+func _camp() -> PlacedBuilding:
+	for b in g.map.settlements[0].buildings():
+		if b.def_id == "training_camp" and is_instance_valid(b.node):
+			return b
+	return null
+
+
+func drill_help() -> float:
+	return OLD_HELP if _old != null and g.village().has_worker(_old) else 1.0
+
+
+func _pay(p: Guests.Party) -> void:
+	g.take("tools", int(p.data.tools))
+	g.take("food", int(p.data.food))
+
+
+func _pay_day() -> float:
+	return g.morning(TERM - 1) + 0.02
+
+
+## They are the lord's men until `until`.
+func _sign(p: Guests.Party, until: float) -> void:
+	var men: Array = []
+	for f in p.living():
+		men.append(g.enlist(f))
+	contracts.append({"id": p.id, "men": men, "at": until})
+
+
+func _to_arms(p: Guests.Party) -> void:
+	_joined[p.id] = true
+	var f := p.lead()
+	if f != null:
+		g.enlist(f).came_armed = false # (his spear is the village's)
+
+
+func _worker_to_arms(w: Villagers.Worker) -> void:
+	if w == null or not g.village().has_worker(w):
+		return
+	var at := g.map.player_paths.walkable_position(w.pos)
+	g.village().send_off(w)
+	g.map.spearmen().enlist(w.name, at, g.level.player)
+
+
+func _raid_tonight() -> bool:
+	return g._raids.any(func(r: Dictionary) -> bool: return r.band != null or floorf(r.at) == floorf(g.now))
+
+
+func _mind_soldiers() -> void:
+	# Someone who smells a bad night, on the day of one.
+	for r: Dictionary in g._raids:
+		if r.band == null and not r.has("smelled") and floorf(r.at) == floorf(g.now) and g.tod() > Guests.SET_OUT.x \
+				and g.tod() < Guests.SET_OUT.y:
+			r["smelled"] = true
+			if g.rng.randf() < 0.6 and not _on_the_way("nightman"):
+				g.come("nightman")
+	if g._talking:
+		return
+	for c: Dictionary in contracts.duplicate():
+		c.men = c.men.filter(_here)
+		if c.men.is_empty():
+			contracts.erase(c)
+		elif g.now >= float(c.at):
+			_term_over(c)
+	for h: Dictionary in hunts.duplicate():
+		_mind_hunt(h)
+	for s: Spearmen.Spearman in cowards.duplicate():
+		if not _here(s):
+			cowards.erase(s)
+		elif s.health < s.max_health * COWARD_HURT or g.level.outlaws.fighter_near(s.pos, COWARD_AT) != null:
+			_runs(s)
+
+
+## Their time is up: by the fire, their own men again.
+func _term_over(c: Dictionary) -> void:
+	var n: int = c.men.size()
+	if c.id == "band":
+		var p := g.muster(c.men, "band", "due", {"tools": n, "food": n * 5, "n": n})
+		if p == null:
+			return
+		p.flags["due"] = true
+		p.leave_at = floorf(g.now) + 0.62
+	else:
+		var p := g.muster(c.men, c.id, "done")
+		if p == null:
+			return
+		p.leave_at = g.now + 0.1
+	contracts.erase(c)
+
+
+## Unpaid, they help themselves, and go.
+func _take_owed(p: Guests.Party) -> void:
+	p.flags["took"] = true
+	var got := g.take("tools", int(p.data.tools)) + g.take("food", int(p.data.food))
+	if got > 0:
+		g.load_up(p.people[0], "food")
+		g.dates_shout(minf(g.tod() + 0.03, 0.99), "band took")
+	p.word = ""
+	if p.stage == Guests.Stage.HERE:
+		g.leave(p)
+
+
+## Told they get nothing: they are back by night, with their own weapons, for
+## twice what they were owed.
+func _band_wants_its_own(p: Guests.Party) -> void:
+	var up := p.living()
+	g.raid_later(up.size(), 0 if g.tod() < 0.6 else 1, up.map(func(f: Guests.Figure) -> String: return f.arm),
+		up.map(func(f: Guests.Figure) -> String: return f.name),
+		{"tools": int(p.data.tools) * 2, "food": int(p.data.food) * 2})
+
+
+## Off to the nearest nest at first light: he and two of the lord's men. The
+## nest and what lives there do as they always do.
+func _hunt(p: Guests.Party) -> void:
+	var sp := g.map.spearmen()
+	var nest := g.map.nests().nearest(g.fire())
+	var men := _men()
+	men.reverse()
+	men = men.slice(0, 2)
+	if nest == null or men.size() < 2 or p.lead() == null:
+		p.leave_at = g.now
+		return
+	var man := g.enlist(p.lead())
+	hunts.append({"hunter": man, "men": men, "nest": nest, "until": g.now + HUNT_DAYS})
+	for s: Spearmen.Spearman in men + [man]:
+		sp.assign(sp.index_of(s), nest)
+
+
+func _mind_hunt(h: Dictionary) -> void:
+	var sp := g.map.spearmen()
+	var done: bool = not h.nest.alive
+	if _here(h.hunter) and not done and g.now < float(h.until):
+		return
+	var up: Array = h.men.filter(_here)
+	if not done:
+		for s: Spearmen.Spearman in up:
+			if s.charge == h.nest:
+				sp.assign(sp.index_of(s), g.level.player)
+	if _here(h.hunter):
+		var word := "late" if not done else "done" if up.size() == h.men.size() else "done dead"
+		var p := g.muster([h.hunter], "hunter", word)
+		if p == null:
+			return
+		p.leave_at = g.morning(1 if g.tod() > 0.5 else 0)
+	hunts.erase(h)
+
+
+## The mail was never his.
+func _runs(s: Spearmen.Spearman) -> void:
+	var p := g.muster([s], "mail", "")
+	if p == null:
+		return
+	cowards.erase(s)
+	g.leave(p, true)
+	g.shout("ran", {"name": s.name})
+	g.come_later(g.rng.randi_range(2, 3), "owner", {"man": s.name})
+
+
+## A raid beaten off: one of them is back the next evening, without a weapon.
+func raid_beaten(r: Dictionary) -> void:
+	if (r.arms as Array).is_empty() and not _lives_here("beaten") and not _on_the_way("beaten") and int(g.been.get("beaten", 0)) == 0:
+		g.come_later(1 if g.tod() > 0.5 else 0, "beaten")
+
+
+## Fists, by the fire, everybody round them. Nobody dies of it.
+func _fist_fight(p: Guests.Party) -> void:
+	var sp := g.map.spearmen()
+	var man: Spearmen.Spearman = null
+	for s: Spearmen.Spearman in _men():
+		if s.name == p.data.man:
+			man = s
+	var f := p.lead()
+	if man == null or f == null:
+		p.leave_at = g.morning()
+		return
+	p.flags["busy"] = true
+	p.leave_at = INF
+	g._wake(f)
+	g._stand(f)
+	var paths := g.map.player_paths
+	var side := g.level.rig.camera.global_basis.x
+	var at := paths.walkable_position(f.pos + Vector2(side.x, side.z).normalized() * 1.1)
+	sp.work(sp.index_of(man), [["walk", at], ["act", 60.0, Spearmen.BUILD_FRAMES, 5.0, f.pos]], "fists")
+	_gather(p, 0.99, true)
+	var ok := func() -> bool: return _here(man) and f.alive and not f.gone and g.parties.has(p)
+	var t := 0.0
+	while t < 14.0 and ok.call() and man.pos.distance_to(at) > 0.6:
+		await g.get_tree().create_timer(0.2, false).timeout
+		t += 0.2
+	var wins := g.rng.randf() < clampf(FISTS + FISTS_NIGHT * man.nights, 0.0, 0.85)
+	if p.data.has("wins"):
+		wins = p.data.wins
+	if ok.call():
+		g._face(f, man.pos - f.pos)
+	for blow in 9:
+		if not ok.call():
+			break
+		f.sprite.frame = int(f.kit.bend) * Villagers.FRAMES + int(Spearmen.BUILD_FRAMES[blow % 4])
+		sp.struck.emit("put", f.pos)
+		await g.get_tree().create_timer(0.45, false).timeout
+	if ok.call():
+		if wins:
+			g._lie(f)
+			f.health = minf(f.health, Guests.HEALTH * BRUISED)
+			sp.work(sp.index_of(man), [])
+		else:
+			g._stand(f)
+			man.health = minf(man.health, man.max_health * BRUISED)
+			sp.work(sp.index_of(man), [["act", 4.0, [sp.flat_frame()], 1.0, f.pos]], "fists")
+		await g.get_tree().create_timer(4.0, false).timeout
+	elif _here(man):
+		sp.work(sp.index_of(man), [])
+	_send_home()
+	p.flags.erase("busy")
+	p.leave_at = g.morning(1)
+	if f.alive and not f.gone:
+		g._wake(f)
+		p.word = "loses" if wins else "wins"
 
 
 ## The followed one is handed over.
@@ -1349,7 +1748,7 @@ func _give_back(p: Guests.Party) -> void:
 
 
 ## A few of the village sit down with them till `until` (time of day).
-func _gather(p: Guests.Party, until: float) -> void:
+func _gather(p: Guests.Party, until: float, by_day := false) -> void:
 	_audience_until = floorf(g.now) + until
 	var vg := g.village()
 	var f := p.lead()
@@ -1360,12 +1759,12 @@ func _gather(p: Guests.Party, until: float) -> void:
 		if n >= 6:
 			break
 		var w := vg.worker(i)
-		if _audience.has(w) or g.words.has(w) or p.called.has(w) or g.by_night() == false:
+		if _audience.has(w) or g.words.has(w) or p.called.has(w) or not (by_day or g.by_night()):
 			continue
 		var a := (f.pos - g.fire()).angle() + PI + (n - 2.5) * 0.42
 		if vg.story_send(i, g.map.player_paths.walkable_position(g.fire() + Vector2.from_angle(a) * 2.6), f.pos, false, false):
 			w.story_pose = 1
-			w.story_line = "Listening, by the fire."
+			w.story_line = "Listening, by the fire." if not by_day else "Watching the fight."
 			_audience.append(w)
 			n += 1
 

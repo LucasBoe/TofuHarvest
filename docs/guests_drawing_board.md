@@ -26,7 +26,7 @@ down at the fire, and by the time they leave, something in the village is differ
 
 ## Built (2026-12-25)
 
-All 31 of A to F, and four soldiers from G, in the Sandbox only. No campaign map has them.
+All 31 of A to F, and the thirteen soldiers of G, in the Sandbox only. No campaign map has them.
 
 - **Every word** is in `texts/guests.txt`. Save it, start the Sandbox, done.
 - **To see one at once:** console, `guest smith` (or any other name in brackets in the text
@@ -132,7 +132,7 @@ lid off the pot. One knocks on the palisade.
 30. **The thief.** Pleasant company. In the morning tools are missing.
 31. **The scout.** Counts your spears and asks a little too much.
 
-### G. Those who fight (2026-12-26, four of them built)
+### G. Those who fight (2026-12-26, all built)
 
 **Built.** You decided: they become your own men like any other, they are no veterans, and
 they use a weapon you can't train yourself yet, drawn at random (shield, axe or bow).
@@ -151,8 +151,28 @@ they use a weapon you can't train yourself yet, drawn at random (shield, axe or 
 - They wear dusty colours until they are yours.
 - They don't fight before you take them in.
 
-The rest below is still only sketched. Questions 1 to 4 are settled by your
-decision; 5 (how strong) and 6 (an unpaid band) are open.
+**Then the other nine** ("All of them"). The numbers in brackets are this list's below; the
+text file counts on by itself.
+- `guest young` (35): a spear, the field, or home. In the field he asks again after 4 days.
+- `guest old` (36): sits by the training camp, recruits learn half as fast again. A veteran
+  is needed as before, so he is no master. Comes only once there is a camp.
+- `guest band` (37): three, with different weapons, yours to command. Due on the third
+  morning: one tool and five food for each who still lives.
+  - Pay: they go, or stay three more nights.
+  - Say nothing until evening, or have too little: they take what they are owed, and go.
+  - Refuse: they come back by night with their own weapons. If they get to the fire and live
+    till morning, they take double.
+- `guest nightman` (38): only on the day of a raid. 1 tool, 8 food, gone in the morning.
+- `guest hunter` (39): takes your two best along in the morning. Real beasts, real nest. After
+  a day and a half he gives up.
+- `guest challenger` (40): against your most tried man. His nights count in the odds. The
+  loser is bruised, nobody dies.
+- `guest widow` (41): you choose among three of your least tried. The man changes weapon and
+  loses what he had proven.
+- `guest beaten` (42): the evening after you beat a raid. A spear, a hoe, or away.
+- `guest mail` (43): runs from the first real fight. Two or three days later the owner comes.
+
+Question 5 (how strong may this be) is open: nothing here is balanced yet.
 
 **What already holds for soldiers**
 - They eat, but take no bed and don't count as population.
