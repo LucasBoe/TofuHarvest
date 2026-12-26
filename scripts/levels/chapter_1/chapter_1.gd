@@ -246,6 +246,14 @@ func _level_ready() -> void:
 			night_fight.on = not night_fight.on
 			return "Night fights: moonlight, firelight and brighter soldiers." if night_fight.on else "Night fights as they were.",
 			"Switches the look of fights by night on and off, to compare.", "nightlook", Callable(), self)
+		con.add_command("juice", func(a: PackedStringArray) -> String:
+			if not a.is_empty() and a[0].is_valid_float():
+				FightMotion.power = clampf(a[0].to_float(), 0.5, FightMotion.POWER_MOST)
+				FightMotion.juice = true
+			else:
+				FightMotion.juice = not FightMotion.juice
+			return "Weighty blows, strength %.1f: freeze, streaks, white blink, arrows that stay." % FightMotion.power if FightMotion.juice else "Blows as they were.",
+			"Switches the weight of blows on and off, or sets how strong they are (0.5 to 3).", "juice [strength]", Callable(), self)
 		con.add_command("ram", func(a: PackedStringArray) -> String:
 			var hit: Variant = world_input.ground_at(get_viewport().get_visible_rect().size * 0.5)
 			if hit == null:
@@ -1109,7 +1117,7 @@ func _ui_shots(dir: String) -> void:
 		for i in 6:
 			await get_tree().process_frame
 		await RenderingServer.frame_post_draw
-		var img := get_viewport().get_texture().get_image()
+		var img := _view_image()
 		var cut := Rect2i(workplaces.get_global_rect().merge(pop.get_global_rect()).grow(3.0)).intersection(Rect2i(Vector2i.ZERO, img.get_size()))
 		var part := img.get_region(cut)
 		part.resize(cut.size.x * 3, cut.size.y * 3, Image.INTERPOLATE_NEAREST)
@@ -1117,6 +1125,14 @@ func _ui_shots(dir: String) -> void:
 		print("UISHOT workplaces %dx%d" % [roundi(workplaces.size.x), roundi(workplaces.size.y)])
 		workplaces.toggle(Rect2())
 	print("UISHOTS done")
+
+
+## The window's picture at the UI's own size (its rects fit it as they are).
+func _view_image() -> Image:
+	var img := get_viewport().get_texture().get_image()
+	var view := Vector2i(get_viewport().get_visible_rect().size)
+	img.resize(view.x, view.y, Image.INTERPOLATE_NEAREST)
+	return img
 
 
 ## Selects `b`, waits `frames`, saves its panel (and the trips beside it,
@@ -1139,7 +1155,7 @@ func _ui_shot(details: BuildingDetails, b: PlacedBuilding, path: String, frames 
 	for i in 2:
 		await get_tree().process_frame
 	await RenderingServer.frame_post_draw
-	var img := get_viewport().get_texture().get_image()
+	var img := _view_image()
 	var r := details.get_global_rect()
 	if details.trips and details.trips.visible:
 		r = r.merge(details.trips.get_global_rect())
@@ -1712,6 +1728,11 @@ func _setup_fog_of_war(off: bool) -> void:
 	pixel_view.add_camera_child(shade)
 
 
+## (Free play has no chapter to start over: its village goes.)
+func leaving_loses() -> String:
+	return super() if story != null else "This village will be lost."
+
+
 ## The Esc pause menu and its settings: the master volume (25% by default,
 ## Level), the season and the weather (SeasonLook), one switch per fog layer, the god rays, the clouds when zoomed far
 ## out and the distance fog (saved, applied on start).
@@ -2059,8 +2080,26 @@ var _last_speed := 1.0
 var speed_control: SpeedControl
 ## The settlement's HUD is up (show_settlement): the speed keys work.
 var _settlement_shown := true
-## The big fire burns wood from the store (Hearth) - while the village is his.
+## The big fire burns wood or peat from the store (Hearth) - while the village is his.
 var hearth: Hearth
+## The tags over the fires that are out of fuel.
+var _fire_tags: WorldPrompts
+
+
+## Over settlement `t`'s fire while it has nothing to burn: what comes of it
+## (Hearth.word).
+func _fire_word(t: Settlement) -> void:
+	var key := "hearth%d" % t.id
+	var text := t.hearth.word() if is_instance_valid(t.fire) else ""
+	if text == "":
+		if _fire_tags and _fire_tags.has(key):
+			_fire_tags.remove(key)
+		return
+	if _fire_tags == null:
+		_fire_tags = WorldPrompts.new()
+		add_child(_fire_tags)
+		_fire_tags.setup(self)
+	_fire_tags.put(key, text, t.fire, 1.4)
 
 
 func set_game_speed(s: float) -> void:
@@ -2094,13 +2133,16 @@ func _process(delta: float) -> void:
 				t.hearth = Hearth.new()
 				t.hearth.name = "Hearth%s" % (str(t.id) if t.id > 0 else "")
 				t.hearth.economy = t.economy
-				t.hearth.burn = t.villagers.burn_wood # (builds first; from a storage)
+				t.hearth.burn = t.villagers.burn_fuel # (builds first; from a storage)
 				t.hearth.fire = t.fire
+				t.villagers.hearth = t.hearth
 				add_child(t.hearth)
 				if t.id > 0:
 					t.nodes.append(t.hearth)
 			t.hearth.active = _settlement_shown
 			t.hearth.update(day_night.time_of_day, day_night.night, delta)
+			map.heat().dim(map.generator, t.hearth_cell, t.hearth.shrunk)
+			_fire_word(t)
 			t.storage.set_night(day_night.night)
 		hearth = map.settlements[0].hearth
 		Vegetation.set_night(day_night.night)
@@ -2141,7 +2183,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	match k.physical_keycode:
 		KEY_N:
 			if story == null: # (the story is laid out on this map)
-				map.randomize_seed()
+				pause_menu.ask("New map", "New map", func() -> void:
+					pause_menu.close()
+					map.randomize_seed())
 		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8:
 			if skirmish_on() and not k.shift_pressed:
 				var hit: Variant = world_input.ground_at(get_viewport().get_mouse_position())
@@ -2523,7 +2567,7 @@ func _camera_test() -> void:
 		await get_tree().process_frame
 	print("CAM zoom-to-cursor moved rig ", before, " -> ", rig.position,
 		" pixel_scale ", rig.pixel_scale, " cam size ", rig.camera.size,
-		" texel ", rig.camera.size * rig.pixel_scale / get_viewport().get_visible_rect().size.y)
+		" texel ", rig.camera.size * rig.pixel_scale / CameraController.screen_size(get_viewport()).y)
 	# Middle-drag (grab ground) then right-drag (rotate + tilt).
 	for btn in [MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_RIGHT]:
 		var press := InputEventMouseButton.new()

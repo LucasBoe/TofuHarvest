@@ -50,11 +50,11 @@ func first_men() -> bool:
 ## The quest (a coroutine of its own: RoadHome starts it and goes on).
 func run() -> void:
 	while story.smiths == null or story.smiths.stage != Smiths.Stage.HOME:
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 	await _word()
 	while not _done:
 		_show()
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 
 
 ## Harl and Odo's word: in the village, no other talk on - called over for
@@ -62,7 +62,7 @@ func run() -> void:
 ## after; with both gone the goal comes alone.
 func _word() -> void:
 	while not (story.in_village() and not story.talk.busy()):
-		await get_tree().create_timer(EVERY).timeout
+		await get_tree().create_timer(EVERY, false).timeout
 	await story.talk.take_floor()
 	var sp := story.map.spearmen()
 	var called: Array[int] = []

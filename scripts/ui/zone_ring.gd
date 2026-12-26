@@ -223,6 +223,9 @@ var _cell_title := ""
 ## A line more under a building's name while hovered (building id -> text;
 ## set before open: the gatherers' forage, Villagers.forage_note).
 var notes := {}
+## The buildings whose wood is cut by hand with none in store (set before
+## open): Construction.HAND_BUILT the settlement building here has none of yet.
+var hand_built := []
 ## Why every building is locked, shown while none is hovered: the reason
 ## they all share when it is about people (no carpenter), else "".
 var _all_locked := ""
@@ -435,6 +438,8 @@ func _short_hint(building: String) -> String:
 	for r: String in cost:
 		if economy.amount(r) >= int(cost[r]):
 			continue
+		if r == "wood" and hand_built.has(building):
+			return "Short of wood: cut by hand" # (Construction.by_hand)
 		var from := Villagers.resource_producers(r)
 		if from.is_empty():
 			continue

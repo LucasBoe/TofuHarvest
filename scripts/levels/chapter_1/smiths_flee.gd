@@ -115,12 +115,13 @@ const FORGE_KEY := "forge"
 const FORGE_GOAL := "A forge for the smiths"
 const PIT_STEP := "A Bog Pit, to dig mud"
 ## The pit's step once the forge stands without one (the mud was in store).
-const PIT_ORE_STEP := "A Bog Pit, to dig bog ore"
+const PIT_ORE_STEP := "A Bog Pit by the red water"
 const MUD_STEP := "Mud for the forge %d/%d"
 const FORGE_STEP := "The forge"
 const ORE_STEP := "The pit digs bog ore"
 const TOOL_STEP := "A tool forged"
 const PIT_HINT := "[LMB] A peg in the swamp: a Bog Pit"
+const PIT_ORE_HINT := "[LMB] A peg by the red water: a Bog Pit"
 const FORGE_HINT := "[LMB] A free peg: the forge"
 const MUD_HINT := "[LMB] The Bog Pit · then: Mud"
 const ORE_HINT := "[LMB] The Bog Pit · then: Bog ore"
@@ -163,6 +164,8 @@ var _mud_met := false
 ## The forge goal's Bog Pit came for mud (laid before the forge stood): its
 ## step stays first and says so; else it comes after the forge, for ore.
 var _pit_mud := false
+## A pit by the red water is asked for (none stands there): its step stays.
+var _pit_ore := false
 ## The burned bridge's middle (as the story started).
 var _crossing := Vector2.INF
 ## The smiths walking in at night (Travellers), until they join.
@@ -202,7 +205,7 @@ func run() -> void:
 
 
 func _tick() -> void:
-	await get_tree().create_timer(EVERY).timeout
+	await get_tree().create_timer(EVERY, false).timeout
 
 
 ## Their folk as Travellers.PEOPLE: Ulf, Wido, then the rest.
@@ -513,7 +516,7 @@ func _kin_quest() -> void:
 	vg.beds_kept = 0
 	kin_home = true
 	# Gerd sees them (else Ulf).
-	await get_tree().create_timer(1.0).timeout
+	await get_tree().create_timer(1.0, false).timeout
 	var line := "%s! You came home!" % fled[0]
 	var g := _villager_voice(GERD.name)
 	if g == null:
@@ -662,7 +665,7 @@ func _forge_quest() -> void:
 
 ## Ulf asks for a forge: by day, in the village, FORGE_GAP s on at least.
 func _forge_word() -> void:
-	await get_tree().create_timer(FORGE_GAP).timeout
+	await get_tree().create_timer(FORGE_GAP, false).timeout
 	while not story.errand_time():
 		await _tick()
 	var name_ := Smiths.MASTER.name
@@ -687,6 +690,9 @@ func _forge_state() -> Dictionary:
 	var c := story.level.construction
 	var pit: PlacedBuilding = null
 	var pit_site := false
+	# The one with iron in reach (BogIron), standing or a site.
+	var ore_pit: PlacedBuilding = null
+	var ore_site := false
 	var digs_mud := false
 	var ore := false
 	var forge: PlacedBuilding = null
@@ -699,7 +705,10 @@ func _forge_state() -> Dictionary:
 			"digpit":
 				if not standing:
 					pit_site = true
+					ore_site = ore_site or vg.iron_left(b) > 0
 				else:
+					if ore_pit == null and vg.iron_left(b) > 0:
+						ore_pit = b
 					var digs := vg.dig_of(b)
 					if pit == null or digs == "ore":
 						pit = b
@@ -733,15 +742,16 @@ func _forge_state() -> Dictionary:
 	# The pit is wanted for mud only while the store is short of it (the
 	# user, 2026-12-15: "bog pit should not be required for forge ... if you
 	# have mud enough"); once the forge stands, for the bog ore.
-	var pit_wanted := pit == null and not pit_site and (not mud_ok or forge != null)
+	var pit_wanted := (ore_pit == null and not ore_site and not ore) if forge != null \
+		else (pit == null and not pit_site and not mud_ok)
 	if pit_wanted:
 		wanted.append("digpit")
 	if forge == null and forge_site == null:
 		wanted.append("forge")
-	var ore_now := forge != null and pit != null and not ore
+	var ore_now := forge != null and ore_pit != null and not ore
 	var hint := ""
 	if pit_wanted:
-		hint = PIT_HINT
+		hint = PIT_ORE_HINT if forge != null else PIT_HINT
 	elif not mud_ok and pit != null and not digs_mud:
 		hint = MUD_HINT
 	elif forge == null and forge_site == null and mud_ok:
@@ -757,12 +767,14 @@ func _forge_state() -> Dictionary:
 		lines.append([PIT_STEP, pit != null])
 	lines.append([MUD_STEP % [mud, need], mud_ok])
 	lines.append([FORGE_STEP, forge != null])
-	if not _pit_mud and forge != null:
-		lines.append([PIT_ORE_STEP, pit != null])
+	if forge != null and not ore and (not _pit_mud or ore_pit == null):
+		_pit_ore = true
+	if _pit_ore:
+		lines.append([PIT_ORE_STEP, ore_pit != null or ore])
 	lines.append([ORE_STEP, ore])
 	lines.append([TOOL_STEP, made])
 	return {
-		"pit": pit, "pit_site": pit_site, "forge": forge, "forge_site": forge_site,
+		"pit": ore_pit if ore_now else pit, "pit_site": pit_site, "forge": forge, "forge_site": forge_site,
 		"mud": mud, "ore": ore, "ore_now": ore_now, "wanted": wanted, "hint": hint,
 		"done": forge != null and ore and made,
 		"lines": lines,

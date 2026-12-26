@@ -72,8 +72,13 @@ var deck := false
 var rock := false
 ## A story's place stands here (Neskon's village): nothing is built on it.
 var kept := false
+## Lumps of bog ore in its ground, now and at first (BogIron).
+var iron := 0
+var iron_full := 0
 
 
 func terrain_name() -> String:
 	var ground: String = TERRAIN_NAMES.get(terrain, "?")
+	if BogIron.seen(self):
+		ground = "Red " + ground if BogIron.WET.has(terrain) else ground + ", Red Water"
 	return ground + ", Huge Rock" if rock else ground

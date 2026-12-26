@@ -273,7 +273,7 @@ func _show(q: Settlement) -> void:
 
 ## Says what the goal is about (TELL), once.
 func _tell(q: Settlement) -> void:
-	var now := Time.get_ticks_msec() / 1000.0
+	var now := PauseMenu.play_time()
 	if _next_since < 0.0:
 		_next_since = now
 	if _told or now - _next_since < TOLD_AFTER:

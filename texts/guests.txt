@@ -1,0 +1,1157 @@
+// GUESTS AT THE FIRE: everything they say. (Sandbox only.)
+//
+// The game reads this file as it is. Save it, start the Sandbox, done.
+// To see one guest at once: open the console and type  guest smith
+//
+//   Change a line    type over it.
+//   Cut a line       delete it.
+//   Add a line       write it on a line of its own. Each line is one bubble.
+//   //               a note, the game skips it. Notes to me go here too.
+//
+//   [family]         a guest. Leave the word in brackets as it is.
+//   names = ...      who comes. The first one speaks unless a line says otherwise.
+//                    "any" takes a free name.
+//   :hello           a moment. Leave the word as it is, the game looks for it.
+//   Pim: text        somebody else in the group says it.
+//   > text = yes     an answer you can give, and the moment that follows it.
+//   --               between two versions: the game picks one of them.
+//   {name}           filled in by the game. ~word~ makes a word wave.
+
+
+// ---------------------------------------------------------------------------
+// THE VILLAGE
+// ---------------------------------------------------------------------------
+
+[village]
+
+// One of yours, as a guest comes down the road.
+:coming
+Someone's on the road.
+--
+Look. Company.
+--
+There's someone coming.
+
+// ... and when it is someone with a name.
+:famous
+That's {name}. ~The~ {name}!
+
+// The morning after the thief.
+:robbed
+Where are the tools?
+
+// The morning after the silent one.
+:stacked
+Who stacked all this wood?
+
+// Over a spot somebody told you about.
+:iron spot
+Iron, says {name}
+:nest spot
+Nest, says {name}
+
+// The night the scout's people come.
+:war
+Torches! On the road!
+
+// Someone comes home, from an apprenticeship or a war.
+:home
+{name}! Look at you!
+
+
+// ---------------------------------------------------------------------------
+// WHAT MAKES A GOOD LIFE HERE
+// The skilled ones say these. A guest can have one of his own instead: put
+// the same moment under his name (see the smith).
+//   good    he walks past it by day and likes it
+//   bad     he walks past and does not
+//   misses  the evening after: why he will not stay
+//   warns   he lives here already, and it got worse
+// ---------------------------------------------------------------------------
+
+[wants]
+
+// Several kinds of food.
+:good foods
+Smells different at every door.
+:bad foods
+The same pot again.
+:misses foods
+You eat the same thing every day.
+:warns foods
+The same pot every day, lord.
+
+// A palisade round the houses.
+:good wall
+Good stakes. Deep.
+:bad wall
+Anyone can walk in here.
+:misses wall
+Nothing stands around your village.
+:warns wall
+The wall, lord. I don't sleep.
+
+// A hut with a bed free.
+:good hut
+Dry floor. Good.
+:bad hut
+Where do they put people?
+:misses hut
+You have no roof for me.
+:warns hut
+I still have no roof.
+
+// The big fire has not gone low lately.
+:good fire
+That one burns all night.
+:bad fire
+Mostly ash.
+:misses fire
+Your fire goes out at night.
+:warns fire
+The fire was low again.
+
+// Nobody died lately.
+:good peace
+Quiet here.
+:bad peace
+Fresh earth.
+:misses peace
+You buried someone. It's still fresh.
+:warns peace
+Too many graves, lord.
+
+// Red water near, or ore in the store.
+:good iron
+Red. All the way down.
+:bad iron
+Clear water. Pity.
+:misses iron
+There's no iron in your water.
+:warns iron
+The red is gone from the water.
+
+// Rock to cut near.
+:good stone
+You could build a keep from that.
+:bad stone
+Mud and more mud.
+:misses stone
+There's nothing here to cut.
+:warns stone
+I'm cutting gravel, lord.
+
+// Open water near.
+:good water
+That would carry a hull.
+:bad water
+A puddle.
+:misses water
+I build boats. You have puddles.
+:warns water
+No water, no boats.
+
+
+// ===========================================================================
+// A. THOSE WHO WANT TO STAY
+// ===========================================================================
+
+// 1. The family. Two hands work each, the children only eat. In a few days
+// they are grown.
+[family]
+names = Merle, Jost, Pim, Lotte
+
+:hello
+We saw your smoke.
+The little ones can't walk further.
+> There's room. = yes
+> Not here. = no
+
+:yes
+Pim: Is that soup?
+Jost: We work for it, lord.
+
+:no
+Then only tonight.
+Come, Pim. Eat slowly.
+
+// Days later: one of the children is grown. He asks you himself.
+:grown
+I'm not little anymore.
+{craft} needs a second pair of hands.
+> Go and learn. = learn
+> I need you here. = stay
+
+:learn
+I won't break anything!
+
+:stay
+All right. I can carry too.
+
+
+// 2. The brothers. Both or neither. Strong, and they eat for two.
+[brothers]
+names = Gorm, Halvar
+
+:hello
+Halvar: Something smells good.
+We carry. We chop. We eat.
+Halvar: Mostly we eat.
+> Both of you, then. = yes
+> I can't feed you. = no
+
+:yes
+Halvar: Did he say supper?
+
+:no
+He's not wrong, brother.
+
+
+// 3. The old woman. Does not work. Knows where iron lies under the grass.
+[elder]
+names = Oda
+
+:hello
+Move over, child. My feet.
+I won't be long, lord.
+> Stay as long as you like. = yes
+> We have no bread to spare. = no
+
+:yes
+Hm. Good fire.
+
+:no
+No. I wouldn't either.
+
+// A morning later. She shows you the spot.
+:knows
+You dig in the wrong places.
+Under the grass. Over there.
+My mother's knife came from there.
+
+// She knows of nothing.
+:knows nothing
+My knees say rain.
+
+// Her last evening, many days later.
+:last
+I told you I won't be long.
+It was a good fire.
+
+
+// 4. The many. Nine people from a burned village.
+[many]
+names = Ansel, any, any, any, any, any, any, Wick, Nell
+
+:hello
+They burned Hollen. All of it.
+We are nine.
+> All of you. Come in. = all
+> I can take four. = some
+> I can't. = no
+
+:all
+Nine. Lord, that's nine.
+
+:some
+Who goes and who stays?
+Then the little ones first.
+
+:no
+Then let us sit where it's light.
+Only tonight.
+
+
+// 5. The one who is followed.
+[followed]
+names = Rasko
+
+:hello
+I work. I don't ask questions.
+You don't either. Good?
+> Good. = yes
+> Who's after you? = who
+> Move on. = no
+
+:who
+Nobody. Anymore.
+> Then stay. = yes
+> Move on. = no
+
+:yes
+You won't hear me.
+
+:no
+I was never here.
+
+// Days later a stranger asks for him. This one speaks.
+:asker
+names = Seward
+I'm looking for a man.
+Scar here. Works hard. Says nothing.
+There are {n} good tools in it for you.
+> He's here. = give
+> Never seen him. = lie
+
+:give
+I thought so.
+
+// He believes you.
+:lie
+Hm. If you do see him.
+
+// He does not. He comes back at night, with others.
+:lie badly
+Funny. Your people looked at the ground.
+
+
+// 6. The deserter. Has a spear, wants a hoe.
+[deserter]
+names = Till
+
+:hello
+I had enough of it.
+Give me a hoe. I give you this.
+> Take a hoe. = hoe
+> I need the spear. = spear
+> I don't take runaways. = no
+
+:hoe
+It's lighter than I thought.
+
+// He stands guard for you, but not for long.
+:spear
+Of course you do.
+All right. For a while.
+
+:no
+Nobody does.
+
+// He goes again, one morning.
+:tired
+It's the same here, lord.
+I'm sorry.
+
+
+// ===========================================================================
+// B. THOSE WHO LOOK YOU OVER
+// They come in the evening, look around the next day, and tell you then.
+//   hello   on the evening they come
+//   offer   the evening after: they would stay
+//   misses  or they would not, and why
+//   back    they come once more, days later
+//   leaves  they lived here and go again
+// ===========================================================================
+
+// 7. The smith. Wants iron in the water, and a wall.
+[smith]
+names = Hilda
+
+:hello
+I followed the red water.
+Tomorrow I look around.
+
+:misses wall
+Iron you have.
+And at night?
+
+:offer
+Red water and a good wall.
+I've had worse.
+> Stay with us. = yes
+> We need no smith. = no
+
+:yes
+I need a forge. Not a pretty one.
+
+:no
+Your loss. Really.
+
+:back
+Me again. The water's still red.
+
+:leaves
+I said it twice, lord.
+
+
+// 8. The mason. Wants a roof of his own, and stone.
+[mason]
+names = Corben
+
+:hello
+Is there rock under all this?
+I look tomorrow.
+
+:offer
+Good stone. And I'd have a door.
+> Stay with us. = yes
+> We build with mud. = no
+
+:yes
+Where's my door?
+
+:no
+I can see that.
+
+:back
+I kept thinking of that rock.
+
+:leaves
+I'll find another door.
+
+
+// 9. The boatwright. Wants open water, and more than one kind of food.
+[boatwright]
+names = Yorrick
+
+:hello
+If it's porridge, I'm asleep.
+Tomorrow I look at your water.
+
+:misses foods
+Porridge. I knew it.
+
+:offer
+That's no porridge.
+And that water wants a boat.
+> Stay with us. = yes
+> We walk. = no
+
+:yes
+Wood. Much wood.
+
+:no
+Then walk.
+
+:back
+What's in the pot today?
+
+:leaves
+Porridge, lord. Three days of it.
+
+
+// 10. The carpenter. Comes rarely.
+[carpenter]
+names = Matthis
+
+:hello
+Who built this hall?
+> We did. = we
+> Someone who's dead now. = dead
+
+:we
+~We~ did. I can see that.
+Well. It stands.
+
+:dead
+Then he was good.
+The corners are good.
+
+:offer
+I could sleep under that beam.
+> Then stay. = yes
+> We have a carpenter. = no
+
+:yes
+The left door hangs. I start there.
+
+:no
+He's not very good.
+
+:back
+Does the left door still hang?
+
+:leaves
+I fixed your door. I'm going.
+
+
+// 11. The couple. Two crafts, both or neither.
+[couple]
+names = Signe, Rolf
+
+:hello
+Two crafts. One bed.
+Rolf: Don't tell him about the bed.
+We look around tomorrow.
+
+:offer
+Rolf: She likes it.
+You like it.
+> Both of you, then. = yes
+> Not now. = no
+
+:yes
+Rolf: I'll see to the bed.
+
+:no
+Rolf: She did like it.
+
+:misses hut
+Two crafts, one bed.
+You have none.
+
+:back
+Rolf: She wanted to look again.
+
+:leaves
+Rolf: She doesn't like it anymore.
+
+
+// 12. The master with a name. Asks for a lot.
+[master]
+names = Leopold
+
+:hello
+Yes. It's me.
+Tomorrow you may show me around.
+
+:misses foods
+One kind of food. ~One.~
+
+:misses wall
+I am expected to sleep in the open?
+
+:offer
+Adequate.
+> We'd be honored. = yes
+> We'd rather not. = no
+
+:yes
+Naturally.
+
+:no
+You'd rather ~what~?
+
+:back
+I'm giving you a second chance.
+
+:leaves
+I am not used to this.
+
+
+// 13. The bad one. Praises himself. You notice by his work.
+[boaster]
+names = Baldur
+
+:hello
+You're lucky. Best {craft} there is.
+Ask anyone. Not there, though.
+> Show us. = yes
+> We have no use for you. = no
+
+:yes
+You won't believe your eyes.
+
+:no
+They all say that.
+
+// Days later, once you have seen his work.
+:praise
+Well? Did I say too much?
+> You are no {craft}. = out
+> Carry wood instead. = helper
+> Beautiful. = keep
+
+:out
+How did you know?
+
+:helper
+Finally.
+
+:keep
+I know!
+
+
+// ===========================================================================
+// C. THOSE WHO TAKE SOMEONE WITH THEM
+// ===========================================================================
+
+// 14. The master without an heir. You choose who goes. Listen to him: he
+// tells you what kind of master he is.
+[heir]
+names = Brandt
+
+// A good master. Whoever goes comes back.
+:hello good
+I'm a {craft}. I'm getting old.
+Nobody at home to teach.
+My last boy builds in the city now.
+Who comes with me?
+// The names of your people are put in here by the game.
+> {name}. = go
+> Nobody. = no
+
+// A bad one. Whoever goes may not.
+:hello bad
+I'm a {craft}. I need someone.
+My last boy ran off.
+The one before him too.
+Who comes with me?
+> {name}. = go
+> Nobody. = no
+
+:go
+{who}: Me?
+{who}: I'll be back, lord.
+
+:no
+They always say that.
+
+// Nobody here is free to go.
+:nobody
+You need every hand. I see.
+
+// Days later the one you sent comes home. {name} speaks.
+:return
+I'm a {craft} now, lord.
+
+:return late
+Took a while. He's a slow talker.
+But I'm a {craft} now.
+
+:return wife
+I'm a {craft} now, lord.
+And this is {wife}.
+{wife}: Hello.
+
+// Ran off, and learned nothing.
+:return empty
+I couldn't stay there.
+I can carry wood.
+
+// Or the master comes alone.
+:lost
+There was a girl by the river.
+No, they're well. They stay there.
+I'm to tell you that.
+
+
+// 15. The foreman. Borrows three for the harvest, pays in food.
+[foreman]
+names = Wendel
+
+:hello
+Our corn stands and we're too few.
+Three pairs of hands. Three days.
+I pay {n} food.
+> Take them. = yes
+> We need them here. = no
+
+:yes
+You heard your lord. Hats on.
+
+:no
+Then it rots. Good night.
+
+// They come home with the food.
+:return
+{name}: I never want to see corn again.
+
+
+// 16. The recruiter. Wants a soldier for someone else's war.
+[recruiter]
+names = Ruprecht
+
+:hello
+There's a war up north.
+Not yours. Somebody else's.
+One spear. I pay {tools} tools and {food} food.
+> Take one. = yes
+> Fight your own war. = no
+
+:yes
+He'll see the world.
+
+:no
+Everyone says that at first.
+
+// Many days later the soldier comes home.
+:return
+{name}: It wasn't even a good war.
+
+
+// 17. The suitor. Came for one of your people.
+[suitor]
+names = Emmerich
+
+:hello
+I came for {name}.
+Three days on foot.
+{name}: You walked?
+> Take care of each other. = go
+> Stay here with us. = stay
+> {name} is needed here. = no
+
+:go
+{name}: I'll send word, lord.
+
+:stay
+Here? In the swamp?
+{name}: It's a bog.
+
+:no
+{name}: Lord.
+
+// The morning after a no: {name} is gone.
+:eloped
+{name}'s bed is empty.
+
+
+// 18. The brother. She decides, not you.
+[brother]
+names = Kester
+
+:hello
+That's {name}. That's my {name}!
+{name}: Kester?
+You were dead. They said you were dead.
+Come home with me.
+
+// Life here is good.
+:she stays
+{name}: This is home now.
+{name}: Sit. Eat something.
+
+// ... and he stays too.
+:he stays
+Is there work here?
+{name}: There's always work.
+
+// Life here is not good.
+:she goes
+{name}: I'm sorry, lord.
+{name}: It's cold here at night.
+
+
+// ===========================================================================
+// D. THOSE WHO ONLY PASS
+// ===========================================================================
+
+// 19. The storyteller. One story, one night. The game picks one.
+// The last one is true: the iron is really there.
+[storyteller]
+names = Quirin
+
+:hello
+Sit down. It's a short one.
+
+:story
+A man walked into the bog at night.
+He followed a light. A small one.
+He walked until morning.
+It was his own house.
+He had left the lamp on.
+--
+There was a king who feared the dark.
+So he burned his forest. All of it.
+It was bright for a year.
+Then it was dark, and cold.
+He asked for a tree. Just one.
+--
+Two sisters shared one coat.
+One went out by day, one by night.
+They met in the doorway, morning and evening.
+One day somebody gave them a second coat.
+They never saw each other again.
+--
+A smith died not far from here.
+They buried him with his hammer.
+Under grass. Over there.
+Nothing red grows there. But dig.
+
+:end
+That's all. Good night.
+
+
+// 20. The pilgrim. On the way to stones he will not name.
+[pilgrim]
+names = Aldous
+
+:hello
+I'm only passing.
+There are stones. They stand in a circle.
+Some of them hum.
+I shouldn't have said that.
+
+
+// 21. The woman with the map.
+[mapwoman]
+names = Ragna
+
+:hello
+I draw what I walk past.
+You feed me, so ask me one thing.
+> Where is iron? = iron
+> Where do the beasts sleep? = nest
+
+:iron
+Here. I marked it red.
+
+:nest
+Here. I didn't go closer.
+
+// She knows of none.
+:iron none
+Not on my map. Sorry.
+
+:nest none
+Nowhere near. You sleep well here.
+
+
+// 22. The silent one. In the morning wood is stacked by the hall.
+[silent]
+names = any
+
+:hello
+...
+
+
+// 23. The one who was here before.
+[before]
+names = Gerrit
+
+:hello
+There was a well here. There.
+Eleven houses. Mine was the crooked one.
+We left when the water came up.
+It's good to see smoke.
+
+
+// 24. The singer. Up late, late to work.
+[singer]
+names = Fiete
+
+:hello
+Do you have a mug?
+And a while?
+> Sing. = sing
+> We rise early here. = no
+
+:sing
+~Oh the reed, the reed, it bends...~
+~and the miller's girl, she never lends...~
+Everybody now!
+
+:no
+I sing quietly.
+I never sing quietly.
+
+
+// ===========================================================================
+// E. THOSE WHO TRADE
+// ===========================================================================
+
+// 25. The pedlar. Wants what you have too much of.
+[pedlar]
+names = Zacharias
+
+:hello
+Two things on the cart, lord.
+You have too much {want}. I have none.
+> {n1} {good1} for {p1} {want}. = first
+> {n2} {good2} for {p2} {want}. = second
+> Not today. = no
+
+:first
+A pleasure. A small one.
+
+:second
+A pleasure. A small one.
+
+:no
+You'll dream of it.
+
+// You have too much of nothing.
+:poor
+Two things on the cart, lord.
+You have too much of nothing. Pity.
+
+
+// 26. The salt woman. Comes again and again, and remembers.
+// Salted food lasts longer.
+[salt]
+names = Jorun
+
+:hello
+Salt. Then your food lasts.
+{n} food for a sack.
+> A sack, please. = buy
+> Not this time. = no
+
+// You bought the last time.
+:hello friend
+There you are. {n} food, as you're nice.
+> A sack, please. = buy
+> Not this time. = no
+
+// You sent her away the last time.
+:hello stranger
+You sent me off last time.
+{n} food today.
+> A sack, please. = buy
+> Not this time. = no
+
+:buy
+Not all at once.
+
+:no
+I'll remember that.
+
+// You have not enough food.
+:poor
+You have nothing to salt.
+Next time, then.
+
+
+// 27. The hungry neighbour. Pays back later. Probably.
+[neighbour]
+names = Hinnerk
+
+:hello
+We live behind the ridge.
+Our store burned.
+{n} food. You get it back.
+> Take it. = yes
+> We have too little. = no
+
+:yes
+You get it back. With something on top.
+
+:no
+I had to ask.
+
+// You have not enough yourself.
+:poor
+I see. You've nothing either.
+
+// Days later.
+:pays
+{n} food. I can count.
+
+// Or days later without it.
+:cannot
+I don't have it, lord.
+I wanted to say it myself.
+
+
+// ===========================================================================
+// F. THOSE WHO BRING TROUBLE
+// ===========================================================================
+
+// 28. The sick man.
+[sick]
+names = Osric
+
+:hello
+Don't come closer.
+It's only a cough.
+May I sit by the fire?
+> Sit down. = yes
+> Not near my people. = no
+
+:yes
+Thank you. I sit over here.
+
+:no
+No. You're right.
+
+// He is well again, some days later.
+:well
+It's gone. I can work.
+> Then stay. = stay
+> Go home. = go
+
+:stay
+I'll make up for the soup.
+
+:go
+I'll tell them who you are.
+
+
+// 29. The hurt one. Beasts are on his trail tonight.
+[hurt]
+names = Brand
+
+:hello
+They're behind me.
+Four. Maybe more.
+> Sit. We hold them off. = yes
+> Not with them behind you. = no
+
+:yes
+I can hold a torch.
+
+:no
+Then I run a bit more.
+
+// In the morning, if he lived.
+:morning
+Still here. Both of us.
+I'd like to stay, if I may.
+> You may. = stay
+> Go well. = go
+
+:stay
+Give me something to carry.
+
+:go
+I owe you one, lord.
+
+
+// 30. The thief. Pleasant company.
+[thief]
+names = Lucius
+
+:hello
+What a fire! What a hall!
+And who made that soup?
+I sleep like a stone here.
+
+// You catch him on the road before he is gone.
+:caught
+Ah.
+I was going to polish them.
+
+
+// 31. The scout. Counts your spears.
+[scout]
+names = Morten
+
+:hello
+Nice place. Quiet?
+> Very. = quiet
+> Nobody gets past us. = proud
+
+:quiet
+And how many spears?
+> Count them yourself. = count
+> Enough. = enough
+
+:proud
+Nobody! And how many spears?
+> Count them yourself. = count
+> Enough. = enough
+
+:count
+I did.
+
+:enough
+Enough. Good. Good.
+
+
+// ===========================================================================
+// G. THOSE WHO FIGHT
+// They come with a weapon nobody learns in your village yet: a shield, an axe
+// or a bow, drawn each time. Taken in, they are your men like any other.
+//   {weapon}      shield, axe or bow
+//   :hello axe    said instead of :hello when it is an axe (works for every
+//                 moment and every weapon; without one, the plain moment)
+// ===========================================================================
+
+// 32. The lone fighter. Looks round for a day, like the smith. Wants good
+// food, and no fresh graves. Comes more than once, somebody else each time.
+[fighter]
+names = any
+
+:hello shield
+I stand in front. That's all I do.
+Tomorrow I look at your men.
+
+:hello axe
+Keep a step back when I swing.
+Tomorrow I look at your men.
+
+:hello bow
+I shoot. Nobody comes close.
+Tomorrow I look at your men.
+
+:good foods
+They feed their people.
+:bad foods
+Porridge. Every bowl.
+:misses foods
+I don't fight on porridge.
+
+:good peace
+No fresh graves.
+:bad peace
+Who was that one?
+:misses peace
+You lose people, lord. Not me.
+
+:offer
+Good pot. Quiet graves.
+I'd stand here.
+> Stand with us. = yes
+> We have enough men. = no
+
+:yes
+Where do you want me?
+
+:no
+You'll count again. One night.
+
+:back
+Me again. Still short of men?
+
+
+// 33. The sworn man without a lord. Stands guard one night, unasked, and
+// speaks of it in the morning.
+[sworn]
+names = Wolfram
+
+:hello
+I had a lord.
+I was late.
+
+:morning
+Nothing came last night.
+I'd have been here.
+> Then stay. = yes
+> Find your own peace. = no
+
+:yes
+I won't be late again.
+
+:no
+I'm still looking.
+
+
+// 34. The two. Years on the road together. Both or neither.
+[comrades]
+names = Swanhild, Jost
+
+:hello
+That's Jost. He talks too much.
+Jost: ...
+We come together or not at all.
+> Both of you, then. = yes
+> I can't feed two more. = no
+
+:yes
+Jost: Finally. A fire.
+
+:no
+Jost: Told you.
+
+
+// 35. The one for hire. Asks once, and then he is yours.
+[hired]
+names = any
+
+:hello
+A good {weapon}, and I know how to use it.
+{tools} tools, {food} food. Once.
+> Here. = yes
+> Too much. = no
+
+:yes
+Then I'm yours, lord.
+
+:no
+Cheaper than a grave.
+
+// You can't pay it.
+:poor
+I'd ask for {tools} tools and {food} food.
+You don't have it. I looked.

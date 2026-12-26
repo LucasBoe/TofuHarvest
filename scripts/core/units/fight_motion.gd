@@ -22,6 +22,28 @@ const TOPPLE_UP := 5.0
 
 ## A swing all round: seconds he shows his other side.
 const SPIN := 0.14
+## The weight of a blow (the user, 2026-12-24, from cartoons; console `juice`
+## for the fights as they were): striker and struck stand still for a moment
+## as it lands - seconds for any blow, an axe's, a deadly one -
+## the struck one shaking by a pixel, his picture held; then he is thrown.
+## Only pictures: nobody's place, timing or harm changes.
+static var juice := true
+## How strong all of it is (`juice 2` in the console; the user, 2026-12-24:
+## stronger than the first try, which was 1; then smaller stars and more of
+## the rest).
+static var power := 2.2
+const POWER_MOST := 3.0
+const HOLD := 0.06
+const HOLD_AXE := 0.1
+const HOLD_KILL := 0.14
+const SHAKE_STEP := 0.02
+## Not held again so soon after (many at one man: he would only stand).
+const HOLD_REST := 0.12
+## He is lit up white for a blink then, his outline staying dark (the user,
+## 2026-12-24; stars where the blow lands were tried and dropped); by night only
+## to BLINK_NIGHT of it.
+const BLINK := 0.05
+const BLINK_NIGHT := 0.35
 
 var sprite: Sprite3D
 var _base := Vector2.ZERO
@@ -33,6 +55,14 @@ var _flash := 0.0
 static var glare := 1.0
 var _fall := 0.0
 var _spin := 0.0
+var _hold := 0.0
+var _rest := 0.0
+var _struck := false
+## His picture as he was struck (-1: not held).
+var _frame := -1
+## The lean he is held in, and what of it is left to take back after.
+var _held := Vector2.ZERO
+var _late := Vector2.ZERO
 
 
 func _init(s: Sprite3D) -> void:
@@ -164,8 +194,30 @@ func strike(dir: Vector2, k: float, cam: Camera3D, bow := false) -> void:
 
 ## Hit, from map direction `dir` (the way the blow goes).
 func hit(dir: Vector2, cam: Camera3D) -> void:
-	_knock = on_screen(dir, cam) * KNOCK
-	_flash = FLASH
+	_knock = on_screen(dir, cam) * KNOCK * (power if juice else 1.0)
+	_flash = BLINK if juice else FLASH
+	if juice and freeze(HOLD):
+		_struck = true
+		_frame = sprite.frame
+
+
+## Stands still for `t` s (nothing if he just did, but for a longer one while
+## at it). True if he does.
+func freeze(t: float) -> bool:
+	if not juice or (_rest > 0.0 and _hold <= 0.0):
+		return false
+	if _hold <= 0.0:
+		_held = Vector2.ZERO
+		_struck = false
+		_frame = -1
+	_hold = maxf(_hold, t * power)
+	_rest = HOLD_REST
+	return true
+
+
+## The frame to show: the one he is held in, else `frame`.
+func held(frame: int) -> int:
+	return _frame if _hold > 0.0 and _frame >= 0 else frame
 
 
 ## An arrow stopped in his shield: only a nudge.
@@ -185,6 +237,12 @@ func topple(dir: Vector2, cam: Camera3D) -> void:
 	hit(dir, cam)
 	_knock *= 2.0
 	_fall = TOPPLE
+	if juice:
+		_knock /= sqrt(power) # (not too far: he slides back as he falls)
+		_rest = 0.0
+		freeze(HOLD_KILL)
+		_struck = true
+		_frame = sprite.frame
 
 
 func falling() -> bool:
@@ -197,17 +255,48 @@ func tick(delta: float) -> void:
 		_spin -= delta
 		if _spin <= 0.0:
 			sprite.flip_h = not sprite.flip_h
+	if _hold > 0.0:
+		_still(delta)
+		return
+	_rest = maxf(_rest - delta, 0.0)
+	_late *= exp(-SETTLE * 2.0 * delta)
+	_lean += _late
 	_knock *= exp(-SETTLE * delta)
 	_fall = maxf(_fall - delta, 0.0)
 	var up := sin(_fall / TOPPLE * PI) * TOPPLE_UP
 	sprite.offset = _base + (_lean + _knock + Vector2(0.0, up)).round()
 	_lean = Vector2.ZERO
+	_light(delta)
+
+
+## Held still (freeze): in the thrust he is in, or shaking where he was hit.
+func _still(delta: float) -> void:
+	if _held == Vector2.ZERO:
+		_held = _lean
+	var shake := Vector2.ZERO
+	if _struck:
+		shake.x = roundf(power) * (1.0 if int(_hold / SHAKE_STEP) % 2 == 0 else -1.0)
+		sprite.frame = held(sprite.frame)
+	sprite.offset = _base + (_held + (_knock * 0.4 if _struck else Vector2.ZERO) + shake).round()
+	_hold -= delta
+	if _hold <= 0.0:
+		_late = _held - _lean if not _struck else Vector2.ZERO
+	_lean = Vector2.ZERO
+	_light(delta)
+
+
+## Lit up as he was hit.
+func _light(delta: float) -> void:
 	if _flash > 0.0 or sprite.has_meta("lit_up"):
 		_flash -= delta
 		var on := _flash > 0.0
 		var m := sprite.material_override as ShaderMaterial
 		if m:
-			m.set_shader_parameter("flash", 0.85 * glare if on else 0.0)
+			var white := 0.85 * glare
+			if juice:
+				white = 0.85 * lerpf(BLINK_NIGHT, 1.0, glare)
+			m.set_shader_parameter("flash", white if on else 0.0)
+			m.set_shader_parameter("flash_lines", 1.0 if juice else 0.0)
 		if on:
 			sprite.set_meta("lit_up", true)
 		else:

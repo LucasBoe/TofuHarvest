@@ -38,7 +38,7 @@ const PORT := 24570
 const FIND_PORT := 24571
 const MAX_PLAYERS := 4
 ## Both sides must play the same: raise it with every change to what is sent.
-const VERSION := 4
+const VERSION := 5
 const LEVEL := "res://scenes/levels/multiplayer.tscn"
 const LOBBY := "res://scenes/lobby.tscn"
 const CALL := "tofu-harvest?"
@@ -538,7 +538,7 @@ func _heard(packet: PackedByteArray, from: String) -> void:
 	if not text.begins_with(ANSWER):
 		return
 	var d: Variant = JSON.parse_string(text.substr(ANSWER.length()))
-	if d is Dictionary and int(d.get("version", 0)) == VERSION:
+	if d is Dictionary and d.get("version") is float and int(d.version) == VERSION:
 		found.emit({"address": from, "name": clean_name(str(d.get("name", ""))),
 			"players": int(d.get("players", 1)), "playing": bool(d.get("playing", false))})
 

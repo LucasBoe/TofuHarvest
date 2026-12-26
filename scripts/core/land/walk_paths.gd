@@ -229,6 +229,9 @@ func _stamp(r: Rect2i) -> void:
 			_fill_poly(grown[0], r)
 	for fp in village.deco_footprints:
 		_fill_poly(fp, r)
+	if village.boulders != null:
+		for fp in village.boulders.shapes_in(Rect2(_world(r.position), Vector2(r.size) * _step).grow(_step)):
+			_fill_poly(fp, r)
 	# Field fences: low enough to climb over, but slow to - walkers go in
 	# and out by the gate. (Two points thick at least: no slipping through
 	# diagonally.)

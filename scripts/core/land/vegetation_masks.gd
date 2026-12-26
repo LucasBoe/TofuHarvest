@@ -12,6 +12,7 @@ var biome_texture: ImageTexture
 var biome2_texture: ImageTexture
 ## Cleared forests' old dark floor fading out (r, LandGenerator.scar_at):
 ## only the ground's color reads it - for everything else it is meadow.
+## Its second channel (g): how red bogs and waters are with iron (paint_iron).
 var scar_texture: ImageTexture
 var _scar_data := PackedByteArray()
 var biome_origin := Vector2.ZERO
@@ -205,9 +206,9 @@ func _build_biome() -> void:
 	img.generate_mipmaps()
 	biome_texture = ImageTexture.create_from_image(img)
 	_scar_data = PackedByteArray()
-	_scar_data.resize(_biome_res * _biome_res)
+	_scar_data.resize(_biome_res * _biome_res * 2)
 	scar_texture = ImageTexture.create_from_image(
-		Image.create_from_data(_biome_res, _biome_res, false, Image.FORMAT_R8, _scar_data))
+		Image.create_from_data(_biome_res, _biome_res, false, Image.FORMAT_RG8, _scar_data))
 
 
 ## The cleared forests' scars in `rect` (map space) changed: bakes them
@@ -221,8 +222,62 @@ func repaint_scar(rect: Rect2) -> void:
 	for zi in range(clampi(int(lo.y), 0, _biome_res - 1), clampi(int(hi.y), 0, _biome_res - 1) + 1):
 		for xi in range(clampi(int(lo.x), 0, _biome_res - 1), clampi(int(hi.x), 0, _biome_res - 1) + 1):
 			var p := biome_origin + Vector2(xi + 0.5, zi + 0.5) * texel
-			_scar_data[zi * _biome_res + xi] = roundi(gen.scar_at(p) * 255.0)
-	scar_texture.update(Image.create_from_data(_biome_res, _biome_res, false, Image.FORMAT_R8, _scar_data))
+			_scar_data[(zi * _biome_res + xi) * 2] = roundi(gen.scar_at(p) * 255.0)
+	scar_texture.update(Image.create_from_data(_biome_res, _biome_res, false, Image.FORMAT_RG8, _scar_data))
+
+
+## How far (m) the red of iron runs out past its cell's border.
+const IRON_SOFT := 1.4
+
+## Paints how red bogs and waters are with iron (BogIron.redness) round cell
+## `id` again, or round every cell that has some (-1): each cell's own value,
+## smoothed over the borders.
+func paint_iron(id := -1) -> void:
+	if gen == null or scar_texture == null:
+		return
+	for c in gen.cells:
+		if c.id == id or (id < 0 and BogIron.seen(c)):
+			_paint_iron_cell(c)
+	scar_texture.update(Image.create_from_data(_biome_res, _biome_res, false, Image.FORMAT_RG8, _scar_data))
+
+
+func _paint_iron_cell(c: Cell) -> void:
+	var texel := biome_size / _biome_res
+	var soft := maxi(1, roundi(IRON_SOFT / texel))
+	var box := Land.cell_rect(gen, c.id).grow(IRON_SOFT * 2.0)
+	var lo := Vector2i(((box.position - biome_origin) / texel).floor()).maxi(soft * 2)
+	var hi := Vector2i(((box.end - biome_origin) / texel).ceil()).mini(_biome_res - 1 - soft * 2)
+	# Raw, with a margin; then smoothed along both axes.
+	var w := hi.x - lo.x + 1 + soft * 2
+	var h := hi.y - lo.y + 1 + soft * 2
+	if w <= soft * 2 or h <= soft * 2:
+		return
+	var red := {}
+	var raw := PackedFloat32Array()
+	raw.resize(w * h)
+	for z in h:
+		for x in w:
+			var id := gen.cell_at(biome_origin + Vector2(lo.x - soft + x + 0.5, lo.y - soft + z + 0.5) * texel)
+			if id < 0:
+				continue
+			if not red.has(id):
+				red[id] = BogIron.redness(gen.cells[id])
+			raw[z * w + x] = red[id]
+	var side := PackedFloat32Array()
+	side.resize(w * h)
+	var n := float(soft * 2 + 1)
+	for z in h:
+		for x in range(soft, w - soft):
+			var sum := 0.0
+			for k in range(-soft, soft + 1):
+				sum += raw[z * w + x + k]
+			side[z * w + x] = sum / n
+	for z in range(soft, h - soft):
+		for x in range(soft, w - soft):
+			var sum := 0.0
+			for k in range(-soft, soft + 1):
+				sum += side[(z + k) * w + x]
+			_scar_data[((lo.y - soft + z) * _biome_res + lo.x - soft + x) * 2 + 1] = roundi(sum / n * 255.0)
 
 
 func _biome_row(zi: int) -> void:

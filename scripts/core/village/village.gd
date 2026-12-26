@@ -45,6 +45,8 @@ var buildings: Array[PlacedBuilding] = []
 var holes := PackedVector3Array()
 ## Footprints of the placed deco items (grass and paths keep clear of them).
 var deco_footprints: Array[PackedVector2Array] = []
+## The boulders walkers go round too (Vegetation's; building clears them).
+var boulders: Boulders
 ## What deco must not overlap: building footprints without the spacing
 ## margin buildings keep among themselves, the fire, benches, other deco.
 var _solid: Array[PackedVector2Array] = []
@@ -3397,7 +3399,7 @@ func _fit_pit(node: MeshInstance3D) -> void:
 ## Holes for the terrain shader's fixed array (unused ones zero).
 func terrain_holes() -> PackedVector3Array:
 	var out := holes.duplicate()
-	out.resize(4)
+	out.resize(12)
 	return out
 
 

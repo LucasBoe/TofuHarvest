@@ -148,6 +148,7 @@ func fingerprint() -> int:
 		parts.append(int(c.terrain))
 		parts.append(roundi(c.centroid.x * 4.0))
 		parts.append(roundi(c.centroid.y * 4.0))
+		parts.append(c.iron_full)
 	for st in map.village().starts:
 		parts.append(int(st.cell))
 		for b: PlacedBuilding in st.buildings:

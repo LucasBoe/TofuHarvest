@@ -261,9 +261,16 @@ func _update_xray() -> void:
 func _build_pause_menu() -> void:
 	pause_menu = PauseMenu.new()
 	pause_menu.name = "PauseMenu"
+	pause_menu.loses = leaving_loses
 	add_child(pause_menu)
 	pause_menu.add_slider("audio", "master_volume", "Volume", 0.25,
 		func(v: float) -> void: AudioServer.set_bus_volume_linear(0, v))
+
+
+## What leaving now throws away, asked first by the pause menu (PauseMenu.
+## ask): there are no saves yet, a chapter left starts over.
+func leaving_loses() -> String:
+	return "This chapter will start over."
 
 
 func _add_vignette() -> void:

@@ -15,6 +15,10 @@ uniform float town_mirror = 0.0;   // reflections (0 none)
 // sun as under the Bog's overcast sky.
 uniform vec3 tint = vec3(1.0);
 uniform float sheen = 0.25;
+// Red with iron (g; VegetationMasks.paint_iron), over its own square.
+uniform sampler2D iron_map : filter_linear, repeat_disable, hint_default_black;
+uniform vec2 iron_origin;
+uniform float iron_size = 1.0;
 // Round the lake town at night (TownLife): its lanterns' and windows' light,
 // broken warm strokes mirrored on the ripples and a soft spill. lamp_map:
 // R lanterns, G windows (points), B and A their spill.
@@ -28,6 +32,13 @@ uniform vec3 lamp_warm : source_color = vec3(1.0, 0.6, 0.27);
 // The way the ripples lie: toward the camera as the view opens (30 deg).
 const vec2 TOWN_DOWN = vec2(0.5, 0.8660254);
 const float RIPPLE = 1.6; // > 1 shorter dashes, < 1 longer
+// The surface moves (the user, 2026-12-23): the ripples run before a light
+// wind, DRIFT m/s down the screen, gusts of them GUST m/s, and a low swell
+// passes under them, a wave every SWELL m, SWELL_SPEED m/s.
+const float DRIFT = 0.35;
+const float GUST = 0.9;
+const float SWELL = 3.2;
+const float SWELL_SPEED = 0.7;
 
 varying vec3 world_pos;
 
@@ -42,15 +53,22 @@ float vn(vec2 p) {
 	return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), f.x), mix(h2(i + vec2(0.0, 1.0)), h2(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 
+// The swell's height, -1 .. 1: long, bent, uneven waves.
+float swell(float tu, float tv) {
+	float bend = vn(vec2(tu * 0.22, tv * 0.12)) * 5.0;
+	float tall = vn(vec2(tu * 0.13 - TIME * 0.05, (tv - TIME * SWELL_SPEED) * 0.2 + 5.0));
+	return sin((tv - TIME * SWELL_SPEED) * TAU / SWELL + bend) * smoothstep(0.2, 0.7, tall);
+}
+
 // Two sets of short dashes drifting past each other, in patches: 0 or 1.
 // tu, tv: along and down the screen as the view opens; len > 1 shorter.
 float level_dashes(float tu, float tv, float len) {
 	float row = floor(tv / (PIXEL * 1.5));
 	float run = (tu + h2(vec2(row, 3.0)) * 40.0) * len;
-	float dash = vn(vec2(run * 1.1 + TIME * 0.10, row * 7.0)) * 0.6
-		+ vn(vec2(run * 2.3 - TIME * 0.16, row * 7.0 + 3.0)) * 0.4;
-	float patch_ = vn(vec2(tu * 0.16 + TIME * 0.015, tv * 0.3));
-	return step(0.83 - patch_ * 0.18, dash);
+	float dash = vn(vec2(run * 1.1 + TIME * 0.35, row * 7.0)) * 0.6
+		+ vn(vec2(run * 2.3 - TIME * 0.55, row * 7.0 + 3.0)) * 0.4;
+	float patch_ = vn(vec2(tu * 0.16 + TIME * 0.05, (tv - TIME * (GUST - DRIFT)) * 0.3));
+	return step(0.83 - patch_ * 0.18 , dash);
 }
 
 void vertex() {
@@ -68,8 +86,17 @@ void fragment() {
 	float cloud = px_band(vn(q * vec2(0.09, 0.23) + vec2(TIME * 0.02, 0.0)), 4.0);
 	float tv = dot(q, TOWN_DOWN);
 	float tu = dot(q, vec2(TOWN_DOWN.y, -TOWN_DOWN.x));
-	float crest = level_dashes(tu, tv, RIPPLE) * 0.75 * smoothstep(0.10, 0.38, depth);
-	vec3 col = mix(peat, vec3(0.21, 0.25, 0.255), cloud * 0.13 + crest * 0.37);
+	// (Ripples in texels of their own, level on screen as the view opens: on
+	// the land's turned ones they would shimmer as they run.)
+	float ran_v = dot(world_pos.xz, TOWN_DOWN) - TIME * DRIFT;
+	float ran_u = floor(dot(world_pos.xz, vec2(TOWN_DOWN.y, -TOWN_DOWN.x)) / PIXEL) * PIXEL;
+	float crest = level_dashes(ran_u, ran_v, RIPPLE) * 0.75 * smoothstep(0.10, 0.38, depth);
+	float iron = px_band(texture(iron_map, (q - iron_origin) / iron_size).g, 6.0);
+	peat = mix(peat, mix(vec3(0.27, 0.095, 0.040), vec3(0.20, 0.070, 0.035), d), iron * 0.9);
+	vec3 col = mix(peat, mix(vec3(0.21, 0.25, 0.255), vec3(0.40, 0.23, 0.15), iron), cloud * 0.13 + crest * 0.37);
+	// The swell's near sides lighter, its troughs darker, in flat steps.
+	col *= 1.0 + 0.16 * (px_band(swell(tu, tv) * 0.5 + 0.5 + (r - 0.5) * 0.2, 3.0) - 0.5)
+		* smoothstep(0.15, 0.5, depth);
 	// Only scattered ripple crests catch the bright sky between the banks.
 	float open_sky = vn(q * vec2(0.24, 0.17) + vec2(TIME * 0.028, 0.0));
 	float broken_crest = smoothstep(0.33, 0.63, vn(q * vec2(2.6, 1.6) + vec2(TIME * 0.16, 0.0)));

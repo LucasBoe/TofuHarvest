@@ -409,7 +409,7 @@ func _show(held: Dictionary) -> void:
 		return
 	var rows: Array = []
 	for r: String in held:
-		rows.append([_icon(r), str(held[r]), r.capitalize()])
+		rows.append([_icon(r), str(held[r]), Economy.good_name(r).capitalize()])
 	_bubble.show_items(rows)
 
 

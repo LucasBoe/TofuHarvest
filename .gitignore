@@ -7,3 +7,17 @@
 
 # Exported builds
 /build/
+
+# Recorded footage (clips, trailer cuts), wherever it lies; the scripts that
+# cut it are kept
+/recordings/*
+!/recordings/.gdignore
+!/recordings/tools/
+*.mp4
+*.mov
+*.gif
+
+# Stills taken for promo material and comparisons
+/combat_shots/*.png
+/exports/season-look/*.png
+/promo/**/*.png

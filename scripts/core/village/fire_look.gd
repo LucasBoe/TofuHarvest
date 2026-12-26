@@ -18,6 +18,7 @@ extends RefCounted
 
 const CHAR_SHADER := preload("res://shaders/fire_char.gdshader")
 const SMOKE_SHADER := preload("res://shaders/smoke_puff.gdshader")
+const BILLOW_SHADER := preload("res://shaders/smoke_billow.gdshader")
 const GLOW_SHADER := preload("res://shaders/fire_glow.gdshader")
 const SCORCH_SHADER := preload("res://shaders/fire_scorch.gdshader")
 const EMBER_SHADER := preload("res://shaders/fire_ember.gdshader")
@@ -384,6 +385,8 @@ const HAZE_GLOW := 0.6
 ## they rise and grey.
 const BLAZE_SMOKE_TONES := [Color(0.32, 0.3, 0.3), Color(0.19, 0.18, 0.18), Color(0.09, 0.085, 0.085)]
 const BLAZE_SMOKE_OPACITY := 0.665
+## Drawn this far behind where it is (m, at k 1): its own flames burn over it.
+const BLAZE_SMOKE_PUSH := 1.5
 const BLAZE_SMOKE := [[0.0, Color(0.55, 0.55, 0.55, 0.0)], [0.05, Color(0.55, 0.55, 0.55, 1.0)],
 	[0.45, Color(0.8, 0.8, 0.8, 0.95)], [1.0, Color(1.0, 1.0, 1.0, 0.0)]]
 
@@ -425,6 +428,9 @@ static func chimney_smoke(size: float, amount: int) -> CPUParticles3D:
 ## size; on the ruin's turned holder) from `y` m up.
 static func blaze_smoke(k: float, half: Vector3, y: float) -> CPUParticles3D:
 	var m := _smoke_mat(BLAZE_SMOKE_TONES, BLAZE_SMOKE_OPACITY)
+	m.shader = BILLOW_SHADER
+	m.render_priority = -1 # (before every flame: it hides those behind it by depth)
+	m.set_shader_parameter("push", BLAZE_SMOKE_PUSH * k)
 	m.set_shader_parameter("dither", true)
 	m.set_shader_parameter("solid_young", 2.0)
 	m.set_shader_parameter("solid_age", 0.5)

@@ -39,6 +39,11 @@ var _taken := {}
 ## Site key -> {from: Vector2, items: [[MultiMesh, index, threshold, style], ...] by threshold}
 var _plans := {}
 var _clock := 0.0
+## MultiMeshes whose instances' going is told (went): MultiMesh -> true.
+var watched := {}
+
+## Instance `i` of a watched MultiMesh starts to go.
+signal went(mm: MultiMesh, i: int)
 
 
 ## Height of instance `i` of `mm` in world units (tall ones fall).
@@ -114,6 +119,12 @@ func clear() -> void:
 	_items.clear()
 	_taken.clear()
 	_plans.clear()
+	watched.clear()
+
+
+## Instance `i` of `mm` is going or gone.
+func is_taken(mm: MultiMesh, i: int) -> bool:
+	return (_taken.get(mm, {}) as Dictionary).has(i)
 
 
 ## Fades instance `i` of `mm` out after `delay` seconds.
@@ -127,6 +138,8 @@ func fade(mm: MultiMesh, i: int, delay: float, style := AUTO, from := Vector2.ZE
 	if xf.basis == FLAT:
 		return
 	taken[i] = true
+	if watched.has(mm):
+		went.emit(mm, i)
 	var height := (mm.mesh.get_aabb().end.y if mm.mesh else 1.0) * xf.basis.y.length()
 	var s := _SINK
 	if style == FLATTEN:

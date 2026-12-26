@@ -18,6 +18,9 @@ extends Node
 ## listed). Each unit worked in makes it look better; with the last it is
 ## whole and works again. Without the material or free hands it waits.
 ##
+## Men strike them on every map (`by_men`): a ram hard (Rams), a soldier's own
+## weapon weakly (Spearmen.batter, Outlaws._raze).
+##
 ## Made by Land (`map.damage`). The old tower (PlacedBuilding.unbreakable),
 ## the fire, sites going up and buildings that are nobody's yet can't be
 ## harmed. Walls in between are the beast's matter (Palisades.bars).
@@ -70,8 +73,8 @@ var _hurt := {} # PlacedBuilding -> Harm
 var theirs := {}
 var _in := 0.0
 ## Nobody mends a building within so many (game) seconds of men striking at it
-## (0: they do; a game with others: 8, as at a rammed wall, Palisades.RAM_HOLDS).
-var hold_mending := 0.0
+## (as at a rammed wall, Palisades.RAM_HOLDS).
+const HOLD_MENDING := 8.0
 var _clock := 0.0
 ## A blow this strong makes the whole building lean (a ram's), a weaker one
 ## only shake.
@@ -138,7 +141,7 @@ func strike(b: PlacedBuilding, amount: float, from: Vector2, by_men := false) ->
 	if h.stage == 0:
 		var at := b.node.to_local(Vector3(from.x, b.node.global_position.y, from.y))
 		h.side = Vector2(at.x, at.z).normalized()
-	if by_men and hold_mending > 0.0:
+	if by_men:
 		h.struck_at = _clock
 		if h.site and land.town_of(b).construction:
 			land.town_of(b).construction.drop_repair(h.site)
@@ -282,7 +285,7 @@ func _process(delta: float) -> void:
 			_hurt.erase(b)
 		elif theirs.has(b):
 			pass # (their people's to mend)
-		elif day and work and (hold_mending <= 0.0 or _clock - h.struck_at > hold_mending):
+		elif day and work and _clock - h.struck_at > HOLD_MENDING:
 			if h.site == null:
 				h.site = work.start_repair(b, units_for(b), _worked_in.bind(b), not h.broken, material_of(b.def_id))
 			else:

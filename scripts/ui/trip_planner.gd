@@ -141,7 +141,7 @@ func _good(t: Settlement, res: String, on: bool) -> Button:
 		mark.set_border_width_all(1)
 		for state: String in ["normal", "hover", "pressed", "hover_pressed"]:
 			b.add_theme_stylebox_override(state, mark)
-	b.tooltip_text = "%s to %s%s" % [res.capitalize().replace("_", " "), t.title, ": on" if on else ""]
+	b.tooltip_text = "%s to %s%s" % [Economy.good_name(res).capitalize().replace("_", " "), t.title, ": on" if on else ""]
 	b.set_meta("trip", [t.id, res])
 	b.pressed.connect(_pick.bind(t.id, res))
 	return b

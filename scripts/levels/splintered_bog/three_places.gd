@@ -765,7 +765,7 @@ func people_come_out() -> void:
 		if i >= 0:
 			folk.story_send(i, door, land.village().fire_pos, true, false)
 			folk.story_release(i)
-		await get_tree().create_timer(COMING_OUT).timeout
+		await get_tree().create_timer(COMING_OUT, false).timeout
 
 
 

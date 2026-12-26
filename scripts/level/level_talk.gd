@@ -100,9 +100,9 @@ static func hold_speed(holder: Object, on: bool) -> void:
 
 
 ## A timer of `secs` real seconds (the game's speed, even paused, doesn't
-## stretch a talk's beats).
+## stretch a talk's beats) - standing still behind the pause menu.
 func _wait(secs: float) -> void:
-	await get_tree().create_timer(secs, true, false, true).timeout
+	await get_tree().create_timer(secs, false, false, true).timeout
 
 
 ## Places the bubbles once the pixel view has snapped its camera.
@@ -181,13 +181,13 @@ func ask(speaker: Node3D, text: String, answers: PackedStringArray, keep := true
 	_reply.visible = true
 	var i := 0
 	if auto:
-		await get_tree().create_timer(0.25).timeout
+		await get_tree().create_timer(0.25, false).timeout
 	else:
 		i = await _reply.picked
 	if keep and answers[i] != GO_ON:
 		_reply.say(answers[i], PackedStringArray(), false)
 		if auto:
-			await get_tree().create_timer(REPLY_BEAT * 0.3).timeout
+			await get_tree().create_timer(REPLY_BEAT * 0.3, false).timeout
 		else:
 			await _wait(REPLY_BEAT)
 	else:
@@ -209,7 +209,7 @@ func say(speaker: Node3D, text: String) -> void:
 	_bubble.visible = true
 	_reply.close()
 	if auto:
-		await get_tree().create_timer(0.25).timeout
+		await get_tree().create_timer(0.25, false).timeout
 	else:
 		await _bubble.went_on
 
@@ -388,7 +388,7 @@ func bark(speaker: Node3D, text: String, secs := BARK_HOLD) -> void:
 	if speaker == null or not is_instance_valid(speaker):
 		return
 	if active:
-		_held.append([speaker, text, secs, Time.get_ticks_msec() / 1000.0])
+		_held.append([speaker, text, secs, PauseMenu.play_time()])
 		return
 	_shouter = speaker
 	_shout.voice = speaker.get_meta("voice", 1.0)
@@ -407,7 +407,7 @@ func pause(secs: float) -> void:
 	_bubble.close()
 	_reply.close()
 	if auto:
-		await get_tree().create_timer(secs * 0.2).timeout
+		await get_tree().create_timer(secs * 0.2, false).timeout
 	else:
 		await _wait(secs)
 
@@ -466,7 +466,7 @@ func _other() -> bool:
 ## The shouts held through a talk: the newest not too old, once it ended.
 func _let_held() -> void:
 	await _wait(0.3)
-	var now := Time.get_ticks_msec() / 1000.0
+	var now := PauseMenu.play_time()
 	var last: Array = []
 	for h: Array in _held:
 		if now - float(h[3]) < HOLD_MAX and is_instance_valid(h[0]):

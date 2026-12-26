@@ -19,11 +19,24 @@ const STREAK := 1.1
 const STREAK_COLOR := Color(1.0, 0.96, 0.82, 0.35)
 ## Seconds an arrow stays where it stuck.
 const STUCK := 5.0
+## (FightMotion.juice:) in the ground where it missed, in a man or his shield
+## (a dead man keeps his), how many in one man, how many lie about in all.
+const STUCK_GROUND := 40.0
+const STUCK_MAN := 8.0
+const IN_ONE := 3
+const LYING := 80
+const GROUP := &"stuck_arrows"
+const PIC := 17
+const FEATHER := Color("e8dcc0")
 
 static var _mesh: BoxMesh
 static var _streak: BoxMesh
+static var _stuck_pics := {}
 
 var _flying: Array[Arrow] = []
+## Set by whoever is hit (Spearmen._impact): the figure this arrow stays in.
+var into: Sprite3D = null
+var _lying: Array[Node3D] = []
 
 
 class Arrow:
@@ -40,6 +53,8 @@ class Arrow:
 	var stop: Callable
 	var t := 0.0
 	var sticks := false
+	## Its mark is gone: it comes down on the ground there.
+	var missed := false
 
 
 ## Looses an arrow from `from` at `to` (world). `mark`, `hit`, `stop`: see Arrow.
@@ -78,6 +93,9 @@ func _fly(a: Arrow, delta: float) -> void:
 		else:
 			a.hit = Callable()
 			a.mark = Callable()
+			if FightMotion.juice:
+				a.missed = true
+				a.to += Vector3(randf_range(-0.5, 0.5), -6.0 * CameraController.SPRITE_PIXEL, randf_range(-0.5, 0.5))
 	var way := maxf(a.from.distance_to(a.to), 0.01)
 	a.t = minf(a.t + delta * SPEED / way, 1.0)
 	var at := _point(a, a.t)
@@ -91,19 +109,115 @@ func _fly(a: Arrow, delta: float) -> void:
 	tail.position.z = (LENGTH + long) * 0.5
 	if ahead.length() > 0.0001:
 		a.node.basis = Basis.looking_at(ahead.normalized(), Vector3.RIGHT if absf(ahead.normalized().y) > 0.98 else Vector3.UP)
+	into = null
 	if a.stop.is_valid() and a.t > 0.0 and bool(a.stop.call(at)):
 		_flying.erase(a)
-		a.node.queue_free()
+		_stay_in(a, 4.0)
 		return
 	if a.t < 1.0:
 		return
 	_flying.erase(a)
 	if a.hit.is_valid():
 		a.hit.call()
-	if a.sticks:
+	if a.missed:
+		_stay_in_ground(a)
+	elif into != null:
+		_stay_in(a, 1.0)
+	elif a.sticks:
 		get_tree().create_timer(STUCK, false).timeout.connect(a.node.queue_free)
 	else:
 		a.node.queue_free()
+
+
+## It stays in the figure it struck (`into`; none: it is gone), `out` px of
+## the way back it came from his middle; for STUCK_MAN s.
+func _stay_in(a: Arrow, out: float) -> void:
+	var man := into
+	into = null
+	var cam := get_viewport().get_camera_3d()
+	a.node.queue_free()
+	if man == null or not is_instance_valid(man) or cam == null or not FightMotion.juice:
+		return
+	var had := man.get_children().filter(func(c: Node) -> bool: return c.is_in_group(GROUP))
+	if had.size() >= IN_ONE:
+		had[0].queue_free()
+	var back := _back(a, cam)
+	var n := _planted(back)
+	n.add_to_group(GROUP)
+	n.offset = (back * out + Vector2(0.0, randf_range(4.0, 9.0))).round()
+	man.add_child(n)
+	n.position = cam.global_basis.z * 0.12
+	# (Its own tween: it goes with the man, if he goes first.)
+	var gone := n.create_tween()
+	gone.tween_interval(STUCK_MAN)
+	gone.tween_callback(n.queue_free)
+	n.set_meta("gone", gone)
+
+
+## The arrows in the figure `man`, who has just come to lie on the ground:
+## they stay in him, upright.
+static func settle(man: Sprite3D) -> void:
+	for c in man.get_children():
+		if c.is_in_group(GROUP):
+			var n := c as Sprite3D
+			if n.has_meta("gone"):
+				(n.get_meta("gone") as Tween).kill()
+				n.remove_meta("gone")
+			n.texture = _planted_pic(Vector2.from_angle(randf_range(0.9, 2.2)))
+			Villagers.lit(n)
+			n.offset = Vector2(randi_range(-4, 4), 3)
+
+
+func _stay_in_ground(a: Arrow) -> void:
+	var cam := get_viewport().get_camera_3d()
+	a.node.queue_free()
+	if cam == null:
+		return
+	var n := _planted(_back(a, cam))
+	add_child(n)
+	n.position = a.to
+	_lying.append(n)
+	if _lying.size() > LYING:
+		var old: Node3D = _lying.pop_front()
+		old.queue_free()
+	var gone := n.create_tween()
+	gone.tween_interval(STUCK_GROUND)
+	gone.tween_callback(func() -> void:
+		_lying.erase(n)
+		n.queue_free())
+
+
+## The way back it came, on screen (y up; it flies along its -z).
+static func _back(a: Arrow, cam: Camera3D) -> Vector2:
+	var z := a.node.global_basis.z
+	var v := Vector2(z.dot(cam.global_basis.x), z.dot(cam.global_basis.y))
+	return v.normalized() if v.length() > 0.1 else Vector2.UP * -1.0
+
+
+static func _planted(back: Vector2) -> Sprite3D:
+	var n := Sprite3D.new()
+	n.texture = _planted_pic(back)
+	n.pixel_size = CameraController.SPRITE_PIXEL
+	n.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	n.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	n.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+	n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	Villagers.lit(n)
+	return n
+
+
+## An arrow sticking out along `back` (screen, y up) from the picture's
+## middle: short, not to be taken for a spear, its end pale, outlined as the figures are.
+static func _planted_pic(back: Vector2) -> ImageTexture:
+	var step := roundi(rad_to_deg(back.angle()) / 15.0)
+	if not _stuck_pics.has(step):
+		var img := Image.create_empty(PIC, PIC, false, Image.FORMAT_RGBA8)
+		var d := Vector2.from_angle(-deg_to_rad(step * 15.0))
+		var mid := Vector2.ONE * (PIC / 2)
+		for i in 5:
+			img.set_pixelv(Vector2i((mid + d * i).round()), FEATHER if i > 2 else SHAFT)
+		_stuck_pics[step] = ImageTexture.create_from_image(Villagers.outlined(img, PIC, PIC))
+	return _stuck_pics[step]
 
 
 static func _point(a: Arrow, t: float) -> Vector3:

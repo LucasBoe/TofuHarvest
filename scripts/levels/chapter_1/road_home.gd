@@ -691,7 +691,7 @@ func _journey() -> void:
 	# Night round the fire, the pack out in the dark: Odo sends him to rest.
 	while not (_warned and _fire != null and not _dusking):
 		await get_tree().process_frame
-	await get_tree().create_timer(WATCH).timeout
+	await get_tree().create_timer(WATCH, false).timeout
 	await talk.say(_voices[1], "They keep off the fire. Rest, my lord.")
 	talk.end()
 	hud.objective("Rest by the fire")
@@ -898,7 +898,7 @@ func _work_in(k: int) -> void:
 	if job.is_empty():
 		if not (_site.todo.is_empty() and _site.piles.is_empty()) or not _site.taken.is_empty() \
 				or (_carry[0] as Array).size() + (_carry[1] as Array).size() > 0:
-			get_tree().create_timer(0.5).timeout.connect(_work_in.bind(k))
+			get_tree().create_timer(0.5, false).timeout.connect(_work_in.bind(k))
 		return
 	_pile[k] = job[1]
 	_work(k, [["walk", (job[1] as Construction.Pile).stand]], "to_pile")
@@ -951,7 +951,7 @@ func _work(k: int, steps: Array, tag: String) -> void:
 func _on_site_finished(b: PlacedBuilding) -> void:
 	if _site == null or b != _site.building or _fire != null:
 		return
-	await get_tree().create_timer(HAMMER_TIME).timeout
+	await get_tree().create_timer(HAMMER_TIME, false).timeout
 	_fire = CentralFire.new()
 	_fire.name = "Campfire"
 	map.add_child(_fire)
@@ -990,7 +990,7 @@ func _pack_comes() -> void:
 					and q.distance_to(level.player.map_position()) > PACK_FROM.x * 0.8:
 				map.monsters().arrive(q, true)
 				break
-		await get_tree().create_timer(PACK_GAP).timeout
+		await get_tree().create_timer(PACK_GAP, false).timeout
 	var waited := 0.0
 	while waited < PACK_WAIT:
 		if map.monsters().first_near(level.player.map_position(), PACK_SEEN) != null:
@@ -1031,11 +1031,11 @@ func _rest() -> void:
 	level.cutscene(true)
 	await hud.fade(true, 1.6)
 	hud.note("The night passes.", 1.6)
-	await get_tree().create_timer(2.4).timeout
+	await get_tree().create_timer(2.4, false).timeout
 	_dusking = false
 	_set_day(MORNING)
 	_camp_burns_out()
-	await get_tree().create_timer(0.6).timeout
+	await get_tree().create_timer(0.6, false).timeout
 	await hud.fade(false, 1.6)
 	level.cutscene(false)
 
@@ -1097,7 +1097,7 @@ func _travellers() -> void:
 	hud.objective("")
 	_calm_nest()
 	# A breath, then the survivors speak.
-	await get_tree().create_timer(1.6).timeout
+	await get_tree().create_timer(1.6, false).timeout
 	await _rescued()
 
 
@@ -1247,7 +1247,7 @@ func _homecoming() -> void:
 	else:
 		await _ride_home(fire)
 	var keeper: Voice = _keeper.people_list[0].voice
-	await get_tree().create_timer(AFTER_FIRES).timeout
+	await get_tree().create_timer(AFTER_FIRES, false).timeout
 	# He sent nobody to the fires (and had someone to send): she grumbles.
 	if not _helped and not _party_sent and not level.args.has("fires-out") \
 			and (not _men().is_empty() or (_party != null and not _party.living().is_empty())):
@@ -1360,7 +1360,7 @@ func _ride_home(fire: Vector2) -> void:
 	# (_fell_home).
 	level.player.set_home(fire)
 	level.show_settlement(true)
-	await get_tree().create_timer(HOME_LOOK).timeout
+	await get_tree().create_timer(HOME_LOOK, false).timeout
 	level.world_input.close_ring()
 	var keeper: Voice = _keeper.people_list[0].voice
 	await talk.say(keeper, "A lord! Thank the gods!")
@@ -1390,7 +1390,7 @@ func _dev_fires_out(fire: Vector2) -> void:
 	level.day_night.paused = false
 	_fires_out()
 	map.village().ruins_fade = true
-	await get_tree().create_timer(HOME_LOOK).timeout
+	await get_tree().create_timer(HOME_LOOK, false).timeout
 
 
 ## The fires (after his greeting): the village's crew is at them on its
@@ -1812,6 +1812,9 @@ func _party_order(picked: Array, pos: Vector2) -> bool:
 ## stood (story_spots - a click on one opens the ring there), or on any
 ## other peg where it fits (story_anywhere). The old one's ruin is marked;
 ## the chapter waits for it to stand.
+const WORKSHOP_HINT := "[LMB] A peg on solid ground: the workshop goes there"
+
+
 func _rebuild_workshop() -> void:
 	var v := map.village()
 	var old := Vector2.INF
@@ -1844,13 +1847,20 @@ func _rebuild_workshop() -> void:
 	_stock_rebuild()
 	hud.objective(STEP1_GOAL)
 	hud.tasks([[STEP1_WORKSHOP, false], [STEP1_WOODCAMP, _has_building("woodcamp")]])
-	hud.hint("[LMB] A peg on solid ground: the workshop goes there")
+	hud.hint(WORKSHOP_HINT)
 	var c := level.construction
-	var b: PlacedBuilding = null
-	while b == null:
-		var started: PlacedBuilding = await c.site_started
-		if started.def_id == "carpenter":
-			b = started
+	var laid: Array[PlacedBuilding] = []
+	var on_laid := func(x: PlacedBuilding) -> void:
+		if x.def_id == "carpenter":
+			laid.append(x)
+	c.site_started.connect(on_laid)
+	while laid.is_empty():
+		if _carpenter_lost():
+			await _fetch_brother_now()
+			hud.hint(WORKSHOP_HINT)
+		await get_tree().process_frame
+	c.site_started.disconnect(on_laid)
+	var b := laid[0]
 	# Then the woodcamp (any peg its ground allows), both built together:
 	# until it is laid out too the ring offers only it (nothing else first).
 	var woodcamp_laid := func() -> bool:
@@ -1879,10 +1889,28 @@ func _rebuild_workshop() -> void:
 			hud.hint(want)
 		if ws and wc:
 			break
-		await get_tree().create_timer(0.5).timeout
+		if _carpenter_lost():
+			await _fetch_brother_now()
+		await get_tree().create_timer(0.5, false).timeout
 	wi.zone_ring.highlight = PackedStringArray()
 	hud.hint("")
 	hud.tasks([])
+
+
+## The village's only carpenter died before the rebuild was laid out: nobody
+## could lay out or build the rest, and the errand that brings Jon only
+## comes after it.
+func _carpenter_lost() -> bool:
+	return _brother == null and not _brother_back and map.villagers().carpenter_count() == 0
+
+
+## So Hedda sends him for Jon now, as when Bram was lost before the
+## homecoming; the rebuild goes on with him (_errand skips the ride then).
+## The hint where to build goes meanwhile: nobody could.
+func _fetch_brother_now() -> void:
+	hud.hint("")
+	await _fetch_brother()
+	await _brother_home()
 
 
 ## The woodcamp's pegs when the forest is out of the new workshop's range
@@ -1944,12 +1972,15 @@ func _stock_rebuild() -> void:
 ## - each ticked in the goal's tasks once it stands. He places them as
 ## anything else (the ring offers all now). `laid_out`: over once each is
 ## laid out at least (a site: the errand comes then), else once all stand.
+const PEG_HINT := "[LMB] Click a peg: choose what goes there"
+
+
 func _rebuild_village(laid_out := false) -> void:
 	_show_rebuild()
 	var c := level.construction
 	var hinted := laid_out and c.sites().is_empty()
 	if hinted:
-		hud.hint("[LMB] Click a peg: choose what goes there")
+		hud.hint(PEG_HINT)
 	while true:
 		if hinted and not c.sites().is_empty():
 			hinted = false
@@ -1957,7 +1988,11 @@ func _rebuild_village(laid_out := false) -> void:
 		var r := _rebuild_state()
 		if r.done or (laid_out and r.placed):
 			break
-		await get_tree().create_timer(0.5).timeout
+		if _carpenter_lost():
+			await _fetch_brother_now()
+			if hinted:
+				hud.hint(PEG_HINT)
+		await get_tree().create_timer(0.5, false).timeout
 	hud.hint("")
 
 
@@ -1977,7 +2012,7 @@ func _show_rebuild() -> void:
 		var r := _rebuild_state()
 		ring.highlight = r.wanted
 		hud.tasks(r.lines)
-		await get_tree().create_timer(0.5).timeout
+		await get_tree().create_timer(0.5, false).timeout
 	ring.highlight = PackedStringArray()
 	_rebuild_ticking = false
 
@@ -2038,7 +2073,7 @@ func _errand() -> void:
 	flee.run()
 	assault.run()
 	if not brother_home(): # (fetched at the homecoming if Bram was lost)
-		await get_tree().create_timer(ERRAND_BEAT).timeout
+		await get_tree().create_timer(ERRAND_BEAT, false).timeout
 		if level.args.get("beat", "") == "errand" and level.args.has("jon"):
 			await _dev_brother()
 		else:
@@ -2189,7 +2224,7 @@ func _brother_home() -> void:
 		_thanked = true
 		return
 	_jon_to_workshop()
-	await get_tree().create_timer(AFTER_FIRES).timeout
+	await get_tree().create_timer(AFTER_FIRES, false).timeout
 	var keeper := await _meet(KEEPER.name, keeper_voice())
 	if keeper:
 		await talk.say(keeper, "Thank you for bringing him.")
@@ -2197,7 +2232,7 @@ func _brother_home() -> void:
 		_let_go(KEEPER.name)
 	talk.end()
 	_thanked = true
-	await get_tree().create_timer(THANKS_GAP).timeout
+	await get_tree().create_timer(THANKS_GAP, false).timeout
 	var jon := _figure_voice("Jon", _brother.people_list[0].voice)
 	if jon:
 		talk.bark(jon, "Still so much to do.", BARK_HOLD + 1.0)
@@ -2225,7 +2260,7 @@ func _jon_to_workshop() -> void:
 		if i < 0 and (_brother == null or not is_instance_valid(_brother) \
 				or not (_brother.people_list[0] as Travellers.Traveller).alive):
 			return
-		await get_tree().create_timer(0.5).timeout
+		await get_tree().create_timer(0.5, false).timeout
 
 
 ## Speaker `voice` moved onto villager `person`'s figure (they joined: the
@@ -2277,7 +2312,7 @@ func _meet(person: String, voice: Voice, errand := false) -> Voice:
 		if here and (not errand or errand_time()) and not talk.busy():
 			break
 		goal(key, "" if here else "%s wants a word" % person)
-		await get_tree().create_timer(0.25).timeout
+		await get_tree().create_timer(0.25, false).timeout
 	goal(key, "")
 	await talk.take_floor()
 	var v := await _comes_up(person, voice)
@@ -2324,7 +2359,7 @@ func _bury_wagon_dead() -> void:
 	if dead.is_empty():
 		return
 	while is_inside_tree() and level.player.map_position().distance_to(_wagon) < GRAVE_AWAY:
-		await get_tree().create_timer(0.5).timeout
+		await get_tree().create_timer(0.5, false).timeout
 	if not is_inside_tree():
 		return
 	var v := map.village()
@@ -2393,7 +2428,7 @@ func _comes_up(person: String, voice: Voice) -> Voice:
 			var side := (w.pos - me).normalized() if w.pos.distance_to(me) > 0.1 else Vector2.DOWN
 			vg.story_send(i, map.player_paths.walkable_position(me + side * KEEPER_ASK), me, false, false)
 			sent_to = me
-		await get_tree().create_timer(0.25).timeout
+		await get_tree().create_timer(0.25, false).timeout
 		waited += 0.25
 	return voice
 
@@ -2424,7 +2459,7 @@ func _apprentice() -> void:
 	var waited := 0.0
 	while waited < APPRENTICE_MIN or (waited < APPRENTICE_WAIT and map.village().buildings.size() <= stood \
 			and not level.construction.sites().is_empty()):
-		await get_tree().create_timer(0.5).timeout
+		await get_tree().create_timer(0.5, false).timeout
 		waited += 0.5
 	var info := vg.seat_info(b)
 	var master: String = (info.master as Array)[1] if not (info.get("master", []) as Array).is_empty() else ""
@@ -2478,7 +2513,7 @@ func _apprentice() -> void:
 			plain = true
 			hud.hint("[LMB] The workshop · then: Take an apprentice", "apprentice")
 			prompts.put("workshop", "Workshop", b.node, 1.5)
-		await get_tree().create_timer(0.25).timeout
+		await get_tree().create_timer(0.25, false).timeout
 	if guided:
 		ClickGuide.learn(APPRENTICE_LESSON)
 	guide.release(APPRENTICE_LESSON)
@@ -2488,7 +2523,7 @@ func _apprentice() -> void:
 	if by == "Bram" and _figure_voice(by, bram.voice):
 		const GOOD := "Good. When Jon goes, we're still two."
 		talk.bark(bram.voice, GOOD, BARK_HOLD + BARK_PER_CHAR * GOOD.length())
-	await get_tree().create_timer(AFTER_FIRES).timeout
+	await get_tree().create_timer(AFTER_FIRES, false).timeout
 
 
 ## The way from `a` to `b` (the walk paths: roads where they are quicker),
@@ -2692,7 +2727,7 @@ func _fell_home() -> void:
 		if s:
 			map.spearmen().put(map.spearmen().index_of(s), me + Vector2.from_angle(0.8 + k * 2.2) * WAKE_OFF)
 	_follow_me(_men())
-	await get_tree().create_timer(0.6).timeout
+	await get_tree().create_timer(0.6, false).timeout
 	await hud.fade(false, 1.6)
 	level.cutscene(false)
 	_dreaming = false
@@ -2732,7 +2767,7 @@ func _wake(dream: bool) -> void:
 	arrow.route = _road_ahead
 	if not dream:
 		return
-	await get_tree().create_timer(0.6).timeout
+	await get_tree().create_timer(0.6, false).timeout
 	await hud.fade(false, 1.6)
 	level.cutscene(false)
 	await _say(0, "Bad dream, my lord?")
@@ -2788,21 +2823,10 @@ func _with_lord(k: int) -> bool:
 	return s.pos.distance_to(level.player.map_position()) <= WITH_LORD
 
 
-## The big fire is out of wood (Hearth): a tag over it until wood comes.
-const HEARTH_TAG := "No wood: the fire burns low"
-
-
-func _on_hearth_starved(on: bool) -> void:
-	if on:
-		prompts.put("hearth", HEARTH_TAG, map.central_fire(), 1.4)
-	else:
-		prompts.remove("hearth")
-
-
 ## Harl and Odo on the beasts (BEAST_SEEN): runs for the whole chapter.
 func _watch_beasts() -> void:
 	while is_inside_tree():
-		await get_tree().create_timer(0.25).timeout
+		await get_tree().create_timer(0.25, false).timeout
 		if level == null or _voices.is_empty():
 			continue
 		var near := -1
@@ -2844,7 +2868,7 @@ func _watch_beasts() -> void:
 ## has its own.)
 func _watch_nests() -> void:
 	while is_inside_tree():
-		await get_tree().create_timer(0.25).timeout
+		await get_tree().create_timer(0.25, false).timeout
 		if level == null or _voices.is_empty():
 			continue
 		var at := _nest_strikers()
@@ -2881,7 +2905,7 @@ func _on_nest_destroyed(_n: Nests.Nest) -> void:
 	if _nest_down_said or _companion(0) == null:
 		return
 	_nest_down_said = true
-	await get_tree().create_timer(0.8).timeout # (the burst first)
+	await get_tree().create_timer(0.8, false).timeout # (the burst first)
 	_barks(NEST_DOWN)
 
 
@@ -2892,7 +2916,7 @@ func _barks(lines: Array) -> void:
 		if talk.busy():
 			return
 		_bark(int(l[0]), String(l[1]))
-		await get_tree().create_timer(BARK_HOLD + BARK_PER_CHAR * String(l[1]).length()).timeout
+		await get_tree().create_timer(BARK_HOLD + BARK_PER_CHAR * String(l[1]).length(), false).timeout
 
 
 ## Companion k says it (a talk line), if one of them is left to.
@@ -2928,7 +2952,7 @@ static func _and(names: Array) -> String:
 
 
 func _now() -> float:
-	return Time.get_ticks_msec() / 1000.0
+	return PauseMenu.play_time()
 
 
 # ---------------------------------------------------------------------------
@@ -2961,8 +2985,6 @@ func _set_day(t: float) -> void:
 func _process(delta: float) -> void:
 	if level == null:
 		return
-	if level.hearth and not level.hearth.starved.is_connected(_on_hearth_starved):
-		level.hearth.starved.connect(_on_hearth_starved)
 	# How far along the road in he has got (near it; never back).
 	var v := map.village()
 	if not v.road_in_line.is_empty():

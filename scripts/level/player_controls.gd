@@ -154,6 +154,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			_mouse_moved(mpos)
 		return
 	if not enabled:
+		# (They rest in a talk, a title card, a cutscene - but Esc pauses
+		# there too.)
+		if _is_escape(event) and pause_menu and not pause_menu.is_open():
+			pause_menu.open()
+			get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey:
 		var k := event as InputEventKey
@@ -181,6 +186,11 @@ func _unhandled_input(event: InputEvent) -> void:
 					if _rmb_down.x >= 0.0 and mb.position.distance_to(_rmb_down) <= CLICK_SLOP:
 						_right_click(mb.position, mb.shift_pressed)
 					_rmb_down = Vector2(-1, -1)
+
+
+static func _is_escape(event: InputEvent) -> bool:
+	var k := event as InputEventKey
+	return k != null and k.pressed and not k.echo and k.physical_keycode == KEY_ESCAPE
 
 
 ## A key went down (not an echo).

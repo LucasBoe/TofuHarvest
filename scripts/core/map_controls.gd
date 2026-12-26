@@ -89,6 +89,10 @@ var story_order: Callable
 ## Bog: a carpenter asked along to the Quarry): story_lead(worker, do) ->
 ## true if the story takes it (`do` false: only asked, for the cursor).
 var story_lead: Callable
+## Someone to talk to who is not one of the village's units (Guests at the
+## fire): talk_to(screen pos, do) -> true if there is one there (`do`: the
+## lord, selected, rides over and talks; false: only asked, for the cursor).
+var talk_to: Callable
 ## The village is the player's to command (Chapter I: not until the lord is
 ## home): only then can its villagers and buildings be hovered and picked.
 var village_ours := true
@@ -142,7 +146,7 @@ func setup_world(p_map: Land, p_zones: Zones, p_spots: BuildSpots, p_zone_ring: 
 	lord.beasts = map.beasts()
 	box = SelectionBox.new()
 	box.name = "SelectionBox"
-	box.grid = rig.pixel_scale
+	box.grid = rig.view_scale
 	(get_parent() as Level).hud.add_child(box)
 	zone_ring.hovered.connect(func(b: String) -> void: zones.preview(ring_cell, b, ring_spot))
 	zone_ring.picked.connect(func(b: String) -> void:
@@ -195,7 +199,7 @@ func _cursor_at(pos: Vector2) -> StringName:
 		return &"attack" if ram_does == "strike" else &"hand"
 	if _story_at(pos) != null and (not map.spearmen().selection().is_empty() or not story_selected.is_empty()):
 		return STORY_CURSOR
-	if _lead_at(pos, false):
+	if _lead_at(pos, false) or _talks_at(pos, false):
 		return &"talk"
 	if _carry_index(hover_unit) >= 0 or _down_man(hover_unit) >= 0:
 		return &"hand" # (carry home: no cursor of its own yet)
@@ -462,7 +466,7 @@ func _right_click(pos: Vector2, shift: bool) -> void:
 		return
 	if _batter_click(pos, shift):
 		return
-	if _lead_at(pos, true):
+	if _lead_at(pos, true) or _talks_at(pos, true):
 		sound.emit("plop_high")
 		return
 	# A story's own people selected: their order first (they go along with
@@ -718,6 +722,10 @@ func _lead_at(pos: Vector2, do: bool) -> bool:
 	if u.get("kind", "") != "villager":
 		return false
 	return bool(story_lead.call((u["folk"] as Villagers).worker(u["index"]), do))
+
+
+func _talks_at(pos: Vector2, do: bool) -> bool:
+	return talk_to.is_valid() and player.selected and map != null and bool(talk_to.call(pos, do))
 
 
 ## The fallen one (villager, or his own man) right under `pos` while the lord
@@ -1484,6 +1492,9 @@ func open_ring(id: int, spot := BuildSpots.NONE) -> bool:
 	zones.active = true
 	var at := c.centroid if spot == BuildSpots.NONE else Vector2(spot.x, spot.y)
 	zone_ring.notes = {"gatherers": Villagers.forage_note(map.find_props, at, map.generator.settings.cell_size)}
+	var town := zones.town()
+	zone_ring.hand_built = Construction.HAND_BUILT.filter(func(id: String) -> bool:
+		return town != null and Construction.is_first_of(id, town.village.buildings, town.id))
 	zone_ring.open(Vector3(at.x, map.generator.surface_at(at), at.y), opts, c.terrain_name())
 	sound.emit("plop_high")
 	return true

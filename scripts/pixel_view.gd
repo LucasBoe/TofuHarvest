@@ -3,7 +3,9 @@ extends Node
 ## Pixel-perfect low-res 3D rendering without swimming pixels.
 ##
 ## The 3D world is rendered into a small SubViewport (window / pixel_scale, plus
-## a 1-texel margin) by its own camera. That camera copies the gameplay camera
+## a 1-texel margin) by its own camera. "Window" is in real screen pixels
+## here: the UI is laid out in fewer (the project's stretch), the world is not
+## held to them (_layer undoes the stretch). That camera copies the gameplay camera
 ## (CameraController) every frame, but its position is snapped to the texel
 ## grid of its own view plane, so every static object lands on exactly the same
 ## low-res pixels each frame - no shimmering edges, no crawling textures.
@@ -17,8 +19,8 @@ extends Node
 ## rotating / tilting (the pixel grid turns) necessarily resample; once the
 ## motion settles the image is stable again.
 
-## Window pixels per low-res texel (integer upscale). Follows the camera rig's
-## pixel_scale, including at the extra-wide zoom where the texel size grows.
+## Screen pixels per low-res texel (integer upscale). Follows the camera rig's
+## pixel_scale.
 var pixel_scale: int = 4
 ## Extra texels around the image, so the sub-texel shift never shows an edge.
 const MARGIN := 1
@@ -401,7 +403,9 @@ func add_overlay(node: Node) -> void:
 
 
 func _resize() -> void:
-	var win := get_viewport().get_visible_rect().size
+	var win := CameraController.screen_size(get_viewport())
+	# Screen pixels in place of the UI's view pixels.
+	_layer.transform = Transform2D().scaled(get_viewport().get_visible_rect().size / win)
 	_low = Vector2i(ceili(win.x / pixel_scale), ceili(win.y / pixel_scale))
 	_sub.size = _low + Vector2i(MARGIN * 2, MARGIN * 2)
 	_mask_sub.size = _sub.size
@@ -444,10 +448,10 @@ func _process(_delta: float) -> void:
 	if rig.pixel_scale != pixel_scale:
 		pixel_scale = rig.pixel_scale
 		_resize()
-	var win_h := get_viewport().get_visible_rect().size.y
+	var win := CameraController.screen_size(get_viewport())
 	# World units per low-res texel (the source camera spans its size over the
-	# window height; the low-res image spans the same over win_h / scale texels).
-	var texel := source.size * pixel_scale / maxf(win_h, 1.0)
+	# window height; the low-res image spans the same over win.y / scale texels).
+	var texel := source.size * pixel_scale / maxf(win.y, 1.0)
 	var xf := source.global_transform
 	var right := xf.basis.x.normalized()
 	var up := xf.basis.y.normalized()
@@ -483,7 +487,7 @@ func _process(_delta: float) -> void:
 	# whole texels (rounded up), so it overhangs the window a little - split
 	# that overhang to both sides, or the world sits a few pixels off from where
 	# the source camera projects it (bubbles placed with it miss the grid).
-	var overhang := Vector2(_low * pixel_scale) - get_viewport().get_visible_rect().size
+	var overhang := Vector2(_low * pixel_scale) - win
 	_rect.position = Vector2(-(MARGIN + fx), -(MARGIN - fy)) * pixel_scale - overhang * 0.5
 	_outline.position = _rect.position
 

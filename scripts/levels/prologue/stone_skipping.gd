@@ -140,7 +140,7 @@ func throw_at(by: PlayerRider, target: Vector2) -> int:
 	by.face_toward(target)
 	if by.foot_row("throw") > 0:
 		by.play("throw", THROW_FPS)
-		await get_tree().create_timer(1.0 / THROW_FPS).timeout
+		await get_tree().create_timer(1.0 / THROW_FPS, false).timeout
 	var at := by.global_position + Vector3.UP * HAND_HEIGHT + Vector3(dir.x, 0.0, dir.y) * HAND_REACH
 	_stone = _pixel_sprite(_pebble())
 	_stone.name = "SkippingStone"

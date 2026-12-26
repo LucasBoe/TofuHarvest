@@ -11,12 +11,13 @@ extends Node3D
 ##   Mouse wheel / + -             zoom toward the cursor in steps
 ##   Home                          reset view
 ##
-## Whole-pixel zoom steps keep a low-res texel at TEXEL world units and
-## change the integer upscale (scale_max: the closest). Where one of them
-## would jump too far (STEP_RATIO_MAX: far out, 2 -> 1 doubles the view)
-## steps in between keep the closer step's pixel scale and cover more world
-## units per texel; so do the steps wider than the widest whole one
-## (FAR_STEPS). The clouds and wind come in over those (far_zoom_blend).
+## The world is drawn in real screen pixels (PixelView), whatever size the UI
+## is stretched from. Every zoom step keeps a texel at TEXEL world units and
+## shows it as a whole number of screen pixels (pixel_scale), so no pixel of
+## the art is ever dropped. The steps are laid out in view pixels (the UI's,
+## 540 or more to the window's height; _ideal_steps), so every window gets
+## about the same views, each then moved to the nearest whole pixel scale.
+## The clouds and wind come in past overview_zoom (far_zoom_blend).
 
 @export var pan_speed: float = 1.0           ## Fraction of zoom distance per second.
 @export var fast_multiplier: float = 2.5
@@ -40,24 +41,34 @@ const TEXEL := 0.09
 ## world texel, so sprite pixels line up with everything else.
 const SPRITE_PIXEL := TEXEL
 const FAR_ZOOM_FADE_RATE := 6.0
-## No zoom step is more than this many times as wide as the next closer one
-## (steps in between where whole pixel scales jump further).
+## No zoom step should be more than this many times as wide as the next
+## closer one (another whole pixel scale goes between, where there is one).
 const STEP_RATIO_MAX := 1.34
-## Steps wider than the widest whole-pixel one (overview_zoom), at its pixel
-## scale: these times its view height. The first always; the others while
-## within max_view_height.
+## Whole pixel scales next to each other jump further only at the far end:
+## 3 -> 2 (1.5x) is let be; 2 -> 1 (small windows) gets a step in between.
+## That one uses the wider step's pixel scale: its texels come out one or two
+## pixels wide, but none is lost. So does a small window's widest view, if no
+## whole scale comes near it.
+const JUMP_MAX := 1.6
+## Steps wider than overview_zoom: these times its view height. The first
+## always; the others while within max_view_height.
 const FAR_STEPS := [1.3, 1.69]
+## The limits of the steps' layout, in view pixels per texel.
 @export_range(1, 16) var scale_min: int = 1
-## The closest zoom (window pixels per texel): a villager about a quarter of
-## the view's height, the lord on his horse a third.
+## The closest zoom: a villager about a quarter of the view's height, the
+## lord on his horse a third.
 @export_range(1, 64) var scale_max: int = 9
 ## View height limit for regular steps (set by Main from the map size).
 var max_view_height: float = INF
-## Current integer upscale factor (window pixels per texel). Read by PixelView.
+## Current integer upscale factor (screen pixels per texel). Read by PixelView.
 var pixel_scale: int:
 	get:
-		return _step_scale[_zoom_step] if _zoom_step >= 0 and _zoom_step < _step_scale.size() else _scale_floor
-## View height of the widest regular step.
+		return _step_scale[_zoom_step] if _zoom_step >= 0 and _zoom_step < _step_scale.size() else 1
+## A texel's size in the UI's view pixels, about (at least 1).
+var view_scale: int:
+	get:
+		return maxi(roundi(pixel_scale * get_viewport().get_visible_rect().size.y / maxf(_screen_height(), 1.0)), 1)
+## View height of the overview: full pitch, and the clouds start past it.
 var overview_zoom: float:
 	get:
 		return zoom_for_scale(_scale_floor)
@@ -73,7 +84,7 @@ var _scale_floor := 1
 var _step_zoom := PackedFloat32Array()
 var _step_scale := PackedInt32Array()
 var _zoom_step := -1
-## The view height the steps were laid out for.
+## The view height (view pixels) the steps were laid out for.
 var _range_h := 0.0
 var _far_zoom_blend := 0.0
 @export var pitch_min_deg: float = 15.0
@@ -141,9 +152,21 @@ func _ready() -> void:
 	_apply()
 
 
-## View height (world units) at an integer pixel scale.
+## View height (world units) at a scale in view pixels per texel.
 func zoom_for_scale(s: int) -> float:
 	return TEXEL * get_viewport().get_visible_rect().size.y / float(s)
+
+
+## The window's height in real screen pixels (the UI's view is stretched to it).
+func _screen_height() -> float:
+	return screen_size(get_viewport()).y
+
+
+## `vp`'s size in real screen pixels: the window's, where its view (the UI's
+## pixels, get_visible_rect) is stretched to it.
+static func screen_size(vp: Viewport) -> Vector2:
+	var w := vp as Window
+	return Vector2(w.size) if w else vp.get_visible_rect().size
 
 
 ## Shared amount for the clouds and wind at distant zooms.
@@ -158,22 +181,22 @@ func regular_zoom_fraction(zoom: float) -> float:
 	return clampf(inverse_lerp(zoom_min, overview_zoom, zoom), 0.0, 1.0)
 
 
-## Clouds and wind only past the widest whole-pixel step, full at the widest.
+## Clouds and wind only past the overview, full at the widest.
 func _far_zoom_target() -> float:
 	if zoom_max <= overview_zoom:
 		return 0.0
 	return smoothstep(overview_zoom, zoom_max, _zoom)
 
 
-## Nearest integer pixel scale for a view height.
+## Nearest whole scale (view pixels per texel) for a view height.
 func scale_for_zoom(zoom: float) -> int:
 	var s := roundi(TEXEL * get_viewport().get_visible_rect().size.y / maxf(zoom, 0.01))
 	return clampi(s, _scale_floor, scale_max)
 
 
 func _update_zoom_range() -> void:
-	# Widest whole-pixel step: the smallest pixel scale whose view still fits
-	# max_view_height (depends on the window height).
+	# The overview: the smallest scale whose view still fits max_view_height
+	# (depends on the window's shape).
 	var h := get_viewport().get_visible_rect().size.y
 	var keep := _target_zoom * (h / _range_h if _range_h > 0.0 else 1.0)
 	var had_steps := not _step_zoom.is_empty()
@@ -182,37 +205,70 @@ func _update_zoom_range() -> void:
 	if max_view_height < INF:
 		s_min = maxi(s_min, ceili(TEXEL * h / max_view_height))
 	_scale_floor = mini(s_min, scale_max)
+	var ideal := _ideal_steps()
+	# Each on the nearest whole number of screen pixels per texel - no wider
+	# than the map allows.
+	var whole := TEXEL * _screen_height() # the view's height at 1 pixel a texel
+	var widest := maxf(max_view_height, ideal[0]) * 1.001
+	var scales := PackedInt32Array()
+	for z in ideal:
+		var s := maxi(roundi(whole / z), 1)
+		if whole / s > widest:
+			s += 1
+		if scales.is_empty() or s > scales[-1]:
+			scales.append(s)
 	_step_zoom = PackedFloat32Array()
 	_step_scale = PackedInt32Array()
-	var over := zoom_for_scale(_scale_floor)
-	for k in range(FAR_STEPS.size() - 1, -1, -1):
-		var z: float = over * FAR_STEPS[k]
-		if k == 0 or z <= max_view_height:
-			_step_zoom.append(z)
-			_step_scale.append(_scale_floor)
-	for s in range(_scale_floor, scale_max + 1):
-		_step_zoom.append(zoom_for_scale(s))
+	if scales[0] > 1 and ideal[0] * scales[0] > whole * STEP_RATIO_MAX:
+		# (A small window: the widest view falls between whole scales.)
+		_step_zoom.append(ideal[0])
+		_step_scale.append(scales[0] - 1)
+	for s in scales:
+		if not _step_zoom.is_empty():
+			var last := _step_zoom[-1]
+			var was := _step_scale[-1]
+			var ratio := last * s / whole
+			if ratio > STEP_RATIO_MAX and s - was > 1:
+				var mid := clampi(roundi(sqrt(float(was * s))), was + 1, s - 1)
+				_step_zoom.append(whole / mid)
+				_step_scale.append(mid)
+			elif ratio > JUMP_MAX:
+				_step_zoom.append(last / sqrt(ratio))
+				_step_scale.append(was)
+		_step_zoom.append(whole / s)
 		_step_scale.append(s)
-		if s < scale_max:
-			# On to s + 1 in n steps of the same ratio, at s + 1's pixel scale.
-			var ratio := float(s + 1) / float(s)
-			var n := ceili(log(ratio) / log(STEP_RATIO_MAX))
-			for j in range(n - 1, 0, -1):
-				_step_zoom.append(zoom_for_scale(s + 1) * pow(ratio, float(j) / n))
-				_step_scale.append(s + 1)
 	zoom_min = _step_zoom[_step_zoom.size() - 1]
 	zoom_max = _step_zoom[0]
 	_zoom_step = _nearest_step(keep) if had_steps else _step_for(keep)
 	_target_zoom = _step_zoom[_zoom_step]
 
 
+## The view heights the steps aim for, widest first: the overview and the
+## wider ones (FAR_STEPS), then every whole scale in view pixels up to
+## scale_max, with steps in between where those jump further than
+## STEP_RATIO_MAX.
+func _ideal_steps() -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	var over := zoom_for_scale(_scale_floor)
+	for k in range(FAR_STEPS.size() - 1, -1, -1):
+		var z: float = over * FAR_STEPS[k]
+		if k == 0 or z <= max_view_height:
+			out.append(z)
+	for s in range(_scale_floor, scale_max + 1):
+		out.append(zoom_for_scale(s))
+		if s < scale_max:
+			var ratio := float(s + 1) / float(s)
+			var n := ceili(log(ratio) / log(STEP_RATIO_MAX))
+			for j in range(n - 1, 0, -1):
+				out.append(zoom_for_scale(s + 1) * pow(ratio, float(j) / n))
+	return out
+
+
 ## The step whose view height is nearest `zoom` (by ratio).
-func _nearest_step(zoom: float, from := 0, to := -1) -> int:
-	if to < 0:
-		to = _step_zoom.size() - 1
-	var best := from
+func _nearest_step(zoom: float) -> int:
+	var best := 0
 	var best_d := INF
-	for i in range(from, to + 1):
+	for i in _step_zoom.size():
 		var d := absf(log(_step_zoom[i] / maxf(zoom, 0.01)))
 		if d < best_d:
 			best_d = d
@@ -221,24 +277,14 @@ func _nearest_step(zoom: float, from := 0, to := -1) -> int:
 
 
 ## The step for a view height a level asks for (set_view): a step's own
-## height is that step; wider than the widest whole-pixel step, the nearest
-## wide one; else the whole-pixel step it rounds to (as levels chose their
-## views when there were only those).
+## height is that step; else the step nearest to the whole scale in view
+## pixels it rounds to (as levels chose their views when there were only
+## those), or past the overview the nearest to it.
 func _step_for(zoom: float) -> int:
 	for i in _step_zoom.size():
 		if absf(_step_zoom[i] - zoom) < 0.01:
 			return i
-	var whole := -1
-	for i in _step_zoom.size():
-		if absf(_step_zoom[i] - overview_zoom) < 0.01:
-			whole = i
-	if zoom > overview_zoom:
-		return _nearest_step(zoom, 0, whole)
-	var s := scale_for_zoom(zoom)
-	for i in _step_zoom.size():
-		if _step_scale[i] == s and absf(_step_zoom[i] - zoom_for_scale(s)) < 0.01:
-			return i
-	return _nearest_step(zoom)
+	return _nearest_step(zoom if zoom > overview_zoom else zoom_for_scale(scale_for_zoom(zoom)))
 
 
 ## Called by Main when the map size changes.

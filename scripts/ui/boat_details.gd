@@ -91,7 +91,7 @@ func _spec(boats: Boats) -> Array:
 		out.append(["row", "Cargo", "%d / %d" % [boats.cargo_total(b), cap_goods], ""])
 		for r: String in Buildings.STORED:
 			if int(b.cargo.get(r, 0)) > 0:
-				out.append(["row", r.capitalize(), str(b.cargo[r]), r])
+				out.append(["row", Economy.good_name(r).capitalize(), str(b.cargo[r]), r])
 	var o := b.order
 	if b.sailing:
 		out.append(["note", "Under way."])

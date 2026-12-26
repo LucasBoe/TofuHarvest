@@ -1,0 +1,20 @@
+# Second check (checkb) of ten claims
+Own probe: LAB/probes/checkb/m.gd (test men, plans and boats were set up by the probe; orders by real keys or the same functions the mouse calls). Logs: LAB/logs/checkb-*.
+
+| Finding | Verdict | My tries | Evidence | Correction |
+|---|---|---|---|---|
+| 1a. economy 1 = code-village 1: a free workplace stays empty beside helpers | Confirmed | 1 death in a crew, seed 7 | hire7: crew 1/2 for 48 game s with 4 helpers; Stop and Resume filled it at once | Serious, but Stop/Resume cures it. Same cause for both. The "finished while hands are full" case is rarer: 4 of 4 workplaces the folk built filled at once. In my run the helpers were not flagged idle (probably hauling), so "idle" is not shown by me |
+| 1b. economy 3: sites starve beside full piles | Confirmed | 1 | hire7: no helper, 3 sites, 113 wood; newcomers 1-3 all went to workplaces, only the 4th became a helper | A second cause, and the opposite one: curing 1a alone takes helpers away from the sites and makes this worse. Slow, not stuck (the carpenter carries) |
+| 2. economy 2: farm without room for a field | Confirmed | 3 of 3 farms, seed 11 | farmtrain11: "fields 0 room false crew 0 wanted 0" | A third cause of its own. 4 s watched; "never" rests on their 11 days |
+| 3. units 1: first men of an arm | Confirmed | 2 of 2 arms, seed 11 | farmtrain11: second archer stuck at 88 %, shield-bearer at 99 %, "trainer" | "First ones need no veteran" is Claude's unconfirmed rule |
+| 4. units 2: no striking back on the way | Confirmed | 1, plus a control | ridefall4: ordered men only walked for 14 s, 80 -> about 32 health, no rival fell; the same men without the order killed all 3 | None of mine died in 14 s. They go on walking after the lord has stopped. Claude's unconfirmed choice: ask the user |
+| 5. nights 1: no wood is as safe as wood | Confirmed | 1 night each, seed 4 | nofirespace4: 0 stings in both nights; ground by the fire counted as lit all night without wood | Only for people near the fire. No decision found: "for the user to decide", not plainly a fault |
+| 6a. nights 2: nobody tells the player | Confirmed | 2 falls, 1 death | ridefall4, nofirespace4: nothing listens to `fell`; no new text except numbers | "Calling out the fallen" was offered to the user on 2026-12-21 (for the Bog) and not picked: ask, do not just build |
+| 6b. nights 3: all housed, nobody fetches | Confirmed | 1 each way | 2 without a bed: fetched. All in beds, 8.8 m from the fire: nobody came, dead at dawn | The lord can still fetch them |
+| 7. building 2: trees vanish after a cancelled plan | Confirmed | 2 of 2, seeds 4 and 9 | trees4b 12 -> 1, trees9b 12 -> 0; a road before the plan took none, the control cell kept all | none |
+| 8. paths 1: free bridges | Partly | 3 roads tried, 2 laid | bridgew3: B works in Chapter I with the smiths' trade goal open; bridge at once, wood 59 -> 59 | Bypass not shown: right beside the burned bridge the tool follows the burned road and builds nothing; the nearest crossing it took is 47 m off and shortens the way only from 159 to 144 m. The stage was set by the probe and the bridge step itself was not open yet. Minor; free roads are for the user to decide |
+| 9. paths 2: only the home village learns of roads | Confirmed, now seen | 2 of 2 other places, Splintered Bog | bogdry: walking cost on the new road 1.30 -> 1.00 at home, unchanged at the Swamp Village and the Quarry until rebuilt; removed roads stay known | Minor: no river border lies inside their walking area at the start, so they only fail to prefer the road |
+| 10. controls 2: Space with a boat selected | Confirmed | 2 of 2, Aremol | spacear5/6: both selected; the lord walks 10 m, the boat stays; without him the same click sails it | none |
+
+Not checked: walking over a removed bridge on the Bog; the bridge goal's own step; farms on other seeds.
+Runs thrown away (faults of my probe): trees4, trees9 (counted in the same frame), train4, space on seed 4, spacear to spacear4 (aimed wrong), bridge (cut off).

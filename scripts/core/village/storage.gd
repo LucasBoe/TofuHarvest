@@ -272,6 +272,14 @@ func deposit(res: String, n: int, at: Vector2, into: PlacedBuilding = null, buil
 	_dirty = true
 
 
+## Where the loose piles lie.
+func pile_spots() -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for pile in _piles:
+		out.append(pile.pos)
+	return out
+
+
 ## Units of `res` a villager could fetch right now: in the storages and
 ## loose piles (not promised to haulers), never more than the stock counts
 ## (withdraw takes from both). Goods in a hauler's hands count in the stock

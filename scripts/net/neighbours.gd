@@ -116,6 +116,7 @@ var _boat_ids := {}
 var _errand := {}
 var _orders := -1
 var _fire_out := false # (as last told)
+var _fire_shrunk := false
 
 
 ## What there is of one other player.
@@ -193,6 +194,7 @@ func setup(p_level: Chapter1) -> void:
 	map.vegetation().mushroom_picked.connect(func(pos: Vector2) -> void:
 		if not _applying:
 			Net.tell(&"mushroom", [pos]))
+	map.villagers().iron_dug.connect(func(id: int) -> void: Net.tell(&"iron", [id]))
 	map.village().field_changed.connect(_field_changed)
 	map.palisades().changed.connect(_walls_changed)
 	map.palisades().closed.connect(_walls_changed)
@@ -289,7 +291,6 @@ func _fights() -> void:
 	var men := map.spearmen()
 	men.damage = map.damage # (every soldier can go at buildings: Spearmen.batter)
 	men.walls = walls
-	map.damage.hold_mending = 8.0
 	men.arrows.loosed.connect(func(from: Vector3, to: Vector3) -> void:
 		if not _applying:
 			Net.tell(&"arrow", [from, to]))
@@ -434,9 +435,10 @@ func _process(delta: float) -> void:
 			Net.stream(CLOCK, b)
 			Net.stream(NESTS, map.nests().snapshot())
 		var hearth := map.settlements[0].hearth
-		if hearth and hearth.starving != _fire_out:
+		if hearth and (hearth.starving != _fire_out or hearth.shrunk != _fire_shrunk):
 			_fire_out = hearth.starving
-			Net.tell(&"fire", [_fire_out])
+			_fire_shrunk = hearth.shrunk
+			Net.tell(&"fire", [_fire_out, _fire_shrunk])
 	var cam := get_viewport().get_camera_3d()
 	for a in _others():
 		_follow(a, real, now, cam)
@@ -954,6 +956,10 @@ func _on_told(slot: int, kind: StringName, d: Array) -> void:
 		&"mushroom":
 			if _is(d, [TYPE_VECTOR2]):
 				map.pick_mushroom_at(d[0])
+		&"iron":
+			if _is(d, [TYPE_INT]) and d[0] >= 0 and d[0] < map.generator.cells.size() and map.generator.cells[d[0]].iron > 0:
+				map.generator.cells[d[0]].iron -= 1
+				map.villagers().iron_taken(d[0])
 		&"stung":
 			if slot == 0 and _is(d, [TYPE_INT, TYPE_FLOAT]):
 				_stung(d[0], clampf(d[1], 0.0, 50.0))
@@ -1002,8 +1008,10 @@ func _on_told(slot: int, kind: StringName, d: Array) -> void:
 			if _is(d, [TYPE_INT, TYPE_INT, TYPE_VECTOR3, TYPE_VECTOR2, TYPE_BOOL, TYPE_VECTOR2]):
 				_fall_in(a, d)
 		&"fire":
-			if _is(d, [TYPE_BOOL]):
+			if _is(d, [TYPE_BOOL, TYPE_BOOL]):
 				a.fire_out = d[0]
+				# (Its light draws in: the host's Stingers go by that.)
+				map.heat().dim(map.generator, map.village().starts[slot].cell, d[1])
 		&"gift":
 			if _is(d, [TYPE_STRING, TYPE_INT]):
 				_gift_in(a, d[0], d[1])
@@ -1290,7 +1298,7 @@ func _errand_step() -> void:
 		var n := level.storage_visit.hand_over(res, int(lord.cargo[res]), wb.node)
 		if n > 0:
 			Net.tell_one(slot, &"gift", [res, n])
-			said.append("%d %s" % [n, res.replace("_", " ")])
+			said.append("%d %s" % [n, Economy.good_name(res).replace("_", " ")])
 	if not said.is_empty():
 		noticed.emit("You gave %s to %s." % [", ".join(said), Net.name_of(slot)])
 
@@ -1302,7 +1310,7 @@ func _gift_in(a: Apart, res: String, n: int) -> void:
 	var at := t.spawn_pos
 	var into := t.storage.storage_for(at, res)
 	t.storage.deposit(res, n, Storage.door(into) if into else at, into)
-	noticed.emit("%s brings you %d %s." % [Net.name_of(a.slot), n, res.replace("_", " ")])
+	noticed.emit("%s brings you %d %s." % [Net.name_of(a.slot), n, Economy.good_name(res).replace("_", " ")])
 
 
 # ---------------------------------------------------------------------------

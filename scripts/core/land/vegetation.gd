@@ -127,6 +127,8 @@ signal mushroom_picked(pos: Vector2)
 signal built
 ## Where the trees stood when built (map positions; see tree_spots).
 var _tree_spots := PackedVector2Array()
+## The boulders walkers go round (WalkPaths).
+var boulders := Boulders.new()
 ## The broadleaves among them still standing (leaf_spots).
 var _leaf_spots := {}
 
@@ -143,6 +145,8 @@ func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
 	_rows.resize(_side)
 	_tree_spots = PackedVector2Array()
 	_leaf_spots.clear()
+	boulders.clear()
+	boulders.fader = fader
 	if not tree_removed.is_connected(_leaf_gone):
 		tree_removed.connect(_leaf_gone)
 	var task := WorkerThreadPool.add_group_task(_scatter_row, _side)
@@ -270,6 +274,10 @@ func _build_highland_rocks(path: String, scattered: Array) -> void:
 	var mmi := _mmi(mesh, rocks, [])
 	mmi.name = "HighlandRock_%d" % variant
 	add_child(mmi)
+	if large:
+		boulders.add(mmi.multimesh, rocks)
+		if fader != null:
+			fader.watched[mmi.multimesh] = true
 
 
 static func _set_layers(n: Node, layers: int) -> void:

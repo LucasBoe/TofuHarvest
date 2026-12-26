@@ -166,6 +166,14 @@ const LORD_COOLDOWN := 0.35
 const SLEEP_AT := 0.80
 const WAKE_AT := 0.26
 
+## A rival soldier (spawn_troop) of a roused troop with no enemy in reach goes
+## at the nearest building within RAZE of him with his own weapon (_raze), a
+## palisade in his way first - weakly; their ram is the fast way (the user,
+## 2026-12-23: "Any soldier can strike buildings, weakly; rams stay the fast
+## way"). No nearer to it for RAZE_LOST s and he lets it be.
+const RAZE := 45.0
+const RAZE_LOST := 4.0
+
 ## GUARD: at (or on the way to) his guard spot. SLEEP: lying at his sleep
 ## spot. RISE: getting up. FIGHT: going for an enemy. STRIKE: a blow under
 ## way. FLEE: running off. DOWN: on the ground (fallen; the leader taken).
@@ -229,9 +237,11 @@ class Outlaw:
 	var flee_at := 0.0
 	var state: int = St.GUARD
 	## Whom he goes for (a Spearmen.Spearman, the PlayerRider, a
-	## Villagers.Worker), and who struck him last.
+	## Villagers.Worker; a rival soldier: a Spearmen.Work, a building), and who
+	## struck him last. Buildings he found no way to.
 	var target: Object
 	var hit_by: Object
+	var let_be: Array[PlacedBuilding] = []
 	var retarget := 0.0
 	var path := PackedVector2Array()
 	var path_i := 0
@@ -315,6 +325,8 @@ func setup(p_map: Land, p_player: PlayerRider) -> void:
 	spearmen = map.spearmen()
 	villagers = map.villagers()
 	paths = map.player_paths
+	spearmen.damage = map.damage
+	spearmen.walls = map.village().palisades
 	_rng.seed = map.generator.settings.world_seed + 4021
 	if not player.struck.is_connected(_on_lord_struck):
 		player.struck.connect(_on_lord_struck)
@@ -672,6 +684,7 @@ func hurt(o: Object, amount: float, from := Vector2.INF, by: Object = null) -> v
 		else:
 			x.motion.hit(dir, get_viewport().get_camera_3d())
 			spearmen.fx.blood(x.sprite.position, dir)
+		spearmen._impact(by, x.sprite, x.health <= 0.0)
 		if x.health <= 0.0 and x.state != St.SLEEP:
 			x.motion.topple(dir, get_viewport().get_camera_3d())
 	if smashed and x.health > 0.0:
@@ -846,7 +859,8 @@ func _band_tick(b: Band, delta: float, foes: Array) -> void:
 		return
 	var near := false
 	for o in b.men:
-		if o.state in [St.GUARD, St.FIGHT, St.STRIKE, St.RISE] and _nearest(o, foes, ENGAGE, false) != null:
+		if o.state in [St.GUARD, St.FIGHT, St.STRIKE, St.RISE] \
+				and (o.target is Spearmen.Work or _nearest(o, foes, ENGAGE, false) != null):
 			near = true
 			break
 	b.calm_t = 0.0 if near else b.calm_t + delta
@@ -943,6 +957,8 @@ func _guard(o: Outlaw, delta: float, foes: Array) -> void:
 			o.state = St.FIGHT
 			o.goal = Vector2.INF
 			return
+		if _find_work(o):
+			return
 	var bed := _bedtime() and not o.sentry and not o.band.alarm
 	var to := o.bed if bed else o.home
 	if o.pos.distance_to(to) > 0.3:
@@ -1033,6 +1049,9 @@ func _fight(o: Outlaw, delta: float, foes: Array) -> void:
 	if o.band.broken:
 		_yield(o)
 		return
+	if o.target is Spearmen.Work:
+		_raze(o, delta, foes)
+		return
 	o.retarget -= delta
 	var at := _foe_pos(o.target, foes) if o.target != null else Vector2.INF
 	if o.retarget <= 0.0 or not at.is_finite():
@@ -1061,6 +1080,106 @@ func _fight(o: Outlaw, delta: float, foes: Array) -> void:
 		_face(o, at - o.pos) # (no room up there yet)
 		return
 	_walk(o, Spearmen.RUN if o.soldier else RUN, delta) # (soldiers: as our men)
+
+
+## Nobody to fight: the nearest building of the village to break down, his own
+## place along its walls. (Not while his troop has a ram and the men for it.)
+func _find_work(o: Outlaw) -> bool:
+	if not o.soldier or o.haul != null or (spearmen.rams != null and standing(o.band) >= Rams.MEN \
+			and spearmen.rams.all.any(func(r: Rams.Ram) -> bool: return r.band == o.band)):
+		return false
+	var best: PlacedBuilding = null
+	var best_d := RAZE
+	for b in map.village().buildings:
+		if not map.damage.can_strike(b, true) or o.let_be.has(b):
+			continue
+		var d: float = map.damage.wall_point(b, o.pos).distance_to(o.pos)
+		if d < best_d:
+			best = b
+			best_d = d
+	if best == null:
+		return false
+	var spots := spearmen._work_spots(best, Vector2.INF)
+	var spot: Array = []
+	var least := INF
+	for x: Array in spots:
+		var d := o.pos.distance_to(x[0])
+		for m in o.band.men:
+			if m != o and m.target is Spearmen.Work and (m.target as Spearmen.Work).at == x[0]:
+				d += 100.0 # (another's place)
+		if d < least:
+			least = d
+			spot = x
+	if spot.is_empty():
+		o.let_be.append(best)
+		return false
+	var w := Spearmen.Work.new()
+	w.building = best
+	w.at = spot[0]
+	w.out = spot[1]
+	o.target = w
+	o.state = St.FIGHT
+	o.goal = Vector2.INF
+	return true
+
+
+## At his building: there and at it, a palisade in the way first, till it is
+## badly damaged - or an enemy is at hand. (As Spearmen._batter_on.)
+func _raze(o: Outlaw, delta: float, foes: Array) -> void:
+	var w := o.target as Spearmen.Work
+	o.home = o.pos # (here he fights from now on, LEASH, and stays)
+	o.retarget -= delta
+	if o.retarget <= 0.0:
+		o.retarget = RETARGET
+		var t: Variant = _nearest(o, foes, Spearmen.BOW_RANGE if o.archer else Spearmen.WORK_REACT, false)
+		if t == null and o.hit_by != null:
+			t = _pick(o, foes) # (struck: whoever did it, if in reach)
+		o.hit_by = null
+		if t != null:
+			o.target = t
+			o.goal = Vector2.INF
+			return
+	if not spearmen._stands(w):
+		_leave_work(o)
+		return
+	if w.through.is_finite() and spearmen.walls.stake_near(w.through, Rams.GAP) == null:
+		w.through = Vector2.INF
+		o.goal = Vector2.INF
+	var at := spearmen._work_point(w)
+	if o.pos.distance_to(at) <= (Spearmen.BOW_RANGE * 0.8 if o.archer else Spearmen.REACH * 0.95):
+		w.lost = 0.0
+		_face(o, at - o.pos)
+		if o.cooldown <= 0.0:
+			o.state = St.STRIKE
+			o.act_t = 0.0
+			o.hit = false
+		return
+	var to := paths.walkable_position(at if w.through.is_finite() else at + w.out * 0.9)
+	if to.distance_to(o.goal) > 0.3:
+		_set_out(o, to)
+	if not _walk(o, Spearmen.RUN, delta):
+		return
+	w.lost += delta
+	if w.lost > 0.5 and not w.through.is_finite():
+		var n := maxi(1, ceili(o.pos.distance_to(at) / 0.2))
+		for k in n + 1:
+			var st := spearmen.walls.stake_near(o.pos.lerp(at, float(k) / n), 0.4)
+			if st != null:
+				w.through = st.p
+				w.lost = 0.0
+				o.goal = Vector2.INF
+				return
+	if w.lost > RAZE_LOST:
+		o.let_be.append(w.building)
+		_leave_work(o)
+	elif o.stuck_t > STUCK:
+		o.goal = Vector2.INF
+
+
+func _leave_work(o: Outlaw) -> void:
+	o.target = null
+	o.state = St.GUARD
+	o.goal = Vector2.INF
 
 
 ## A blow under way (the work row of his weapon); it lands on its hit frame
@@ -1103,6 +1222,8 @@ func _soldier_strike(o: Outlaw) -> void:
 			_place(o)
 	if not o.hit and int(o.act_t * fps) >= Spearmen.FRAMES - 1:
 		o.hit = true
+		if o.arm == "spear" and at.is_finite():
+			spearmen.fx.jab(o.sprite, spearmen.aim_angle(o.aim))
 		if at.is_finite() and o.archer:
 			_loose(o, at, cam)
 		elif at.is_finite() and o.pos.distance_to(at) <= Spearmen.reach_of(o.arm, Spearmen.arm_of(o.target)):
@@ -1202,11 +1323,13 @@ func _target_pos(t: Object) -> Vector2:
 	if t is Villagers.Worker:
 		var w := t as Villagers.Worker
 		return w.pos if map.outdoor().has(w) else Vector2.INF
+	if t is Spearmen.Work:
+		return spearmen._work_point(t) if spearmen._stands(t) else Vector2.INF
 	return Vector2.INF
 
 
 ## His blow on `t`: a spearman, the lord (LORD_TAKES of it - standing idle he
-## turns on him), a villager.
+## turns on him), a villager, a building.
 func _deal(o: Outlaw, t: Object) -> void:
 	if t == player:
 		strike_lord(o, o.damage)
@@ -1214,6 +1337,8 @@ func _deal(o: Outlaw, t: Object) -> void:
 		spearmen.hurt(t, o.damage, o.pos, o)
 	elif t is Villagers.Worker:
 		map.hurt_villager(t, o.damage)
+	elif t is Spearmen.Work:
+		spearmen._batter_blow(o, t)
 
 
 ## `o`'s blow of `amount` on the lord.
@@ -1457,6 +1582,7 @@ func _animate(o: Outlaw, delta: float, cam: Camera3D) -> void:
 	var blood: MeshInstance3D = null
 	if was_falling and o.sprite.visible:
 		spearmen.fx.dust(o.sprite.position)
+		Arrows.settle(o.sprite)
 		if not o.taken:
 			blood = spearmen.fx.stain(o.sprite.position)
 	if o.state == St.DOWN and not o.taken and not o.laid:
@@ -1487,6 +1613,7 @@ func _animate(o: Outlaw, delta: float, cam: Camera3D) -> void:
 	else:
 		o.sprite.frame = (int(o.anim) % Villagers.FRAMES if o.moving else 0) \
 			+ (int(sh[8]) * Spearmen.FRAMES if o.haul != null or (o.shield and not o.raised) else 0)
+	o.sprite.frame = o.motion.held(o.sprite.frame)
 
 
 ## A soldier's torch, as our men's (Spearmen._update_torch).

@@ -494,8 +494,8 @@ func _palace() -> void:
 	var p := level.player
 	var t0 := _clock
 	# On until he follows Barrek in the rotunda (Barrek waits at the
-	# library's door for that: _lead).
-	while not (_in("rotunda") and p.follow_target == _friend):
+	# library's door for that: _lead) - or past it, run ahead into the library.
+	while not (p.follow_target == _friend and (_in("rotunda") or _ahead())):
 		var offer: Node = null
 		if _talked_to.is_empty() and _clock - t0 < 40.0:
 			var best := TALK_OFFER_NEAR
@@ -512,6 +512,14 @@ func _palace() -> void:
 		await get_tree().process_frame
 	prompts.remove("follow")
 	_talk_prompts(null)
+
+
+## The player is past the rotunda already, Barrek come as far as it: he
+## turns to him from in there and would never be in the rotunda again.
+func _ahead() -> bool:
+	var cz: CutawayZones = level.get_node("Cutaways")
+	var b := _friend.global_position
+	return (_in("library") or _in("balcony")) and (cz.contains("rotunda", b) or cz.contains("library", b))
 
 
 ## Barrek leads along the route's markers from `first` on, waiting while
@@ -661,7 +669,7 @@ func _terrace() -> void:
 	# The fight: one comes at the player, the other for the Emperor.
 	fight.begin()
 	_units([_assassin_a, _assassin_b])
-	await get_tree().create_timer(0.3).timeout
+	await get_tree().create_timer(0.3, false).timeout
 	# The cutscene is over: the fight is the player's.
 	level.cutscene(false)
 	hud.note("Assassins!")
@@ -706,12 +714,12 @@ func _fetch_drink() -> void:
 	p.walk_to(table + DRINK_STAND)
 	await _arrival(p, 10.0)
 	p.face_toward(table)
-	await get_tree().create_timer(0.5).timeout
+	await get_tree().create_timer(0.5, false).timeout
 	_drinks.pour()
-	await get_tree().create_timer(1.0).timeout
+	await get_tree().create_timer(1.0, false).timeout
 	_drinks.take()
 	p.hold(DrinksTable.cups_texture(), CUPS_AT)
-	await get_tree().create_timer(0.4).timeout
+	await get_tree().create_timer(0.4, false).timeout
 	var t1 := _clock
 	while (e.is_walking() or e.pose != "sit") and _clock - t1 < 12.0: # (he sits first)
 		await get_tree().process_frame
@@ -855,7 +863,7 @@ func _drop_cups() -> void:
 
 ## Waits `secs` of game time.
 func _secs(secs: float) -> void:
-	await get_tree().create_timer(secs).timeout
+	await get_tree().create_timer(secs, false).timeout
 
 
 ## Plays a one-off sound (UI-like: not placed in the world).
@@ -897,9 +905,9 @@ func _arrival(p: PlayerRider, secs: float) -> void:
 
 ## The Emperor turns his head this way and that, twice.
 func _shake_head(e: LevelFigure) -> void:
-	await get_tree().create_timer(0.3).timeout
+	await get_tree().create_timer(0.3, false).timeout
 	e.play("shake", SHAKE_FPS)
-	await get_tree().create_timer(8.0 / SHAKE_FPS).timeout
+	await get_tree().create_timer(8.0 / SHAKE_FPS, false).timeout
 	if e.pose == "shake":
 		e.play("")
 
@@ -1002,9 +1010,9 @@ func _strike_emperor(done: Array) -> void:
 	var e := _emperor
 	var p := level.player
 	b.speed = 1.6
-	await get_tree().create_timer(0.4).timeout
+	await get_tree().create_timer(0.4, false).timeout
 	b.walk_to(e.map_position() + Vector2(0.9, 1.2))
-	await get_tree().create_timer(0.6).timeout
+	await get_tree().create_timer(0.6, false).timeout
 	await _rise_emperor()
 	var at := e.map_position()
 	# He strikes from the Emperor's side as the camera sees them (from in
@@ -1201,7 +1209,7 @@ func _death() -> void:
 	# A cutscene to the end (no outline over him either).
 	level.cutscene(true)
 	_units([])
-	await get_tree().create_timer(0.8).timeout
+	await get_tree().create_timer(0.8, false).timeout
 	await talk.say(e, "Come here, ~son~.")
 	var at := e.map_position()
 	var spot := _beside(at)
@@ -1232,9 +1240,9 @@ func _death() -> void:
 	look_at = (at + p.map_position()) * 0.5
 	talk.end() # (the cutscene goes on: the controls stay at rest)
 	# He is gone.
-	await get_tree().create_timer(0.6).timeout
+	await get_tree().create_timer(0.6, false).timeout
 	e.play("dead")
-	await get_tree().create_timer(1.4).timeout
+	await get_tree().create_timer(1.4, false).timeout
 
 
 ## Where the player goes to the dying Emperor (at `at`): at his side as
