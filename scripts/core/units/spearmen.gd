@@ -419,6 +419,9 @@ const BOW_JITTER := 0.5
 ## recoloured, mustard over black.
 const RIVAL := {"b8296d": "c8962c", "842178": "8a5a1c", "4e5830": "33303a", "68723e": "454150", "848c50": "5c5768",
 	"585a68": "4a444c", "5c5e6e": "3c3840", "8a8c9a": "6a6470", "ccd0dc": "a09aa4"}
+## Friendly men not the lord's (arm_look): the clan's colours gone dusty, as on
+## their card (REEDFOLK_FRIEND_FACE).
+const FRIEND := {"b8296d": "8a5866", "842178": "5e3a48", "d4488c": "a6727e"}
 ## Outlaws: one fighting within FOE_REACT he goes for; a thrust that lands
 ## takes FOE_DAMAGE, then FOE_COOLDOWN s before the next. His man down or
 ## run off (sent at him: attack), the next of the band within FOLLOW_ON.
@@ -643,6 +646,9 @@ class Spearman:
 	var look := ""
 	## What he carries (Villagers.KITS): "spear", "shield" (and a sword), "axe", "bow".
 	var arm := "spear"
+	## He came with his weapon, trained elsewhere (Guests): no veteran yet, he
+	## doesn't count as the arm's first man (arm_count).
+	var came_armed := false
 	var archer: bool:
 		get: return arm == "bow"
 	## (A shield-bearer who still has his shield.)
@@ -791,9 +797,11 @@ func spear_count(folk: Villagers = null) -> int:
 	return _men.filter(func(s: Spearman) -> bool: return s.arm == "spear" and (folk == null or s.folk == folk)).size()
 
 
-## Those of them of `arm` (Villagers.KITS).
+## Those of them of `arm` (Villagers.KITS) who learned it here or are veterans:
+## while there are none, the arm's first men train without one. (A guest who
+## came with his weapon doesn't end that: taking him in would shut the camp.)
 func arm_count(arm: String, folk: Villagers = null) -> int:
-	return _men.filter(func(s: Spearman) -> bool: return s.arm == arm and (folk == null or s.folk == folk)).size()
+	return _men.filter(func(s: Spearman) -> bool: return s.arm == arm and (not s.came_armed or s.veteran) and (folk == null or s.folk == folk)).size()
 
 
 ## The veterans of `arm` sent to `camp` (there, or on their way).
@@ -2945,6 +2953,22 @@ func _die(s: Spearman, dir := Vector2.RIGHT) -> void:
 		s.folk.unhouse_guard(s)
 
 
+## A soldier leaves for good (Guests: off to another's war, home): he is gone
+## from here; who calls has his figure walk off.
+func send_off(s: Spearman) -> void:
+	var i := _men.find(s)
+	if i < 0:
+		return
+	for n: Node in [s.sprite, s.bar, s.flame, s.light]:
+		if n:
+			n.queue_free()
+	_men.remove_at(i)
+	_sel.erase(s)
+	selected_changed.emit(selected())
+	if is_instance_valid(s.folk):
+		s.folk.unhouse_guard(s)
+
+
 # ---------------------------------------------------------------------------
 # Down, not dead: Harl, Odo, Neskon (is_character) - see SPARED_HEALTH
 # ---------------------------------------------------------------------------
@@ -3462,17 +3486,38 @@ func dress(index: int, look: String) -> void:
 	var body := LOOK % (SHIELD_LOOK if look == BARE_LOOK else look)
 	if index < 0 or index >= _men.size() or not ResourceLoader.exists(body):
 		return
-	if not _looks.has(look):
-		var keep := [_sheet, _sheet_torch, _tips]
-		_tips = []
-		_make_sheet(body, String(LOOK_ARMS.get(look, _men[index].arm)))
-		_looks[look] = [_sheet, _sheet_torch, _tips]
-		_sheet = keep[0]
-		_sheet_torch = keep[1]
-		_tips = keep[2]
+	_draw_look(look, body, String(LOOK_ARMS.get(look, _men[index].arm)))
 	var s := _men[index]
 	s.look = look
 	s.sprite.texture = _looks[look][0]
+
+
+func _draw_look(look: String, body: String, arm: String) -> void:
+	if _looks.has(look):
+		return
+	var keep := [_sheet, _sheet_torch, _tips]
+	_tips = []
+	_make_sheet(body, arm)
+	_looks[look] = [_sheet, _sheet_torch, _tips]
+	_sheet = keep[0]
+	_sheet_torch = keep[1]
+	_tips = keep[2]
+
+
+## What a man of `arm` looks like who is not (yet) one of ours (Guests), in
+## dusty colours (FRIEND):
+## {sheet, rows, lie (its row), walk (the row he walks and stands in: a shield
+## on his back), offset, lie_h}.
+func arm_look(arm: String) -> Dictionary:
+	var look: String = {"shield": SHIELD_LOOK, "axe": AXE_LOOK, "bow": ARCHER_LOOK}.get(arm, "")
+	if look != "":
+		_draw_look(look, LOOK % look, arm)
+	var key := "friend_" + arm
+	if not _looks.has(key):
+		var ours: Texture2D = _looks[look][0] if look != "" else _sheet
+		_looks[key] = [ImageTexture.create_from_image(_recoloured(ours.get_image(), FRIEND)), null, []]
+	return {"sheet": _looks[key][0], "rows": _climb_row + 1, "lie": _lie_row,
+		"walk": _march_row if arm == "shield" else ROW_WALK, "offset": Vector2(-_fw * 0.5, -_feet), "lie_h": _lie_h}
 
 
 ## The soldiers' faces on the selection cards (PlayerPortrait) and in talks,
@@ -3676,15 +3721,15 @@ func _make_sheet(sheet := SHEET, arm := "spear", rival := false) -> void:
 	_sheet_torch = ImageTexture.create_from_image(Villagers.outlined(torch, _fw, _fh))
 
 
-## `img` in the rivals' cloth (RIVAL).
-static func _recoloured(img: Image) -> Image:
+## `img` in the rivals' cloth (RIVAL), or other colours for ours.
+static func _recoloured(img: Image, to := RIVAL) -> Image:
 	var out := img.duplicate() as Image
 	for y in out.get_height():
 		for x in out.get_width():
 			var c := out.get_pixel(x, y)
 			var key := c.to_html(false)
-			if c.a > 0.5 and RIVAL.has(key):
-				out.set_pixel(x, y, Color(String(RIVAL[key])))
+			if c.a > 0.5 and to.has(key):
+				out.set_pixel(x, y, Color(String(to[key])))
 	return out
 
 

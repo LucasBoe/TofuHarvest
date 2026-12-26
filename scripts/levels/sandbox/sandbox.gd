@@ -20,6 +20,9 @@ extends Chapter1
 
 @export var random_start_seed := true
 
+## Those who come down the road to the fire (null: this map has none).
+var guests: Guests
+
 
 ## Set the seed before Land generates in its _ready.
 func _enter_tree() -> void:
@@ -75,6 +78,22 @@ func _frame_start() -> void:
 	var p := player.map_position()
 	rig.set_view(Vector3(p.x, 0.0, p.y), deg_to_rad(START_YAW), 42.0)
 	rig.follow(player)
+
+
+func _level_ready() -> void:
+	super()
+	if guests_on():
+		guests = Guests.new()
+		guests.name = "Guests"
+		map.add_child(guests)
+		guests.setup(self)
+
+
+## Guests come to the fire (Guests) - in the free game only, on none of the
+## campaign's maps (the user, 2026-12-25). `--guests`: here all the same;
+## `--guest=<who>`: that one at once.
+func guests_on() -> bool:
+	return scene_file_path == "res://scenes/levels/sandbox.tscn" or args.has("guests") or args.has("guest")
 
 
 ## Never a story: the player starts by the village's fire.
