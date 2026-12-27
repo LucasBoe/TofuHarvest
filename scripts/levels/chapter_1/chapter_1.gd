@@ -2120,6 +2120,7 @@ func wire_town(t: Settlement) -> void:
 			folk.house_upgraded(b, was)
 			for f in map.folks():
 				f.refresh_paths(b.cell_id)
+		_outline.call_deferred(null) # (its new shape)
 		audio.play("builder_placing"))
 	construction.cell_finished.connect(zones.finish_cell)
 	construction.sites_changed.connect(spots.invalidate_cell)
