@@ -472,8 +472,9 @@ static func _reedcamp(b: _B) -> void:
 ## Farm: a big barn with dry-stone walls under a huge thatched hip roof whose
 ## ridge is cut open (the dark barn and its rafters show through), a wide
 ## dark barn door. Attached: a cart wheel and a pitchfork against the wall.
-## `small`: the barn about a hut's size, where the big one has no room
-## (Village.SMALL_FARM) - a narrower door, no window, no wheel.
+## `small`: the barn about a hut's size - a narrower door, no window, no
+## wheel. Not built any more (the user, 2026-12-27: farms stay big); saves
+## may still hold one.
 static func _farm(b: _B, small := false) -> void:
 	var st: Resource = style("farm")
 	var w: float = 0.95 if small else st.width

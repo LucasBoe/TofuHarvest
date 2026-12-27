@@ -1320,30 +1320,34 @@ func slots_for(c: Cell, b: String) -> PackedVector3Array:
 
 
 ## How far (m) a building may stand off the slot it was ordered on when it
-## does not fit on it exactly (FIT_NEAR: the pantry and storage too - the
-## user, 2026-12-22: "why no pantry here?" - and the farm, a size bigger than
-## the slots are laid for - the user, 2026-12-22: "Farm building only takes
-## one slot").
+## does not fit on it exactly (the user, 2026-12-27: "all shift to fit"; the
+## slots are laid for a bog pit and huts, the ones on the bank for a fishers
+## hut or a reed camp).
 const FIT_NEAR_REACH := [0.6, 1.2, 1.8]
-const FIT_NEAR := ["farm", "storage", "food_storage"]
-## The barn a hut's size, on a slot too tight for the big one (beside a way
-## up, between huts): it works like the big one (the user, 2026-12-22, on a
-## free slot that refused the farm: "All slots taken?").
-const SMALL_FARM := "gen://farm/1"
 
 
-## Where building b ordered on slot `at` stands: on it, else (FIT_NEAR) the
+## Building b may stand a little off its slot: all but those that search the
+## shoreline by themselves, and a story's own (a camp in the wild, a bridge).
+static func shifts(b: String) -> bool:
+	return not (b in ["fishers", "boatyard"] or Buildings.is_wild(b))
+
+
+## Where building b ordered on slot `at` stands: on it, else (shifts) the
 ## nearest spot round it it fits (Vector3(x, z, yaw)); INF: nowhere.
 func fit_near(cell_id: int, b: String, at: Vector3) -> Vector3:
 	if fits_at(cell_id, b, at):
 		return at
-	if not FIT_NEAR.has(b):
+	if not shifts(b):
+		return Vector3.INF
+	# (What is the same for every try is worked out once: _site_frame.)
+	var frame := _site_frame(cell_id, b)
+	if frame.is_empty():
 		return Vector3.INF
 	for r: float in FIT_NEAR_REACH:
 		for k in 8:
 			var d := Vector2.from_angle(TAU * k / 8.0 + r) * r
 			var q := Vector3(at.x + d.x, at.y + d.y, at.z)
-			if gen.cell_at(Vector2(q.x, q.y)) == cell_id and fits_at(cell_id, b, q):
+			if gen.cell_at(Vector2(q.x, q.y)) == cell_id and not _site_spot(cell_id, b, q, frame).is_empty():
 				return q
 	return Vector3.INF
 
@@ -3568,15 +3572,19 @@ func _placed_shapes() -> Array:
 ## does not fit. `at` (Vector3(x, z, yaw)): exactly this spot or nowhere
 ## (the spot pegs, BuildSpots); unset: the cell's next free slot, searched
 ## on from there if it is blocked.
-func _site_spot(cell_id: int, b: String, at := Vector3.INF) -> Array:
+## `frame`: _site_frame's, if at hand.
+func _site_spot(cell_id: int, b: String, at := Vector3.INF, frame := []) -> Array:
+	if frame.is_empty():
+		frame = _site_frame(cell_id, b)
+	if frame.is_empty():
+		return []
 	var c := gen.cells[cell_id]
 	var storage := Buildings.is_storage(b)
-	if storage and (c.has_river or Buildings.storage_count(c.buildings) >= Buildings.slots(Buildings.CellType.SETTLEMENT)):
-		return []
-	var type: int = c.cell_type if storage and c.cell_type != Buildings.CellType.NONE else Buildings.PLACEABLE[b].type
-	var area := build_area(c)
-	if area.size() < 3:
-		return []
+	var type: int = frame[0]
+	var path: String = frame[1]
+	var bsc: float = frame[2]
+	var placed: Array = frame[3]
+	var area: PackedVector2Array = frame[4]
 	var slots := _slots(c, type)
 	var i := Buildings.storage_count(c.buildings) if storage else slots_used(c)
 	var exact := at != Vector3.INF
@@ -3586,24 +3594,34 @@ func _site_spot(cell_id: int, b: String, at := Vector3.INF) -> Array:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(Vector3i(gen.settings.world_seed, cell_id, i))
 	var shore := not storage and type == Buildings.CellType.SHORE
-	var path: String = _variants_by_size(b, _platform_hut(c, b))[0]
-	var bsc := gen.settings.cell_size / 6.0 * SCALE * _style_scale(b)
 	var st: Resource = BuildingGen.style(b)
 	var turn: float = (st.yaw if st else 0.0) * (1.0 if rng.randf() < 0.5 else -1.0)
-	var placed := _placed_shapes()
-	placed.append_array(gen.cliff_footprints.get(cell_id, []))
-	placed.append_array(_way_feet(c))
 	if not exact:
 		at = slots[i] if not storage and i < slots.size() else Vector3.INF
 	var spot := _find_spot(c, area, path, bsc, _slot_base(c, shore) + TAU * i / n,
 		n == 1, rng, placed, true, turn, shore, at, not exact)
-	if spot.is_empty() and b == "farm":
-		path = SMALL_FARM
-		spot = _find_spot(c, area, path, bsc, _slot_base(c, shore) + TAU * i / n,
-			n == 1, rng, placed, true, turn, shore, at, not exact)
 	if spot.is_empty():
 		return []
 	return [type, path, bsc, spot, placed]
+
+
+## What _site_spot goes by wherever in the cell b is tried: [type, model
+## path, scale, placed shapes, build area], [] if b can't go there at all.
+func _site_frame(cell_id: int, b: String) -> Array:
+	var c := gen.cells[cell_id]
+	var storage := Buildings.is_storage(b)
+	if storage and (c.has_river or Buildings.storage_count(c.buildings) >= Buildings.slots(Buildings.CellType.SETTLEMENT)):
+		return []
+	var area := build_area(c)
+	if area.size() < 3:
+		return []
+	var type: int = c.cell_type if storage and c.cell_type != Buildings.CellType.NONE else Buildings.PLACEABLE[b].type
+	var path: String = _variants_by_size(b, _platform_hut(c, b))[0]
+	var bsc := gen.settings.cell_size / 6.0 * SCALE * _style_scale(b)
+	var placed := _placed_shapes()
+	placed.append_array(gen.cliff_footprints.get(cell_id, []))
+	placed.append_array(_way_feet(c))
+	return [type, path, bsc, placed, area]
 
 
 ## Building b fits exactly on `at` (Vector3(x, z, yaw)) in the cell now.

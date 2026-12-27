@@ -70,6 +70,10 @@ const OX_CARTS := preload("res://scripts/core/village/ox_carts.gd")
 ## Why nothing can be ordered while the village has no carpenter (the only
 ## builders).
 const NO_BUILDER := "No carpenter to build it"
+## Why a building that avoids the swamp can't go there.
+const SOLID := "Needs solid ground"
+## Why a farm can't go on a cell with slots left.
+const TIGHT := "Too tight here"
 ## The building ring's group (ZoneRing): told of buildings opening up.
 const RING_GROUP := "zone_ring"
 
@@ -295,9 +299,13 @@ func options(id: int) -> Array:
 			if reason == "" and Buildings.is_wild(b) and wild_reason.is_valid():
 				reason = wild_reason.call(id, c.centroid)
 		var people := people_reason(b)
+		# The workshop on a swamp: shown greyed, with why (the user, 2026-12-27:
+		# "Can't build carpenter on swampland").
+		var soft := b == "carpenter" and reason == SOLID \
+				and (people == "" or villagers.carpenter_count() > 0)
 		var waits := people != "" and people != NO_BUILDER and reason == "" \
 			and not (zoned and used >= Buildings.slots(c.cell_type))
-		if people != "":
+		if people != "" and not soft:
 			reason = people
 		# Building slots that really fit on the cell's dry land (a river
 		# through the cell can leave fewer than the type has); each order
@@ -326,14 +334,14 @@ func options(id: int) -> Array:
 		# (ZoneRing), not hidden.
 		var full := reason == "" and free == 0
 		if full:
-			reason = "No room for buildings" if cap == 0 else ("Too tight here" if b == "farm" and cap > used else "All slots taken")
+			reason = "No room for buildings" if cap == 0 else (TIGHT if b == "farm" and cap > used else "All slots taken")
 		# Out of the carpenters' range (BuildRange - here on the cell's
 		# middle; options_at on the peg): shown greyed, with why.
 		var far := reason == "" and not BuildRange.allows(self, b, c.centroid)
 		if far:
 			reason = BuildRange.REASON
 		out.append({"id": b, "ok": reason == "", "reason": reason,
-			"slots": free, "max_slots": cap, "needs_people": waits, "far": far, "full": full})
+			"slots": free, "max_slots": cap, "needs_people": waits, "far": far, "full": full, "soft": soft})
 	if palisades != null:
 		if palisades.has_cell(id):
 			out.append({"id": PALISADE_OFF, "ok": true, "reason": "", "slots": 0, "max_slots": 0,
@@ -390,7 +398,7 @@ func _ground_reason(def: Dictionary, tags: Array) -> String:
 		return "Needs " + " or ".join(needs.map(func(n: String) -> String: return Buildings.NEED_NAMES.get(n, n)))
 	var bad: Array = (def.get("avoid", []) as Array).filter(func(n: String) -> bool: return tags.has(n))
 	if not bad.is_empty():
-		return "Cannot be built on " + Buildings.NEED_NAMES.get(bad[0], bad[0])
+		return SOLID if bad.has("swamp") else "Cannot be built on " + Buildings.NEED_NAMES.get(bad[0], bad[0])
 	return ""
 
 
@@ -415,7 +423,9 @@ func options_at(id: int, at: Vector3) -> Array:
 	for o: Dictionary in out:
 		# A storage or pantry: the cell's own spots for one (own_slots) don't
 		# matter here, only whether it fits by this peg.
-		if o.get("full", false) and Buildings.is_storage(o.id):
+		# So too where the cell has no slot of its own but this peg (one on the
+		# bank), and for a farm too big for the others.
+		if o.get("full", false) and (Buildings.is_storage(o.id) or o.max_slots == 0 or (o.id == "farm" and o.reason == TIGHT)):
 			o.full = false
 			o.ok = true
 			o.reason = ""
@@ -499,7 +509,7 @@ func _story_options(id: int, at: Vector3) -> Array:
 ## spot peg it was ordered on), else in the next free slot; cancelling
 ## removes the cell's unfinished ones.
 func plan(id: int, building: String, at := Vector3.INF) -> void:
-	if village != null and (building == "farm" or (at != Vector3.INF and extra_at(at) == "" and Village.FIT_NEAR.has(building))):
+	if village != null and (building == "farm" or (at != Vector3.INF and extra_at(at) == "" and Village.shifts(building))):
 		# (Bigger than the slots: about where the slot is, Village.fit_near.)
 		if at == Vector3.INF:
 			var spots := village.slots_for(gen.cells[id], building)
@@ -577,6 +587,10 @@ func preview(id: int, building: String, at := Vector3.INF) -> void:
 			_preview_line.mesh = GridLines._lines_mesh(ids, lines)
 			_preview_line.material_override = _line_mat(col, 6)
 		return
+	if at != Vector3.INF and village and extra_at(at) == "":
+		var near := village.fit_near(id, building, at) # (where plan puts it)
+		if near != Vector3.INF:
+			at = near
 	var foot := village.site_footprint(id, building, at) if at != Vector3.INF and village else PackedVector2Array()
 	if foot.size() >= 3:
 		_preview.mesh = _footprint_mesh([[foot, col]], 0.7)

@@ -311,9 +311,10 @@ func open(point: Vector3, options: Array, title := "") -> void:
 	_forget_fresh()
 	# (Locked but shown: a craft's building only its master is missing for,
 	# one only too far from a carpenter's workshop - Zones' `far` - and one
-	# the ground would take but the cell is full or has no room: `full`.)
+	# the ground would take but the cell is full or has no room: `full`; the
+	# carpenter's workshop on a swamp: `soft`.)
 	var shown := options.filter(func(o: Dictionary) -> bool:
-		return o.id != "" and (o.ok or o.get("needs_people", false) or o.get("far", false) or o.get("full", false)))
+		return o.id != "" and (o.ok or o.get("needs_people", false) or o.get("far", false) or o.get("full", false) or o.get("soft", false)))
 	var n := shown.size()
 	_radius = ceilf(maxf(MIN_RADIUS, n * (BUTTON + BUTTON_GAP) / TAU))
 	for i in n:
