@@ -55,7 +55,7 @@ const DEFS := {
 	"boatyard": {"name": "Boatyard", "mesh": "gen://boatyard", "roof": [], "props": []},
 	# An ox and its cart bring goods to the player's other places (OxCarts).
 	"ox_station": {"name": "Ox Carriers", "mesh": "gen://ox_station", "roof": [], "props": []},
-	# A small watch tower archers shoot from (StoneTowers; Splintered Bog only).
+	# A small watch tower archers shoot from (StoneTowers).
 	"stone_tower": {"name": "Stone Tower", "mesh": "gen://stone_tower", "roof": [], "props": []},
 	# A platform on stilts: its village sees far from it (Chapter1's fog sources).
 	"lookout": {"name": "Lookout", "mesh": "gen://lookout", "roof": [], "props": []},

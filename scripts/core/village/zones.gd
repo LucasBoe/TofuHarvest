@@ -35,6 +35,8 @@ signal changed
 ## master joined: the forge once a smith is here) - once per building.
 ## The bar (BuildBar.announce_unlock, by BAR_GROUP) notes it by itself.
 signal unlocked(building: String)
+## Something the level held back shows now (held_back).
+signal limits_changed
 ## Another settlement is the one building now (take).
 signal chose(town: Settlement)
 
@@ -97,6 +99,10 @@ var _announced := {}
 var _at_peg := false
 ## The palisades round whole cells (set by Main; null: none offered).
 var palisades: Palisades
+## Buildings the campaign holds back for now: Callable(id) -> bool (the
+## level's, BuildingLimits; unset: none), and which were at the last look.
+var held_back := Callable()
+var _held := {}
 ## Puts down / removes the construction sites of a plan (set by Main).
 var construction: Construction
 ## Planned cells: cell id -> building id (Buildings.PLACEABLE).
@@ -192,6 +198,7 @@ func reset() -> void:
 	placing = ""
 	_locked.clear()
 	_announced.clear()
+	_held.clear()
 	if _plan_fill:
 		_preview.mesh = null
 		_preview_line.mesh = null
@@ -271,28 +278,34 @@ func menu(t: Settlement = null) -> Array:
 		var extra := extra_spots.values().any(func(e: Dictionary) -> bool: return e.id == b)
 		if b == story_building or (story_building == "" and (extra or offered(b, t))):
 			out.append({"id": b, "by": Buildings.builder_of(b),
-				"reason": "" if b == story_building and Buildings.is_wild(b) else people_reason(b, folk)})
+				"reason": "" if b == story_building and Buildings.is_wild(b) else menu_reason(b, t)})
 	if palisades != null and story_building == "":
 		for w: String in [PALISADE, STONE_WALL]:
+			if _is_held(w):
+				continue
 			out.append({"id": w, "by": Buildings.builder_of(w), "reason": people_reason(w, folk)})
 	return out
 
 
-## Whether this map has building `b` to order at all, for settlement `t`
+func _is_held(b: String) -> bool:
+	return held_back.is_valid() and bool(held_back.call(b))
+
+
+## Why settlement `t` (null: the one in hand) can't order `b` whatever the spot.
+func menu_reason(b: String, t: Settlement = null) -> String:
+	var why := people_reason(b, t.villagers if t else villagers)
+	return OX_CARTS.reason(map, t if t else town()) if why == "" and b == OX_CARTS.STATION else why
+
+
+## Whether this map has building `b` to order at all by now, for settlement `t`
 ## (null: the one in hand).
 func offered(b: String, t: Settlement = null) -> bool:
 	if Buildings.is_wild(b) and not wild_offered.has(b):
 		return false # (only a story offers it: _story_options)
 	var folk := t.villagers if t else villagers
 	if folk != null and not folk.in_play(b):
-		return false # (its good is out of play here: Chapter I's quarry)
-	if b == "stone_tower" and not (map != null and map.damage != null and map.damage.on):
-		return false # (only where beasts break buildings: Splintered Bog)
-	if b == "lookout" and palisades == null:
-		return false # (not in Chapter I: its story says what is seen when)
-	if b == OX_CARTS.STATION and not OX_CARTS.offered(map, t if t else town()):
-		return false # (only where stone is quarried, with other places to bring it to)
-	return true
+		return false # (its good is out of play here)
+	return not _is_held(b)
 
 
 ## Whether building `b` can go on cell `id`, on the peg `at` (INF: anywhere
@@ -392,7 +405,7 @@ func options(id: int) -> Array:
 			out.append({"id": PALISADE_OFF, "ok": true, "reason": "", "slots": 0, "max_slots": 0,
 				"cost": map.wall_works.cost(id, false) if map else {}})
 		for w: String in [PALISADE, STONE_WALL]:
-			if (_only != "" and w != _only) or stone or (has and w == PALISADE):
+			if (_only != "" and w != _only) or stone or (has and w == PALISADE) or _is_held(w):
 				continue
 			var why := people_reason(w)
 			if why == "" and not BuildRange.allows(self, "", c.centroid):
@@ -918,8 +931,29 @@ func _process(delta: float) -> void:
 func _watch_unlocks() -> void:
 	if villagers == null or village == null:
 		return
+	_watch_limits()
 	for t in towns():
 		_watch_town(t.id, t.villagers)
+
+
+## A building the campaign no longer holds back is announced too, if somebody
+## here can build it (else the bar shows it with why not, as ever).
+func _watch_limits() -> void:
+	var opened: Array[String] = []
+	for b: String in Buildings.PLACEABLE.keys() + [PALISADE, STONE_WALL]:
+		var held := _is_held(b)
+		if bool(_held.get(b, false)) and not held:
+			opened.append(b)
+		_held[b] = held
+	if opened.is_empty():
+		return
+	limits_changed.emit()
+	for b in opened:
+		if not _announced.has(b) and towns().any(func(t: Settlement) -> bool: return menu_reason(b, t) == ""):
+			_announced[b] = true
+			unlocked.emit(b)
+			if is_inside_tree():
+				get_tree().call_group(BAR_GROUP, "announce_unlock", b)
 
 
 func _watch_town(town_id: int, villagers: Villagers) -> void:

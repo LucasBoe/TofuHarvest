@@ -77,6 +77,14 @@ func leave_out(res: String) -> void:
 	goods_changed.emit()
 
 
+## Puts good `res` back into play (leave_out), none of it in the stock yet.
+func bring_in(res: String) -> void:
+	var i := left_out.find(res)
+	if i >= 0:
+		left_out.remove_at(i)
+		goods_changed.emit()
+
+
 ## Whether good `res` is in play on this map (not left out).
 func in_play(res: String) -> bool:
 	return not left_out.has(res)

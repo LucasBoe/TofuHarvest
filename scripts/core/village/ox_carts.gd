@@ -153,15 +153,14 @@ var _look_in := 0.0
 var _said := {}
 
 
-## Whether `town` can have a station: it quarries stone, and this map has
-## other places to bring it to.
-static func offered(p_map: Land, town: Settlement) -> bool:
-	return p_map != null and p_map.ox_carts != null and town != null \
-		and town.buildings().any(func(b: PlacedBuilding) -> bool: return b.def_id == "quarry")
-
-
-static func reason(p_map: Land, _town: Settlement) -> String:
-	return "" if p_map.settlements.size() > 1 else "No other place to bring goods to"
+## Why `town` can't have a station ("": it can): it takes other places to bring
+## goods to, and a quarry of its own.
+static func reason(p_map: Land, town: Settlement) -> String:
+	if p_map == null or p_map.ox_carts == null or p_map.settlements.size() < 2:
+		return "No other place to bring goods to"
+	if town == null or not town.buildings().any(func(b: PlacedBuilding) -> bool: return b.def_id == "quarry"):
+		return "Needs a quarry"
+	return ""
 
 
 func setup(p_map: Land, p_clock: Node) -> void:

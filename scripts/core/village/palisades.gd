@@ -20,7 +20,7 @@ extends Node3D
 ## And a small gate (a wicket) on every side of a walled cell that has no
 ## gate, so that nobody walks all the way round (_wickets).
 ##
-## Besides the lord's (Zones, not in Chapter I), Land walls the neighbouring
+## Besides the lord's (Zones), Land walls the neighbouring
 ## town's cells from the start (Village.hamlet_walled, Jon's village).
 ##
 ## Building: a settlement's wall is planned here (Stake.plan) and put up by

@@ -147,7 +147,7 @@ var drill_rate: Callable
 ## The same for recruits of the other arms: (camp, arm) -> float - a
 ## veteran of that arm. Unset = 1.
 var arm_rate: Callable
-## Bows and archers are in play (a level's call: Chapter1.archery_on):
+## Bows and archers are in play (a level's call: Chapter1._limit_town):
 ## carpenters can be switched to bows and shields, training camps train
 ## archers and shield-bearers.
 var archery := false
