@@ -39,6 +39,9 @@ const SIGHT_PLAYER := 22.0
 const SIGHT_SPEARMAN := 18.0
 const SIGHT_VILLAGER := 15.0
 const SIGHT_BUILDING := 12.0
+## From a lookout's platform (Buildings "lookout"), over woods one walks through
+## too - never into forest nobody can (walls).
+const SIGHT_LOOKOUT := 38.0
 ## World units per texel of the grid.
 const CELL := 1.0
 ## Tree density (per square unit): below LO nothing blocks, at HI (and over)
@@ -62,8 +65,8 @@ signal explored_grew(area: Rect2)
 ## lord knows is to be told anew.
 signal explored_reset
 
-## Who sees: Dictionary {key (Object): Vector3(x, z, radius)}, called every
-## frame (set by Main).
+## Who sees: Dictionary {key (Object): Vector3(x, z, radius) - or Vector4(x, z,
+## radius, 1): from high up, over the trees}, called every frame (set by Main).
 var sources: Callable
 ## Off: everything is shown (dev, --nofow).
 var enabled := true:
@@ -334,15 +337,16 @@ func _process(_delta: float) -> void:
 	# within the frame's budget.
 	var stale: Array = []
 	for k: Variant in src:
-		var v: Vector3 = src[k]
+		var high := src[k] is Vector4
+		var v := Vector3(src[k].x, src[k].y, src[k].z)
 		var x := floori((v.x - origin.x) / CELL)
 		var z := floori((v.y - origin.y) / CELL)
 		var r := maxi(1, roundi(v.z / CELL))
 		var c: Array = _cache.get(k, [])
 		if c.is_empty():
-			stale.append([k, x, z, r, -1])
+			stale.append([k, x, z, r, -1, high])
 		elif c[0] != x or c[1] != z or c[2] != r or _dirty.has(k):
-			stale.append([k, x, z, r, c[4]])
+			stale.append([k, x, z, r, c[4], high])
 	var first := _uploaded_at < 0.0
 	if not first and stale.size() > 1:
 		stale.sort_custom(func(a: Array, b: Array) -> bool: return a[4] < b[4])
@@ -351,7 +355,7 @@ func _process(_delta: float) -> void:
 		if not first and Time.get_ticks_usec() - t0 > BUDGET_USEC:
 			break
 		var k: Variant = s[0]
-		var list := _sight(s[1], s[2], s[3])
+		var list := _sight(s[1], s[2], s[3], s[5])
 		_apply(list, true)
 		if _cache.has(k):
 			_apply(_cache[k][3], false)
@@ -403,8 +407,9 @@ func _apply(list: PackedInt32Array, add: bool) -> void:
 				_bytes[i * 2 + 1] = 0
 
 
-## Texels seen from texel (cx, cz) within `r` texels.
-func _sight(cx: int, cz: int, r: int) -> PackedInt32Array:
+## Texels seen from texel (cx, cz) within `r` texels (`high`: over the trees,
+## only the forest nobody walks through stops it).
+func _sight(cx: int, cz: int, r: int, high := false) -> PackedInt32Array:
 	var t: Array = _table(r)
 	var dx: PackedInt32Array = t[0]
 	var dz: PackedInt32Array = t[1]
@@ -431,7 +436,10 @@ func _sight(cx: int, cz: int, r: int) -> PackedInt32Array:
 		var idx := z * _w + x
 		out[k] = idx
 		k += 1
-		sight[i] = s - _opacity[idx]
+		if not high:
+			sight[i] = s - _opacity[idx]
+		else:
+			sight[i] = s - (CELL / WALL_SIGHT if _wall[idx] == 1 else 0.0)
 	out.resize(k)
 	return out
 

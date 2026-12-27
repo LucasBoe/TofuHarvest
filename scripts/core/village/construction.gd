@@ -203,6 +203,8 @@ class Stretch:
 	var stakes: Array = []
 	var line := PackedVector2Array()
 	var wood := true
+	## What that is: wood, or a stone wall's stone.
+	var res := "wood"
 	var pile: Pile
 	## A helper was sent here with its wood (take_spot).
 	var told := false
@@ -710,6 +712,7 @@ func start_wall(b: PlacedBuilding, parts: Array, trees: Array, mends := false) -
 	s.building = b
 	s.wall = true
 	s.mends = mends
+	s.trade = Buildings.builder_of(b.def_id)
 	s.since = _clock
 	s.door = Vector2(b.node.position.x, b.node.position.z)
 	if mends:
@@ -730,7 +733,7 @@ func add_stretches(s: Site, parts: Array, trees: Array) -> void:
 		s.stretches.append(st)
 		s.total += 1
 		if st.wood:
-			s.todo.append("wood")
+			s.todo.append(st.res)
 		else:
 			# (Nothing to bring: the carpenter can go at it at once.)
 			s.delivered += 1
@@ -754,7 +757,7 @@ func drop_stretch(s: Site, st: Stretch) -> void:
 			s.taken.erase(st.pile)
 			_give_back(st.pile)
 	elif st.wood:
-		s.todo.erase("wood") # (none left: a helper has it in hand - deliver)
+		s.todo.erase(st.res) # (none left: a helper has it in hand - deliver)
 	if s.stretches.is_empty():
 		_end_wall(s)
 	else:

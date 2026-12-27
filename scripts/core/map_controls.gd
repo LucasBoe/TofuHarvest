@@ -1454,8 +1454,9 @@ func _show_placing() -> void:
 	var says := "Click to place it"
 	if o.id == Zones.PALISADE_OFF:
 		says = "Click to pull this one down"
-	elif zones.placing == Zones.PALISADE:
-		says = "Click: %d wood round this cell" % int((o.get("cost", {}) as Dictionary).get("wood", 0))
+	elif Zones.is_palisade(zones.placing):
+		var what := "stone" if zones.placing == Zones.STONE_WALL else "wood"
+		says = "Click: %d %s round this cell" % [int((o.get("cost", {}) as Dictionary).get(what, 0)), what]
 	elif zones.placing == "gatherers":
 		var at := map.cells[t[0]].centroid if t[1] == BuildSpots.NONE else Vector2(t[1].x, t[1].y)
 		says = Villagers.forage_note(map.find_props, at, map.generator.settings.cell_size)

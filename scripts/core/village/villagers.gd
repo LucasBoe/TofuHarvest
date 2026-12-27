@@ -435,6 +435,8 @@ const FENCE_PACE := 0.55
 ## (A carpenter walks a palisade's line at the same pace, a knock of the
 ## hammer every WALL_KNOCK stakes.)
 const WALL_KNOCK := 3
+## A mason lays a stone wall slower than a carpenter sets stakes (share).
+const STONE_PACE := 0.5
 const FENCE_TAKE := 0.4
 const FENCE_ON := 0.8
 ## Housing: only huts and the clan hall provide beds; workplaces house nobody.
@@ -2171,7 +2173,7 @@ func _think(w: Worker, delta: float) -> void:
 			if _walk(w, delta):
 				_arrive(w)
 			elif w.running:
-				if w.job == Job.CARPENTER or w.mend != null:
+				if w.pile != null and w.pile.stretch != null:
 					_wall_walked(w)
 				else:
 					_fence_walked(w)
@@ -2477,7 +2479,7 @@ func _take_unit(w: Worker, trades: Array[String]) -> bool:
 
 
 ## A mason or smith builds their craft's own (Buildings.BUILT_BY:
-## the workplace, a mason's stone towers) before their usual work: the next
+## the workplace, a mason's stone towers and walls) before their usual work: the next
 ## unit helpers set down there. A master, or whoever learns the craft if no
 ## master is left.
 func _raise_own(w: Worker) -> bool:
@@ -5162,6 +5164,8 @@ func _pace(w: Worker) -> float:
 		return w.story_pace
 	if not w.running:
 		return 1.0
+	if w.pile != null and w.job == Job.MASON:
+		return FENCE_PACE * STONE_PACE * _work_speed(w)
 	return FENCE_PACE * (_work_speed(w) if w.job == Job.CARPENTER else 1.0)
 
 
@@ -5213,8 +5217,8 @@ func _animate(w: Worker, delta: float, cam: Camera3D) -> void:
 		return
 	w.sprite.modulate = Color.WHITE if is_same(_look(w), _folk) else SPEC_LIGHT
 	# (Setting stakes: the wood for them on the shoulder.)
-	var at_wall := w.running and w.job == Job.CARPENTER and w.pile != null and w.pile.res != ""
-	var key := ("wood" if at_wall else w.carry) + ("+t" if _torch_on() else "")
+	var at_wall := w.running and w.job in [Job.CARPENTER, Job.MASON] and w.pile != null and w.pile.res != ""
+	var key := (w.pile.res if at_wall else w.carry) + ("+t" if _torch_on() else "")
 	var sheets := w.sheets if not w.sheets.is_empty() else _sheets
 	var asleep := _asleep(w)
 	_update_sleep_mark(w, asleep, cam)
@@ -6711,7 +6715,7 @@ func _tool_work(w: Worker) -> bool:
 		St.GATHER, St.FELL, St.CRAFT:
 			return true
 		St.TO_DROP:
-			return w.running and w.job == Job.CARPENTER # (at a palisade)
+			return w.running and w.pile != null and w.job in [Job.CARPENTER, Job.MASON] # (at a wall)
 		St.PUT:
 			return w.hammer > 0.0 and w.timer >= PUT_DOWN + PUT_HOLD and w.timer < PUT_DOWN + PUT_HOLD + w.hammer
 	return false
@@ -8248,7 +8252,8 @@ func _carpenter_line(w: Worker, v: int) -> String:
 		return _bow_line(w, v)
 	if w.state == St.TO_DROP and w.site != null and w.site.wall:
 		if w.site.mends:
-			return "Putting the broken stakes back up." if w.running else "Off to mend the palisade."
+			return ("Closing the breach." if w.site.building.def_id == Zones.STONE_WALL else "Putting the broken stakes back up.") \
+				if w.running else "Off to mend %s." % _site_named(w.site.building.display_name())
 		return _variant(["Walking the line, setting stake after stake.", "Putting up the palisade."], v) if w.running \
 			else "Off to the palisade with hammer and wedges."
 	match w.state:
@@ -8352,7 +8357,9 @@ static func _site_named(building: String) -> String:
 		return "the " + building
 	if building.begins_with(FEEDING): # (wood for a fire: Construction.start_feed)
 		return "the " + building.trim_prefix(FEEDING).to_lower()
-	return "the palisade" if building == Buildings.building_name(Zones.PALISADE) else "the new " + building
+	if building == Buildings.building_name(Zones.PALISADE):
+		return "the palisade"
+	return "the stone wall" if building == Buildings.building_name(Zones.STONE_WALL) else "the new " + building
 
 
 const DAMAGED := "damaged "
@@ -8377,6 +8384,8 @@ func _story(w: Worker, v: int) -> String:
 	var helper := _carries(w)
 	var line := ""
 	if w.pile != null and w.mend == null and w.job != Job.CARPENTER: # (_raise_own, _take_unit)
+		if w.site != null and w.site.wall:
+			return "Laying stone on stone, all along the line." if w.running else "Off to lay the stone wall."
 		return ("Off to build %s." if w.state == St.TO_DROP else "Building %s.") % site
 	if w.job == Job.IDLER and w.state in [St.TO_SOURCE, St.WAIT]:
 		return _variant(["Sitting with the others by the fire.", "Telling anyone who listens about the bog."], v) if w.old \
@@ -8426,7 +8435,7 @@ func _story(w: Worker, v: int) -> String:
 				line = "No wood left - off to cut some by hand for %s." % site
 			elif helper and w.site:
 				var stock := storage.place_name(w.from) if storage and Buildings.STORED.has(w.res) else "the stock at the clan hall"
-				line = "Off to %s to fetch %s for %s." % [stock, load, "the palisade" if w.site.wall else "the new " + w.site.building.display_name()]
+				line = "Off to %s to fetch %s for %s." % [stock, load, _site_named(w.site.building.display_name()) if w.site.wall else "the new " + w.site.building.display_name()]
 			elif helper:
 				line = _variant(["Wandering by the clan hall, looking for something to do.", "Idling near the clan hall."], v)
 			elif logs and w.step == Step.CUT:
@@ -8469,7 +8478,7 @@ func _story(w: Worker, v: int) -> String:
 			line = "Carrying wood to the workshop."
 		St.TO_DROP:
 			if w.mend != null and w.site == w.mend and w.carry == "":
-				line = "Putting the broken stakes back up." if w.running else "Off to mend %s." % site
+				line = ("Closing the breach." if w.site.building.def_id == Zones.STONE_WALL else "Putting the broken stakes back up.") if w.running else "Off to mend %s." % site
 			else:
 				line = "Carrying %s to %s." % [load, _haul_place(w) if w.haul else (site if helper else _drop_place(w))]
 		St.PUT:

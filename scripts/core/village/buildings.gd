@@ -57,6 +57,8 @@ const DEFS := {
 	"ox_station": {"name": "Ox Carriers", "mesh": "gen://ox_station", "roof": [], "props": []},
 	# A small watch tower archers shoot from (StoneTowers; Splintered Bog only).
 	"stone_tower": {"name": "Stone Tower", "mesh": "gen://stone_tower", "roof": [], "props": []},
+	# A platform on stilts: its village sees far from it (Chapter1's fog sources).
+	"lookout": {"name": "Lookout", "mesh": "gen://lookout", "roof": [], "props": []},
 	"campfire": {"name": "Campfire", "mesh": "gen://campfire", "roof": [], "props": []},
 	"bridge": {"name": "Bridge", "mesh": "gen://bridge", "roof": [], "props": []},
 	# The smith's (the smith craft): tools from bog ore and wood. Also the
@@ -92,6 +94,7 @@ const PLACEABLE := {
 	"quarry": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 8, "reed": 2}},
 	"ox_station": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 10, "reed": 4}},
 	"stone_tower": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"stone": 8, "wood": 6}},
+	"lookout": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 10, "reed": 2}},
 	"storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6}},
 	# Mud-walled, reed-roofed: keeps food cool (the user, 2026-12-21: every map).
 	"food_storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"mud": 4, "reed": 4, "wood": 4}},
@@ -113,7 +116,7 @@ const PLACEABLE := {
 const ANYONE := "anyone"
 const BUILT_BY := {
 	"hut": ANYONE, "farm": ANYONE, "gatherers": ANYONE, "woodcamp": ANYONE, "campfire": ANYONE,
-	"quarry": "mason", "stone_tower": "mason", "forge": "smith",
+	"quarry": "mason", "stone_tower": "mason", "stone_wall": "mason", "forge": "smith",
 }
 ## What soldiers ordered to build put up themselves (SoldierBuilders).
 const SOLDIERS_BUILD := ["campfire", "training_camp"]
@@ -235,4 +238,4 @@ static func slots(t: int) -> int:
 
 
 static func building_name(id: String) -> String:
-	return DEFS[id].name if DEFS.has(id) else ("Palisade" if id == "palisade" else id)
+	return DEFS[id].name if DEFS.has(id) else String({"palisade": "Palisade", "stone_wall": "Stone Wall"}.get(id, id))

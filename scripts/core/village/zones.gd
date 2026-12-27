@@ -59,12 +59,16 @@ const COLORS := {
 	"forge": Color("b4583c"),
 	"ox_station": Color("a8703f"),
 	"stone_tower": Color("a8a59c"),
+	"lookout": Color("c9b27a"),
 	"palisade": Color("d8b47a"),
+	"stone_wall": Color("a8a59c"),
 	"palisade_off": Color("c8584a"),
 }
 ## The options for a cell's palisade (not buildings): put one round it,
 ## pull it down.
 const PALISADE := "palisade"
+## Of stone instead (the mason's), round an open cell or a palisade's.
+const STONE_WALL := "stone_wall"
 const PALISADE_OFF := "palisade_off"
 ## Fallback color (building_color of an unknown id).
 const REACH_COLOR := Color(1.0, 0.94, 0.80)
@@ -268,7 +272,8 @@ func menu(t: Settlement = null) -> Array:
 			out.append({"id": b, "by": Buildings.builder_of(b),
 				"reason": "" if b == story_building and Buildings.is_wild(b) else people_reason(b, folk)})
 	if palisades != null and story_building == "":
-		out.append({"id": PALISADE, "by": Buildings.builder_of(PALISADE), "reason": people_reason(PALISADE, folk)})
+		for w: String in [PALISADE, STONE_WALL]:
+			out.append({"id": w, "by": Buildings.builder_of(w), "reason": people_reason(w, folk)})
 	return out
 
 
@@ -282,6 +287,8 @@ func offered(b: String, t: Settlement = null) -> bool:
 		return false # (its good is out of play here: Chapter I's quarry)
 	if b == "stone_tower" and not (map != null and map.damage != null and map.damage.on):
 		return false # (only where beasts break buildings: Splintered Bog)
+	if b == "lookout" and palisades == null:
+		return false # (not in Chapter I: its story says what is seen when)
 	if b == OX_CARTS.STATION and not OX_CARTS.offered(map, t if t else town()):
 		return false # (only where stone is quarried, with other places to bring it to)
 	return true
@@ -295,7 +302,7 @@ func option_for(id: int, b: String, at := Vector3.INF) -> Dictionary:
 	var opts := options(id) if at == Vector3.INF else options_at(id, at)
 	_only = ""
 	for o: Dictionary in opts:
-		if o.id == b or (b == PALISADE and o.id == PALISADE_OFF):
+		if o.id == b or (b in [PALISADE, STONE_WALL] and o.id == PALISADE_OFF):
 			return o
 	return {"id": b, "ok": false, "reason": "Nothing can be built here"}
 
@@ -377,16 +384,20 @@ func options(id: int) -> Array:
 			reason = BuildRange.reason(b)
 		out.append({"id": b, "ok": reason == "", "reason": reason,
 			"slots": free, "max_slots": cap, "needs_people": waits, "far": far, "full": full})
-	if palisades != null and (_only == "" or _only == PALISADE): # (its cost takes a while)
-		if palisades.has_cell(id):
+	if palisades != null and (_only == "" or _only in [PALISADE, STONE_WALL]): # (its cost takes a while)
+		var has := palisades.has_cell(id)
+		var stone := palisades.is_stone(id)
+		if has and (_only != STONE_WALL or stone):
 			out.append({"id": PALISADE_OFF, "ok": true, "reason": "", "slots": 0, "max_slots": 0,
 				"cost": map.wall_works.cost(id, false) if map else {}})
-		else:
-			var why := people_reason(PALISADE)
+		for w: String in [PALISADE, STONE_WALL]:
+			if (_only != "" and w != _only) or stone or (has and w == PALISADE):
+				continue
+			var why := people_reason(w)
 			if why == "" and not BuildRange.allows(self, "", c.centroid):
 				why = BuildRange.REASON
-			out.append({"id": PALISADE, "ok": why == "", "reason": why, "slots": 0, "max_slots": 0,
-				"needs_people": why != "", "cost": map.wall_works.cost(id, true) if map else {}})
+			out.append({"id": w, "ok": why == "", "reason": why, "slots": 0, "max_slots": 0,
+				"needs_people": why != "", "cost": map.wall_works.cost(id, true, w == STONE_WALL) if map else {}})
 	if story_building != "":
 		out = out.filter(func(o: Dictionary) -> bool: return o.id == story_building)
 	return out
@@ -575,9 +586,9 @@ func plan(id: int, building: String, at := Vector3.INF) -> void:
 				at = near
 	if is_palisade(building):
 		if palisades != null:
-			if building == PALISADE:
+			if building != PALISADE_OFF:
 				take(id)
-				palisades.add_cell(id, town().id if town() else -1)
+				palisades.add_cell(id, town().id if town() else -1, building == STONE_WALL)
 			else:
 				palisades.remove_cell(id)
 		changed.emit()
@@ -644,7 +655,7 @@ func preview(id: int, building: String, at := Vector3.INF) -> void:
 		if palisades != null:
 			var ids: Array = []
 			var lines := {}
-			for w in palisades.preview_lines(id, building == PALISADE):
+			for w in palisades.preview_lines(id, building != PALISADE_OFF):
 				lines[ids.size()] = _drape(w)
 				ids.append(ids.size())
 			_preview_line.mesh = GridLines._lines_mesh(ids, lines)
@@ -659,9 +670,9 @@ func preview(id: int, building: String, at := Vector3.INF) -> void:
 		_preview.mesh = _band_mesh([[id, col]], 0.7)
 
 
-## A palisade option (PALISADE, PALISADE_OFF), not a building.
+## A palisade option (PALISADE, STONE_WALL, PALISADE_OFF), not a building.
 static func is_palisade(id: String) -> bool:
-	return id == PALISADE or id == PALISADE_OFF
+	return id == PALISADE or id == PALISADE_OFF or id == STONE_WALL
 
 
 ## What the bar calls an option: a building's name, or the palisade's.
@@ -669,7 +680,7 @@ static func option_name(id: String) -> String:
 	if id == PALISADE:
 		return "Palisade"
 	if id == PALISADE_OFF:
-		return "Pull Down Palisade"
+		return "Pull Down Wall"
 	return Buildings.building_name(id)
 
 

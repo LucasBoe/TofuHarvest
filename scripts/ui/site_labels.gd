@@ -175,7 +175,7 @@ func _make(b: PlacedBuilding) -> Tag:
 	if work.repairs().has(b):
 		title = ("Broken " if level.map.damage.broken(b) else "Damaged ") + b.display_name()
 	elif work.site_info(b).get("mends", false):
-		title = "Broken Palisade"
+		title = "Broken " + title
 	var name_label := HudGlyphs.text_label(title)
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if work.is_first(b):

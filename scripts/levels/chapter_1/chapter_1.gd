@@ -43,6 +43,7 @@ extends Level
 ##   --palisade[=n]         dev (Sandbox only): a palisade round the hearth cell
 ##                          and n-1 cells by it (default 3), standing at once;
 ##     --palisade-rise      going up as in play instead
+##     --palisade-stone     the hearth cell's of stone
 ##     --palisade-road      a road between the first two cells and on out
 ##   --sandbox              no story (RoadHome): start in the village as it is
 ##                          (--shot and --perf too, unless --beat is given)
@@ -1723,7 +1724,10 @@ func _setup_fog_of_war(off: bool) -> void:
 		for b in map.village().buildings:
 			if is_instance_valid(b.node):
 				var bp := b.node.global_position
-				s[b] = Vector3(bp.x, bp.z, FogOfWar.SIGHT_BUILDING)
+				if b.def_id == "lookout" and not (map.damage != null and map.damage.broken(b)):
+					s[b] = Vector4(bp.x, bp.z, FogOfWar.SIGHT_LOOKOUT, 1.0)
+				else:
+					s[b] = Vector3(bp.x, bp.z, FogOfWar.SIGHT_BUILDING)
 		return s
 	map.monsters().seen = fog.seen
 	var shade := FogOfWarShade.new()
@@ -1798,7 +1802,7 @@ func _dev_palisade(n: int) -> void:
 		if zones.orderable(nb):
 			ids.append(nb)
 	for id: int in ids:
-		map.palisades().add_cell(id, 0)
+		map.palisades().add_cell(id, 0, args.has("palisade-stone") and id == ids[0])
 	if args.has("palisade-road") and ids.size() >= 2:
 		# A road along the border between the first two cells (inside the
 		# wall), then on out along the border of the second.

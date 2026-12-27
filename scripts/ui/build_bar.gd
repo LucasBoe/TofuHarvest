@@ -193,6 +193,36 @@ const PALISADE := [
 	".kwwkwwkwwk.",
 	"kkkkkkkkkkkk",
 ]
+## The stone wall: rough stones in courses.
+const WALL := [
+	"............",
+	"............",
+	".kkk.kkkk.k.",
+	"kmmmkmmmmkmk",
+	"kmmmkmmmmkmk",
+	"kkkkkkkkkkkk",
+	"kmkmmmmkmmmk",
+	"kmkmmmmkmmmk",
+	"kkkkkkkkkkkk",
+	"kmmmmkmmkmmk",
+	"kmmmmkmmkmmk",
+	"kkkkkkkkkkkk",
+]
+## The lookout: a reed roof over a platform on crossed stilts.
+const LOOKOUT := [
+	".....kk.....",
+	"...kkRRkk...",
+	"..krrrrrrk..",
+	".kkkkkkkkkk.",
+	"...k....k...",
+	"..kwkwwkwk..",
+	"..kkkkkkkk..",
+	"...kwkkwk...",
+	"...kkwwkk...",
+	"...kwkkwk...",
+	"..kwk..kwk..",
+	"..kk....kk..",
+]
 ## The stone tower: a slate roof over a gallery on a pale shaft.
 const TOWER := [
 	"....kkkk....",
@@ -638,7 +668,8 @@ func _stock_key(building: String, economy: Economy) -> String:
 
 
 static func _cost_of(building: String) -> Dictionary:
-	return Buildings.PLACEABLE.get(building, {}).get("cost", {"wood": 0} if building == Zones.PALISADE else {})
+	return Buildings.PLACEABLE.get(building, {}).get("cost",
+		{Zones.PALISADE: {"wood": 0}, Zones.STONE_WALL: {"stone": 0}}.get(building, {}))
 
 
 ## Fills the cost row (amount + icon per resource); hidden for no building.
@@ -787,7 +818,8 @@ func _icon(t: String) -> Texture2D:
 			return load(path)
 	var drawn := {"storage": STORE, "hut": HUT, "training_camp": SPEARS, "carpenter": HAMMER,
 		"gatherers": MUSHROOM,
-		"campfire": FIRE, "ox_station": OX, "stone_tower": TOWER, Zones.PALISADE: PALISADE}
+		"campfire": FIRE, "ox_station": OX, "stone_tower": TOWER, Zones.PALISADE: PALISADE,
+		Zones.STONE_WALL: WALL, "lookout": LOOKOUT}
 	var key := t if drawn.has(t) or t == "boatyard" else "hut"
 	if not _drawn.has(key):
 		# (The boatyard: the boat its queue builds, ProductionQueue.)

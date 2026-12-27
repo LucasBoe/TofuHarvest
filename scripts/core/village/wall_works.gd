@@ -9,6 +9,8 @@ extends Node
 ## A wall moved a little (a hut in its way) or joined to another uses the
 ## stakes that come free again: only what is longer costs wood (wood_for).
 ## Trees on the line are felled first, as on any site.
+## A stone wall is the mason's, a stone to each STRETCH_STONE; its breaches
+## the helpers mend like a palisade's.
 ##
 ## Beasts butt stakes down in the night (Palisades.butt): by day each breach
 ## is a mend of its own (Construction.mend_sites): the helpers bring its wood
@@ -22,6 +24,8 @@ extends Node
 ## it stays. Made by Land.
 
 const STRETCH := 4.2
+## A stone wall's, a stone each: some 25 round one cell (the numbers are mine).
+const STRETCH_STONE := 1.4
 const FAR := 45.0
 ## The carpenter walks this far in from the stakes (m).
 const STAND := 0.6
@@ -45,15 +49,21 @@ func setup(p_land: Land, p_walls: Palisades) -> void:
 
 ## What a palisade round cell `id` costs now (`add`; else what pulling it
 ## down does: the wall between it and the next cell).
-func cost(id: int, add: bool) -> Dictionary:
-	var w := walls.preview_work(id, add)
-	var n := wood_for(w.x, w.y)
-	return {"wood": n} if n > 0 else {}
+## (`stone`: a stone wall round it.)
+func cost(id: int, add: bool, stone := false) -> Dictionary:
+	var work := walls.preview_work(id, add, stone)
+	var out := {}
+	for k in 2:
+		var n := units_for(work[k].x, work[k].y, k == 1)
+		if n > 0:
+			out["stone" if k == 1 else "wood"] = n
+	return out
 
 
-## The wood for `stakes` new ones while `free` standing ones are used again.
-static func wood_for(stakes: int, free: int) -> int:
-	return ceili(maxi(stakes - free, 0) * Palisades.SPACING / STRETCH)
+## The wood (or stone) for `stakes` new ones while `free` standing ones are
+## used again.
+static func units_for(stakes: int, free: int, stone := false) -> int:
+	return ceili(maxi(stakes - free, 0) * Palisades.SPACING / (STRETCH_STONE if stone else STRETCH))
 
 
 ## How many of settlement `town`'s finished buildings stand inside a finished
@@ -93,7 +103,8 @@ func _owner(cell: int, p: Vector2) -> int:
 
 ## The wall was laid anew: stretches it no longer has are called off, new
 ## ones ordered - from the site at that enclosure, else a new one.
-func _on_laid(reused: int) -> void:
+func _on_laid(reused_wood: int, reused_stone: int) -> void:
+	var reused := [reused_wood, reused_stone]
 	var held := {} # (stake -> its site)
 	for t in land.settlements:
 		if t.construction == null:
@@ -105,45 +116,47 @@ func _on_laid(reused: int) -> void:
 					continue
 				for s: Palisades.Stake in st.stakes:
 					held[s] = site
-	var parts := {} # (settlement -> [[stretches, the loop's site], ...])
+	# (Vector2i(settlement, 1: of stone) -> {the loop or its site: stretches})
+	var parts := {}
 	var count := {}
 	for loop: Array in walls._loops:
 		var line := _from_gate(loop)
 		var site_by := {}
 		for s: Palisades.Stake in line:
 			if held.has(s) and not (held[s] as Construction.Site).mends:
-				site_by[(held[s] as Construction.Site).building.town] = held[s]
+				site_by[Vector2i((held[s] as Construction.Site).building.town, int(s.stone))] = held[s]
 		var runs := _runs(line, func(s: Palisades.Stake) -> bool: return s.plan and not held.has(s))
 		for run: Array in runs:
 			var town: int = (run[0] as Palisades.Stake).town
 			if town < 0 or town >= land.settlements.size() or land.settlements[town].construction == null:
 				continue
-			if not parts.has(town):
-				parts[town] = {}
-				count[town] = 0
-			var key: Variant = site_by.get(town, loop)
-			if not parts[town].has(key):
-				parts[town][key] = []
-			(parts[town][key] as Array).append_array(_split(run))
-			count[town] += run.size()
-	for town: int in parts:
+			var whose := Vector2i(town, int((run[0] as Palisades.Stake).stone))
+			if not parts.has(whose):
+				parts[whose] = {}
+				count[whose] = 0
+			var key: Variant = site_by.get(whose, loop)
+			if not parts[whose].has(key):
+				parts[whose][key] = []
+			(parts[whose][key] as Array).append_array(_split(run))
+			count[whose] += run.size()
+	for whose: Vector2i in parts:
 		# The longest stretches cost the wood, stakes used again do the rest.
 		var all: Array = []
-		for list: Array in parts[town].values():
+		for list: Array in parts[whose].values():
 			all.append_array(list)
-		var wood := wood_for(count[town], reused)
-		reused = maxi(reused - int(count[town]), 0)
+		var wood := units_for(count[whose], reused[whose.y], whose.y == 1)
+		reused[whose.y] = maxi(int(reused[whose.y]) - int(count[whose]), 0)
 		all.sort_custom(func(a: Construction.Stretch, b: Construction.Stretch) -> bool:
 			return a.stakes.size() > b.stakes.size())
 		for i in all.size():
 			(all[i] as Construction.Stretch).wood = i < wood
-		var work := land.settlements[town].construction
-		for key: Variant in parts[town]:
-			var list: Array = parts[town][key]
+		var work := land.settlements[whose.x].construction
+		for key: Variant in parts[whose]:
+			var list: Array = parts[whose][key]
 			if key is Construction.Site:
 				work.add_stretches(key, list, _trees(list))
 			else:
-				work.start_wall(_mark(list, town), list, _trees(list))
+				work.start_wall(_mark(list, whose.x), list, _trees(list))
 
 
 ## A stake the carpenter still has something to do at.
@@ -189,10 +202,15 @@ func _order_mending(run: Array) -> void:
 	var town := walls.town_of(run[0])
 	if town < 0 or land.settlements[town].construction == null:
 		return
-	var list := _split(run)
-	for st: Construction.Stretch in list:
-		st.wood = st.stakes.any(func(s: Palisades.Stake) -> bool: return s.down)
-	land.settlements[town].construction.start_wall(_mark(list, town), list, [], true)
+	# (A breach where stakes and stone meet: one of each.)
+	for stone: bool in [false, true]:
+		var part := run.filter(func(s: Palisades.Stake) -> bool: return s.stone == stone)
+		if part.is_empty():
+			continue
+		var list := _split(part)
+		for st: Construction.Stretch in list:
+			st.wood = st.stakes.any(func(s: Palisades.Stake) -> bool: return s.down)
+		land.settlements[town].construction.start_wall(_mark(list, town), list, [], true)
 
 
 ## The loop from its first gate on that has still to go up, else its first.
@@ -208,7 +226,7 @@ static func _from_gate(loop: Array) -> Array:
 
 
 ## The runs of neighbours in `line` that `yes` says yes to: broken where the
-## wall is (water), and where another settlement's begins.
+## wall is (water), and where another settlement's or stone begins.
 static func _runs(line: Array, yes: Callable) -> Array:
 	var out: Array = []
 	var run: Array = []
@@ -221,7 +239,7 @@ static func _runs(line: Array, yes: Callable) -> Array:
 		if not run.is_empty():
 			var l: Palisades.Stake = run[-1]
 			var far := Palisades.GATE_W * 1.5 if l.gate and s.gate else Palisades.SPACING * 2.6
-			if l.p.distance_to(s.p) > far or l.town != s.town:
+			if l.p.distance_to(s.p) > far or l.town != s.town or l.stone != s.stone:
 				out.append(run)
 				run = []
 		run.append(s)
@@ -230,12 +248,15 @@ static func _runs(line: Array, yes: Callable) -> Array:
 	return out
 
 
-## A run in stretches of STRETCH at most, all about as long.
+## A run in stretches of STRETCH (stone: STRETCH_STONE) at most, all about
+## as long.
 static func _split(run: Array) -> Array:
-	var n := ceili(run.size() * Palisades.SPACING / STRETCH)
+	var stone := (run[0] as Palisades.Stake).stone
+	var n := ceili(run.size() * Palisades.SPACING / (STRETCH_STONE if stone else STRETCH))
 	var out: Array = []
 	for k in n:
 		var st := Construction.Stretch.new()
+		st.res = "stone" if stone else "wood"
 		st.stakes = run.slice(roundi(float(run.size()) * k / n), roundi(float(run.size()) * (k + 1) / n))
 		var stakes := st.stakes
 		for i in stakes.size():
@@ -279,7 +300,7 @@ func _mark(list: Array, town: int) -> PlacedBuilding:
 	node.position = Vector3(p.x, land.generator.surface_at(p), p.y)
 	var d := b.p - a.p
 	node.rotation.y = -d.angle()
-	var mark := PlacedBuilding.new(Zones.PALISADE, walls._cell_by(p), node,
+	var mark := PlacedBuilding.new(Zones.STONE_WALL if a.stone else Zones.PALISADE, walls._cell_by(p), node,
 		AABB(Vector3(-1.0, 0.0, -0.3), Vector3(2.0, 1.8, 0.6)), PackedVector2Array())
 	mark.town = town
 	return mark
