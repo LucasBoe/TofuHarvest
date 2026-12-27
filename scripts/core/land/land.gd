@@ -1544,6 +1544,24 @@ func rebuild_bridge(at: Vector2) -> void:
 	_villagers.rebuild_paths()
 
 
+## The boards' two ends on the banks (their undersides) of the burned bridge
+## at `at`, [] if none stands there.
+func burned_span(at: Vector2) -> PackedVector3Array:
+	for s in _boards.burned_spans if _boards else []:
+		var m: Vector3 = (s[0] + s[1]) * 0.5
+		if Vector2(m.x, m.z).distance_to(at) < LandGenerator.BURNED_R:
+			return s
+	return PackedVector3Array()
+
+
+## The burned bridges' charred remains shown, or cleared away (BridgeSite: a
+## new one is going up there).
+func burned_down(shown: bool) -> void:
+	if _boards and _boards.burned_gone == shown:
+		_boards.burned_gone = not shown
+		_boards.rebuild(generator)
+
+
 ## Built roads are painted into the ground (a slim worn track, see
 ## terrain_color.gdshaderinc) from a distance mask; the grass base matches.
 ## The same mask makes walking on them faster (VegetationMasks.walk_factor).

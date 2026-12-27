@@ -182,6 +182,11 @@ class Site:
 	var since := 0.0
 	## Its place in the placing order (new sites and palisades).
 	var order := 0
+	## A site shown elsewhere than on its ground (BridgeSite): told of each
+	## unit set down, Callable(p: Pile), to lay it where it belongs; and which
+	## of its piles is worked in next, Callable() -> int (unset: the nearest).
+	var landed := Callable()
+	var pick := Callable()
 	## Kept for a story's own crew (keep): the village's helpers and
 	## carpenters leave it alone.
 	var kept := false
@@ -445,6 +450,12 @@ func _ease(s: Site, delta: float) -> bool:
 		return false
 	node.material_override = null # finished: its own material, no parameter
 	return true
+
+
+## Takes the flag of site `s` down before its first load comes (BridgeSite:
+## its posts mark it).
+func drop_flag(s: Site) -> void:
+	_remove_flag(s)
 
 
 func _remove_flag(s: Site) -> void:
@@ -1175,6 +1186,8 @@ func deliver(s: Site, res: String, stand: Vector2, at: Vector2) -> void:
 	p.res = res
 	p.icon = pile_icon.call(res, at) if pile_icon.is_valid() else null
 	s.piles.append(p)
+	if s.landed.is_valid():
+		s.landed.call(p)
 	_remove_flag(s)
 
 
@@ -1196,6 +1209,8 @@ func take_build(from := Vector2.ZERO, only: Site = null) -> Array:
 		for i in s.piles.size():
 			if s.piles[i].stand.distance_to(from) < s.piles[best].stand.distance_to(from):
 				best = i
+		if s.pick.is_valid():
+			best = s.pick.call()
 		var p := s.piles[best]
 		s.piles.remove_at(best)
 		s.taken.append(p)

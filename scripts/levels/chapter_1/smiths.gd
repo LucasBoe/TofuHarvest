@@ -140,7 +140,7 @@ var _yard: PlacedBuilding
 ## The rebuild's peg in the river (Zones.extra_spots; NONE: not offered).
 var _peg := BuildSpots.NONE
 ## A flag on each bank where the bridge will land, over the river from each
-## other: up from the peg's offer until the bridge stands (_bank_flags_up).
+## other: up from the peg's offer until its first wood comes (BridgeSite).
 var _bank_flags: Array[Node3D] = []
 ## The edge arrow's way (_way_ahead), where and for what it was worked out.
 var _way := PackedVector3Array()
@@ -706,6 +706,9 @@ func _on_site_started(b: PlacedBuilding) -> void:
 		return
 	ordered = true
 	_yard = b
+	var up := BridgeSite.raise(story.map, story.level.construction, b, crossing) # (seen on both banks)
+	if up:
+		up.begun.connect(_bank_flags_down)
 	story.level.zones.extra_spots.erase(_peg)
 	_peg = BuildSpots.NONE
 	story.level.spots.invalidate.call_deferred()
