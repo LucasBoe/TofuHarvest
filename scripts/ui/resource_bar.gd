@@ -104,8 +104,6 @@ class TooltipEntry extends HBoxContainer:
 	var bar: ResourceBar
 
 	func _make_custom_tooltip(for_text: String) -> Object:
-		var panel := PanelContainer.new()
-		panel.theme_type_variation = "TooltipPanel"
 		var label := RichTextLabel.new()
 		label.bbcode_enabled = true
 		label.fit_content = true
@@ -122,8 +120,7 @@ class TooltipEntry extends HBoxContainer:
 			label.append_text(" ")
 			at = m.get_end()
 		label.append_text(for_text.substr(at))
-		panel.add_child(label)
-		return panel
+		return label # (the engine frames it: TooltipPanel)
 
 
 	static func _icon_mark() -> RegEx:
@@ -385,7 +382,9 @@ func _update_flows() -> void:
 		for a: String in by_most:
 			if float(worn[a]) >= WORN_MIN:
 				rows += "\n{%s}%s %s" % [_activity_icon(a), a, _colored(_rounded_down(-float(worn[a])), UIPalette.XP)]
-		var tip := "{%s}%s: %d" % [ICON_FILE.get(r, r), Economy.good_name(r).capitalize(), economy.amount(r)]
+		var tip := "{%s}%s: %d" % [ICON_FILE.get(r, r), GoodTip.title(r), economy.amount(r)]
+		if producers.is_empty() and GoodTip.source(r) != "": # (else the rows say it)
+			tip += "\n" + _colored(GoodTip.source(r), UIPalette.TEXT_DIM)
 		if rows != "":
 			var net_text := _rounded_down(net_f) if not worn.is_empty() else "%s%d" % ["+" if net > 0 else "", net]
 			var way := net_f if not worn.is_empty() else float(net)

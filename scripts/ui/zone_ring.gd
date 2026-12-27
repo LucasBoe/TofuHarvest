@@ -430,8 +430,13 @@ func _show_cost(building: String) -> void:
 			t.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			t.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			pair.add_child(t)
-		else:
-			v.text += " " + r
+		# Named here: the ring closes its info as the mouse leaves a button,
+		# so the icons can't be hovered.
+		var n := Label.new()
+		n.text = GoodTip.title(r)
+		n.theme_type_variation = "DimLabel"
+		pair.add_theme_constant_override("separation", 2)
+		pair.add_child(n)
 
 
 ## Where a good the stock is short of for `building` comes from ("Short of

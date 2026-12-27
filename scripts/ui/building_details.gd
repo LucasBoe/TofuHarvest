@@ -821,6 +821,9 @@ func _add_row(r: Array) -> void:
 	if icon != "":
 		var t := _icon_rect(icon)
 		if t:
+			if Economy.START.has(icon): # (not "fields")
+				t.tooltip_text = GoodTip.text(icon)
+				t.mouse_filter = Control.MOUSE_FILTER_PASS
 			row.add_child(t)
 	var l := Label.new()
 	l.text = label
@@ -1089,17 +1092,17 @@ func _add_needs(label: String, have: Dictionary, need: Dictionary, btn: Array) -
 	for r: String in need:
 		var h := int(have.get(r, 0))
 		var n := int(need[r])
+		var pair := GoodTip.pair(r)
+		row.add_child(pair)
 		var v := Label.new()
 		v.text = "%d/%d" % [h, n]
 		v.theme_type_variation = "GoldLabel" if h > 0 else "DimLabel"
 		if h >= n:
 			v.add_theme_color_override("font_color", UIPalette.HP)
-		row.add_child(v)
+		pair.add_child(v)
 		var t := _icon_rect(r)
 		if t:
-			t.tooltip_text = Economy.good_name(r).capitalize()
-			t.mouse_filter = Control.MOUSE_FILTER_PASS
-			row.add_child(t)
+			pair.add_child(t)
 		var g := Control.new()
 		g.custom_minimum_size.x = 3
 		row.add_child(g)
@@ -1117,13 +1120,15 @@ func _add_cost(label: String, goods: Dictionary, into: Container = _rows) -> voi
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(l)
 	for r: String in goods:
+		var pair := GoodTip.pair(r)
+		row.add_child(pair)
 		var v := Label.new()
 		v.text = str(goods[r])
 		v.theme_type_variation = "GoldLabel"
-		row.add_child(v)
+		pair.add_child(v)
 		var t := _icon_rect(r)
 		if t:
-			row.add_child(t)
+			pair.add_child(t)
 		var g := Control.new()
 		g.custom_minimum_size.x = 3
 		row.add_child(g)
@@ -1137,8 +1142,7 @@ func _add_grid(goods: Array) -> void:
 	g.add_theme_constant_override("h_separation", 4)
 	g.add_theme_constant_override("v_separation", 4)
 	for it: Array in goods:
-		var cell := HBoxContainer.new()
-		cell.add_theme_constant_override("separation", 3)
+		var cell := GoodTip.pair(it[0], 3)
 		cell.custom_minimum_size = Vector2(40, 14)
 		var t := _icon_rect(it[0])
 		if t:
@@ -1166,6 +1170,8 @@ func _add_trip(place: String, goods: Array) -> void:
 	for r: String in goods:
 		var t := _icon_rect(r)
 		if t:
+			t.tooltip_text = GoodTip.text(r)
+			t.mouse_filter = Control.MOUSE_FILTER_PASS
 			row.add_child(t)
 	_rows.add_child(row)
 
@@ -1217,11 +1223,13 @@ func _queue_row(icon: Texture2D, title: String, cost: Dictionary, tip: String, s
 		var v := Label.new()
 		v.text = str(cost[r])
 		v.theme_type_variation = "GoldLabel"
-		costs.add_child(v)
+		var pair := GoodTip.pair(r)
+		costs.add_child(pair)
+		pair.add_child(v)
 		labels[r] = v
 		var t := _icon_rect(r)
 		if t:
-			costs.add_child(t)
+			pair.add_child(t)
 	_queues.add_child(row)
 	row.visible = false
 	return {"row": row, "queue": q, "name": title_l, "costs": labels, "cost": cost, "tip": tip}
@@ -1384,10 +1392,11 @@ func _icon_rect(id: String) -> TextureRect:
 	var tex := _icon(id)
 	if tex == null:
 		return null
-	var t := TextureRect.new()
+	var t := GoodTip.Icon.new()
 	t.texture = tex
 	t.stretch_mode = TextureRect.STRETCH_KEEP
 	t.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE # (its amount's tooltip: GoodTip.pair)
 	return t
 
 
