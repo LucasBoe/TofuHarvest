@@ -4,15 +4,16 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://cesn54qa5mhaa"
 path.s3tc="res://.godot/imported/crows.png-a3478efc86913cc1056bda0a1d871ba4.s3tc.ctex"
+path.etc2="res://.godot/imported/crows.png-a3478efc86913cc1056bda0a1d871ba4.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 
 [deps]
 
 source_file="res://sprites/level/crows.png"
-dest_files=["res://.godot/imported/crows.png-a3478efc86913cc1056bda0a1d871ba4.s3tc.ctex"]
+dest_files=["res://.godot/imported/crows.png-a3478efc86913cc1056bda0a1d871ba4.s3tc.ctex", "res://.godot/imported/crows.png-a3478efc86913cc1056bda0a1d871ba4.etc2.ctex"]
 
 [params]
 

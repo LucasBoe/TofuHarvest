@@ -4,15 +4,16 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://dpsvw77no4r6k"
 path.s3tc="res://.godot/imported/clan_house_palette.png-b1fb5482c223ddd2ef6949bcb4a98b16.s3tc.ctex"
+path.etc2="res://.godot/imported/clan_house_palette.png-b1fb5482c223ddd2ef6949bcb4a98b16.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 
 [deps]
 
 source_file="res://meshes/buildings/clan_house/clan_house_palette.png"
-dest_files=["res://.godot/imported/clan_house_palette.png-b1fb5482c223ddd2ef6949bcb4a98b16.s3tc.ctex"]
+dest_files=["res://.godot/imported/clan_house_palette.png-b1fb5482c223ddd2ef6949bcb4a98b16.s3tc.ctex", "res://.godot/imported/clan_house_palette.png-b1fb5482c223ddd2ef6949bcb4a98b16.etc2.ctex"]
 
 [params]
 
