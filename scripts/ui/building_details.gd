@@ -306,6 +306,8 @@ func _spec() -> Array:
 		_bow_spec(out)
 	if _building.def_id == "forge":
 		_forge_spec(out, seats)
+	if _building.def_id == "charcoal":
+		_clamp_spec(out, seats)
 	if info.beds > 0:
 		out.append(["fold", "residents", "Residents", "%d / %d" % [info.residents, info.beds], info.people])
 	if info.job == "" and info.beds == 0 and seats.is_empty():
@@ -433,7 +435,7 @@ func _training_spec(out: Array) -> void:
 		match String(ti.waiting):
 			"wood": why = "Waiting for wood for a spear."
 			"shields": why = "Waiting for a shield."
-			"battle_axes": why = "Waiting for a battle-axe: a smith can make them."
+			"battle_axes": why = "Waiting for a battle-axe: a weapon smithy makes them."
 			"bows": why = "Waiting for a bow."
 			"villager": why = "Waiting for a free villager - everyone has a job."
 		if why != "" and not waits.has(why):
@@ -568,21 +570,16 @@ func _dig_spec(out: Array) -> void:
 		out.append(["note", "One load in %d is peat." % Villagers.PEAT_EVERY])
 
 
-## A forge: what it makes (tools or battle-axes, where there are axemen) as
-## icons, and what the smith is at.
+## A forge: what it makes, what the smith is at, and its upgrade to a weapon
+## smithy (where there are axemen).
 func _forge_spec(out: Array, seats: Dictionary) -> void:
 	var v := map.folk_at(_building)
 	var fi := v.forge_info(_building)
-	var good: Dictionary = Villagers.FORGE_GOODS[fi.makes]
-	if v.archery:
-		var opts: Array = []
-		for g: String in ["tools", "battle_axes"]:
-			var gd: Dictionary = Villagers.FORGE_GOODS[g]
-			var cost := PackedStringArray()
-			for r: String in gd.cost:
-				cost.append("%d %s" % [int(gd.cost[r]), "bog ore" if r == "ore" else Economy.good_name(r)])
-			opts.append([g, "forge:" + g, fi.makes == g, true, "%s - one takes %s" % [String(gd.many).capitalize(), ", ".join(cost)]])
-		out.append(["pick", "Makes:", opts])
+	var good: Dictionary = v.forge_good(fi.makes)
+	var cost := PackedStringArray()
+	for r: String in good.cost:
+		cost.append("%d %s" % [int(good.cost[r]), "bog ore" if r == "ore" else Economy.good_name(r)])
+	out.append(["row", "Makes", String(good.many).capitalize(), String(fi.makes), "One takes %s." % " and ".join(cost)])
 	if bool(fi.making) or float(fi.progress) > 0.0:
 		out.append(["status", "Making %s." % Villagers.FORGE_GOODS[fi.item].one])
 	elif bool(fi.smith) or seats.is_empty() or not (seats.master as Array).is_empty():
@@ -593,6 +590,43 @@ func _forge_spec(out: Array, seats: Dictionary) -> void:
 				out.append(["status", "Waiting for bog ore: dig where the water is red."])
 			Economy.PEAT:
 				out.append(["status", "Waiting for peat: every bog pit digs some."])
+			"coal":
+				out.append(["status", "Waiting for coal: a charburner makes it."])
+	var up := construction.upgrade_info(_building) if construction else {}
+	if not up.is_empty():
+		var need: Dictionary = Buildings.UPGRADES["forge"].cost
+		out.append(["row", "Weapon smithy", "%d / %d" % [up.built, up.total], ""])
+		out.append(["needs", "Needs", _have(need, up.todo), need])
+		if not v.has_master("smith"):
+			out.append(["warn", "Needs a smith to build it"])
+		out.append(["action", "Upgrade", "Call off", "What lies here goes back into the store.", true, "upgrade_off"])
+	elif v.can_upgrade(_building):
+		out.append(["action", "Weapon smithy", "Upgrade", "%s\nMakes battle-axes for axemen, but no more tools." % _goods_text(Buildings.UPGRADES["forge"].cost),
+			v.has_master("smith"), "upgrade"])
+
+
+## Goods in words: "8 wood, 8 mud".
+static func _goods_text(goods: Dictionary) -> String:
+	var parts := PackedStringArray()
+	for r: String in goods:
+		parts.append("%d %s" % [int(goods[r]), Economy.good_name(r)])
+	return ", ".join(parts)
+
+
+## A coal clamp: how far its burn is, and what it waits for.
+func _clamp_spec(out: Array, seats: Dictionary) -> void:
+	var ci := map.folk_at(_building).clamp_info(_building)
+	out.append(["row", "Makes", "Coal", "coal", "%d wood smoulder to %d coal." % [Villagers.CLAMP_WOOD, Villagers.CLAMP_COAL]])
+	if float(ci.left) > 0.0:
+		out.append(["row", "Smouldering", "%d%%" % (roundi((1.0 - float(ci.left) / Villagers.CLAMP_BURN) * 20.0) * 5), ""])
+	elif int(ci.ready) > 0:
+		out.append(["status", "Coal ready to rake out."])
+	elif not (seats.get("master", []) as Array).is_empty():
+		match String(ci.waiting):
+			"full":
+				out.append(["status", "Enough coal in store: the charburner rests."])
+			"wood":
+				out.append(["status", "Waiting for wood: some is left for the fires."])
 
 
 ## "Ox Driver" -> "Ox drivers": a crew's name as a row's label.
@@ -1302,8 +1336,8 @@ func train_rect(arm: String) -> Rect2:
 
 
 ## A row button pressed: take on an apprentice ("queue") or call off the
-## one coming ("cancel"); what a bog pit digs ("dig:"), a forge or a
-## workshop makes ("forge:", "bench:"); put a site first ("first"); the ox
+## one coming ("cancel"); what a bog pit digs ("dig:"), a
+## workshop makes ("bench:"); a forge's upgrade ("upgrade", "upgrade_off"); put a site first ("first"); the ox
 ## cart's trips ("ox:"); a level's own ("more:"). The rows show it next
 ## frame (rebuilding them now would pull the pressed button out from under
 ## its own click).
@@ -1326,9 +1360,12 @@ func _seat_action(what: String) -> void:
 		map.ox_carts.buy_ox(map.ox_carts.cart_at(_building))
 		_timer = 0.0
 		return
-	if what.begins_with("forge:"):
-		map.folk_at(_building).set_forge(_building, what.trim_prefix("forge:"))
-		_shown = [] # (the picked one shows at once)
+	if what.begins_with("upgrade"):
+		if what == "upgrade":
+			map.folk_at(_building).upgrade_forge(_building)
+		else:
+			construction.drop_upgrade(_building)
+		_shown = []
 		_timer = 0.0
 		return
 	if what.begins_with("bench:"):

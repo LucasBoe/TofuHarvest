@@ -57,6 +57,7 @@ const COLORS := {
 	"boatyard": Color("3f9a94"),
 	"quarry": Color("a8a59c"),
 	"forge": Color("b4583c"),
+	"charcoal": Color("6f6a78"),
 	"ox_station": Color("a8703f"),
 	"stone_tower": Color("a8a59c"),
 	"lookout": Color("c9b27a"),

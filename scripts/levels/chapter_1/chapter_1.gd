@@ -511,6 +511,8 @@ func _trainers() -> void:
 		t.villagers.drill_rate = func(camp: PlacedBuilding) -> float:
 			return _trained_by(camp, "spear", t.villagers)
 		t.villagers.archery = archery_on()
+		if not coal_on():
+			t.villagers.leave_out("coal")
 		t.villagers.ram_out = lay_ram
 		t.villagers.arm_rate = func(camp: PlacedBuilding, arm: String) -> float:
 			return _trained_by(camp, arm, t.villagers))
@@ -1032,7 +1034,7 @@ func _ui_prep() -> void:
 			"carpenter":
 				v.set_bench(b, "bows")
 			"forge":
-				v.set_forge(b, "battle_axes")
+				v.arm_forge(b)
 			"digpit":
 				v.set_dig(b, "ore")
 			"training_camp":
@@ -1788,6 +1790,12 @@ func palisades_on() -> bool:
 ## training camp): not in Chapter I, whose story has no master archer
 ## (Sandbox: yes).
 func archery_on() -> bool:
+	return false
+
+
+## Coal and the charburner who makes it: only where one can come (Sandbox's
+## free game). Elsewhere a weapon smithy burns peat (Villagers.forge_good).
+func coal_on() -> bool:
 	return false
 
 

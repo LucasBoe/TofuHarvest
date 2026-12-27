@@ -64,9 +64,9 @@ const DEFS := {
 	# The smith's (the smith craft): tools from bog ore and wood. Also the
 	# heart of Chapter I's bog-iron smiths' own place (Village.add_outpost).
 	"forge": {"name": "Forge", "mesh": "gen://forge", "roof": [], "props": []},
-	# Other folks' places only (Village.add_outpost: Chapter I's bog-iron
-	# smiths), not for the lord to order.
-	"charcoal": {"name": "Charcoal Clamp", "mesh": "gen://charcoal", "roof": [], "props": []},
+	# The charburner's: wood smoulders to coal in it (where there is coal,
+	# Villagers.in_play). Also by the smiths' place in Chapter I.
+	"charcoal": {"name": "Coal Clamp", "mesh": "gen://charcoal", "roof": [], "props": []},
 }
 ## Buildings the lord can order (zone ring, Zones), in ring order:
 ## id -> {type: the cell type the cell becomes, needs: terrain tags, any one
@@ -102,6 +102,8 @@ const PLACEABLE := {
 	"carpenter": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 6, "reed": 2}},
 	# A wattle shed over a clay hearth: mostly mud (the bog pit's).
 	"forge": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 6, "mud": 10}},
+	# Turf and earth over a pit, hardly any wood.
+	"charcoal": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"mud": 4, "wood": 4}},
 	"campfire": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6}, "wild": true},
 	# A burned bridge rebuilt (Chapter I: the smiths' road): its site the
 	# timber yard by the bank; once it stands, the bridge is laid over the
@@ -117,6 +119,14 @@ const ANYONE := "anyone"
 const BUILT_BY := {
 	"hut": ANYONE, "farm": ANYONE, "gatherers": ANYONE, "woodcamp": ANYONE, "campfire": ANYONE,
 	"quarry": "mason", "stone_tower": "mason", "stone_wall": "mason", "forge": "smith",
+	"charcoal": "charburner",
+}
+## What a standing building can be made into, once, by its own craft (the user,
+## 2026-12-27: "building upgrades ... to increase efficiency or to specialize",
+## "forge only upgrade is weapon smith for now. Tools is the base one"):
+## building -> {name, cost, mesh: its model then}. (The cost: a first guess.)
+const UPGRADES := {
+	"forge": {"name": "Weapon Smithy", "cost": {"wood": 8, "mud": 8}, "mesh": "forge/1"},
 }
 ## What soldiers ordered to build put up themselves (SoldierBuilders).
 const SOLDIERS_BUILD := ["campfire", "training_camp"]
@@ -145,6 +155,7 @@ const CRAFTS := {
 	"boatwright": {"name": "Boatwright", "building": "boatyard", "teach_days": 3.0},
 	"mason": {"name": "Mason", "building": "quarry", "teach_days": 3.0},
 	"smith": {"name": "Smith", "building": "forge", "teach_days": 3.0},
+	"charburner": {"name": "Charburner", "building": "charcoal", "teach_days": 2.0},
 }
 
 
@@ -165,7 +176,7 @@ static func craft_name(craft: String) -> String:
 ## that, loose piles hold stock near the clan hall. Water stays at the hall.
 ## Tools too (ToolWear: worn ones are replaced from the nearest), and the
 ## bog ore the smith makes them from. Display order on the storage deck.
-const STORED := ["wood", "planks", "reed", "stone", "turf", "mud", "ore", "tools", "bows", "shields", "battle_axes", "food"]
+const STORED := ["wood", "planks", "reed", "stone", "turf", "mud", "ore", "coal", "tools", "bows", "shields", "battle_axes", "food"]
 ## Storage categories share placement rules but keep their goods separate.
 static func is_storage(id: String) -> bool:
 	return id in ["storage", "food_storage"]

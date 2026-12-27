@@ -15,6 +15,8 @@ var local_box := AABB()
 var footprint := PackedVector2Array()
 ## Beasts can't harm it (BuildingDamage): the old tower.
 var unbreakable := false
+## What it was upgraded to (Buildings.UPGRADES; "": as built).
+var upgrade := ""
 
 
 func _init(p_def: String, p_cell: int, p_node: Node3D, box: AABB, p_footprint: PackedVector2Array) -> void:
@@ -30,6 +32,8 @@ func _init(p_def: String, p_cell: int, p_node: Node3D, box: AABB, p_footprint: P
 
 
 func display_name() -> String:
+	if upgrade != "":
+		return Buildings.UPGRADES[def_id].name
 	return "Central Fire" if def_id == "fire" else Buildings.building_name(def_id)
 
 

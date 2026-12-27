@@ -155,6 +155,9 @@ class Site:
 	## A fire's wood (start_feed): told of each unit set down there,
 	## Callable(res: String) - it goes on the fire, no carpenter works it in.
 	var feed := Callable()
+	## An upgrade of a building that stands (start_upgrade): told once the last
+	## unit is worked in.
+	var upgrade := Callable()
 	## A repair of a lightly damaged building, or a palisade's breach: mended
 	## after the badly damaged ones (hurry moves a building's up once it is
 	## badly damaged).
@@ -174,7 +177,7 @@ class Site:
 
 	## Whoever brings a unit works it in at once (a new building of ANYONE's).
 	func anyones() -> bool:
-		return trade == Buildings.ANYONE and not wall and not repair.is_valid() and not feed.is_valid()
+		return trade == Buildings.ANYONE and not wall and not repair.is_valid() and not feed.is_valid() and not upgrade.is_valid()
 
 	func clearing() -> bool:
 		return not fell.is_empty() or felling > 0
@@ -473,7 +476,52 @@ func sites() -> Array[PlacedBuilding]:
 ## A site for a building that stands (a repair, a fire's wood): no site of
 ## sites().
 static func _stands(s: Site) -> bool:
-	return s.repair.is_valid() or s.feed.is_valid()
+	return s.repair.is_valid() or s.feed.is_valid() or s.upgrade.is_valid()
+
+
+# --- upgrades (Buildings.UPGRADES) -------------------------------------
+
+## Orders standing building `b` upgraded for `cost`: the helpers bring it, its
+## own craft works it in between two pieces of its usual work; `told` once all
+## of it is in.
+func start_upgrade(b: PlacedBuilding, cost: Dictionary, told: Callable) -> void:
+	var s := Site.new()
+	s.building = b
+	s.upgrade = told
+	s.trade = Buildings.builder_of(b.def_id)
+	s.door = Villagers._door(b)
+	s.spots = _work_spots(b.footprint, s.door)
+	for res: String in cost:
+		for k in int(cost[res]):
+			s.todo.append(res)
+	s.total = s.todo.size()
+	_placed += 1
+	s.order = _placed
+	_sites.insert(_new_at(), s)
+
+
+## Calls `b`'s upgrade off: what lies there goes back into the stock.
+func drop_upgrade(b: PlacedBuilding) -> void:
+	for s in _sites.duplicate():
+		if s.building == b and s.upgrade.is_valid():
+			drop_repair(s)
+
+
+## The buildings being upgraded.
+func upgrades() -> Array[PlacedBuilding]:
+	var out: Array[PlacedBuilding] = []
+	for s in _sites:
+		if s.upgrade.is_valid():
+			out.append(s.building)
+	return out
+
+
+## site_info of a building being upgraded, {} without.
+func upgrade_info(b: PlacedBuilding) -> Dictionary:
+	for s in _sites:
+		if s.building == b and s.upgrade.is_valid():
+			return _facts(s)
+	return {}
 
 
 # --- damaged buildings (BuildingDamage) --------------------------------
@@ -1063,6 +1111,12 @@ func built(s: Site, p: Pile, work := 1.0) -> void:
 		if left <= 0:
 			repaired.emit(s.building)
 		return
+	if s.upgrade.is_valid():
+		s.built += 1
+		if s.built >= s.total:
+			_sites.erase(s)
+			s.upgrade.call()
+		return
 	_add_built(s, work)
 
 
@@ -1125,11 +1179,15 @@ func site_info(b: PlacedBuilding) -> Dictionary:
 
 func _info(b: PlacedBuilding, repair: bool) -> Dictionary:
 	for s in _sites:
-		if s.building == b and s.repair.is_valid() == repair and not s.feed.is_valid():
-			return {"delivered": s.delivered, "built": s.built, "total": s.total,
-				"todo": s.todo.duplicate(), "trees": s.fell.size() + s.felling, "taken": s.taken.size(),
-				"kept": s.kept, "trade": s.trade, "mends": s.mends, "stuff": s.stuff, "hand_built": _hand_built(s)}
+		if s.building == b and s.repair.is_valid() == repair and not s.feed.is_valid() and not s.upgrade.is_valid():
+			return _facts(s)
 	return {}
+
+
+func _facts(s: Site) -> Dictionary:
+	return {"delivered": s.delivered, "built": s.built, "total": s.total,
+		"todo": s.todo.duplicate(), "trees": s.fell.size() + s.felling, "taken": s.taken.size(),
+		"kept": s.kept, "trade": s.trade, "mends": s.mends, "stuff": s.stuff, "hand_built": _hand_built(s)}
 
 
 ## The units lying at a site go, icons and all (built, cancelled, new map).

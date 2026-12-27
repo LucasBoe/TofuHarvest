@@ -47,7 +47,7 @@ const MEND := {
 	"hut": "reed", "gatherers": "reed", "farm": "reed", "carpenter": "reed", "training_camp": "reed",
 	"storage": "reed", "quarry": "reed", "ox_station": "reed", "woodcamp": "reed", "reedcamp": "reed",
 	"digpit": "reed", "fishers": "reed", "boatyard": "reed",
-	"forge": "mud", "food_storage": "mud",
+	"forge": "mud", "food_storage": "mud", "charcoal": "mud",
 	"stone_tower": "stone",
 }
 ## Looked at this often (s), by day (as WallWorks).
@@ -302,6 +302,23 @@ func _show(b: PlacedBuilding, h: Harm) -> void:
 		node.get_parent().add_child(h.parts)
 		node.set_meta("attached_part", h.parts)
 	h.parts.mesh = land.village()._drape(made[1], node.transform)
+
+
+## Building `b` gets model `mesh` (an upgrade, its fixed parts `parts`): at
+## once, or - it looks damaged now - as what it is mended back to.
+func remodel(b: PlacedBuilding, mesh: Mesh, parts: Mesh) -> void:
+	var node := b.node as MeshInstance3D
+	var h: Harm = _hurt.get(b)
+	var part := node.get_meta("attached_part") as MeshInstance3D if node.has_meta("attached_part") else null
+	var draped: Mesh = land.village()._drape(parts, node.transform) if parts != null and part != null else null
+	if h != null and h.stage > 0:
+		h.whole = mesh
+		if draped:
+			h.whole_parts = draped
+		return
+	node.mesh = mesh
+	if draped:
+		part.mesh = draped
 
 
 ## Its bar shows what is left of it (made at the first blow).

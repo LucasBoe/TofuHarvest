@@ -118,6 +118,11 @@ func archery_on() -> bool:
 	return true
 
 
+## Charburners come to the fire as guests do (Guests).
+func coal_on() -> bool:
+	return guests_on()
+
+
 ## Chapter II's beasts on foot: none on the map by itself, the console calls
 ## them (each kind's own command).
 func _add_beasts() -> void:

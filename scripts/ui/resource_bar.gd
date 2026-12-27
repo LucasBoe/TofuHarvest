@@ -68,6 +68,14 @@ const FIGURE_HATS := {
 		".kpSSSk..",
 		".kpkSkk..",
 	],
+	"charburner": [
+		"...kkk...",
+		"..kNMNk..",
+		".knnnnGGk",
+		".kHSSSk..",
+		".kHSSSk..",
+		"..kkSkk..",
+	],
 	"smith": [
 		"...kkk...",
 		"..kGJGk..",
@@ -95,6 +103,7 @@ const FIGURE_HAT_COLORS := {
 	"K": Color8(178, 128, 36), "q": Color8(124, 84, 24), "Y": Color8(212, 164, 64),
 	"P": Color8(120, 84, 52), "p": Color8(84, 58, 36), "Q": Color8(152, 110, 70),
 	"G": Color8(74, 70, 70), "J": Color8(104, 100, 98),
+	"N": Color8(150, 62, 38), "n": Color8(150, 62, 38), "M": Color8(190, 92, 52),
 }
 
 ## Native tooltips are plain text; the bar's entries supply a compact rich
@@ -150,6 +159,7 @@ const OUT := {
 	"tools": ["tools", "work at half speed"],
 	"ore": ["tools", "no new tools"],
 	"turf": ["tools", "the forge goes cold"],
+	"coal": ["battle_axes", "no new battle-axes"],
 	"bows": ["bows", "no new archers"],
 	"shields": ["shields", "no new shield-bearers"],
 	"battle_axes": ["battle_axes", "no new axemen"],
@@ -622,6 +632,8 @@ func _update_crafts() -> void:
 		var plus: Label = labels[1]
 		plus.text = "+%d" % learning
 		plus.visible = learning > 0
+		# (No charburner on a map without coal.)
+		(labels[2] as Control).visible = c != "charburner" or bool(k.get("play", true)) or masters + learning > 0
 
 
 ## The people strip's controls, after the population (else at the end): a
@@ -668,7 +680,7 @@ func _build_strip() -> void:
 		plus.theme_type_variation = "DimLabel"
 		plus.visible = false
 		one.add_child(plus)
-		_strip[c] = [n, plus]
+		_strip[c] = [n, plus, one]
 
 
 ## The strip's figure of `craft`: in the clan's tunic and the craft's hat

@@ -135,6 +135,9 @@ signal torches_changed(lit: bool)
 ## Food ran out (`on`): everyone goes hungry (HUNGER_PER_DAY) - or has food
 ## again.
 signal hunger_changed(on: bool)
+## Building `b` was upgraded: its model is `mesh` now, its fixed parts `parts`
+## (Land: BuildingDamage.remodel).
+signal remade(b: PlacedBuilding, mesh: Mesh, parts: Mesh)
 
 ## How fast spearman recruits drill at a training camp: (camp:
 ## PlacedBuilding) -> float, 1 = as usual, 0 = they stand and wait
@@ -191,7 +194,7 @@ const FRAME_W := 20
 const PAD_TOP := 9
 ## Resources workers carry (icon names).
 const CARRIED := ["wood", "grain", "water", "planks", "food", "reed", "mud", "stone", "turf", "fish", "mushrooms",
-	"tools", "ore", "bows", "shields", "battle_axes"]
+	"tools", "ore", "coal", "bows", "shields", "battle_axes"]
 ## Carried goods drawn with another resource's icon (or an image path): food
 ## as a loaf (icon_food shows all of bread, fish and mushrooms), mushrooms as
 ## the one that grows in the woods.
@@ -213,10 +216,11 @@ const CARRY_ICON := {"reed": "grain", "food": "bread", "mushrooms": Vegetation.M
 ## mason (stone at the quarry) and the smith (tools at the forge) crafts.
 ## TRAINEE: a helper who took up a spearman queued at a training camp.
 ## SAWYER: saws planks at a sawmill (no such building yet).
+## BURNER: the charburner (coal at the clamp, _burn_task).
 ## IDLER: a child, or someone too old to work: they eat, sleep and are about
 ## the fire, nothing more (Guests brings them; Worker.old: which).
 enum Job { WOODCUTTER, FARMER, SAWYER, WATER, GATHERER, FISHER, REEDCUTTER, DIGGER, HELPER, TRAINEE, CARPENTER,
-	BOATWRIGHT, MASON, SMITH, CAPTAIN, DRIVER, IDLER }
+	BOATWRIGHT, MASON, SMITH, CAPTAIN, DRIVER, IDLER, BURNER }
 ## PUT: arrived with a load, bending down to set it on the ground (handed in
 ## at the bottom), then standing up again.
 ## FELL: a helper chopping down a tree that stands where a site goes.
@@ -313,7 +317,7 @@ const WORK_TIMES := {
 const JOB_WORK := {
 	Job.WOODCUTTER: "axe", Job.FARMER: "hoe", Job.GATHERER: "pick", Job.FISHER: "rod",
 	Job.REEDCUTTER: "sickle", Job.DIGGER: "spade", Job.HELPER: "axe", Job.TRAINEE: "spear",
-	Job.MASON: "pickaxe", Job.SMITH: "pickaxe",
+	Job.MASON: "pickaxe", Job.SMITH: "pickaxe", Job.BURNER: "spade",
 }
 ## Jobs whose strokes wear tools out (ToolWear; which strokes: _tool_work),
 ## and what the worker calls the tool worn out (_tool_note). Not the smith:
@@ -353,11 +357,11 @@ const STAFF := {
 	"reedcamp": [Job.REEDCUTTER, 1], "digpit": [Job.DIGGER, 2],
 	"sawmill": [Job.SAWYER, 1], "well": [Job.WATER, 1],
 	"carpenter": [Job.CARPENTER, 1], "boatyard": [Job.BOATWRIGHT, 1], "quarry": [Job.MASON, 1],
-	"forge": [Job.SMITH, 1], "ox_station": [Job.DRIVER, 1],
+	"forge": [Job.SMITH, 1], "charcoal": [Job.BURNER, 1], "ox_station": [Job.DRIVER, 1],
 }
 ## Each craft's job (Buildings.CRAFTS id -> Job).
 const CRAFT_JOBS := {"carpenter": Job.CARPENTER, "boatwright": Job.BOATWRIGHT, "mason": Job.MASON,
-	"smith": Job.SMITH}
+	"smith": Job.SMITH, "charburner": Job.BURNER}
 ## Forage around a gatherers' hut at `at` (the user, 2026-12-21: shown as
 ## it is placed and on its panel, every map): mushrooms within the
 ## gatherers' middle reach (cell sizes) - FORAGE_WOODS or more: full loads;
@@ -395,6 +399,7 @@ const YIELD := {
 	Job.DIGGER: ["mud", "mud", 1, "hall", 5.0],
 	Job.WATER: ["water", "water", 1, "hall", 3.0],
 	Job.MASON: ["stone", "stone", 1, "camp", 6.5],
+	Job.BURNER: ["coal", "coal", CLAMP_COAL, "camp", CLAMP_RAKE], # (its own round: _burn_task)
 }
 ## Whoever makes a good carries CARRY_LOAD of it a trip (the user,
 ## 2026-12-15): the producers gather on at the source until they hold that
@@ -625,7 +630,7 @@ const SPEC_LIGHT := Color(0.85, 0.85, 0.85)
 ## story.
 const NEWS_TIME := 45.0
 ## What each craft's workplace is called in the stories.
-const CRAFT_PLACES := {"carpenter": "workshop", "boatwright": "boatyard", "mason": "quarry", "smith": "forge"}
+const CRAFT_PLACES := {"carpenter": "workshop", "boatwright": "boatyard", "mason": "quarry", "smith": "forge", "charburner": "coal clamp"}
 
 ## Walking speed on open ground (m/s; the ground's: VegetationMasks.walk_factor),
 ## and their walk's frames per meter of it.
@@ -759,6 +764,11 @@ var train_orders: Dictionary = {}
 ## brought in for the next tool, work: seconds struck at it, made: tools
 ## made there}.
 var forges: Dictionary = {}
+## Each coal clamp's burn (_clamp): PlacedBuilding -> {wood: laid in, left:
+## seconds it still smoulders (0: out), ready: coal in it, made}; the smoke
+## off those burning: PlacedBuilding -> its columns.
+var clamps: Dictionary = {}
+var _clamp_smoke: Dictionary = {}
 ## What each bog pit digs (PlacedBuilding -> a DIGS key; unset: mud).
 var digs: Dictionary = {}
 ## Loads begun at each bog pit (PlacedBuilding -> int): which are peat.
@@ -1002,6 +1012,9 @@ class Worker:
 	var bout := 0
 	var breath := 0.0
 	var load := {}
+	## Charburners: on the clamp's round (_burn_task); `yard` the work there
+	## ("stack", "tend", "rake"), the wood or coal in hand in `load`.
+	var burner := false
 	## Professions: their craft (a Buildings.CRAFTS id, "" for Folk), rank
 	## (RANK_MASTER / RANK_APPRENTICE, "" for Folk) and the days of work an
 	## apprentice has learned (a master keeps the full course).
@@ -1133,6 +1146,8 @@ func build(p_gen: LandGenerator, p_village: Village, p_economy: Economy, overlay
 		return true
 	train_orders.clear()
 	forges.clear()
+	clamps.clear()
+	_clamp_smoke.clear() # (its nodes went with the children)
 	digs.clear()
 	pit_loads.clear()
 	benches.clear()
@@ -2036,13 +2051,14 @@ func _drop_task(w: Worker) -> void:
 		w.boat = false
 	if w.job == Job.TRAINEE and w.state == St.CRAFT:
 		w.drill_left = w.timer # (drilling goes on from there next time)
-	if w.smith and w.carry != "":
+	if (w.smith or w.burner) and w.carry != "":
 		_smith_drop(w)
 		w.carry = ""
 	if w.bow and w.carry != "":
 		_bow_drop(w)
 	w.bow = false
 	w.smith = false
+	w.burner = false
 	w.yard = ""
 	w.breath = 0.0
 	w.load = {}
@@ -2084,6 +2100,7 @@ func _process(delta: float) -> void:
 			w.news_t -= delta
 	_hire_captains(delta)
 	_update_forges()
+	_update_clamps(delta)
 	_update_marker(cam)
 
 
@@ -2389,6 +2406,9 @@ func _next_cycle(w: Worker) -> void:
 				_smith_learn(w) # (a second smith there: the bellows and coals)
 			elif w.workplace == null or not _smith_task(w):
 				_idle(w)
+		Job.BURNER:
+			if w.workplace == null or not _burn_task(w):
+				_idle(w)
 		Job.CARPENTER:
 			# The next unit lying at a site (the oldest site first), stood
 			# where the helper set it down; none: helping out as the helpers
@@ -2579,6 +2599,9 @@ func _arrive(w: Worker) -> void:
 		return
 	if w.smith:
 		_smith_arrive(w)
+		return
+	if w.burner:
+		_burn_arrive(w)
 		return
 	if w.bow:
 		_bow_arrive(w)
@@ -2954,6 +2977,9 @@ func _set_down(w: Worker) -> void:
 		w.from = null
 	elif w.job == Job.SMITH and w.smith:
 		_smith_set_down(w)
+		return
+	elif w.burner:
+		_burn_set_down(w)
 		return
 	elif w.bow:
 		_bow_set_down(w)
@@ -3887,14 +3913,14 @@ func _captain_line(w: Worker, v: int) -> String:
 const TOOL_COST := {"ore": 1, Economy.PEAT: 1}
 const FORGE_WORK := 9.0
 const TOOL_CAP := 10
-## What a forge can make, the lord's choice (set_forge; battle-axes only
-## where there are axemen to take them, `archery`): all of it out of ore and
-## peat (a pit digging ore yields two of it to one peat), so what is in the forge serves the next good too. `cap`: the store
-## holds that many, then the smith rests; 0: no end (the user, 2026-12-22:
-## battle-axes are made until the forge is switched back to tools).
+## What a forge makes: tools; upgraded to a weapon smithy (upgrade_forge, the
+## user, 2026-12-27; where there are axemen, `archery`) battle-axes and no more
+## tools. Tools take peat for the heat (a pit digging ore yields two of it to
+## one peat), battle-axes coal - peat on a map without coal (forge_good). `cap`: the store
+## holds that many, then the smith rests; 0: no end (the user, 2026-12-22).
 const FORGE_GOODS := {
 	"tools": {"cost": TOOL_COST, "work": FORGE_WORK, "cap": TOOL_CAP, "one": "a tool", "many": "tools"},
-	"battle_axes": {"cost": {"ore": 2, Economy.PEAT: 1}, "work": 14.0, "cap": 0, "one": "a battle-axe", "many": "battle-axes"},
+	"battle_axes": {"cost": {"ore": 2, "coal": 1}, "work": 14.0, "cap": 0, "one": "a battle-axe", "many": "battle-axes"},
 }
 ## The smith at the bellows before the anvil (no apprentice working them):
 ## seconds of it; bends over the lever a second (each one flares the coals).
@@ -3920,18 +3946,52 @@ const SPARK_LIFT := 0.06
 ## tools made.
 func _forge(b: PlacedBuilding) -> Dictionary:
 	return forges.get_or_add(b, {"ore": 0, Economy.PEAT: 0, "work": 0.0, "made": 0, "ready": 0,
-		"makes": ToolWear.RES, "item": ToolWear.RES})
+		"item": ToolWear.RES})
 
 
 ## The FORGE_GOODS good forge `b` is to make.
 func forge_of(b: PlacedBuilding) -> String:
-	return String(_forge(b).makes) if archery else ToolWear.RES
+	return "battle_axes" if b != null and b.upgrade != "" else ToolWear.RES
 
 
-## Has forge `b` make `item` from now on (the one begun is finished first).
-func set_forge(b: PlacedBuilding, item: String) -> void:
-	if archery and b != null and b.def_id == "forge" and FORGE_GOODS.has(item):
-		_forge(b).makes = item
+## Whether forge `b` can be made a weapon smithy: one that stands, where there
+## are axemen (`archery`), not one already or under way.
+func can_upgrade(b: PlacedBuilding) -> bool:
+	return archery and b != null and b.def_id == "forge" and b.upgrade == "" and _standing(b) \
+		and construction != null and construction.upgrade_info(b).is_empty()
+
+
+## Orders forge `b` made a weapon smithy: the helpers bring what it takes, its
+## smith builds it (Construction.start_upgrade).
+func upgrade_forge(b: PlacedBuilding) -> void:
+	if can_upgrade(b):
+		construction.start_upgrade(b, Buildings.UPGRADES[b.def_id].cost, arm_forge.bind(b))
+
+
+## Forge `b` is a weapon smithy now: another model, its fire under the taller
+## chimney; what is begun on the anvil is finished first.
+func arm_forge(b: PlacedBuilding) -> void:
+	if b == null or b.def_id != "forge" or b.upgrade != "" or not is_instance_valid(b.node):
+		return
+	b.upgrade = "arms"
+	var key: String = Buildings.UPGRADES[b.def_id].mesh
+	remade.emit(b, BuildingGen.mesh(key), BuildingGen.attached(key))
+	if _forge_fires.has(b):
+		(_forge_fires[b] as Node).queue_free()
+		_forge_fires.erase(b)
+	_light_forge(b)
+
+
+## FORGE_GOODS' entry of `item` as it is made on this map: without coal
+## (Economy.left_out) peat does.
+func forge_good(item: String) -> Dictionary:
+	var good: Dictionary = FORGE_GOODS[item]
+	if not good.cost.has("coal") or economy.in_play("coal"):
+		return good
+	good = good.duplicate(true)
+	good.cost[Economy.PEAT] = good.cost.coal
+	good.cost.erase("coal")
+	return good
 
 
 ## The good in hand at forge `b`, or lying ready there - the one asked for
@@ -3944,7 +4004,7 @@ func _forge_item(b: PlacedBuilding) -> String:
 
 
 func _forge_good(b: PlacedBuilding) -> Dictionary:
-	return FORGE_GOODS[_forge_item(b)]
+	return forge_good(_forge_item(b))
 
 
 ## The store (and what lies ready at forge `b`) holds enough of its good
@@ -4012,7 +4072,7 @@ func forge_info(b: PlacedBuilding) -> Dictionary:
 	var f := _forge(b)
 	var makes := forge_of(b)
 	var good := _forge_good(b)
-	var info := {"makes": makes, "item": String(f.item), "stock": economy.amount(makes), "cap": int(FORGE_GOODS[makes].cap), "made": int(f.made), "ready": _ready_tools(b),
+	var info := {"makes": makes, "item": String(f.item), "stock": economy.amount(makes), "cap": int(forge_good(makes).cap), "made": int(f.made), "ready": _ready_tools(b),
 		"progress": clampf(float(f.work) / float(good.work), 0.0, 1.0), "making": false, "waiting": "", "smith": false,
 		"got": {"ore": int(f.ore), Economy.PEAT: int(f[Economy.PEAT])}}
 	for w in _workers:
@@ -4403,10 +4463,10 @@ func _smith_line(w: Worker, v: int, line: String) -> String:
 	match w.state:
 		St.TO_SOURCE:
 			var stock := storage.place_name(w.from) if storage and w.from != null else "the stock"
-			return "Off to %s for %s for the forge." % [stock, "bog ore" if w.res == "ore" else "peat"]
+			return "Off to %s for %s for the forge." % [stock, "bog ore" if w.res == "ore" else Economy.good_name(w.res)]
 		St.TO_WORKSHOP:
 			if w.carry != "":
-				return "Carrying %s to the forge." % ("bog ore and peat" if w.load.size() > 1 else LOADS.get(w.carry, "a load"))
+				return "Carrying %s to the forge." % ("ore and fuel" if w.load.size() > 1 else LOADS.get(w.carry, "a load"))
 			match w.yard:
 				"pickaxe":
 					return "Going to the anvil."
@@ -4448,7 +4508,203 @@ func _smith_idle_line(w: Worker, v: int) -> String:
 			return "Waiting at the forge for bog ore - a pit by red water could dig some."
 		Economy.PEAT:
 			return "Waiting at the forge for peat - every bog pit digs some."
+		"coal":
+			return "Waiting at the forge for coal - a charburner makes it."
 	return "Waiting a moment at the forge."
+
+
+# ---------------------------------------------------------------------------
+# The coal clamp: the charburner makes coal of wood
+# ---------------------------------------------------------------------------
+
+## A charburner (the user, 2026-12-27: "Charburner to create coal!") lays
+## CLAMP_WOOD wood in the clamp and covers it (CLAMP_STACK s), it smoulders
+## CLAMP_BURN s - by night too, whoever is there - tended meanwhile, then
+## CLAMP_COAL coal is raked out (CLAMP_RAKE s) and carried to the store, which
+## holds CLAMP_CAP before they rest. (All first guesses.)
+const CLAMP_WOOD := 4
+const CLAMP_COAL := 3
+const CLAMP_BURN := 45.0
+const CLAMP_STACK := 6.0
+const CLAMP_TEND := 5.0
+const CLAMP_RAKE := 5.0
+const CLAMP_CAP := 12
+## Wood left in the store for the fires.
+const CLAMP_LEAVES := 6
+
+
+func _clamp(b: PlacedBuilding) -> Dictionary:
+	return clamps.get_or_add(b, {"wood": 0, "left": 0.0, "ready": 0, "made": 0})
+
+
+## Coal clamp `b` for its panel: _clamp's, and `waiting`: "wood", "full" or "".
+func clamp_info(b: PlacedBuilding) -> Dictionary:
+	var info := _clamp(b).duplicate()
+	info["waiting"] = ""
+	if float(info.left) <= 0.0 and int(info.ready) == 0:
+		if economy.amount("coal") >= CLAMP_CAP:
+			info.waiting = "full"
+		elif int(info.wood) < CLAMP_WOOD and not _clamp_wood_to_hand(int(info.wood)):
+			info.waiting = "wood"
+	return info
+
+
+func _clamp_wood_to_hand(has: int) -> bool:
+	return spare_wood() >= CLAMP_WOOD - has + CLAMP_LEAVES
+
+
+## The next piece of a charburner's round. False: nothing to do.
+func _burn_task(w: Worker) -> bool:
+	var k := _clamp(w.workplace)
+	var kind := ""
+	if int(k.ready) > 0:
+		kind = "rake"
+	elif float(k.left) > 0.0:
+		kind = "tend"
+	elif economy.amount("coal") >= CLAMP_CAP:
+		return false
+	elif int(k.wood) >= CLAMP_WOOD:
+		kind = "stack"
+	if kind != "":
+		w.burner = true
+		w.yard = kind
+		_go(w, St.TO_WORKSHOP, _pick(w.spots, w.work), true)
+		return true
+	var need := CLAMP_WOOD - int(k.wood)
+	if not _clamp_wood_to_hand(int(k.wood)):
+		return false
+	var src: Array = storage.source("wood", w.pos, w.work, need) if storage else []
+	if src.is_empty() and storage != null:
+		return false
+	w.burner = true
+	w.yard = ""
+	w.res = "wood"
+	w.from = src[1] if not src.is_empty() else null
+	_go(w, St.TO_SOURCE, src[0] if not src.is_empty() else _hall())
+	return true
+
+
+func _burn_arrive(w: Worker) -> void:
+	if w.workplace == null:
+		_drop_task(w)
+		_next_cycle(w)
+		return
+	match w.state:
+		St.TO_SOURCE:
+			var need := CLAMP_WOOD - int(_clamp(w.workplace).wood)
+			var activity := _workplace_activity(w)
+			var ok := storage.withdraw(w.from, "wood", need, false, activity) if storage and w.from != null \
+				else economy.take("wood", need, false, activity)
+			w.res = ""
+			w.from = null
+			if not ok: # (taken first by someone else)
+				w.burner = false
+				w.state = St.WAIT
+				w.timer = 2.0
+				return
+			w.carry = "wood"
+			w.load = {"wood": need}
+			_go(w, St.TO_WORKSHOP, w.work)
+		St.TO_WORKSHOP when w.carry == "":
+			var span: float = {"stack": CLAMP_STACK, "rake": CLAMP_RAKE}.get(w.yard, CLAMP_TEND)
+			w.state = St.GATHER
+			w.timer = span * _rng.randf_range(0.85, 1.15) / _work_speed(w)
+			w.span = w.timer
+			w.anim = 0.0
+			w.beat = -1
+			w.face = Vector2(w.workplace.node.position.x, w.workplace.node.position.z)
+			_turn_to(w, w.face)
+		_:
+			_put(w, Vector2(w.workplace.node.position.x, w.workplace.node.position.z) if w.carry == "wood" else null)
+
+
+## Done at the clamp: covered and lit, tended a while, or the coal raked out.
+func _burn_done(w: Worker) -> void:
+	var kind := w.yard
+	w.yard = ""
+	w.burner = false
+	if w.workplace != null:
+		var k := _clamp(w.workplace)
+		if kind == "stack" and int(k.wood) >= CLAMP_WOOD:
+			k.wood = int(k.wood) - CLAMP_WOOD
+			k.left = CLAMP_BURN
+		elif kind == "rake" and int(k.ready) > 0:
+			var n := int(k.ready)
+			k.ready = 0
+			k.made = int(k.made) + n
+			w.burner = true
+			w.carry = "coal"
+			w.load = {"coal": n}
+			_go(w, St.TO_DROP, _drop_point(w, "coal", w.work))
+			return
+	_next_cycle(w)
+
+
+func _burn_set_down(w: Worker) -> void:
+	if w.carry == "coal":
+		var n := int(w.load.get("coal", 0))
+		if storage:
+			storage.deposit("coal", n, w.pos, w.into, false, _workplace_activity(w))
+		else:
+			economy.add("coal", n, false, _workplace_activity(w))
+		delivered.emit("coal", n, w.pos)
+	elif w.workplace != null:
+		var k := _clamp(w.workplace)
+		k.wood = int(k.wood) + int(w.load.get("wood", 0))
+	else:
+		_smith_drop(w)
+	w.into = null
+	w.load = {}
+	w.carry = ""
+	w.burner = false
+
+
+## The clamps smoulder on, smoking (their models' "smoke" points).
+func _update_clamps(delta: float) -> void:
+	for b: PlacedBuilding in clamps.keys():
+		var k: Dictionary = clamps[b]
+		var there := is_instance_valid(b.node) and town.owns(b)
+		if there and float(k.left) > 0.0:
+			k.left = float(k.left) - delta
+			if float(k.left) <= 0.0:
+				k.left = 0.0
+				k.ready = CLAMP_COAL
+		if there and not _clamp_smoke.has(b):
+			var columns := []
+			for q: Vector3 in (b.node as MeshInstance3D).mesh.get_meta("smoke", []):
+				var c := ForgeFire.smoke_column(0.6, 12)
+				c.emitting = false
+				add_child(c)
+				c.global_position = b.node.global_transform * q
+				columns.append(c)
+			_clamp_smoke[b] = columns
+		for c: CPUParticles3D in _clamp_smoke.get(b, []):
+			c.emitting = there and float(k.left) > 0.0
+			c.color = ForgeFire.smoke_tint(night)
+			if not there:
+				c.queue_free()
+		if not there:
+			clamps.erase(b)
+			_clamp_smoke.erase(b)
+
+
+## What a charburner on their round is up to.
+func _burn_line(w: Worker, v: int, line: String) -> String:
+	match w.state:
+		St.TO_SOURCE:
+			return "Off to fetch wood for the coal clamp."
+		St.TO_WORKSHOP:
+			return "Carrying wood to the coal clamp." if w.carry != "" else "Going to the coal clamp."
+		St.TO_DROP:
+			return "Carrying coal to %s." % _drop_place(w)
+		St.GATHER:
+			match w.yard:
+				"stack":
+					return "Covering the wood with turf and earth."
+				"rake":
+					return "Raking out the coal."
+			return _variant(WORK_LINES[Job.BURNER], v)
+	return line
 
 
 # ---------------------------------------------------------------------------
@@ -5069,6 +5325,9 @@ func _done_working(w: Worker) -> void:
 		St.WAIT, St.LEARN:
 			_next_cycle(w)
 		St.GATHER:
+			if w.burner:
+				_burn_done(w)
+				return
 			if _carries(w): # (_cut_by_hand: off to the site with it)
 				_unclaim(w)
 				if not construction.alive(w.site):
@@ -5372,7 +5631,7 @@ func _work_hit(w: Worker, kind: String) -> void:
 		"spade":
 			# Earth (bog ore: rust-red lumps); peat, a smith's too.
 			var col := BIT_DIRT
-			if w.job == Job.SMITH:
+			if w.job == Job.SMITH or w.job == Job.BURNER:
 				col = BIT_PEAT
 			elif w.job == Job.DIGGER and w.peat:
 				col = BIT_PEAT
@@ -5761,8 +6020,8 @@ func _drop_load(w: Worker) -> void:
 			_return_load(w)
 		elif w.bow:
 			_bow_drop(w)
-		elif w.smith:
-			_smith_drop(w) # (the forge's goods in hand: loose where they fell)
+		elif w.smith or w.burner:
+			_smith_drop(w) # (the forge's or clamp's goods in hand: loose where they fell)
 		else:
 			w.held = 0 # (a producer's load in hand: lost)
 	_drop_task(w)
@@ -7126,7 +7385,7 @@ func _job_spots(job: int, at: Vector2, b: PlacedBuilding) -> PackedVector2Array:
 			if shore.is_empty():
 				shore = _spots_around(at, 0.6, cs * 1.4, 12, _at_water)
 			return shore if not shore.is_empty() else PackedVector2Array([at])
-		Job.DIGGER, Job.MASON:
+		Job.DIGGER, Job.MASON, Job.BURNER:
 			# (A quarry cut into a rock wall: along its face.)
 			if b.node.has_meta("face_spots"):
 				return b.node.get_meta("face_spots")
@@ -8025,7 +8284,7 @@ const JOB_TITLES := {
 	Job.WOODCUTTER: "Woodcutter", Job.FARMER: "Farmer", Job.SAWYER: "Sawyer", Job.CARPENTER: "Carpenter",
 	Job.WATER: "Water Carrier", Job.GATHERER: "Gatherer", Job.FISHER: "Fisher",
 	Job.REEDCUTTER: "Reed Cutter", Job.DIGGER: "Digger", Job.HELPER: "Helper",
-	Job.TRAINEE: "Recruit", Job.BOATWRIGHT: "Boatwright", Job.MASON: "Mason", Job.SMITH: "Smith",
+	Job.TRAINEE: "Recruit", Job.BOATWRIGHT: "Boatwright", Job.MASON: "Mason", Job.SMITH: "Smith", Job.BURNER: "Charburner",
 	Job.CAPTAIN: "Captain", Job.DRIVER: "Ox Driver", Job.IDLER: "Child",
 }
 ## What a load of each good is called in the descriptions.
@@ -8034,7 +8293,7 @@ const LOADS := {
 	"food": "a basket of food", "mud": "a load of mud", "water": "a bucket of water",
 	"planks": "a stack of planks", "stone": "a load of stone", "turf": "a stack of peat",
 	"fish": "a string of fish", "mushrooms": "a basket of mushrooms",
-	"ore": "a lump of bog ore", "tools": "a new tool", "bows": "new bows", "shields": "new shields", "battle_axes": "new battle-axes",
+	"ore": "a lump of bog ore", "coal": "a basket of coal", "tools": "a new tool", "bows": "new bows", "shields": "new shields", "battle_axes": "new battle-axes",
 }
 ## Heading out to work / at work, per job (a villager keeps one variant).
 const OUT_LINES := {
@@ -8048,6 +8307,7 @@ const OUT_LINES := {
 	Job.SAWYER: ["Fetching wood from the woodcamp."],
 	Job.MASON: ["Off to the quarry face, pick on the shoulder.", "Heading to the rock for the next block."],
 	Job.SMITH: ["Off to the forge.", "Heading to the forge to light the coals."],
+	Job.BURNER: ["Off to the coal clamp."],
 }
 const WORK_LINES := {
 	Job.WOODCUTTER: ["Felling a tree, chips flying.", "Chopping wood with steady swings."],
@@ -8060,6 +8320,7 @@ const WORK_LINES := {
 	Job.SAWYER: ["Sawing planks at the workshop."],
 	Job.MASON: ["Breaking stone at the quarry, grit flying.", "Working a block loose with the pick."],
 	Job.SMITH: ["Hammering out a tool at the anvil, sparks flying.", "Beating red iron into shape."],
+	Job.BURNER: ["Shovelling earth over a smoking spot.", "Watching the smoke. White is good, blue is bad."],
 }
 
 var _selected := -1
@@ -8334,6 +8595,8 @@ func _craft_line(w: Worker, v: int) -> String:
 		line = _variant(["Waiting at the boatyard for a boat to be ordered.", "Idle by the slipway - no boat ordered."], v)
 	elif w.job == Job.SMITH and w.idle:
 		line = _smith_idle_line(w, v)
+	elif w.job == Job.BURNER and w.idle:
+		line = "Resting: the store holds enough coal." if economy.amount("coal") >= CLAMP_CAP else "Waiting at the coal clamp for wood."
 	elif w.state == St.WAIT:
 		line = "Waiting a moment at the %s." % place
 	return line
@@ -8507,6 +8770,8 @@ func _story(w: Worker, v: int) -> String:
 				line = _variant(["Building a boat at the boatyard.", "Hammering planks onto a new boat."], v)
 	if w.job == Job.SMITH and w.smith:
 		line = _smith_line(w, v, line)
+	if w.burner:
+		line = _burn_line(w, v, line)
 	if w.job == Job.TRAINEE:
 		match w.state:
 			St.TO_SOURCE:
@@ -8693,7 +8958,7 @@ func helper_names() -> Array:
 func craft_counts() -> Dictionary:
 	var out := {}
 	for craft: String in Buildings.CRAFTS:
-		out[craft] = {"masters": 0, "apprentices": 0, "empty": 0, "names": []}
+		out[craft] = {"masters": 0, "apprentices": 0, "empty": 0, "names": [], "play": in_play(Buildings.CRAFTS[craft].building)}
 	for w in _workers:
 		if not out.has(w.craft):
 			continue
@@ -9254,6 +9519,7 @@ func _idle(w: Worker) -> void:
 	w.site = null
 	w.idle = true
 	w.smith = false
+	w.burner = false
 	w.yard = ""
 	if w.workplace != null:
 		var a := _rng.randf() * TAU
