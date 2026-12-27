@@ -18,7 +18,9 @@ extends Node
 ## swamp snags don't block. A felled tree (tree_removed) thins it again.
 ## Forest nobody can walk through (`walls`: WalkPaths' blocked forest) is a
 ## wall to sight as well, however few trees stand in it: one sees WALL_SIGHT
-## units into it, not through - what one can't walk to, one can't see.
+## units into it, not through - what one can't walk to, one can't see. A road
+## through it can be walked, so it can be seen along (WAY_SIGHT), but not the
+## forest beside it.
 ##
 ## Line of sight: a source's circle is walked outward in order of distance,
 ## each texel from its parent (the texel one step back toward the center), so
@@ -50,6 +52,13 @@ const FOREST_SIGHT := 5.0
 const BLUR := 3
 ## Sight into forest nobody walks through (walls): this far, at most.
 const WALL_SIGHT := 3.0
+## Roads through forest: whoever stands by one (within WAY_NEAR texels) sees
+## WAY_SIGHT units along it, bends and all (or as far as he sees at all, if
+## that is less), and WAY_SIDE texels to each side of it.
+const WAY_SIGHT := 12.0
+const WAY_HALF := 0.9 # (of the lane laid in the grid)
+const WAY_NEAR := 2
+const WAY_SIDE := 2
 ## Line-of-sight work per frame (a few sources each).
 const BUDGET_USEC := 2500
 ## Texture uploads at most this often (s, real time); the shade blends over it.
@@ -97,6 +106,10 @@ var _opacity := PackedFloat32Array()
 ## whether it is such a wall (1).
 var walls: Callable
 var _wall := PackedByteArray()
+## Per texel: a road runs here (1) - one sees along it (_along_way). The
+## roads' lines it was laid from (set_roads).
+var _way := PackedByteArray()
+var _road_lines: Array[PackedVector2Array] = []
 ## Texels first seen this frame, and all ever seen: the box round them
 ## (texel coords; lo.x > hi.x: none).
 var _grew_lo := Vector2i(1 << 30, 1 << 30)
@@ -121,6 +134,8 @@ var _image: Image
 ## Two textures: the shade shows `prev` blending into `now`.
 var tex_prev: ImageTexture
 var tex_now: ImageTexture
+## The roads through forest (_paint_ways): r, one texel wider than the road.
+var tex_way: ImageTexture
 
 ## Offsets in a circle, sorted by distance, with each one's parent: per
 ## radius (texels) [dx, dz, parent] (PackedInt32Arrays).
@@ -161,6 +176,7 @@ func build(gen: LandGenerator, trees: PackedVector2Array) -> void:
 	_wall = PackedByteArray()
 	_wall.resize(_w * _h)
 	_sample_walls(0, 0, _w - 1, _h - 1)
+	_lay_ways()
 	set_trees(trees)
 	if marco:
 		for i in _w * _h:
@@ -240,6 +256,46 @@ func tree_removed(pos: Vector2) -> void:
 		var c: Array = _cache[k]
 		if Vector2(c[0] - x, c[1] - z).length() <= c[2] + BLUR + 1:
 			_dirty[k] = true
+
+
+## The roads (their center lines, map space) - after every change to them.
+func set_roads(lines: Array[PackedVector2Array]) -> void:
+	_road_lines = lines
+	_lay_ways()
+	for k: Variant in _cache:
+		_dirty[k] = true
+
+
+func _lay_ways() -> void:
+	_way = PackedByteArray()
+	_way.resize(_w * _h)
+	for line in _road_lines:
+		for k in line.size() - 1:
+			var a := line[k]
+			var b := line[k + 1]
+			var side := (b - a).normalized().orthogonal() * WAY_HALF
+			var n := maxi(1, ceili(a.distance_to(b) / (CELL * 0.5)))
+			for i in n + 1:
+				var q := a.lerp(b, float(i) / n)
+				for p: Vector2 in [q - side, q, q + side]:
+					var x := floori((p.x - origin.x) / CELL)
+					var z := floori((p.y - origin.y) / CELL)
+					if x >= 0 and z >= 0 and x < _w and z < _h:
+						_way[z * _w + x] = 1
+	_paint_ways()
+
+
+## The mask of the forest roads (tex_way): where crowns open for them.
+func _paint_ways() -> void:
+	var b := PackedByteArray()
+	b.resize(_w * _h)
+	for z in range(1, _h - 1):
+		for x in range(1, _w - 1):
+			var i := z * _w + x
+			if _way[i] == 1 and _wall[i] == 1:
+				for j: int in [i, i - 1, i + 1, i - _w, i + _w]:
+					b[j] = 255
+	tex_way = ImageTexture.create_from_image(Image.create_from_data(_w, _h, false, Image.FORMAT_R8, b))
 
 
 ## The forest in `area` (map space) was cut back or opened up (a camp, an
@@ -433,7 +489,53 @@ func _sight(cx: int, cz: int, r: int) -> PackedInt32Array:
 		k += 1
 		sight[i] = s - _opacity[idx]
 	out.resize(k)
+	_along_way(out, cx, cz, r)
 	return out
+
+
+## Adds to `out` (texels in sight from (cx, cz)) what one sees along the road
+## one stands by: its texels up to WAY_SIGHT along it, and WAY_SIDE to each
+## side.
+func _along_way(out: PackedInt32Array, cx: int, cz: int, r: int) -> void:
+	if _way.is_empty():
+		return
+	var reach := minf(r, WAY_SIGHT / CELL)
+	# Per texel: 1 in `out`, 2 on the road's list already.
+	var mark := PackedByteArray()
+	var line := PackedInt32Array()
+	var far := PackedFloat32Array()
+	for z in range(maxi(cz - WAY_NEAR, 0), mini(cz + WAY_NEAR, _h - 1) + 1):
+		for x in range(maxi(cx - WAY_NEAR, 0), mini(cx + WAY_NEAR, _w - 1) + 1):
+			if _way[z * _w + x] == 1:
+				line.append(z * _w + x)
+				far.append(Vector2(x - cx, z - cz).length())
+	if line.is_empty():
+		return
+	mark.resize(_w * _h)
+	for i in out:
+		mark[i] = 1
+	for i in line:
+		mark[i] |= 2
+	var k := 0
+	while k < line.size():
+		var x := line[k] % _w
+		var z := line[k] / _w
+		var d := far[k]
+		k += 1
+		for sz in range(maxi(z - WAY_SIDE, 0), mini(z + WAY_SIDE, _h - 1) + 1):
+			for sx in range(maxi(x - WAY_SIDE, 0), mini(x + WAY_SIDE, _w - 1) + 1):
+				var j := sz * _w + sx
+				var m := mark[j]
+				if m & 1 == 0:
+					out.append(j)
+					m |= 1
+				if m & 2 == 0 and _way[j] == 1 and absi(sx - x) <= 1 and absi(sz - z) <= 1:
+					var on := d + (1.414 if sx != x and sz != z else 1.0)
+					if on <= reach:
+						line.append(j)
+						far.append(on)
+						m |= 2
+				mark[j] = m
 
 
 ## Opacity of one texel of sight line from the trees in a BLUR box around it.

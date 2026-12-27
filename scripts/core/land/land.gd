@@ -1511,6 +1511,10 @@ func _rebuild_roads() -> void:
 		overlay.biome_origin, overlay.biome_size)
 	overlay.set_roads(img.get_data(), img.get_width(), TerrainBuilder.ROAD_RANGE,
 		settings.road_width * 0.5)
+	var lines: Array[PackedVector2Array] = []
+	for e: int in generator.roads:
+		lines.append(generator.road_edge_line[e])
+	_vision.set_roads(lines)
 	var mask := ImageTexture.create_from_image(img)
 	for m: ShaderMaterial in [_terrain_mat, _grass.material]:
 		m.set_shader_parameter("road_mask", mask)

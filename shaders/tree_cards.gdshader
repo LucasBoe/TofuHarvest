@@ -53,7 +53,18 @@ uniform vec2 top_leaf_facing = vec2(0.0, 0.4);
 // Highlights take each tree's hue: hl_color x (tint / this reference tint).
 uniform vec3 leaf_ref = vec3(0.27, 0.28, 0.135);
 
+// Forest roads in sight (FogOfWarShade): the crowns that hang between the
+// eye and such a road open up, most of their texels gone (way_open: how many).
+uniform sampler2D way_mask : filter_linear, repeat_disable;
+uniform sampler2D way_seen_prev : filter_linear, repeat_disable;
+uniform sampler2D way_seen : filter_linear, repeat_disable;
+uniform vec2 way_origin = vec2(0.0);
+uniform vec2 way_size = vec2(1.0);
+uniform float way_blend = 1.0;
+uniform float way_open = 0.0;
+
 varying vec3 world_pos;
+varying flat float base_y;
 varying vec3 world_nrm;
 // Bark color per tree (MultiMesh custom data; alpha 0 = use `bark`).
 varying vec3 bark_col;
@@ -64,6 +75,7 @@ varying flat vec3 leaf_tint;
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_nrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	base_y = MODEL_MATRIX[3].y;
 	needles = INSTANCE_CUSTOM.a > 0.5 && INSTANCE_CUSTOM.a < 0.9 ? 1.0 : 0.0;
 	own = fract(sin(dot(MODEL_MATRIX[3].xz, vec2(12.99, 78.23))) * 43758.5);
 	leaf_tint = COLOR.rgb;
@@ -90,6 +102,15 @@ void vertex() {
 }
 
 void fragment() {
+	if (way_open > 0.0 && !IN_SHADOW_PASS && world_pos.y > base_y + 0.6) {
+		// The ground this texel hides.
+		vec3 eye = INV_VIEW_MATRIX[2].xyz;
+		vec2 uv = (world_pos.xz - eye.xz * (world_pos.y - base_y) / max(eye.y, 0.1) - way_origin) / way_size;
+		float over = texture(way_mask, uv).r * smoothstep(0.3, 0.7, mix(texture(way_seen_prev, uv).g, texture(way_seen, uv).g, way_blend));
+		if (px_hash(vec3(PX_ANCHOR, 5.0)) < smoothstep(0.15, 0.6, over) * way_open) {
+			discard;
+		}
+	}
 	if (COLOR.a > 0.5) {
 		vec4 t = texture(atlas, UV);
 		if (t.a < 0.5) {
