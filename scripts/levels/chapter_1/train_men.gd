@@ -20,13 +20,13 @@ const TRAINER_STEP := "A veteran spearman at the camp, to teach"
 const MEN_STEP := "Spearmen trained %d/%d"
 ## Spearmen trained before the goal is met.
 const FIRST := 3
-const CAMP_HINT := "A training camp: [LMB] a free peg"
+const CAMP_HINT := "[KEY:B] Pick a training camp [SEP] [LMB] a free peg"
 const TRAINER_HINT := "[LMB] Odo, a veteran [SEP] [RMB] The training camp: he teaches there"
 const QUEUE_HINT := "[LMB] The training camp: queue spearmen"
 ## Queued, but training waits (Villagers.training_info waiting).
 const NOBODY_HINT := "Nobody is free to train: build huts for newcomers, or stop a workplace"
 ## ...while a hut laid out waits on reed, none in store and no Reedcamp.
-const REED_HINT := "The hut needs reed: [LMB] a Reedcamp by the water"
+const REED_HINT := "The hut needs reed: [KEY:B] a Reedcamp [SEP] [LMB] a peg by the water"
 const WOOD_HINT := "A spear takes %d wood: the store is empty"
 const DONE_NOTE := "The first spearmen stand"
 ## A trainer this near the camp counts (until the war band's trainers set

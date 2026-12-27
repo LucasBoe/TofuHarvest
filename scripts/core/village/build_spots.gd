@@ -1,17 +1,13 @@
 class_name BuildSpots
 extends Node3D
 ## Free building spots as ghost pegs: a pale, see-through wooden peg on each
-## spot, standing EXACTLY where a building ordered on it will stand. The
-## pegs rise out of the ground as the cursor comes near (all the way up close
-## by, half sunk further out) and sink back as it moves on:
-##   hover:    the pegs near the cursor; the one a left click would take
-##             (the nearest in the cell under the cursor, `focus`) stands
-##             fully up with the hover outline (Main draws it) - none while
-##             a unit under the cursor takes the click (`unit_hovered`)
-##   ring:     the ring opens on that peg (`chosen`): it stays up, the others
-##             sink; the building ordered there is built on it, and the
-##             site's flag grows out of it (Construction)
-##   Alt held: every peg on explored ground, all the way up
+## spot, standing EXACTLY where a building ordered on it will stand. They
+## show only while a building is being placed (Zones.placing, picked in the
+## bar; the user, 2026-12-27) - every peg on explored ground that takes it
+## rises out of the ground, the others stay down. The one a left click would
+## take (the nearest in the cell under the cursor, `focus`) carries the
+## hover outline (Main draws it); the building ordered there is built on it,
+## and the site's flag grows out of it (Construction).
 ##
 ## While a story places its own building (Zones.story_building), only its
 ## pegs (Zones.story_spots) show - invalidate() after setting it. A story's
@@ -21,15 +17,12 @@ extends Node3D
 ## there exactly: a zoned cell's free slots of its type; an open cell's
 ## settlement slots, plus by the water (shore, swamp) its shore slots (the
 ## fishers hut needs one on the bank). The slow bank search runs a slice per
-## frame (Village.slots_ready): a cell's pegs show once it is done. The ring locks what does not fit on the chosen peg
-## (Zones.options_at). Storage has no slot of its own: it goes on a peg
+## frame (Village.slots_ready): a cell's pegs show once it is done, and what
+## fits exactly on each is asked of Zones.option_for (_takes). Storage has no slot of its own: it goes on a peg
 ## too, or (cells without pegs, e.g. the hall) wherever it fits.
 
 signal focus_changed
 
-## Pegs within NEAR of the cursor rise; all the way within NEAR_FULL (map units).
-const NEAR := 9.0
-const NEAR_FULL := 3.0
 ## A usual peg this near a story's own (Zones.story_anywhere) gives way to it.
 const STORY_NEAR := 1.2
 ## Peg: a short post standing on the ground. Chunkier than a real peg, so it
@@ -37,7 +30,7 @@ const STORY_NEAR := 1.2
 const PEG_SIZE := Vector3(0.26, 0.55, 0.26)
 const PEG_COLOR := Color(0.95, 0.92, 0.84, 0.7)
 ## A story's extra peg (Zones.extra_spots: the bridge's, in the river) is
-## this much bigger, and stands up all the time once seen.
+## this much bigger.
 const EXTRA_SCALE := 1.6
 ## A faint glow, so the ghosts still read at night.
 const PEG_GLOW := 0.35
@@ -57,33 +50,19 @@ const NONE := Vector3.INF
 var zones: Zones
 ## Has this map position been seen? (unset: everything counts)
 var explored: Callable
-## Every free spot on explored ground (Alt held).
+## The pegs show (a building is being placed; dev: --spots).
 var show_all := false:
 	set(v):
 		if v != show_all:
 			show_all = v
 			_dirty = true
-## No hover pegs, e.g. while a tool is on or the cursor is over the HUD
-## (Alt still raises them all).
+## None is the focus, e.g. while the cursor is over the HUD.
 var suppressed := false:
 	set(v):
 		if v != suppressed:
 			suppressed = v
 			_dirty = true
-## A unit under the cursor takes a left click (units come first): the pegs
-## stay up, but none is the focus.
-var unit_hovered := false:
-	set(v):
-		if v != unit_hovered:
-			unit_hovered = v
-			_dirty = true
-## The peg the ring is open on (NONE: none): it alone stays up.
-var chosen := NONE:
-	set(v):
-		if v != chosen:
-			chosen = v
-			_dirty = true
-## The peg a left click would take (or the chosen one), drawn on its own
+## The peg a left click would take, drawn on its own
 ## so it can carry the outline (focus_node). NONE: none.
 var focus := NONE
 
@@ -92,8 +71,12 @@ var _cursor: Variant = null
 var _drawn_at := Vector2.INF
 ## Cell id -> its free spots (PackedVector3Array of x, z, yaw).
 var _spots := {}
+## Whether a spot takes the building being placed (_takes), and which
+## building that was asked for.
+var _asked := {}
+var _asked_for := ""
 ## Every cell, nearest the village first: worked out ahead a little each
-## frame, so Alt finds them ready.
+## frame, so the pegs come up at once.
 var _queue := PackedInt32Array()
 var _queue_pos := 0
 ## Longest _process so far in µs (dev check: chapter_1.gd --spots).
@@ -151,7 +134,6 @@ func setup(p_zones: Zones) -> void:
 		add_child(_range_node)
 	_range_key = ""
 	_pegs.clear()
-	chosen = NONE
 	_set_focus(NONE)
 	_write()
 	Village.warm_slot_models()
@@ -162,6 +144,7 @@ func setup(p_zones: Zones) -> void:
 ## time: Village caches the slots themselves).
 func invalidate() -> void:
 	_spots.clear()
+	_asked.clear()
 	_dirty = true
 	_queue = PackedInt32Array()
 	_queue_pos = 0
@@ -181,6 +164,13 @@ func invalidate() -> void:
 ## A site was laid out or removed in this cell: its spots change.
 func invalidate_cell(id: int) -> void:
 	_spots.erase(id)
+	_asked.clear() # (its neighbours' room too)
+	_dirty = true
+
+
+## Another building is placed, or by others: what each peg takes is asked anew.
+func invalidate_asked() -> void:
+	_asked.clear()
 	_dirty = true
 
 
@@ -247,45 +237,56 @@ func focus_node() -> Node3D:
 	return _focus_node if focus != NONE else null
 
 
-## Whether the usual peg `s` (in cell `id`) is offered now: a story's own
-## and extra pegs always; else only within the carpenters' range
-## (BuildRange: the drawn one, _range_points) and, while a story wants one
-## building (Zones.story_building), only on ground it may stand on.
-func _offered(id: int, s: Vector3) -> bool:
-	if zones.is_story_spot(s) or zones.extra_at(s) != "":
+## Whether the peg `s` (in cell `id`) is offered now: it takes the building
+## being placed (with none, dev: any). What is quick to tell comes first
+## (its ground, the range), then Zones.option_for - remembered (_asked).
+## `deadline` (Time.get_ticks_usec, 0: none): null if not worked out by then.
+func _offered(id: int, s: Vector3, deadline := 0) -> Variant:
+	var b := zones.placing
+	if b != _asked_for:
+		_asked_for = b
+		_asked.clear()
+	if b == "":
 		return true
-	var b := zones.story_building
-	if not BuildRange.binds(b):
-		return true
-	if b != "" and zones.ground_reason(id, b) != "":
-		return false
-	var r := BuildRange.radius(zones)
-	var p := Vector2(s.x, s.y)
-	for a: Vector2 in _range_points():
-		if a.distance_to(p) <= r:
-			return true
-	return false
+	if zones.extra_at(s) != "":
+		return zones.extra_at(s) == b
+	if Zones.is_palisade(b):
+		return false # (round a whole cell: no peg)
+	if _asked.has(s):
+		return _asked[s]
+	if not zones.is_story_spot(s):
+		if zones.ground_reason(id, b) != "":
+			return false
+		if BuildRange.binds(b):
+			var r := BuildRange.radius(zones)
+			var p := Vector2(s.x, s.y)
+			if not Array(_range_points()).any(func(a: Vector2) -> bool: return a.distance_to(p) <= r):
+				return false
+	if deadline > 0 and Time.get_ticks_usec() > deadline:
+		return null
+	_asked[s] = bool(zones.option_for(id, b, s).ok)
+	return _asked[s]
 
 
 ## The points the range shown (and the pegs offered) is measured from: the
-## story's building's (BuildRange.anchors), else the workshops' - with no
-## workshop yet, the village's fire (only the first one can go there).
+## placed building's (BuildRange.anchors), else the workshops' - with no
+## workshop yet, the village's fire (the first one can go there).
 ## Worked out once a frame.
 func _range_points() -> PackedVector2Array:
 	var frame := Engine.get_process_frames()
 	if frame != _range_frame:
 		_range_frame = frame
-		var b := zones.story_building
+		var b := zones.placing
 		_range_at = BuildRange.all_anchors(zones, b)
 	return _range_at
 
 
 ## The range's edge on the ground (BuildRange.mesh) while building is in
-## hand - the ring open, or every peg up (Alt, a story's order) - redrawn
+## hand - redrawn
 ## when a workshop comes or goes.
 func _show_range() -> void:
-	var on := zones != null and zones.gen != null and zones.village != null and (chosen != NONE or show_all) \
-			and BuildRange.binds(zones.story_building)
+	var on := zones != null and zones.gen != null and zones.village != null and show_all \
+			and (BuildRange.binds(zones.placing) or Zones.is_palisade(zones.placing))
 	if on:
 		var pts := _range_points()
 		var key := str(pts)
@@ -433,9 +434,9 @@ func prewarming() -> bool:
 	return _queue_pos < _queue.size()
 
 
-## Sets how far up each peg should stand: the chosen one alone while the
-## ring is open, else by the cursor's distance (all of them with Alt); every
-## other peg sinks. Then picks the focus peg.
+## Sets which pegs stand up: those that take the building being placed
+## (show_all), nearest the village first; every other peg sinks. Then picks
+## the focus peg.
 func _retarget(deadline: int) -> void:
 	_dirty = false
 	if zones == null or zones.gen == null:
@@ -444,43 +445,27 @@ func _retarget(deadline: int) -> void:
 		_pegs[p][2] = 0.0
 	_moving = true
 	var gen := zones.gen
-	var hover := _cursor != null and not suppressed and chosen == NONE
+	var hover := _cursor != null and not suppressed and show_all
 	var cur: Vector2 = _cursor if _cursor != null else Vector2.INF
 	_drawn_at = cur if hover else Vector2.INF
-	if chosen != NONE:
-		_raise(Vector2(chosen.x, chosen.y), 1.0)
-	if show_all or hover:
-		var reach := NEAR + gen.settings.cell_size
-		for c in gen.cells:
-			if not c.playable or (not show_all and c.centroid.distance_to(cur) > reach):
-				continue
-			if not _ready_in_time(c.id, deadline):
+	if show_all:
+		for id in _queue:
+			if not _ready_in_time(id, deadline):
 				_dirty = true # the rest next frame
 				continue
-			for s: Vector3 in _spots[c.id]:
+			for s: Vector3 in _spots[id]:
 				var p := Vector2(s.x, s.y)
 				if explored.is_valid() and not explored.call(p):
 					continue
-				if not _offered(c.id, s):
-					continue
-				var target := 1.0
-				if not show_all:
-					var d := p.distance_to(cur)
-					if d >= NEAR:
-						continue
-					target = 1.0 - smoothstep(NEAR_FULL, NEAR, d)
-				if chosen == NONE:
-					_raise(p, target)
-	# A story's extra pegs (Zones.extra_spots: the bridge's) stand up all the
-	# time once seen - not only near the cursor.
-	for s: Vector3 in zones.extra_spots:
-		var p := Vector2(s.x, s.y)
-		if (chosen == NONE or chosen == s) and (not explored.is_valid() or explored.call(p)):
-			_raise(p, 1.0)
-	var near := spot_near(cur, maxi(deadline, Time.get_ticks_usec() + 1)) if hover and not unit_hovered else NONE
-	if hover and not unit_hovered and near == NONE and not _spots.has(zones.gen.cell_at(cur)):
+				var takes: Variant = _offered(id, s, deadline)
+				if takes == null:
+					_dirty = true
+				elif takes:
+					_raise(p, 1.0)
+	var near := spot_near(cur, maxi(deadline, Time.get_ticks_usec() + 1)) if hover else NONE
+	if hover and near == NONE and gen.cell_at(cur) >= 0 and not _spots.has(gen.cell_at(cur)):
 		_dirty = true # the cell under the cursor is not worked out yet
-	_set_focus(chosen if chosen != NONE else near)
+	_set_focus(near)
 
 
 func _raise(p: Vector2, target: float) -> void:
@@ -511,7 +496,7 @@ func _set_focus(s: Vector3) -> void:
 		_focus_node.visible = s != NONE
 		if s != NONE:
 			var p := Vector2(s.x, s.y)
-			_raise(p, 1.0 if chosen == NONE or s == chosen else 0.0)
+			_raise(p, 1.0)
 			var k := _scale(p)
 			_focus_node.scale = Vector3.ONE * k
 			_focus_node.position = Vector3(p.x, _base(p) + PEG_SIZE.y * 0.5 * k, p.y)

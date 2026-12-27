@@ -106,6 +106,23 @@ const PLACEABLE := {
 	"bridge": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 8}, "wild": true},
 }
 
+## Who puts a building up (the user, 2026-12-27: "they build their own
+## workplace but masons also build stone buildings, helpers build basics,
+## carpenters the rest"): ANYONE (the helpers, a carpenter too), or a craft
+## (CRAFTS); those not listed: the carpenter.
+const ANYONE := "anyone"
+const BUILT_BY := {
+	"hut": ANYONE, "farm": ANYONE, "gatherers": ANYONE, "woodcamp": ANYONE, "campfire": ANYONE,
+	"quarry": "mason", "stone_tower": "mason", "forge": "smith", "boatyard": "boatwright",
+}
+## What soldiers ordered to build put up themselves (SoldierBuilders).
+const SOLDIERS_BUILD := ["campfire", "training_camp"]
+
+
+static func builder_of(id: String) -> String:
+	return BUILT_BY.get(id, "carpenter")
+
+
 ## A camp out in the wild (PLACEABLE `wild`).
 static func is_wild(id: String) -> bool:
 	return PLACEABLE.get(id, {}).get("wild", false)
@@ -114,8 +131,8 @@ static func is_wild(id: String) -> bool:
 ## Crafts (people & professions): trades only a specialist can work. A
 ## specialist unlocks their craft's building - without one it can't be
 ## ordered - and takes it by themselves once it stands; a master there can
-## teach one apprentice at a time. The carpenter is also the only builder:
-## without a carpenter nothing gets built.
+## teach one apprentice at a time. Each builds their own workplace, the
+## carpenter most of the rest (BUILT_BY).
 ## id -> {name: shown in the HUD and panels, building: the workplace it
 ## unlocks (a PLACEABLE id), teach_days: in-game days an apprentice learns
 ## for}. (They are drawn in the clan's tunic and their craft's hat:

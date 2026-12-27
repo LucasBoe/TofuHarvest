@@ -15,8 +15,11 @@ extends Node
 ##   its share. When the last unit is in, the site becomes a real building
 ##   (Village.finish_site) and `site_finished` fires (its crew moves in,
 ##   paths and grass update).
-## Without a carpenter the materials pile up and nothing goes up - no one
-## else builds.
+## Who works a site's units in is the site's `trade` (Buildings.builder_of,
+## the user, 2026-12-27): the carpenter for most; a craft's own master for
+## their workplace (the mason for stone buildings); anyone for the basics -
+## there a helper hammers in what they bring where they set it down. With
+## nobody of its trade the materials pile up and nothing goes up.
 ##
 ## Before any material comes, the trees standing where the site clears its
 ## ground (Land.trees_to_fell, via `tree_finder`) are felled: helpers
@@ -163,9 +166,15 @@ class Site:
 	var since := 0.0
 	## Its place in the placing order (new sites and palisades).
 	var order := 0
+	## Who works its units in (Buildings.builder_of): a craft, or ANYONE.
+	var trade := "carpenter"
 	## Kept for a story's own crew (keep): the village's helpers and
 	## carpenters leave it alone.
 	var kept := false
+
+	## Whoever brings a unit works it in at once (a new building of ANYONE's).
+	func anyones() -> bool:
+		return trade == Buildings.ANYONE and not wall and not repair.is_valid() and not feed.is_valid()
 
 	func clearing() -> bool:
 		return not fell.is_empty() or felling > 0
@@ -266,6 +275,7 @@ func start(cell_id: int, b: String, at := Vector3.INF) -> bool:
 	var s := Site.new()
 	s.building = wb
 	s.cell = cell_id
+	s.trade = Buildings.builder_of(b)
 	var cost: Dictionary = Buildings.PLACEABLE[b].get("cost", {"wood": 2})
 	for res: String in cost:
 		for k in int(cost[res]):
@@ -312,6 +322,16 @@ func keep(b: PlacedBuilding) -> Site:
 			s.fell.clear()
 			return s
 	return null
+
+
+## A kept site's crew is gone (soldiers called away): the village's own
+## people go on with it.
+func let_go(s: Site) -> void:
+	if not _sites.has(s) or not s.kept:
+		return
+	s.kept = false
+	if tree_finder.is_valid():
+		s.fell.assign(tree_finder.call(s.building))
 
 
 ## The next unit kept site `s` still needs, taken ("" if none left).
@@ -423,14 +443,14 @@ func _remove_flag(s: Site) -> void:
 	s.flag = null
 
 
-## Removes the cell's unfinished sites (finished buildings stay); the units
-## lying there go back into the stock.
-func cancel(cell_id: int) -> void:
+## Removes the cell's unfinished sites - `only` that building's, if given -
+## (finished buildings stay); the units lying there go back into the stock.
+func cancel(cell_id: int, only: PlacedBuilding = null) -> void:
 	for s in _sites.duplicate():
-		if s.cell == cell_id and not _stands(s):
+		if s.cell == cell_id and not _stands(s) and (only == null or s.building == only):
 			_remove_flag(s)
 			for p: Pile in s.piles + s.taken:
-				if refund.is_valid():
+				if refund.is_valid() and not s.kept: # (not what a crew gathered out there)
 					refund.call(p.res, p.at)
 			_clear_piles(s)
 			_sites.erase(s) # (gone before anyone hears of it: no new tasks there)
@@ -971,18 +991,25 @@ func deliver(s: Site, res: String, stand: Vector2, at: Vector2) -> void:
 
 
 ## Is a unit lying at some new site for a carpenter? (Idle carpenters
-## check; mends are the menders'.)
-func has_build() -> bool:
-	return _sites.any(func(s: Site) -> bool: return not s.kept and not s.mending() and not s.piles.is_empty())
+## check; mends are the menders'.) `trades`: whose sites count.
+func has_build(trades := CARPENTERS) -> bool:
+	return _sites.any(func(s: Site) -> bool:
+		return not s.kept and not s.mending() and not s.piles.is_empty() and trades.has(s.trade))
+
+
+## The sites a carpenter builds at: their own and the basics.
+const CARPENTERS: Array[String] = ["carpenter", Buildings.ANYONE]
 
 
 ## Next unit for the asking carpenter (at `from`) to work in, reserved for
 ## them: [Site, Pile] - the oldest site first, there the unit nearest to
 ## them; never a mend's. [] if none lies anywhere. `only`: at that site
-## alone (a kept one's crew: keep; a mender at their mend).
-func take_build(from := Vector2.ZERO, only: Site = null) -> Array:
+## alone (a kept one's crew: keep; a mender at their mend); else those of
+## `trades`.
+func take_build(from := Vector2.ZERO, only: Site = null, trades := CARPENTERS) -> Array:
 	for s in _sites:
-		if s.piles.is_empty() or (only != null and s != only) or (only == null and (s.kept or s.mending())):
+		if s.piles.is_empty() or (only != null and s != only) \
+				or (only == null and (s.kept or s.mending() or not trades.has(s.trade))):
 			continue
 		var best := 0
 		for i in s.piles.size():
@@ -1087,7 +1114,7 @@ func cell_progress(cell_id: int) -> float:
 
 ## Site of this building: {delivered, built, total, todo, trees, taken (units
 ## a carpenter is working in now), kept (a story's own crew builds it, not
-## the carpenters: keep)}, or {} if it is finished (the building details
+## the carpenters: keep), trade (who builds it)}, or {} if it is finished (the building details
 ## panel, the site tags).
 func site_info(b: PlacedBuilding) -> Dictionary:
 	return _info(b, false)
@@ -1098,7 +1125,7 @@ func _info(b: PlacedBuilding, repair: bool) -> Dictionary:
 		if s.building == b and s.repair.is_valid() == repair and not s.feed.is_valid():
 			return {"delivered": s.delivered, "built": s.built, "total": s.total,
 				"todo": s.todo.duplicate(), "trees": s.fell.size() + s.felling, "taken": s.taken.size(),
-				"kept": s.kept, "mends": s.mends, "stuff": s.stuff, "hand_built": _hand_built(s)}
+				"kept": s.kept, "trade": s.trade, "mends": s.mends, "stuff": s.stuff, "hand_built": _hand_built(s)}
 	return {}
 
 

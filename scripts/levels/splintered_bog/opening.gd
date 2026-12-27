@@ -1280,7 +1280,7 @@ func _tell_next(t: Settlement) -> void:
 	if day < NEXT_DAY.x or day > NEXT_DAY.y or talk.busy() or level.in_cutscene:
 		return
 	var controls := level.world_input as MapControls
-	if controls and (controls.map == null or controls.map.road_tool or (controls.zone_ring and controls.zone_ring.is_open())):
+	if controls and (controls.map == null or controls.map.road_tool or controls.placing()):
 		return
 	var shelter := level.find_child("RaidShelter", true, false)
 	if shelter and shelter.get("alarm"):
@@ -1484,7 +1484,7 @@ func _have(t: Settlement, what: String) -> int:
 
 ## Palisades standing finished, anywhere, whatever they hold (the user,
 ## 2026-12-21: "put up some palisades (0/3) no matter where"): one for each
-## cell he ordered walled (Zones; one click in the ring), counted once its
+## cell he ordered walled (Zones; one click while placing), counted once its
 ## wall stands all round it. Not the walls a map lays itself (town -1).
 func _palisades_up() -> int:
 	var walls: Palisades = map.wall_works.walls if map.wall_works else null

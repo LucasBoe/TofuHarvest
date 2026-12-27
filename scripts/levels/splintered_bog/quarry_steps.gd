@@ -283,7 +283,7 @@ func _tell(q: Settlement) -> void:
 	if day < TOLD_DAY.x or day > TOLD_DAY.y or talk.busy() or level.in_cutscene or _alarm():
 		return
 	var controls := level.world_input as MapControls
-	if controls and (controls.map == null or controls.map.road_tool or (controls.zone_ring and controls.zone_ring.is_open())):
+	if controls and (controls.map == null or controls.map.road_tool or controls.placing()):
 		return
 	var who: RoadHome.Voice = story._soldier_near()
 	var folk := who == null

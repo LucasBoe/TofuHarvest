@@ -1,10 +1,11 @@
 extends Node
-## Forward fires (Splintered Bog, the story and free play; the user,
-## 2026-12-21: "I wanna be able to build more forward fires"): the campfire
+## Forward fires (every map with building, 2026-12-27: "Extra campfires
+## everywhere by everyone, even soldiers"; Splintered Bog had them first): the campfire
 ## (Buildings.PLACEABLE, a wild one) is offered on any cell, out in the mire
 ## or by the Quarry road too (Zones.wild_offered: no carpenters' range; on a
-## cell without a peg it goes up in the cell's middle). The carpenter builds
-## it like any building, from its settlement's stock. Once it stands it is
+## cell without a peg it goes up in the cell's middle). The helpers build
+## it from their settlement's stock, soldiers with wood they gather there
+## (SoldierBuilders). Once it stands it is
 ## a small fire of its own:
 ##   light  its own cell alone, while it burns at night (FireHeat.set_lone):
 ##          what the main fire's light does, on one cell - Stingers and
@@ -24,6 +25,9 @@ extends Node
 ## Console: `firewood [n]` sets every forward fire's wood (dev).
 
 const ID := "campfire"
+## Meta on a story's own campfire, whose flames it makes itself (Chapter I's
+## camp on the road): none of these.
+const OWN_FIRE := &"own_fire"
 ## Wood (or peat) a night burns, and what it holds (one night's).
 const NIGHT_WOOD := 2
 const HOLDS := 2
@@ -147,7 +151,7 @@ func _find_new() -> void:
 		if t.construction and not t.construction.site_started.is_connected(_on_site):
 			t.construction.site_started.connect(_on_site.bind(t))
 	for b: PlacedBuilding in map.village().buildings:
-		if b.def_id == ID and not _known.has(b) and is_instance_valid(b.node):
+		if b.def_id == ID and not _known.has(b) and not b.has_meta(OWN_FIRE) and is_instance_valid(b.node):
 			_add(b)
 
 

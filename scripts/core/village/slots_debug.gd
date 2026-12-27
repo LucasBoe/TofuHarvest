@@ -4,7 +4,7 @@ extends Node3D
 ## slots as well discarded slots color coded"). Candidates are a grid over
 ## every cell, tested with a hut's footprint the way Village._fits tests a
 ## slot (its area, the cliff and stone feet, the buildings, water, holes);
-## a spot that fits there is then judged by the ring's own answer for its cell
+## a spot that fits there is then judged by the game's own answer for its cell
 ## (Zones.options: range, ground, room, builder). The cells' real slots
 ## (Village._slots) stand bigger: offered or taken. Explored or not, all of it.
 ## A legend lists the colours with their counts.
@@ -115,7 +115,7 @@ func shown() -> bool:
 	return _multi != null
 
 
-## What the ring says of a hut in cell c, as a kind.
+## What the build bar says of a hut in cell c, as a kind.
 func _verdict(c: Cell) -> String:
 	var v := zones.village
 	if c.id == v.hearth_cell:
@@ -128,7 +128,7 @@ func _verdict(c: Cell) -> String:
 	if hut[0].ok:
 		return "fits"
 	var r: String = hut[0].reason
-	if r == BuildRange.REASON:
+	if r.begins_with("Too far"):
 		return "range"
 	if r.begins_with("Needs") or r.begins_with("This is a") or r.begins_with("Cannot build"):
 		return "ground"

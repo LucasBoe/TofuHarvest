@@ -2149,7 +2149,7 @@ func _think(w: Worker, delta: float) -> void:
 	# way to a pile drops the haul for building work.
 	if w.job == Job.HELPER and w.site == null and w.carry == "" \
 			and (w.state == St.WAIT or w.state == St.TO_SOURCE):
-		var build := construction != null and construction.has_task(economy)
+		var build := construction != null and (construction.has_task(economy) or construction.has_build(BASICS))
 		var recruit := not never_learn.has(w.name) and _camp_wanting_recruit(w.pos) != null
 		if build or recruit or not _apprentice_wanted.is_empty() \
 				or (not w.haul and _can_haul(w)):
@@ -2233,8 +2233,7 @@ func _think(w: Worker, delta: float) -> void:
 				w.haul = false
 				w.haul_n = 0
 				w.ward = null # (laid down to rest)
-				if w.job == Job.CARPENTER or w.mend != null:
-					w.site = null
+				w.site = null
 				if _working_hours(w):
 					_next_cycle(w)
 				else:
@@ -2250,6 +2249,8 @@ func _next_cycle(w: Worker) -> void:
 	w.idle = false
 	w.helping = false
 	w.bow = false
+	if _raise_own(w):
+		return
 	# Apprentices learn beside their master (or, past halfway with no
 	# master, stand in: the master's round, slower).
 	if w.rank == RANK_APPRENTICE and not _stands_in(w):
@@ -2305,6 +2306,10 @@ func _next_cycle(w: Worker) -> void:
 			# A workplace short of hands: they join its crew.
 			if _take_place(w):
 				_next_cycle(w)
+				return
+			# A unit lying at a site anyone builds (left there, a carpenter's
+			# or a helper's who went home): worked in.
+			if w.mend == null and _take_unit(w, BASICS):
 				return
 			# A mend taken up, or one to take up (_mend_cycle), else carrying.
 			if _mend_cycle(w):
@@ -2440,6 +2445,34 @@ func _next_cycle(w: Worker) -> void:
 			_go(w, St.TO_SOURCE, _pick(w.spots, w.work))
 
 
+## The sites helpers build at themselves (Buildings.BUILT_BY).
+const BASICS: Array[String] = [Buildings.ANYONE]
+
+
+## The next unit lying at a new site of `trades`, to work in: `w` goes
+## there. False if there is none.
+func _take_unit(w: Worker, trades: Array[String]) -> bool:
+	var job: Array = construction.take_build(w.pos, null, trades) if construction else []
+	if job.is_empty():
+		return false
+	w.site = job[0]
+	w.pile = job[1]
+	w.about = _site_title(w.site)
+	_go(w, St.TO_DROP, _paths.walkable_position(w.pile.stand), true)
+	return true
+
+
+## A mason, smith or boatwright builds their craft's own (Buildings.BUILT_BY:
+## the workplace, a mason's stone towers) before their usual work: the next
+## unit helpers set down there. A master, or whoever learns the craft if no
+## master is left.
+func _raise_own(w: Worker) -> bool:
+	if w.craft == "" or w.job == Job.CARPENTER or (w.rank != RANK_MASTER and _has_master(w.craft)):
+		return false
+	var own: Array[String] = [w.craft]
+	return _take_unit(w, own)
+
+
 ## The helpers' round (also a carpenter's with nothing to build: the
 ## user, 2026-12-15, "they could help themselves"): reserve the next unit a
 ## site needs and fetch it from the stock - trees in a site's way come down
@@ -2524,6 +2557,9 @@ func _arrive(w: Worker) -> void:
 		return
 	if w.idle and w.state == St.TO_SOURCE:
 		_wait_idle(w)
+		return
+	if w.pile != null and w.job != Job.CARPENTER: # (_raise_own)
+		_carpenter_arrive(w)
 		return
 	if w.smith:
 		_smith_arrive(w)
@@ -2824,12 +2860,19 @@ func _put(w: Worker, face: Variant = null) -> void:
 	w.timer = 0.0
 	w.anim = 0.0
 	w.face = face if face != null else w.pos
-	# A carpenter hammers the unit in (longer while teaching, standing in),
-	# a mender too - one they bring, where they set it down (_set_down).
-	var mends := w.mend != null and w.site == w.mend and not w.mend.wall and (w.pile != null or w.carry != "")
-	w.hammer = HAMMER_STRIKES * HAMMER_STRIKE * _put_pace(w) / _work_speed(w) if (w.job == Job.CARPENTER and w.pile != null) or mends else 0.0
+	# Who works a unit in hammers it (a carpenter longer while teaching,
+	# standing in) - a mender, or a helper at a site anyone builds, also one
+	# they bring, where they set it down (_set_down).
+	w.hammer = HAMMER_STRIKES * HAMMER_STRIKE * _put_pace(w) / _work_speed(w) if w.pile != null or _works_in(w) else 0.0
 	if face != null:
 		_turn_to(w, face)
+
+
+## The load `w` brings is worked in where they set it down: a mender's at
+## their mend, anyone's at a site of the basics (Construction.Site.anyones).
+func _works_in(w: Worker) -> bool:
+	return _carries(w) and not w.haul and w.carry != "" and w.site != null and not w.site.wall \
+		and (w.mend == w.site or w.site.anyones())
 
 
 ## Turns the sprite toward `at` (map position) as seen by the camera (the
@@ -2881,9 +2924,10 @@ func _set_down(w: Worker) -> void:
 			# mender works it in at once (the hammering: _put).
 			var d := w.face - w.pos
 			var at := w.pos + (d.normalized() * 0.3 if d.length() > 0.01 else Vector2.ZERO)
+			var on := _works_in(w)
 			construction.deliver(w.site, w.carry, w.pos, at)
 			economy.record_construction_use(w.carry, w.site.building.display_name())
-			if w.mend == w.site and not w.site.wall:
+			if on:
 				var job := construction.take_build(w.pos, w.site)
 				w.pile = job[1] if not job.is_empty() else null
 		else:
@@ -8318,6 +8362,8 @@ func _story(w: Worker, v: int) -> String:
 	var site := _site_named(w.about) if w.about != "" else "the building site"
 	var helper := _carries(w)
 	var line := ""
+	if w.pile != null and w.mend == null and w.job != Job.CARPENTER: # (_raise_own, _take_unit)
+		return ("Off to build %s." if w.state == St.TO_DROP else "Building %s.") % site
 	if w.job == Job.IDLER and w.state in [St.TO_SOURCE, St.WAIT]:
 		return _variant(["Sitting with the others by the fire.", "Telling anyone who listens about the bog."], v) if w.old \
 			else _variant(["Chasing something small through the grass.", "Asking everyone what they are doing."], v)
@@ -8503,6 +8549,11 @@ static func _variant(lines: Array, v: int) -> String:
 ## teach; an apprentice learns beside a master.
 const RANK_MASTER := "master"
 const RANK_APPRENTICE := "apprentice"
+
+
+## A master of `craft` is here (the mason, for a stone tower).
+func has_master(craft: String) -> bool:
+	return _has_master(craft)
 
 
 ## Whether `building_id` can be ordered now as far as people go: a building

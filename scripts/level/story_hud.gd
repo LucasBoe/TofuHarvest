@@ -734,7 +734,7 @@ func _layout() -> void:
 		var w := row.x + HINT_PAD * 2.0
 		_hint_back.size = Vector2(w, HINT_H)
 		_hint_row.position = Vector2(HINT_PAD, floorf((HINT_H - row.y) * 0.5))
-		_hint_box.position = Vector2(roundf((vs.x - w) * 0.5), vs.y - HINT_H - 10.0 + roundf(_hint_rise))
+		_hint_box.position = Vector2(roundf((vs.x - w) * 0.5), vs.y - HINT_H - maxf(10.0, _foot() + 4.0) + roundf(_hint_rise))
 
 
 func note(text: String, secs := NOTE_TIME) -> void:
@@ -886,7 +886,7 @@ func edge_room() -> Rect2:
 	if _objective_box.visible:
 		top = maxf(top, _objective_box.position.y + _stack_h + 4.0)
 	if _hint_box.visible:
-		bottom = minf(bottom, _viewport_size().y - HINT_H - 12.0)
+		bottom = minf(bottom, _viewport_size().y - HINT_H - maxf(12.0, _foot() + 6.0))
 	return Rect2(b.position.x, top, b.size.x, maxf(bottom - top, 0.0))
 
 
@@ -953,3 +953,12 @@ static func _synth(secs: float, wave: Callable) -> AudioStreamWAV:
 	w.stereo = false
 	w.data = data
 	return w
+
+
+## How much of the screen's foot the build bar or its button takes (px): the
+## hint sits above it (0 without one: the Prologue).
+func _foot() -> float:
+	if not is_inside_tree():
+		return 0.0
+	var bar := get_tree().get_first_node_in_group(Zones.BAR_GROUP) as BuildBar
+	return bar.foot() if bar else 0.0

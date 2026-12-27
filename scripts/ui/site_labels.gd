@@ -88,9 +88,9 @@ func _process(_delta: float) -> void:
 	var cam := level.rig.camera if level.rig else null
 	if cam == null:
 		return
-	var ring: ZoneRing = (level.world_input as MapControls).zone_ring if level.world_input is MapControls else null
+	var placing: bool = level.world_input is MapControls and (level.world_input as MapControls).placing()
 	var talking := level.controls != null and level.controls.talk != null and level.controls.talk.active
-	var hide := level.in_cutscene or talking or (ring != null and ring.is_open())
+	var hide := level.in_cutscene or talking or placing
 	var mouse := get_viewport().get_mouse_position()
 	var live := level.controls != null and level.controls.enabled and get_viewport().get_visible_rect().has_point(mouse)
 	var ray_o := cam.project_ray_origin(mouse)
@@ -284,6 +284,12 @@ static func status(info: Dictionary, town: Settlement) -> String:
 		if info.get("mends", false):
 			return "Waiting for free hands" # (the helpers mend: no carpenter waited for)
 		var vg := town.villagers
+		var trade: String = info.get("trade", "carpenter")
+		if trade == Buildings.ANYONE:
+			return "Waiting for free hands"
+		if trade != "carpenter":
+			var who := Buildings.craft_name(trade).to_lower()
+			return ("Waiting for the " if vg == null or vg.has_master(trade) else "Needs a ") + who
 		if vg != null and vg.carpenter_count() == 0 and vg.bowyer_count() == 0:
 			return "No carpenter left" # (the folk say it too: carpenter_calls.gd)
 		return "Waiting for a carpenter"

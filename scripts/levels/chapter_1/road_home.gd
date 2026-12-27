@@ -217,7 +217,7 @@ const REBUILD := [["farm", "A farm"], ["storage", "A storage"]]
 const STEP1_GOAL := "Rebuild the workshop and woodcamp"
 const STEP1_WORKSHOP := "The carpenter's workshop"
 const STEP1_WOODCAMP := "A woodcutter's camp"
-const WOODCAMP_HINT := "[LMB] A peg by the forest: the woodcamp goes there"
+const WOODCAMP_HINT := "[LMB] Pick the woodcamp below [SEP] [LMB] a peg by the forest"
 ## The rebuild's reed and wood are in store when it starts (the village
 ## kept that much from the fire): what its buildings cost, SPARE more.
 const REED_SPARE := 4
@@ -777,12 +777,12 @@ func _follow_me(men: Array[int]) -> void:
 
 
 ## The camp: the campfire is ordered as any building is - its pegs in the
-## clearing, the ring with it alone - and Harl and Odo build its site
+## clearing, the build bar with it alone - and Harl and Odo build its site
 ## (gathering the branches it takes, working them in) while the light keeps
 ## going; once built, it burns.
 func _make_camp() -> void:
 	hud.objective("Make camp in the clearing")
-	hud.hint("[LMB] Pick a peg in the clearing for the fire")
+	hud.hint("[LMB] Pick the campfire below [SEP] [LMB] a peg in the clearing")
 	var y := map.generator.surface_at(_clearing)
 	prompts.put("clearing", "Clearing", Vector3(_clearing.x, y, _clearing.y), 0.6)
 	var z := level.zones
@@ -790,7 +790,7 @@ func _make_camp() -> void:
 	z.story_spots = _camp_pegs()
 	level.spots.invalidate()
 	level.world_input.settle = true
-	level.world_input.all_spots = true # (its pegs stand up all the time)
+	level.world_input.build_bar.open()
 	var b: PlacedBuilding = null
 	while b == null:
 		var started: PlacedBuilding = await level.construction.site_started
@@ -798,6 +798,7 @@ func _make_camp() -> void:
 			b = started
 	# (Still in Construction.start: kept before any helper or tree is
 	# assigned to it; the rest once the order is through.)
+	b.set_meta(Chapter1.FORWARD_FIRES.OWN_FIRE, true) # (its flames are the story's: _fire)
 	_site = level.construction.keep(b)
 	_camp = Vector2(b.node.global_position.x, b.node.global_position.z)
 	for s2: Vector3 in z.story_spots:
@@ -823,8 +824,7 @@ func _end_order() -> void:
 	z.story_spots = PackedVector3Array()
 	level.spots.invalidate()
 	level.world_input.settle = false
-	level.world_input.all_spots = false
-	level.world_input.close_ring()
+	level.world_input.close_bar()
 	level.world_input.select_player()
 
 
@@ -998,7 +998,7 @@ func _pack_comes() -> void:
 		await get_tree().process_frame
 		waited += get_process_delta_time()
 	await talk.take_floor()
-	level.world_input.close_ring()
+	level.world_input.close_bar()
 	_beasts_near_at = _now()
 	_beasts_said_at = _now()
 	_beasts_said = 2 # (these two lines are the first of BEAST_FIRST's kind)
@@ -1361,7 +1361,7 @@ func _ride_home(fire: Vector2) -> void:
 	level.player.set_home(fire)
 	level.show_settlement(true)
 	await get_tree().create_timer(HOME_LOOK, false).timeout
-	level.world_input.close_ring()
+	level.world_input.close_bar()
 	var keeper: Voice = _keeper.people_list[0].voice
 	await talk.say(keeper, "A lord! Thank the gods!")
 	# (No ask to lead yet: he earns it at the fires - asked after them.)
@@ -1807,12 +1807,12 @@ func _party_order(picked: Array, pos: Vector2) -> bool:
 	return true
 
 
-## Rebuild the carpenter's workshop first: until it is ordered the ring
+## Rebuild the carpenter's workshop first: until it is ordered the bar
 ## offers only it (Zones.story_building): on the ruins, where the buildings
-## stood (story_spots - a click on one opens the ring there), or on any
+## stood (story_spots), or on any
 ## other peg where it fits (story_anywhere). The old one's ruin is marked;
 ## the chapter waits for it to stand.
-const WORKSHOP_HINT := "[LMB] A peg on solid ground: the workshop goes there"
+const WORKSHOP_HINT := "[LMB] Pick the carpenter below [SEP] [LMB] a peg on solid ground"
 
 
 func _rebuild_workshop() -> void:
@@ -1837,13 +1837,12 @@ func _rebuild_workshop() -> void:
 	z.story_spots = spots
 	z.story_anywhere = true
 	level.spots.invalidate()
-	wi.all_spots = true
+	wi.build_bar.open()
 	if old != Vector2.INF:
-		# Gone while the build ring is open: it would sit on the ring.
 		var at := Vector3(old.x, map.generator.surface_at(old), old.y)
 		prompts.put("workshop", "Old workshop",
-				func() -> Variant: return null if wi.zone_ring.is_open() else at, 1.2)
-	wi.zone_ring.highlight = PackedStringArray(["carpenter"])
+				at, 1.2)
+	wi.build_bar.highlight = PackedStringArray(["carpenter"])
 	_stock_rebuild()
 	hud.objective(STEP1_GOAL)
 	hud.tasks([[STEP1_WORKSHOP, false], [STEP1_WOODCAMP, _has_building("woodcamp")]])
@@ -1861,15 +1860,15 @@ func _rebuild_workshop() -> void:
 		await get_tree().process_frame
 	c.site_started.disconnect(on_laid)
 	var b := laid[0]
+	b.set_meta(Zones.NO_CANCEL, true) # (the chapter waits for this very one)
 	# Then the woodcamp (any peg its ground allows), both built together:
-	# until it is laid out too the ring offers only it (nothing else first).
+	# until it is laid out too the bar offers only it (nothing else first).
 	var woodcamp_laid := func() -> bool:
 		return _has_building("woodcamp") or c.sites().any(func(x: PlacedBuilding) -> bool: return x.def_id == "woodcamp")
 	z.story_building = "" if woodcamp_laid.call() else "woodcamp"
 	z.story_spots = _woodcamp_fallback(b) if z.story_building != "" else PackedVector3Array()
 	z.story_anywhere = not z.story_spots.is_empty()
 	level.spots.invalidate()
-	wi.all_spots = false
 	prompts.remove("workshop")
 	hud.hint("")
 	_workshop = b
@@ -1878,12 +1877,12 @@ func _rebuild_workshop() -> void:
 		var wc := _has_building("woodcamp")
 		var wc_laid: bool = woodcamp_laid.call()
 		if wc_laid and z.story_building == "woodcamp":
-			z.story_building = "" # (both laid out: the ring offers all again)
+			z.story_building = "" # (both laid out: the bar offers all again)
 			z.story_spots = PackedVector3Array()
 			z.story_anywhere = false
 			level.spots.invalidate()
 		hud.tasks([[STEP1_WORKSHOP, ws], [STEP1_WOODCAMP, wc]])
-		wi.zone_ring.highlight = PackedStringArray([] if wc_laid else ["woodcamp"])
+		wi.build_bar.highlight = PackedStringArray([] if wc_laid else ["woodcamp"])
 		var want := "" if wc_laid else WOODCAMP_HINT
 		if hud.hint_text() != want:
 			hud.hint(want)
@@ -1892,7 +1891,7 @@ func _rebuild_workshop() -> void:
 		if _carpenter_lost():
 			await _fetch_brother_now()
 		await get_tree().create_timer(0.5, false).timeout
-	wi.zone_ring.highlight = PackedStringArray()
+	wi.build_bar.highlight = PackedStringArray()
 	hud.hint("")
 	hud.tasks([])
 
@@ -1970,9 +1969,9 @@ func _stock_rebuild() -> void:
 ## The rebuild (after the workshop): REBUILD's buildings and new huts for
 ## the newcomers (the travellers he brought home, and Jon from the hamlet)
 ## - each ticked in the goal's tasks once it stands. He places them as
-## anything else (the ring offers all now). `laid_out`: over once each is
+## anything else (the bar offers all now). `laid_out`: over once each is
 ## laid out at least (a site: the errand comes then), else once all stand.
-const PEG_HINT := "[LMB] Click a peg: choose what goes there"
+const PEG_HINT := "[KEY:B] Pick a building [SEP] [LMB] a peg: it goes there"
 
 
 func _rebuild_village(laid_out := false) -> void:
@@ -1996,7 +1995,7 @@ func _rebuild_village(laid_out := false) -> void:
 	hud.hint("")
 
 
-## The rebuild's goal and its tasks shown (and kept ticking, the ring's
+## The rebuild's goal and its tasks shown (and kept ticking, the bar's
 ## wanted buildings with them) for as long as it is the goal - also while
 ## the story waits for something else (the keeper walking up, the work
 ## going on with Jon).
@@ -2007,18 +2006,18 @@ func _show_rebuild() -> void:
 	if _rebuild_ticking:
 		return
 	_rebuild_ticking = true
-	var ring := (level.world_input as MapControls).zone_ring
+	var bar := (level.world_input as MapControls).build_bar
 	while hud.objective_text() == REBUILD_GOAL:
 		var r := _rebuild_state()
-		ring.highlight = r.wanted
+		bar.highlight = r.wanted
 		hud.tasks(r.lines)
 		await get_tree().create_timer(0.5, false).timeout
-	ring.highlight = PackedStringArray()
+	bar.highlight = PackedStringArray()
 	_rebuild_ticking = false
 
 
 ## How the rebuild stands: lines (its tasks: [text, done]), done (all
-## stand), placed (all laid out at least) and wanted (the ring's buildings
+## stand), placed (all laid out at least) and wanted (the bar's buildings
 ## still to lay out).
 func _rebuild_state() -> Dictionary:
 	var v := map.village()
@@ -2780,7 +2779,9 @@ func _pitch_camp(slot: Vector3) -> void:
 	var p := Vector2(slot.x, slot.y)
 	var cell := map.generator.cell_at(p)
 	var c := level.construction
-	var keep := func(b: PlacedBuilding) -> void: c.keep(b)
+	var keep := func(b: PlacedBuilding) -> void:
+		b.set_meta(Chapter1.FORWARD_FIRES.OWN_FIRE, true)
+		c.keep(b)
 	c.site_started.connect(keep)
 	if cell >= 0 and c.start(cell, "campfire", slot):
 		c.finish_now(cell)
