@@ -15,7 +15,8 @@ extends Level
 ##   Q/E: rotate   R/F: tilt   Wheel: zoom to cursor   Shift: fast   Home: reset
 ##   B: road tool (click to start, click to build, Shift+click removes,
 ##      Esc / right click cancels)
-##   G: grid   H: heat   1-4: speed 1x/2x/4x/8x   P: pause
+##   G: grid   H: heat   , / .: slower / faster (1x/2x/4x/8x)   P: pause
+##   1-9: a control group (MapControls)
 ##   Esc: close / cancel / deselect, else the pause menu (settings: fog
 ##        layers, god rays, zoom clouds, distance fog)
 ##   V: cycle trees (debug)   N: new map   K: one more spearman (debug)
@@ -52,11 +53,11 @@ extends Level
 ##                          lord, framed (with --time: by day awake, by night
 ##                          asleep); --warband=n: n more spearmen by him
 ##   --skirmish[=n]         dev: n spearmen and n archers (3) against as many
-##                          of a rival faction, framed (0: none yet); 1-8 then
+##                          of a rival faction, framed (0: none yet); Alt+1-8 then
 ##                          add one at the cursor: our spearman, our archer, a
 ##                          rival spearman, a rival archer, our shield-bearer, a
-##                          rival shield-bearer, our axeman, a rival axeman
-##                          (Shift: game speed)
+##                          rival shield-bearer, our axeman, a rival axeman;
+##                          Alt+9 / 0: a battering ram, ours / theirs
 @onready var map: Land = $Land
 
 var day_night: DayNightCycle
@@ -360,6 +361,13 @@ func _level_ready() -> void:
 	# Clicking an item in the lord's pack (under his portrait) puts it back.
 	(ui.get_node("PlayerPortrait") as PlayerPortrait).pack_item_clicked.connect(storage_visit.put_back)
 	world_input.setup_world(map, zones, spots, zone_ring, storage, storage_visit)
+	var tabs := ControlGroupTabs.new()
+	tabs.name = "ControlGroups"
+	tabs.groups = world_input.groups
+	tabs.spearmen = map.spearmen()
+	tabs.recall = world_input.recall_group
+	tabs.compass = compass
+	ui.add_child(tabs)
 	world_input.hamlet_folk = hamlet_folk
 	world_input.outlaws = outlaws
 	world_input.rams = rams
@@ -649,7 +657,7 @@ func dev_ram(at: Vector2, theirs := false) -> void:
 
 
 ## The rivals of the test fight (dev_skirmish; null: none on): while they are
-## on the map, 1-8 put more fighters at the cursor (dev_fighter).
+## on the map, Alt+1-8 put more fighters at the cursor (dev_fighter).
 var _rivals: Outlaws.Band
 
 
@@ -658,7 +666,7 @@ func skirmish_on() -> bool:
 	return _rivals != null and outlaws.bands().has(_rivals)
 
 
-## Dev: one more fighter at map point `at` (keys 1-8 in a test fight:
+## Dev: one more fighter at map point `at` (keys Alt+1-8 in a test fight:
 ## FIGHTERS), [ours, arm]. He goes
 ## for the nearest enemy; our men standing idle go for a new rival.
 const FIGHTERS := [[true, "spear"], [true, "bow"], [false, "spear"], [false, "bow"], [true, "shield"], [false, "shield"],
@@ -2154,6 +2162,19 @@ func _fire_word(t: Settlement) -> void:
 	_fire_tags.put(key, text, t.fire, 1.4)
 
 
+## One speed slower or faster (the , and . keys); faster while paused: on again
+## as it was.
+func _step_speed(by: int) -> void:
+	if not _settlement_shown:
+		return
+	if Engine.time_scale == 0.0:
+		if by > 0:
+			set_game_speed(_last_speed)
+		return
+	var i := GAME_SPEEDS.find(Engine.time_scale)
+	set_game_speed(GAME_SPEEDS[clampi(i + by, 0, GAME_SPEEDS.size() - 1)])
+
+
 func set_game_speed(s: float) -> void:
 	if s > 0.0:
 		_last_speed = s
@@ -2239,16 +2260,18 @@ func _unhandled_input(event: InputEvent) -> void:
 					pause_menu.close()
 					map.randomize_seed())
 		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8:
-			if skirmish_on() and not k.shift_pressed:
+			if skirmish_on() and k.alt_pressed: # (alone: a control group, MapControls)
 				var hit: Variant = world_input.ground_at(get_viewport().get_mouse_position())
 				if hit != null:
 					dev_fighter(k.physical_keycode - KEY_1, Vector2(hit.x, hit.z))
-			elif _settlement_shown and k.physical_keycode <= KEY_4:
-				set_game_speed(GAME_SPEEDS[k.physical_keycode - KEY_1])
 		KEY_9, KEY_0: # (a test fight: a battering ram, ours or the rivals')
 			var hit: Variant = world_input.ground_at(get_viewport().get_mouse_position())
-			if skirmish_on() and not k.shift_pressed and hit != null:
+			if skirmish_on() and k.alt_pressed and hit != null:
 				dev_ram(Vector2(hit.x, hit.z), k.physical_keycode == KEY_0)
+		KEY_COMMA:
+			_step_speed(-1)
+		KEY_PERIOD:
+			_step_speed(1)
 		KEY_P:
 			if _settlement_shown:
 				set_game_speed(_last_speed if Engine.time_scale == 0.0 else 0.0)

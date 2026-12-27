@@ -5,7 +5,6 @@ extends HBoxContainer
 
 const SPEEDS := [0.0, 1.0, 2.0, 4.0, 8.0]
 const LABELS := ["II", "1x", "2x", "4x", "8x"]
-const KEYS := ["P", "1", "2", "3", "4"]
 
 ## Called with the chosen speed (0 = paused).
 var set_speed: Callable
@@ -22,7 +21,7 @@ func _ready() -> void:
 		b.toggle_mode = true
 		b.button_group = group
 		b.focus_mode = Control.FOCUS_NONE
-		b.tooltip_text = ("Pause" if i == 0 else "Speed " + LABELS[i]) + " [" + KEYS[i] + "]"
+		b.tooltip_text = "Pause [P]" if i == 0 else "Speed %s - slower [,] faster [.]" % LABELS[i]
 		b.pressed.connect(func() -> void:
 			if set_speed.is_valid():
 				set_speed.call(SPEEDS[i]))
