@@ -7,9 +7,10 @@ extends RefCounted
 ## walls, and a stone chimney. The door is in front (+Z), as a hut's.
 ##
 ## Its number is size * LOOKS + look. Looks 0-1 stand on the ground, 2-3 (a
-## swamp's, as the huts on stilts) on a raised stone foundation. Size 0 stands on
-## a hut's own ground, the bigger ones have a side wing where there is room
-## for it (Village.house_plan).
+## swamp's, as the huts on stilts) on a raised stone foundation; the odd ones
+## have the chimney on the other side. Size 0 stands on a hut's own ground, the
+## bigger ones are longer, where there is room (Village.house_plan). One plain
+## shape, no side wing (the user, 2026-12-27).
 
 const G := preload("res://scripts/core/village/building_gen.gd")
 const T := preload("res://scripts/core/village/town_houses.gd")
@@ -17,7 +18,7 @@ const M := G.Mat
 
 const LOOKS := 4
 ## Ground each size takes (world units, x and z).
-const SIZES := [Vector2(2.25, 2.4), Vector2(3.0, 2.9), Vector2(3.6, 3.3)]
+const SIZES := [Vector2(2.25, 2.4), Vector2(2.4, 3.0), Vector2(2.6, 3.5)]
 ## World units to a model unit in the village (Village.SCALE at its cell size):
 ## Aremol's houses are drawn in world units, a village's buildings are not.
 const UNIT := 1.1 * 9.8 / 6.0
@@ -39,57 +40,38 @@ static func build(b: G._B, number: int) -> void:
 	var raised := look >= 2
 	var w := G._B.new() # (in world units, brought into b's at the end)
 	w.rng.seed = hash("town_house/%d" % number)
-	var wing := number >= LOOKS
 	var side := 1.0 if look % 2 == 0 else -1.0
 	var y0 := FOOT if raised else 0.0
-	var hz := size.y * 0.5
-	var wide: float = size.x * (0.66 if wing else 1.0) - PROUD * 2.0
-	var mx: float = -side * (size.x - wide - PROUD * 2.0) * 0.5
-	var main := Rect2(mx - wide * 0.5, -hz + PROUD, wide, size.y - PROUD * 2.0)
-	var blocks: Array[Rect2] = [main]
-	if wing:
-		# Set back from the front, under a ridge across the main one's.
-		var ww := size.x - PROUD * 2.0 - wide
-		var x0 := main.end.x if side > 0.0 else main.position.x - ww
-		blocks.append(Rect2(x0, main.position.y + 0.25, ww, main.size.y * 0.68))
-	for i in blocks.size():
-		var r := blocks[i]
-		if raised:
-			var f := r.grow(PROUD + 0.12)
-			w.box(Vector3(f.get_center().x, -0.15, f.get_center().y), Vector3(f.size.x, y0 + 0.15, f.size.y), M.STONE)
-		_ground_floor(w, r, y0, i == 0)
-		_tent(w, r, y0 + STONE, i == 1)
-	var mc := main.get_center()
-	_chimney(w, Vector2(mc.x - side * wide * 0.2, mc.y - main.size.y * 0.2), y0 + STONE + 0.6, y0 + STONE + wide * 0.9 + 0.35)
+	var r := Rect2(-size * 0.5, size).grow(-PROUD)
+	if raised:
+		var f := r.grow(PROUD + 0.12)
+		w.box(Vector3(0, -0.15, 0), Vector3(f.size.x, y0 + 0.15, f.size.y), M.STONE)
+	_ground_floor(w, r, y0)
+	_tent(w, r, y0 + STONE)
+	_chimney(w, Vector2(-side * r.size.x * 0.2, -r.size.y * 0.2), y0 + STONE + 0.6, y0 + STONE + r.size.x * 0.9 + 0.35)
 	# The way up to the door.
-	var front := main.end.y
+	var front := size.y * 0.5
 	if raised:
 		for k in 2:
 			var h := y0 * (2 - k) / 3.0
-			w.box(Vector3(mx, -0.1, front + PROUD + 0.12 + 0.13 + k * 0.24), Vector3(0.85, h + 0.1, 0.26), M.STONE)
+			w.box(Vector3(0, -0.1, front + 0.25 + k * 0.24), Vector3(0.85, h + 0.1, 0.26), M.STONE)
 	else:
-		w.box(Vector3(mx, -0.05, front + PROUD + 0.14), Vector3(0.8, 0.13, 0.3), M.STONE)
+		w.box(Vector3(0, -0.05, front + 0.14), Vector3(0.8, 0.13, 0.3), M.STONE)
 	_into(w, b)
 	b.footprint = size / UNIT
 
 
-## Turns what is drawn along X (G._gable, G._horns) to stand on `r`, its ridge
-## front to back, or `across`.
-static func _turned(r: Rect2, y: float, across: bool) -> Transform3D:
-	var c := r.get_center()
-	return Transform3D(Basis.IDENTITY if across else Basis(Vector3.UP, -PI * 0.5), Vector3(c.x, y, c.y))
-
-
-## A hut (BuildingGen._hut) as wide as `r`, its floor at `y`, ridge front to
-## back or `across`: the reed down to the floor, both gables clay in a timber
-## frame, two windows over each other in front.
-static func _tent(w: G._B, r: Rect2, y: float, across: bool) -> void:
-	var l := r.size.x if across else r.size.y
-	var d := (r.size.y if across else r.size.x) - 0.1
+## A hut (BuildingGen._hut) as wide as `r`, its floor at `y`: the reed down to
+## the floor, both gables clay in a timber frame, two windows over each other
+## in front.
+static func _tent(w: G._B, r: Rect2, y: float) -> void:
+	var l := r.size.y
+	var d := r.size.x - 0.1
 	var p := deg_to_rad(PITCH)
 	var over := 0.2
 	var up := 0.08 + over * tan(p)
-	w.xf = _turned(r, y, across)
+	# (Drawn with its ridge along X, then turned, as the hut.)
+	w.xf = Transform3D(Basis(Vector3.UP, -PI * 0.5), Vector3(0, y, 0))
 	var x := l * 0.5 + 0.1
 	var ridge := G._gable(w, Vector3(0, up, 0), -x, x, d, p, over, M.THATCH, M.THATCH, REED)
 	for e: float in [-1.0, 1.0]:
@@ -112,8 +94,6 @@ static func _tent(w: G._B, r: Rect2, y: float, across: bool) -> void:
 			w.beam(Vector3(fx, 0.03, zo * z), Vector3(fx, yt, 0), 0.05, 4, M.TIMBER)
 		w.tint = Color.WHITE
 	w.xf = Transform3D.IDENTITY
-	if across:
-		return
 	var wall := [Vector2(r.position.x, r.end.y - 0.03), Vector2(r.end.x, r.end.y - 0.03), r.size.x, Vector2(0, 1)]
 	T._framed(w, wall, 0.5, y + yt * 0.23 - 0.15, 0.28, 0.3, M.WINDOW, true, true)
 	T._framed(w, wall, 0.5, y + yt * 0.46 + 0.12, 0.24, 0.26, M.WINDOW, true, true)
@@ -129,10 +109,8 @@ static func _chimney(w: G._B, at: Vector2, foot: float, top: float) -> void:
 	w.stage = -1
 
 
-## The fieldstone ground floor under one block, from y0 up: a dark beam
-## round its top where the timber begins, windows, and in the main block
-## (`door`) the door in front.
-static func _ground_floor(w: G._B, r: Rect2, y0: float, door: bool) -> void:
+## The fieldstone ground floor, from y0 up: windows, and the door in front.
+static func _ground_floor(w: G._B, r: Rect2, y0: float) -> void:
 	var q := r.grow(PROUD)
 	var c := q.get_center()
 	var down := 0.12 if y0 == 0.0 else 0.0 # (into the ground)
@@ -149,7 +127,7 @@ static func _ground_floor(w: G._B, r: Rect2, y0: float, door: bool) -> void:
 		[q.position, Vector2(q.position.x, q.end.y), q.size.y, Vector2(-1, 0)]]
 	for wall: Array in walls:
 		var front: bool = wall[3].y > 0.5
-		if front and door:
+		if front:
 			T._framed(w, wall, 0.5, y0, 0.48, 0.68, M.DOOR, false, true)
 			if float(wall[2]) > 1.9:
 				T._framed(w, wall, 0.2, y0 + 0.34, 0.24, 0.26, M.WINDOW, true, true)
