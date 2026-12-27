@@ -26,7 +26,7 @@ extends Node
 ## a choice: the goal's steps turn into "Find a new path to the smiths" or
 ## "Or rebuild the bridge (optional)" - either, both, the bridge later too.
 ## From then on a peg stands in the river (Zones.extra_spots): ordered like
-## any building (LMB, the ring), a building site goes up by the bank
+## any building (the build bar, LMB), a building site goes up by the bank
 ## (Buildings "bridge": helpers carry the wood, the carpenter puts it up),
 ## the bridge laid once it stands (Land.rebuild_bridge). The edge arrow
 ## points straight at the smiths from then on (it picks no way).
@@ -88,8 +88,8 @@ const RIDE_STEP := "Ride to Ulf, over the river"
 const PATH_STEP := "Find a new path to the smiths"
 ## By the burned bridge (within HINT_NEAR, not ordered): the hint - both
 ## ways while the trade is wanted, the rebuild after.
-const BRIDGE_HINT := "[LMB] The peg: rebuild the bridge [SEP] [RMB] The far bank: ride round"
-const PEG_HINT := "[LMB] The peg in the river: rebuild the bridge"
+const BRIDGE_HINT := "[LMB] The carpenter [SEP] [KEY:B] Rebuild the bridge [SEP] [RMB] The far bank: ride round"
+const PEG_HINT := "[LMB] The carpenter [SEP] [KEY:B] The bridge [SEP] [LMB] the peg in the river"
 const HINT_NEAR := 25.0
 ## Their name tag shows this near them (the edge arrow points the way).
 const LABEL_NEAR := 40.0
@@ -429,7 +429,7 @@ func _watch_bridge() -> void:
 ## At the burned bridge: Harl and Odo take sides - Odo for riding round,
 ## Harl for rebuilding it - and Harl ends it: or both. No choice in the
 ## talk: the lord does one, the other or both, now or later - the peg in the
-## river (LMB, the ring) and the ride round (_watch_round).
+## river (the build bar, LMB) and the ride round (_watch_round).
 func _at_bridge() -> void:
 	await story.talk.take_floor()
 	found = true
@@ -623,7 +623,7 @@ func _way_ahead() -> PackedVector3Array:
 
 
 ## The rebuild's peg: in the river where the bridge stood, a size bigger
-## (Zones.extra_spots); a click on it opens the ring with the bridge, built
+## (Zones.extra_spots); it shows while the bridge is picked in the bar, built
 ## at its timber yard by the bank on the village's side (beside the road,
 ## YARD_BACK from the water). False if the yard fits nowhere there.
 func _offer_bridge() -> bool:
@@ -656,11 +656,8 @@ func _offer_bridge() -> bool:
 				_peg = Vector3(crossing.x, crossing.y, atan2(-(e - a).y, (e - a).x))
 				story.level.zones.extra_spots[_peg] = {"id": "bridge", "site": at}
 				story.level.spots.invalidate()
-				var wi := story.level.world_input as MapControls
 				var top := Vector3(crossing.x, gen.surface_at(crossing), crossing.y)
-				# (Not over the ring while it is open on the peg.)
-				story.prompts.put("bridge", "Bridge", func() -> Variant:
-					return null if wi and wi.zone_ring.is_open() else top, 1.6)
+				story.prompts.put("bridge", "Bridge", top, 1.6)
 				_bank_flags_up(line, k)
 				return true
 	return false
@@ -709,6 +706,7 @@ func _on_site_started(b: PlacedBuilding) -> void:
 	var up := BridgeSite.raise(story.map, story.level.construction, b, crossing) # (seen on both banks)
 	if up:
 		up.begun.connect(_bank_flags_down)
+	b.set_meta(Zones.NO_CANCEL, true) # (its peg is gone: it could not be ordered again)
 	story.level.zones.extra_spots.erase(_peg)
 	_peg = BuildSpots.NONE
 	story.level.spots.invalidate.call_deferred()

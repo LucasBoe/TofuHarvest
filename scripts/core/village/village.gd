@@ -1582,6 +1582,7 @@ func build(p_gen: LandGenerator) -> void:
 	_site_shapes.clear()
 	_shore_cache.clear()
 	_yard_cache.clear()
+	_yard_scans.clear()
 	_yard_fits.clear()
 	ruins.clear() # (their nodes went with the children)
 	if hearth_cell < 0:
@@ -2959,61 +2960,146 @@ func _fits_yard(c: Cell, area: PackedVector2Array, p: Vector2, sc: float, yaw: f
 ## []. `at` (a slot or a peg, e.g. one tested with the fishers hut) is
 ## searched round first; with `search` off only round it, else on along the
 ## whole cell. Prefers the bank toward the camera (+z), then the most water.
-## Cached per cell, `at` and what stands (the zone ring asks again and again).
+## Cached per cell, `at` and what stands near. Takes some 70 ms: BuildSpots
+## has it worked out ahead in slices (yard_ready).
 func _yard_spot(c: Cell, area: PackedVector2Array, sc: float, placed: Array, at := Vector3.INF,
 		search := true) -> Array:
-	var key := [c.id, at, sc, placed.size(), search]
+	var dims := _yard_dims(sc)
+	# Only what stands about the cell counts (a building elsewhere does not
+	# undo the search).
+	var box := Rect2(c.outline[0], Vector2.ZERO)
+	for v in c.outline:
+		box = box.expand(v)
+	if at != Vector3.INF:
+		box = box.expand(Vector2(at.x, at.y))
+	box = box.grow((dims[0] + dims[2] + absf(dims[3])) * 2.0)
+	var near := placed.filter(func(shape: PackedVector2Array) -> bool:
+		if shape.is_empty():
+			return false
+		var b := Rect2(shape[0], Vector2.ZERO)
+		for p in shape:
+			b = b.expand(p)
+		return b.intersects(box, true))
+	var key := [c.id, at, sc, hash(near), search]
 	if _yard_cache.has(key):
 		return _yard_cache[key]
-	var dims := _yard_dims(sc)
+	var scan: YardScan = _yard_scans.get(key)
+	if scan == null:
+		scan = YardScan.new()
+		scan.c = c
+		scan.area = area
+		scan.sc = sc
+		scan.near = near
+		scan.at = at
+		scan.search = search
+		scan.dims = dims
+		_yard_points(scan)
+		_yard_scans[key] = scan
+	if not _yard_scan(scan, _yard_deadline):
+		_yard_pending = true
+		return []
+	_yard_scans.erase(key)
+	_yard_cache[key] = scan.best
+	return scan.best
+
+
+## A boatyard spot's search under way (_yard_spot): the points to try, how
+## far it is, the best so far. `whole`: along the whole cell by now.
+class YardScan:
+	var c: Cell
+	var area: PackedVector2Array
+	var sc := 1.0
+	var near: Array = []
+	var at := Vector3.INF
+	var search := true
+	var dims: PackedFloat64Array
+	var points := PackedVector2Array()
+	var i := 0
+	var whole := false
 	var best := []
 	var best_s := -INF
+
+
+## The points round `at`, or (`whole`) all over the cell.
+func _yard_points(s: YardScan) -> void:
 	var step := gen.settings.cell_size * 0.04
-	var points: Array[Vector2] = []
-	if at != Vector3.INF:
-		var ap := Vector2(at.x, at.y)
-		var r := dims[2] + absf(dims[3])
+	s.points = PackedVector2Array()
+	s.i = 0
+	if not s.whole:
+		if s.at == Vector3.INF:
+			return
+		var ap := Vector2(s.at.x, s.at.y)
+		var r := s.dims[2] + absf(s.dims[3])
 		var n := ceili(r / step)
 		for ix in range(-n, n + 1):
 			for iy in range(-n, n + 1):
 				var q := ap + Vector2(ix, iy) * step
 				if q.distance_to(ap) <= r:
-					points.append(q)
-	for pass_i in 2:
-		for q in points:
+					s.points.append(q)
+		return
+	var lo := s.c.outline[0]
+	var hi := s.c.outline[0]
+	for v in s.c.outline:
+		lo = lo.min(v)
+		hi = hi.max(v)
+	var y := lo.y
+	while y <= hi.y:
+		var x := lo.x
+		while x <= hi.x:
+			if Geometry2D.is_point_in_polygon(Vector2(x, y), s.c.outline):
+				s.points.append(Vector2(x, y))
+			x += step
+		y += step
+
+
+## Goes on with search `s` till it is done (true) or past `deadline`
+## (Time.get_ticks_usec, false; 0: no limit).
+func _yard_scan(s: YardScan, deadline: int) -> bool:
+	while true:
+		while s.i < s.points.size():
+			if deadline > 0 and Time.get_ticks_usec() > deadline:
+				return false
+			var q := s.points[s.i]
+			s.i += 1
 			for k in 24:
 				var yaw := TAU * k / 24.0
-				var score := _fits_yard(c, area, q, sc, yaw, placed, dims)
+				var score := _fits_yard(s.c, s.area, q, s.sc, yaw, s.near, s.dims)
 				if score < 0.0:
 					continue
 				score += 0.6 * cos(yaw)
-				if at != Vector3.INF and pass_i == 0:
-					score -= q.distance_to(Vector2(at.x, at.y)) / (dims[2] + absf(dims[3]))
-				if score > best_s:
-					best_s = score
-					best = [q, yaw, _shape(BOATYARD, q, sc, yaw, 0.35)]
-		if not best.is_empty() or not search:
-			break
-		# Nothing round `at`: the whole cell.
-		points.clear()
-		var lo := c.outline[0]
-		var hi := c.outline[0]
-		for v in c.outline:
-			lo = lo.min(v)
-			hi = hi.max(v)
-		var y := lo.y
-		while y <= hi.y:
-			var x := lo.x
-			while x <= hi.x:
-				if Geometry2D.is_point_in_polygon(Vector2(x, y), c.outline):
-					points.append(Vector2(x, y))
-				x += step
-			y += step
-	_yard_cache[key] = best
-	return best
+				if s.at != Vector3.INF and not s.whole:
+					score -= q.distance_to(Vector2(s.at.x, s.at.y)) / (s.dims[2] + absf(s.dims[3]))
+				if score > s.best_s:
+					s.best_s = score
+					s.best = [q, yaw, _shape(BOATYARD, q, s.sc, yaw, 0.35)]
+		if s.whole or not s.best.is_empty() or not s.search:
+			return true
+		s.whole = true # (nothing round `at`: the whole cell)
+		_yard_points(s)
+	return true
+
+
+## Works out whether a boatyard fits cell `c` and its peg `at` till
+## `deadline`: true once both answers are at hand (Zones.options_at asks
+## them), false if time ran out - it goes on from there next call.
+func yard_ready(c: Cell, at: Vector3, deadline: int) -> bool:
+	_yard_deadline = deadline
+	_yard_pending = false
+	fits_yard_on_shore(c)
+	if not _yard_pending:
+		fits_at(c.id, "boatyard", at)
+	_yard_deadline = 0
+	var done := not _yard_pending
+	_yard_pending = false
+	return done
 
 
 var _yard_cache := {}
+## Searches under way, by the cache's key; the time limit while yard_ready
+## asks (0: none), and whether it ran out.
+var _yard_scans := {}
+var _yard_deadline := 0
+var _yard_pending := false
 
 
 ## The boatyard fits on cell c's shore (its next slot, else anywhere along the
@@ -3022,7 +3108,10 @@ var _yard_cache := {}
 func fits_yard_on_shore(c: Cell) -> bool:
 	var key := Vector2i(c.id, c.buildings.size())
 	if not _yard_fits.has(key):
-		_yard_fits[key] = not _site_spot(c.id, "boatyard").is_empty()
+		var fits := not _site_spot(c.id, "boatyard").is_empty()
+		if _yard_pending: # (out of time: not known yet)
+			return false
+		_yard_fits[key] = fits
 	return _yard_fits[key]
 
 

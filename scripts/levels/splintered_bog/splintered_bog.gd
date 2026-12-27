@@ -17,7 +17,6 @@ const OPENING := preload("res://scripts/levels/splintered_bog/opening.gd")
 const NIGHT_PACK := preload("res://scripts/levels/splintered_bog/night_pack.gd")
 const CIRCLE := preload("res://scripts/levels/splintered_bog/circle_refuge.gd")
 ## Campfires he has built out in the wild, kept burning by night.
-const FORWARD_FIRES := preload("res://scripts/core/village/forward_fires.gd")
 const STORY_ARGS := ["beat", "autotalk", "fast", "film", "nofow", "dream"]
 
 var opening: OPENING
@@ -69,10 +68,6 @@ func _frame_start() -> void:
 
 func _level_ready() -> void:
 	super()
-	var fires := FORWARD_FIRES.new()
-	fires.name = "ForwardFires"
-	add_child(fires)
-	fires.setup.call_deferred(self) # (after the circle's rows in the panel)
 	_clear_tails()
 	map.generated.connect(func(_s: Dictionary) -> void: _clear_tails())
 	circle = CIRCLE.new()

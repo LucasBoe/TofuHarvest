@@ -24,8 +24,8 @@ extends Node
 ##   3. The forge (goal FORGE_KEY): the morning after they came Ulf asks for
 ##      one. A Bog Pit for mud (the forge takes 10, the village starts with
 ##      8; none while the store has the mud: then the pit comes after the
-##      forge, for the ore), the forge itself (the ring's buttons for both framed in gold:
-##      ZoneRing.highlight); then the pit switched to bog ore (its panel's
+##      forge, for the ore), the forge itself (the bar's buttons for both framed in gold:
+##      BuildBar.highlight); then the pit switched to bog ore (its panel's
 ##      choice: a click lesson the first time, ORE_LESSON) and the first tool
 ##      forged. Ulf shouts as the forge burns and again at the first tool:
 ##      the tool shortage is over.
@@ -35,7 +35,7 @@ extends Node
 ##      night. The view goes over to its smoke trail, labelled (CAMP_KEY,
 ##      until the camp falls quiet); camp_known: the attack (Assault) begins.
 ## The beats wait for one another through LevelTalk.take_floor; the quests'
-## goals, hints and the ring's gold frames are each their own (owner keys).
+## goals, hints and the bar's gold frames are each their own (owner keys).
 
 const EVERY := 0.25
 
@@ -96,8 +96,8 @@ const KIN_GOAL := "Bring %s home"
 const KIN_RIDE := "Ride to the reed folk"
 const KIN_BEDS := "Free beds %d/%d"
 const KIN_LEAD := "Lead them home"
-const KIN_HINT := "A hut has 6 beds: [LMB] a free peg"
-const KIN_REED_HINT := "The hut needs reed: [LMB] a Reedcamp by the water"
+const KIN_HINT := "A hut has 6 beds: [LMB] anyone [SEP] [KEY:B] Hut [SEP] [LMB] a free peg"
+const KIN_REED_HINT := "The hut needs reed: [LMB] the carpenter [SEP] [KEY:B] Reedcamp [SEP] [LMB] a peg by the water"
 const KIN_WAIT_HINT := "[RMB] Wait for them: they follow on foot"
 const KIN_OFF := 3.5
 const KIN_TURN := -1.2
@@ -120,9 +120,9 @@ const MUD_STEP := "Mud for the forge %d/%d"
 const FORGE_STEP := "The forge"
 const ORE_STEP := "The pit digs bog ore"
 const TOOL_STEP := "A tool forged"
-const PIT_HINT := "[LMB] A peg in the swamp: a Bog Pit"
-const PIT_ORE_HINT := "[LMB] A peg by the red water: a Bog Pit"
-const FORGE_HINT := "[LMB] A free peg: the forge"
+const PIT_HINT := "[LMB] The carpenter [SEP] [KEY:B] Bog Pit [SEP] [LMB] a peg in the swamp"
+const PIT_ORE_HINT := "[LMB] The carpenter [SEP] [KEY:B] Bog Pit [SEP] [LMB] a peg by the red water"
+const FORGE_HINT := "[LMB] The smith [SEP] [KEY:B] Forge [SEP] [LMB] a free peg"
 const MUD_HINT := "[LMB] The Bog Pit · then: Mud"
 const ORE_HINT := "[LMB] The Bog Pit · then: Bog ore"
 const ORE_LESSON := "bog_ore"
@@ -699,7 +699,7 @@ func _forge_word() -> void:
 ## How the forge stands: pit (a standing bog pit, one digging ore first),
 ## pit_site, forge, forge_site, mud (for it, counted to its need), ore (a
 ## pit digs it), ore_now (the forge stands: switch the pit), lines (the
-## goal's), wanted (the ring's gold frames), hint, done.
+## goal's), wanted (the bar's gold frames), hint, done.
 func _forge_state() -> Dictionary:
 	var vg := story.map.villagers()
 	var c := story.level.construction
@@ -992,8 +992,8 @@ func _hint(owner: String, text: String) -> void:
 		story.hud.hint(text, owner)
 
 
-## The ring's buttons quest `owner` wants framed in gold now (all of this
-## story's quests together: ZoneRing.highlight).
+## The bar's buttons quest `owner` wants framed in gold now (all of this
+## story's quests together: BuildBar.highlight).
 func _want(owner: String, ids: Array) -> void:
 	var now := PackedStringArray(ids)
 	if _wants.get(owner, PackedStringArray()) == now:
@@ -1004,9 +1004,9 @@ func _want(owner: String, ids: Array) -> void:
 		for id: String in _wants[o]:
 			if not all.has(id):
 				all.append(id)
-	var ring := (story.level.world_input as MapControls).zone_ring
-	if ring:
-		ring.highlight = all
+	var bar := (story.level.world_input as MapControls).build_bar
+	if bar:
+		bar.highlight = all
 
 
 ## The way's length (m).

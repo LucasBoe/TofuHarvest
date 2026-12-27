@@ -63,6 +63,8 @@ const SURE_FOR := 4.0
 var map: Land
 var construction: Construction
 var storage: Storage
+## Calls a site off (Zones.cancel_site).
+var zones: Zones
 ## The camera (the title clicked: it centres on the building) and the view
 ## (what a hovered row stands for is outlined in the world); unset: neither.
 var rig: CameraController
@@ -186,8 +188,8 @@ func _ready() -> void:
 			String(spec.tip),
 			_boat_state.bind(kind), _queue_boat.bind(kind))
 	for a: Array in ARMS:
-		var icon: Texture2D = {"spear": ZoneRing.spears_icon(), "shield": ZoneRing.shield_icon(),
-			"axe": ZoneRing.axe_icon(), "bow": ZoneRing.bow_icon()}[a[0]]
+		var icon: Texture2D = {"spear": BuildBar.spears_icon(), "shield": BuildBar.shield_icon(),
+			"axe": BuildBar.axe_icon(), "bow": BuildBar.bow_icon()}[a[0]]
 		_qrows["arm:" + a[0]] = _queue_row(icon, a[1], _arm_cost(a[0]), a[3],
 			_training_state.bind(a[0]), _queue_training.bind(a[0]))
 	_ghost = StandardMaterial3D.new()
@@ -391,10 +393,14 @@ func _site_spec(out: Array, site: Dictionary) -> void:
 		out.append(["status", "%d %s to fell before building starts." % [t, "tree" if t == 1 else "trees"]])
 	elif site.get("kept", false) or mends:
 		pass # (a story's own crew builds it, or the helpers mend a breach: no carpenter is waited for)
-	elif v.carpenter_count() == 0:
+	elif site.trade == "carpenter" and v.carpenter_count() == 0:
 		out.append(["warn", "No carpenter left: nobody builds"])
+	elif not site.trade in ["carpenter", Buildings.ANYONE] and not v.has_master(site.trade):
+		out.append(["warn", "Needs a %s to build it" % Buildings.craft_name(site.trade).to_lower()])
 	else:
 		out.append(["status", SiteLabels.status(site, map.town_of(_building)) + "."])
+	if zones != null and not mends and not Zones.is_palisade(_building.def_id) and not _building.has_meta(Zones.NO_CANCEL):
+		out.append(["action", "Building site", "Call off", "What lies here goes back into the store.", true, "call_off"])
 
 
 ## Being taken down (Construction.take_down): the units off it, what still
@@ -1490,6 +1496,11 @@ func _seat_action(what: String) -> void:
 			map.folk_at(_building).queue_apprentice(_building)
 		"stop", "resume":
 			map.folk_at(_building).set_stopped(_building, what == "stop")
+		"call_off":
+			var b := _building
+			map.set_selected_building(null)
+			zones.cancel_site(b)
+			return
 		"first":
 			construction.put_first(_building)
 		_:

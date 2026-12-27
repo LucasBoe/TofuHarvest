@@ -756,7 +756,7 @@ static func _text_width(label: Label, text: String) -> float:
 		label.get_theme_font_size("font_size")).x
 
 
-## Goods missing for what the player looks at (the build ring): each blinks
+## Goods missing for what the player looks at (the build bar): each blinks
 ## red, icon and amount, MISSING_BLINKS times.
 const MISSING_BLINKS := 3
 const MISSING_TINT := Color(1.0, 0.3, 0.25)

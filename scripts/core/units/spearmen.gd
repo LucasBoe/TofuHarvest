@@ -3397,6 +3397,8 @@ func describe(index: int) -> Dictionary:
 		text = "Breaking down %s." % ("a palisade" if s.work.building == null or s.work.through.is_finite() else "a building")
 	elif s.state in [St.CHASE, St.STAB]:
 		text = "Shooting at a monster!" if s.archer else "Going for a diving monster with his %s!" % {"shield": "sword", "axe": "axe"}.get(s.arm, "spear")
+	elif s.task_tag == SoldierBuilders.TAG and not s.task.is_empty():
+		text = "Building where you told him to."
 	elif _camp_trainer(s):
 		if not _training(s):
 			text = "On his way to the training camp, to train %s." % ARM_PLURAL.get(s.arm, "men")

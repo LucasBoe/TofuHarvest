@@ -3,12 +3,12 @@ extends PlayerControls
 ## The core game's controls (Chapter1, chapter_1.gd): the player's, as on every
 ## map (PlayerControls), plus the settlement's units, buildings and orders:
 ##
-##   Left click (no drag) on the ground: open the building ring on any
-##      eligible cell (the player and spearmen stay selected); where no
-##      ring opens, the click lets go of everyone
-##   Hover: free building spots near the cursor show   Alt: show them all
-##      (on the outlined peg the cursor is a mallet: a left click builds)
-##   Road tool (B, chapter_1.gd): click to start, click to build, Shift+click
+##   Build bar (B, BuildBar): a building picked there is placed with a left
+##      click on one of its pegs (Shift: another after it); Esc or a right
+##      click puts it back. Soldiers selected meanwhile build it, if it is
+##      one of theirs
+##   Left click (no drag) on the bare ground: lets go of everyone
+##   Road tool (Shift+B, chapter_1.gd): click to start, click to build, Shift+click
 ##      removes, Esc / right click cancels
 ##   Esc: close / cancel / deselect, else the pause menu
 ##   Left click the player / Space: select him (Space also follows him,
@@ -38,14 +38,11 @@ extends PlayerControls
 ## Every kind of unit that can be hovered and picked.
 const UNIT_KINDS := ["spearman", "villager", "player", "story", "outlaw"]
 ## A click on the ground this near (m) a story's own building peg opens
-## the ring there (Zones.story_spots), even across a cell's edge.
+## takes it (Zones.story_spots), even across a cell's edge.
 const STORY_SPOT_REACH := 3.0
 ## A unit counts as under the cursor this far (window pixels) outside its
 ## sprite's frame - the small figures are easy to miss.
 const PICK_SLACK := UnitPicking.SLACK
-## The building peg is under the cursor this far (window pixels) outside
-## its post: the mallet shows (_on_peg). The posts are thin.
-const PEG_SLACK := 8.0
 ## A fallen one counts as under the cursor this near (px).
 const FALLEN_SLACK := 3.0
 ## How high over a fallen villager (lying) "[RMB] Pick up" floats (m).
@@ -55,9 +52,11 @@ const STORY_CURSOR := &"hand"
 
 var map: Land
 var zones: Zones
-## Ghost markers on the free building spots (near the cursor; all with Alt).
+## Ghost markers on the spots that take the building being placed.
 var spots: BuildSpots
-var zone_ring: ZoneRing
+var build_bar: BuildBar
+## Soldiers putting up what they were told to.
+var soldier_builders: SoldierBuilders
 var storage: Storage
 ## A click on a storage rides the player there; a bubble lists what it holds.
 var storage_visit: StorageVisit
@@ -72,7 +71,7 @@ var finds: Node
 ## none): find_at(screen_pos), take_at(screen_pos).
 var circle: Node
 ## The selection box (left-drag), on the level's HUD (screen pixels, like
-## the mouse), under the UI layer and its ring.
+## the mouse), under the UI layer.
 var box: SelectionBox
 ## A story's own right-click targets (RoadHome: the burning ruins):
 ## story_target(screen_pos) -> what is there, or null; a right click on one
@@ -103,7 +102,7 @@ var village_ours := true
 var story_units: Callable
 var story_command: Callable
 var story_selected: Array[int] = []
-## Dev (--spots=all): show every spot without holding Alt.
+## Dev (--spots=all): show every spot, whatever goes there.
 var all_spots := false
 ## The boat cursor's last answer (_boat_cursor): [key, kind] - a water path
 ## is not looked for again until the cursor or the boat moves on a step.
@@ -115,10 +114,7 @@ var hover_unit := {}
 var lord: LordStrike
 ## The outlaws (a level that has them: Chapter1), null if none.
 var outlaws: Outlaws
-## Cell the ring is open on, and its spot peg (BuildSpots.NONE: the cell).
-var ring_cell := -1
-var ring_spot := BuildSpots.NONE
-## Building for the settlement: the ring, the spot pegs and the road tool
+## Building for the settlement: the build bar, its pegs and the road tool
 ## (off on a journey, with no village about to build for).
 var settle := true
 ## Input prompts over the land (WorldPrompts; ours, made on first use).
@@ -130,14 +126,13 @@ var groups: ControlGroups
 var site_tags: SiteLabels
 
 
-## The world's parts these controls work on (after setup); the selection
-## box goes on the ring's layer, just under it.
-func setup_world(p_map: Land, p_zones: Zones, p_spots: BuildSpots, p_zone_ring: ZoneRing,
+## The world's parts these controls work on (after setup).
+func setup_world(p_map: Land, p_zones: Zones, p_spots: BuildSpots, p_build_bar: BuildBar,
 		p_storage: Storage, p_storage_visit: StorageVisit) -> void:
 	map = p_map
 	zones = p_zones
 	spots = p_spots
-	zone_ring = p_zone_ring
+	build_bar = p_build_bar
 	storage = p_storage
 	storage_visit = p_storage_visit
 	lord = LordStrike.new()
@@ -153,30 +148,29 @@ func setup_world(p_map: Land, p_zones: Zones, p_spots: BuildSpots, p_zone_ring: 
 	box.name = "SelectionBox"
 	box.grid = rig.view_scale
 	(get_parent() as Level).hud.add_child(box)
-	zone_ring.hovered.connect(func(b: String) -> void: zones.preview(ring_cell, b, ring_spot))
-	zone_ring.picked.connect(func(b: String) -> void:
-		zones.plan(ring_cell, b, ring_spot)
-		if b != "" and not Zones.is_palisade(b):
-			spots.consume(ring_spot) # the site's flag grows out of it
-		sound.emit("builder_placing"))
-	zone_ring.closed.connect(func() -> void:
-		zones.active = false
-		zones.preview(-1, "")
-		ring_cell = -1
-		ring_spot = BuildSpots.NONE
-		spots.chosen = BuildSpots.NONE)
+	soldier_builders = SoldierBuilders.new()
+	soldier_builders.name = "SoldierBuilders"
+	add_child(soldier_builders)
+	soldier_builders.setup(map)
+	build_bar.allowed = func() -> bool: return settle and enabled and not map.road_tool
+	build_bar.person = builder_picked
+	build_bar.picked.connect(func(b: String) -> void:
+		start_placing(b)
+		sound.emit("plop_high"))
 
 
 func _process(delta: float) -> void:
 	if map == null:
 		return
 	super._process(delta)
-	spots.show_all = all_spots or (Input.is_physical_key_pressed(KEY_ALT) and not DevConsole.is_open())
-	spots.suppressed = zone_ring.is_open() or map.road_tool or _mouse_over_ui \
-		or not settle
-	# (Over a unit - or beside the player, off the pegs - a click takes it,
-	# not a peg: the pegs stay up, without the focus outline.)
-	spots.unit_hovered = not hover_unit.is_empty()
+	zones.soldiers = not _crew_men.is_empty() if placing() else builder_picked().get("soldiers", false)
+	build_bar.soldiers = zones.soldiers
+	if placing() and (not settle or map.road_tool or not enabled):
+		stop_placing()
+	spots.show_all = all_spots or placing()
+	spots.suppressed = map.road_tool or _mouse_over_ui or not settle
+	if placing():
+		_show_placing()
 	_carry_prompt()
 	_climb_prompt()
 	_ram_prompt()
@@ -186,13 +180,17 @@ func _process(delta: float) -> void:
 ## cursor): the spearmen guard someone or something there, or attack a
 ## nest; the player carries a fallen villager home (the hand), looks into a
 ## storage, rides up to the hamlet's talker, or rides there (walk) - else
-## the plain arrow (over him, off the ground, with the road tool out or the
-## ring open). One left-click action shows
-## too: on a building peg the mallet (the ring opens there), striking while
-## the button is down.
+## the plain arrow (over him, off the ground, with the road tool out). While
+## a building is placed: the mallet where a click puts it, striking while the
+## button is down.
 func _cursor_at(pos: Vector2) -> StringName:
-	if map == null or map.road_tool or zone_ring.is_open():
+	if map == null or map.road_tool:
 		return &"pointer"
+	if placing():
+		var t := _try_at(pos)
+		if t.is_empty() or not t[2].ok:
+			return &"pointer"
+		return &"build_down" if _lmb_down.x >= 0.0 else &"build"
 	if not _fallen_at(pos).is_empty():
 		return &"hand"
 	if _enemy_at(pos) != null:
@@ -209,8 +207,6 @@ func _cursor_at(pos: Vector2) -> StringName:
 	var target := _charge_at(pos)
 	if target != null:
 		return &"attack" if target is Nests.Nest else &"guard"
-	if _on_peg(pos):
-		return &"build_down" if _lmb_down.x >= 0.0 else &"build"
 	var boat_kind := _boat_cursor(pos)
 	if boat_kind != &"":
 		return boat_kind
@@ -273,7 +269,7 @@ func recall_group(n: int) -> void:
 		return
 	if groups.twice(n):
 		groups.look(n)
-	close_ring()
+	close_bar()
 	map.set_selected_building(null)
 	map.drop_worker()
 	story_selected.clear()
@@ -304,12 +300,15 @@ func _let_go_outlaw() -> void:
 		outlaws.select(-1)
 
 
-## Esc closes the ring, cancels the road (then puts the tool away), lets go
+## Esc puts back the building being placed, shuts the build bar, cancels the
+## road (then puts the tool away), lets go
 ## of the player and spearmen, the villager, the building or cell - else
 ## opens the pause menu.
 func _escape() -> void:
-	if zone_ring.is_open():
-		close_ring()
+	if placing():
+		stop_placing()
+	elif build_bar.is_open():
+		close_bar()
 	elif map.road_tool and map.road_drawing():
 		map.road_cancel()
 	elif map.road_tool:
@@ -338,8 +337,8 @@ func _mouse_moved(pos: Vector2) -> void:
 	else:
 		# Units first, then buildings: hovering one also hovers the cell
 		# it stands in.
-		hover_unit = _fallen_or_unit(pos)
-		var b := pick_building(pos) if hover_unit.is_empty() and not _dragging else null
+		hover_unit = {} if placing() else _fallen_or_unit(pos)
+		var b := pick_building(pos) if hover_unit.is_empty() and not _dragging and not placing() else null
 		map.set_hovered_building(b)
 		map.set_hovered(map.cells[b.cell_id] if b else _cell_at(hit))
 
@@ -350,22 +349,22 @@ var _clicked_man: Spearmen.Spearman
 var _double := false
 
 
-## A left press beside the open ring only closes it; with the road tool it
-## builds (Shift: removes).
+## With the road tool a left press builds (Shift: removes).
 func _left_pressed(mb: InputEventMouseButton) -> bool:
 	_double = mb.double_click
-	if zone_ring.is_open():
-		close_ring()
-		return true
 	if map.road_tool:
 		map.road_click(mb.shift_pressed)
 		return true
 	return false
 
 
-## With the road tool a right press cancels the road being drawn (and gives
-## no orders).
+## With the road tool a right press cancels the road being drawn, while a
+## building is placed it puts that back (and gives no orders).
 func _right_pressed(_mb: InputEventMouseButton) -> bool:
+	if placing():
+		stop_placing()
+		sound.emit("plop_high")
+		return true
 	if not map.road_tool:
 		return false
 	if map.road_drawing():
@@ -374,19 +373,27 @@ func _right_pressed(_mb: InputEventMouseButton) -> bool:
 
 
 func _left_drag(from: Vector2, to: Vector2) -> void:
+	if placing():
+		return
 	box.show_box(from, to)
 
 
-func _left_drag_end(_from: Vector2, _to: Vector2, shift: bool) -> void:
+func _left_drag_end(_from: Vector2, to: Vector2, shift: bool) -> void:
+	if placing(): # (a click, the hand slipped)
+		_place_click(to, shift)
+		return
 	_finish_box(shift)
 
 
 ## Left click (released close to where it was pressed): the player, a
 ## spearman or a villager is selected (Shift+click: the player or a spearman
-## joins or leaves the selection), else a building. On the ground the
-## building ring opens - the player and the spearmen stay selected - else
-## the cell is selected and everyone let go of.
+## joins or leaves the selection), else a building. On the ground
+## the cell is selected and everyone let go of. While a building is placed:
+## it goes there (_place_click).
 func _left_click(pos: Vector2, shift: bool) -> void:
+	if placing():
+		_place_click(pos, shift)
+		return
 	var sp := map.spearmen()
 	# The second click on a man: all of his kind (he may have walked on from
 	# under the cursor since the first).
@@ -397,16 +404,14 @@ func _left_click(pos: Vector2, shift: bool) -> void:
 		sp.select_many(sp.of_arm(twice.arm, twice), shift)
 		sound.emit("plop_high")
 		return
-	# Units first: they stand in front of buildings and ground - but right
-	# on a building peg's post, the peg (_peg_at).
-	var on_peg := _peg_at(pos)
-	var u := {} if on_peg else pick_unit(pos)
-	var b := pick_building(pos) if u.is_empty() and not on_peg else null
-	if b == null and u.is_empty() and not on_peg and village_ours and site_tags != null:
+	# Units first: they stand in front of buildings and ground.
+	var u := pick_unit(pos)
+	var b := pick_building(pos) if u.is_empty() else null
+	if b == null and u.is_empty() and village_ours and site_tags != null:
 		b = site_tags.site_at(pos) # (a palisade's site has no building to click)
 	# A transport boat (Boats.CAPTAINED) under the cursor, units and
 	# buildings first: it is selected alone.
-	var fleet := _boats_at(pos) if u.is_empty() and b == null and not on_peg else null
+	var fleet := _boats_at(pos) if u.is_empty() and b == null else null
 	var bt: Boats.Boat = fleet.pick(pos, rig.camera) if fleet else null
 	if bt != null:
 		_let_go_outlaw()
@@ -424,7 +429,7 @@ func _left_click(pos: Vector2, shift: bool) -> void:
 	for f in map.folks():
 		if f.boats:
 			f.boats.select(null)
-	if u.is_empty() and b == null and not on_peg:
+	if u.is_empty() and b == null:
 		u = _near_player(pos) # (a miss beside him: he was meant)
 	if u.get("kind", "") != "outlaw":
 		_let_go_outlaw()
@@ -432,12 +437,10 @@ func _left_click(pos: Vector2, shift: bool) -> void:
 		map.drop_worker()
 		story_selected.clear()
 		map.set_selected(_pick(pos))
-		if not (settle and _zone_click(pos)): # (the ring plops itself)
-			sound.emit("plop_high")
-			# A click on nothing lets go of the lord and the spearmen too -
-			# not one that opened the ring (orders may follow the build).
-			player.selected = false
-			map.spearmen().select(-1)
+		sound.emit("plop_high")
+		# A click on nothing lets go of the lord and the spearmen too.
+		player.selected = false
+		map.spearmen().select(-1)
 		return
 	sound.emit("plop_high")
 	match u.get("kind", ""):
@@ -505,7 +508,6 @@ func _left_click(pos: Vector2, shift: bool) -> void:
 ## player rides there (ride_click). Spearmen selected with him, given
 ## nothing to guard, escort him; without him, they go there (_send_click).
 func _right_click(pos: Vector2, shift: bool) -> void:
-	close_ring()
 	if _boat_click(pos) or _trip_click(pos):
 		return
 	if not _fallen_at(pos).is_empty(): # (before the beasts round them)
@@ -983,51 +985,6 @@ func in_box(s: Sprite3D, r: Rect2) -> bool:
 	return UnitPicking.in_box(s, r, rig.camera)
 
 
-## Whether screen point `p` is on the outlined building peg (BuildSpots.focus:
-## the one a left click opens the ring on), within PEG_SLACK window pixels -
-## and a left click there would take it, not a unit or a building. (Beside
-## the player, off any unit, the peg wins: _peg_at.)
-func _on_peg(p: Vector2) -> bool:
-	var peg := spots.focus_node() if spots else null
-	if peg == null or not hover_unit.is_empty():
-		return false
-	return _peg_has(peg.global_position, p) and pick_building(p) == null
-
-
-## Whether screen point `p` is on the post of the peg a left click there
-## would take (the nearest spot in the cell under it), outlined yet or not:
-## then the click takes the peg - not a figure whose frame reaches over it,
-## nor the player beside it (_near_player).
-func _peg_at(p: Vector2) -> bool:
-	if spots == null or spots.suppressed or not settle:
-		return false
-	var hit: Variant = ground_at(p)
-	if hit == null:
-		return false
-	var h := hit as Vector3
-	var s := spots.spot_near(Vector2(h.x, h.z))
-	if s == BuildSpots.NONE:
-		return false
-	var at := Vector2(s.x, s.y)
-	var mid := Vector3(at.x, map.generator.surface_at(at) + BuildSpots.PEG_SIZE.y * 0.5, at.y)
-	return _peg_has(mid, p)
-
-
-## Whether screen point `p` is on a peg standing with its middle at `mid`
-## (within PEG_SLACK window pixels: the posts are thin).
-func _peg_has(mid: Vector3, p: Vector2) -> bool:
-	var cam := rig.camera
-	if cam.is_position_behind(mid):
-		return false
-	var per_unit := cam.get_viewport().get_visible_rect().size.y / maxf(cam.size, 0.01)
-	var up := Vector3.UP * BuildSpots.PEG_SIZE.y * 0.5
-	var top := cam.unproject_position(mid + up)
-	var foot := cam.unproject_position(mid - up)
-	var half_w := BuildSpots.PEG_SIZE.x * 0.5 * per_unit
-	var r := Rect2(minf(top.x, foot.x) - half_w, minf(top.y, foot.y), absf(top.x - foot.x) + half_w * 2.0, absf(top.y - foot.y))
-	return r.grow(PEG_SLACK).has_point(p)
-
-
 ## The player as a picked unit ({kind, index, sprite}) if screen point `p`
 ## is near him (PLAYER_NEAR_PX), else empty. For clicks that hit nothing.
 func _near_player(p: Vector2) -> Dictionary:
@@ -1088,15 +1045,12 @@ func units_of(kinds: Array) -> Array[Dictionary]:
 ## a box is dragged, the spearmen and player in it).
 func _update_outlines() -> void:
 	var sp := map.spearmen()
-	if _mouse_over_ui or map.road_tool or _dragging or zone_ring.is_open():
+	if _mouse_over_ui or map.road_tool or _dragging or placing():
 		hover_unit = {}
 	else:
 		# (Units walk under a still cursor too.)
-		# (Right on a peg's post the peg wins: a figure's frame is bigger
-		# than the figure, the post is thin.)
-		var on_peg := _peg_at(_mouse_pos)
-		hover_unit = {} if on_peg else _fallen_or_unit(_mouse_pos)
-		if hover_unit.is_empty() and map.hovered_building == null and not on_peg:
+		hover_unit = _fallen_or_unit(_mouse_pos)
+		if hover_unit.is_empty() and map.hovered_building == null:
 			hover_unit = _near_player(_mouse_pos) # (what a click there takes)
 		if not hover_unit.is_empty() and map.hovered_building:
 			map.set_hovered_building(null)
@@ -1137,7 +1091,7 @@ func _update_outlines() -> void:
 		if boats == null:
 			continue
 		var over := hover_unit.is_empty() and map.hovered_building == null and not _mouse_over_ui \
-			and not _dragging and not zone_ring.is_open() and not map.road_tool
+			and not _dragging and not placing() and not map.road_tool
 		boats.set_hovered(boats.pick(_mouse_pos, rig.camera) if over else null)
 	_outline_fire()
 
@@ -1147,7 +1101,7 @@ func _update_outlines() -> void:
 ## a building, except with men selected: a right click sends them to the fire.
 func _outline_fire() -> void:
 	var fire: CentralFire = null
-	if story_target.is_valid() and not (_mouse_over_ui or _dragging or map.road_tool or zone_ring.is_open()) \
+	if story_target.is_valid() and not (_mouse_over_ui or _dragging or map.road_tool or placing()) \
 			and ((hover_unit.is_empty() and map.hovered_building == null)
 				or not map.spearmen().selection().is_empty() or not story_selected.is_empty()):
 		fire = _story_at(_mouse_pos) as CentralFire
@@ -1471,61 +1425,150 @@ func _pick(screen_pos: Vector2) -> Cell:
 	return map.pick(cam.project_ray_origin(screen_pos), cam.project_ray_normal(screen_pos))
 
 
-## Opens the building ring on cell `id`: on its spot peg `spot` (Vector3(x,
-## z, yaw), BuildSpots - the building goes exactly there), or, for a cell
-## without pegs, on its middle. False if there is nothing to build there.
-func open_ring(id: int, spot := BuildSpots.NONE) -> bool:
-	var opts := zones.options(id) if spot == BuildSpots.NONE else zones.options_at(id, spot)
-	if opts.is_empty():
-		return false
-	var c := map.cells[id]
-	ring_cell = id
-	ring_spot = spot
-	spots.chosen = spot
-	zones.active = true
-	var at := c.centroid if spot == BuildSpots.NONE else Vector2(spot.x, spot.y)
-	zone_ring.notes = {"gatherers": Villagers.forage_note(map.find_props, at, map.generator.settings.cell_size)}
-	var town := zones.town()
-	zone_ring.hand_built = Construction.HAND_BUILT.filter(func(id: String) -> bool:
-		return town != null and Construction.is_first_of(id, town.village.buildings, town.id))
-	zone_ring.open(Vector3(at.x, map.generator.surface_at(at), at.y), opts, c.terrain_name())
-	sound.emit("plop_high")
-	return true
+## A building is picked in the bar and waits for its place.
+func placing() -> bool:
+	return zones != null and zones.placing != ""
 
 
-func close_ring() -> void:
-	if zone_ring and zone_ring.is_open():
-		zone_ring.close()
+## Who is selected to build something (BuildBar.person): a villager, else the
+## soldiers; {} for nobody (the lord builds nothing himself).
+func builder_picked() -> Dictionary:
+	var folk := map.picked_folk()
+	var i := folk.selected_worker()
+	if i >= 0:
+		var trades := folk.trades_of(i)
+		if trades.is_empty():
+			return {}
+		var home: Settlement = map.settlements[0]
+		for t: Settlement in map.settlements:
+			if t.villagers == folk:
+				home = t
+		return {"key": str(folk.worker(i).get_instance_id()), "soldiers": false, "trades": trades, "town": home}
+	if map.spearmen().selection().is_empty():
+		return {}
+	return {"key": "soldiers", "soldiers": true, "trades": [], "town": (get_parent() as Level).get("shown_town")}
 
 
-## Left click (not a drag) on the ground: open the building ring immediately,
-## regardless of the lord's position - on the nearest spot peg in the cell
-## (the one outlined), else on the cell. False if it didn't open.
-func _zone_click(screen_pos: Vector2) -> bool:
-	close_ring()
-	var c := _pick(screen_pos)
-	if c == null:
-		return false
-	var hit: Variant = ground_at(screen_pos)
+## Picks building `b` to place ("": puts it back): its pegs show, the next
+## left click on one orders it.
+func start_placing(b: String) -> void:
+	zones.soldiers = builder_picked().get("soldiers", false)
+	zones.placing = b if b == "" or build_bar.reason_of(b) == "" or zones.people_reason(b) == "" else ""
+	_try_key = []
+	_crew_men.assign(map.spearmen().selection().map(map.spearmen().man) if zones.placing != "" and zones.soldiers else [])
+	zones.preview(-1, "")
+	spots.invalidate_asked()
+	build_bar.chosen = zones.placing
+
+
+func stop_placing() -> void:
+	if placing():
+		start_placing("")
+
+
+## The bar is shut (a story takes over).
+func close_bar() -> void:
+	if build_bar:
+		build_bar.close()
+	stop_placing()
+
+
+## Where a click at `pos` would put the building being placed: [cell, peg
+## (BuildSpots.NONE: anywhere in the cell), Zones.option_for's answer], [] off
+## the map.
+func _try_at(pos: Vector2) -> Array:
+	var c := _pick(pos)
+	var hit: Variant = ground_at(pos)
+	if c == null or hit == null:
+		return []
+	var b := zones.placing
+	var p := Vector2((hit as Vector3).x, (hit as Vector3).z)
 	var spot := BuildSpots.NONE
-	if hit != null:
-		var hp := hit as Vector3
+	if not Zones.is_palisade(b):
 		# A story's own peg near the click wins, whatever cell it is in
-		# (RoadHome: a click on the old workshop's ruin).
+		# (RoadHome: a click on the old workshop's ruin; the bridge's).
 		var near := STORY_SPOT_REACH
-		for s: Vector3 in zones.story_spots:
-			var d := Vector2(s.x, s.y).distance_to(Vector2(hp.x, hp.z))
-			if zones.story_building != "" and d < near:
+		for s: Vector3 in Array(zones.story_spots) + zones.extra_spots.keys():
+			var d := Vector2(s.x, s.y).distance_to(p)
+			if d < near and (zones.extra_at(s) == b or (zones.extra_at(s) == "" and zones.story_building == b)):
 				near = d
 				spot = s
-		for s: Vector3 in zones.extra_spots: # (Smiths: the bridge's peg)
-			var d := Vector2(s.x, s.y).distance_to(Vector2(hp.x, hp.z))
-			if d < near:
-				near = d
-				spot = s
-		if spot != BuildSpots.NONE:
-			return open_ring(map.generator.cell_at(Vector2(spot.x, spot.y)), spot)
-		spot = spots.spot_near(Vector2(hp.x, hp.z))
-		if spot != BuildSpots.NONE and map.generator.cell_at(Vector2(spot.x, spot.y)) != c.id:
-			spot = BuildSpots.NONE # (the ray picked a neighbour)
-	return open_ring(c.id, spot)
+		if spot == BuildSpots.NONE:
+			spot = spots.spot_near(p)
+	var id := c.id if spot == BuildSpots.NONE else map.generator.cell_at(Vector2(spot.x, spot.y))
+	var key := [id, spot, b]
+	if _try_key != key:
+		_try_key = key
+		_try = [id, spot, zones.option_for(id, b, spot)]
+	return _try
+
+
+## The last place looked at (_try_at) and its answer.
+var _try_key := []
+var _try := []
+
+
+## While placing: the ground it would take marked, and the bar says what a
+## click does here, or why it can't go here.
+func _show_placing() -> void:
+	if _mouse_over_ui:
+		zones.preview(-1, "")
+		_shown_try = []
+		return
+	var t := _try_at(_mouse_pos)
+	if t == _shown_try:
+		return
+	_shown_try = t
+	if t.is_empty():
+		zones.preview(-1, "")
+		build_bar.tell("")
+		return
+	var o: Dictionary = t[2]
+	if not o.ok:
+		zones.preview(-1, "")
+		build_bar.tell(o.reason, true)
+		return
+	zones.preview(t[0], o.id, t[1])
+	var says := "Click to place it"
+	if o.id == Zones.PALISADE_OFF:
+		says = "Click to pull this one down"
+	elif zones.placing == Zones.PALISADE:
+		says = "Click: %d wood round this cell" % int((o.get("cost", {}) as Dictionary).get("wood", 0))
+	elif zones.placing == "gatherers":
+		var at := map.cells[t[0]].centroid if t[1] == BuildSpots.NONE else Vector2(t[1].x, t[1].y)
+		says = Villagers.forage_note(map.find_props, at, map.generator.settings.cell_size)
+	build_bar.tell(says)
+
+
+var _shown_try := []
+## The soldiers selected as the building was picked: they build it, if it is
+## one of theirs (SoldierBuilders).
+var _crew_men: Array[Spearmen.Spearman] = []
+
+
+## A left click while placing: the building is ordered there; with Shift
+## another of it can be placed right after, and palisades go on, cell by
+## cell. Where it can't go nothing happens (the bar says why).
+func _place_click(pos: Vector2, shift: bool) -> void:
+	var t := _try_at(pos)
+	if t.is_empty() or not t[2].ok:
+		_shown_try = []
+		_show_placing()
+		sound.emit("plop_high")
+		return
+	var b: String = t[2].id
+	var id: int = t[0]
+	var spot: Vector3 = t[1]
+	zones.take(id, spot)
+	var crew := _crew_men.filter(func(s: Spearmen.Spearman) -> bool: return map.spearmen().index_of(s) >= 0)
+	if crew.is_empty() or not Buildings.SOLDIERS_BUILD.has(b):
+		zones.plan(id, b, spot)
+	else:
+		soldier_builders.order(crew, zones.construction, func() -> void: zones.plan(id, b, spot))
+	if not Zones.is_palisade(b):
+		spots.consume(spot) # (the site's flag grows out of it)
+	sound.emit("builder_placing")
+	_try_key = []
+	_shown_try = []
+	if not shift and not Zones.is_palisade(b):
+		stop_placing()

@@ -34,10 +34,10 @@ const SPEARMAN := preload("res://sprites/characters/spearman_portrait.png")
 const ARMS := ["spear", "shield", "axe", "bow"]
 ## Each arm's icon over its card (the training camp's queue icons).
 static var ARM_ICON := {
-	"spear": ZoneRing.spears_icon(),
-	"shield": ZoneRing.shield_icon(),
-	"axe": ZoneRing.axe_icon(),
-	"bow": ZoneRing.bow_icon(),
+	"spear": BuildBar.spears_icon(),
+	"shield": BuildBar.shield_icon(),
+	"axe": BuildBar.axe_icon(),
+	"bow": BuildBar.bow_icon(),
 }
 const ARM_NAME := {"spear": ["spearman", "spearmen"], "shield": ["shield-bearer", "shield-bearers"],
 	"axe": ["axeman", "axemen"], "bow": ["archer", "archers"]}

@@ -62,10 +62,11 @@ extends Level
 
 var day_night: DayNightCycle
 ## The season and weather picked in the settings: looks only.
+const FORWARD_FIRES := preload("res://scripts/core/village/forward_fires.gd")
 const SEASON_LOOK := preload("res://scripts/core/weather/season_look.gd")
 var season_look: SEASON_LOOK
 var zones: Zones
-var zone_ring: ZoneRing
+var build_bar: BuildBar
 ## Ghost markers on the free building spots (near the cursor; all with Alt).
 var spots: BuildSpots
 var construction: Construction
@@ -75,7 +76,7 @@ var storage: Storage
 var storage_visit: StorageVisit
 ## The neighbouring hamlet's folk (the one by the well has a word to say).
 var hamlet_folk: HamletFolk
-## The world's controls (Level.controls): units, buildings, the ring, roads.
+## The world's controls (Level.controls): units, buildings, the build bar, roads.
 var world_input: MapControls
 ## The chapter's story ("The Road Home"; null with --sandbox).
 var story: RoadHome
@@ -193,10 +194,10 @@ func _level_ready() -> void:
 			for bt: Boats.Boat in [boats.selected, boats.hovered]:
 				if bt and is_instance_valid(bt.node) and not t.any(func(e: Array) -> bool: return e[0] == bt.node):
 					t.append([bt.node, bt == boats.selected])
-		# The spot peg a left click would take (selected look: the ring's).
+		# The spot peg a left click would take .
 		var peg: Node3D = spots.focus_node() if spots else null
 		if peg:
-			t.append([peg, spots.chosen != BuildSpots.NONE, true]) # (no line at its foot)
+			t.append([peg, false, true]) # (no line at its foot)
 		pixel_view.set_outlines(t)
 	map.hovered_building_changed.connect(outline)
 	map.selected_building_changed.connect(outline)
@@ -341,9 +342,8 @@ func _level_ready() -> void:
 	_build_zones()
 	spots.focus_changed.connect(func() -> void:
 		outline.call(null)
-		# A building peg comes up under the cursor: a soft pop (not the one
-		# the ring stands open on).
-		if spots.focus != BuildSpots.NONE and spots.chosen == BuildSpots.NONE:
+		# A building peg comes up under the cursor: a soft pop.
+		if spots.focus != BuildSpots.NONE:
 			audio.play("plop_high", -9.0))
 	# Looking into a storage: its bubble on the HUD.
 	storage_visit = StorageVisit.new()
@@ -360,7 +360,7 @@ func _level_ready() -> void:
 	storage_visit.storage_near = func(p: Vector2) -> Storage: return map.town_near(p).storage
 	# Clicking an item in the lord's pack (under his portrait) puts it back.
 	(ui.get_node("PlayerPortrait") as PlayerPortrait).pack_item_clicked.connect(storage_visit.put_back)
-	world_input.setup_world(map, zones, spots, zone_ring, storage, storage_visit)
+	world_input.setup_world(map, zones, spots, build_bar, storage, storage_visit)
 	var tabs := ControlGroupTabs.new()
 	tabs.name = "ControlGroups"
 	tabs.groups = world_input.groups
@@ -379,6 +379,7 @@ func _level_ready() -> void:
 	details.map = map
 	details.construction = construction
 	details.storage = storage
+	details.zones = zones
 	details.rig = rig
 	details.pixel_view = pixel_view
 	ui.add_child(details)
@@ -444,6 +445,9 @@ func _level_ready() -> void:
 	guard.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	guard.position += Vector2(6, -6)
 	map.spearmen().selected_changed.connect(guard.show_worker)
+	# (The build menu opens from either.)
+	build_bar.attach(npc)
+	build_bar.attach(guard)
 	# The selected outlaw (same corner): who he is, what he does.
 	var foe := NpcDetails.new()
 	foe.name = "OutlawDetails"
@@ -1982,7 +1986,7 @@ func _join_command() -> void:
 			return PackedStringArray(["all", "refuge", "quarry", "watchtower"]) if i == 0 else PackedStringArray(), self)
 
 
-## Zone orders (Zones) and their ring menu on the HUD layer (its clicks:
+## Zone orders (Zones) and the build bar on the HUD layer (its clicks:
 ## MapControls).
 func _build_zones() -> void:
 	zones = Zones.new()
@@ -1990,14 +1994,15 @@ func _build_zones() -> void:
 	map.add_child(zones)
 	zones.setup(map.generator, map.grid_overlay(), map.village())
 	zones.villagers = map.villagers() # who could build (carpenters, crafts' masters); kept across maps
-	zones.palisades = map.palisades() if palisades_on() else null # (the ring offers them)
+	zones.palisades = map.palisades() if palisades_on() else null # (the bar offers them)
 	spots = BuildSpots.new()
 	spots.name = "Spots"
-	zone_ring = ZoneRing.new()
-	zone_ring.short_of.connect(func(goods: Array) -> void:
+	build_bar = BuildBar.new()
+	build_bar.short_of.connect(func(goods: Array) -> void:
 		if resource_bar:
 			resource_bar.flash_missing(goods))
-	zone_ring.name = "ZoneRing"
+	build_bar.name = "BuildBar"
+	build_bar.zones = zones
 	_each_town(wire_town)
 	construction = map.settlements[0].construction
 	storage = map.settlements[0].storage
@@ -2007,22 +2012,23 @@ func _build_zones() -> void:
 	spots.setup(zones)
 	spots.explored = map.fog_of_war().explored
 	map.generated.connect(func(_s: Dictionary) -> void:
-		world_input.close_ring()
+		world_input.close_bar()
 		construction.setup(map.village(), map.settlements[0])
 		storage.setup(map.village(), map.economy, map.generator, map.settlements[0])
 		# (The other places went with the old map: back to the home village's.)
 		zones.villagers = map.villagers()
 		zones.construction = construction
-		zone_ring.economy = map.economy
 		storage_visit.end()
 		storage_visit.home(storage)
 		zones.setup(map.generator, map.grid_overlay(), map.village())
 		spots.setup(zones))
 	map.town_joined.connect(func(_t: Settlement) -> void: spots.invalidate())
-	zones.chose.connect(func(t: Settlement) -> void: zone_ring.economy = t.economy)
-	zone_ring.camera = rig.camera
-	zone_ring.economy = map.economy
-	ui.add_child(zone_ring)
+	ui.add_child(build_bar)
+	# Small fires out in the wild, on every map (the user, 2026-12-27).
+	var small_fires := FORWARD_FIRES.new()
+	small_fires.name = "ForwardFires"
+	add_child(small_fires)
+	small_fires.setup.call_deferred(self) # (after the panels, and a level's own rows in them)
 	_join_command()
 
 
@@ -2287,8 +2293,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_V:
 			map.set_tree_mode((map.tree_mode() + 1) % Vegetation.TreeMode.size())
 		KEY_B:
-			if world_input.settle:
+			if world_input.settle and k.shift_pressed:
+				world_input.close_bar()
 				map.set_road_tool(not map.road_tool)
+			elif world_input.settle:
+				map.set_road_tool(false)
+				build_bar.toggle()
 		KEY_G:
 			map.set_overlay_visible(not map.overlay_visible())
 		KEY_H:
@@ -2353,7 +2363,7 @@ func dev_spawn_npc(id: String, count: int, at: Vector3) -> String:
 
 
 ## Dev check for --zonetest: plans the first cell in reach that has a valid
-## option, then opens the ring on the next one (--zonetest=ok / =locked also
+## option, then opens the build bar (--zonetest=<building> also picks it
 ## hovers an available / locked button), framed on the lord. Prints the reach
 ## and options.
 func _zone_test() -> void:
@@ -2363,7 +2373,7 @@ func _zone_test() -> void:
 		await get_tree().process_frame
 	print("ZONES lord cell %d reach %s" % [zones.lord_cell, zones.reach])
 	# Cells in reach with something available: plan the first (if there are
-	# two or more), open the ring on the last.
+	# two or more), open the build bar.
 	var usable: Array[int] = []
 	for id in zones.reach:
 		var opts := zones.options(id)
@@ -2371,7 +2381,7 @@ func _zone_test() -> void:
 		if opts.any(func(o: Dictionary) -> bool: return o.ok and o.id != ""):
 			usable.append(id)
 	if usable.size() >= 2:
-		# Ordered on a spot peg (the first cell that has one, not the ring's):
+		# Ordered on a spot peg (the first cell that has one):
 		# the site must stand exactly on it.
 		var pid := usable[0]
 		for id in usable.slice(0, usable.size() - 1):
@@ -2387,14 +2397,16 @@ func _zone_test() -> void:
 			spots.consume(at0)
 			var n: Node3D = map.village()._last_node
 			print("PLANNED %s in cell %d on peg %s -> site at %s" % [first[0].id, pid, at0, Vector2(n.position.x, n.position.z)])
-	if not usable.is_empty():
-		var pegs := spots.free_spots(usable[-1])
-		world_input.open_ring(usable[-1], pegs[0] if not pegs.is_empty() else BuildSpots.NONE)
-		print("RING cell %d on peg %s" % [usable[-1], world_input.ring_spot])
-		# --zonetest=ok / =locked: hover an available / locked button.
-		var mode := String(args.get("zonetest", ""))
-		if mode != "":
-			zone_ring.debug_hover(zone_ring.first_button(mode == "ok"))
+	# --zonetest=<building>: the bar open with it picked, its pegs up.
+	var pick := String(args.get("zonetest", ""))
+	var folk := map.villagers()
+	for i in folk.villager_count():
+		if folk.trades_of(i).has(Buildings.builder_of(pick if pick != "" else "carpenter")):
+			folk.select_worker(i)
+	world_input.build_bar.open()
+	if Buildings.PLACEABLE.has(pick) or pick == Zones.PALISADE:
+		world_input.start_placing(pick)
+		await get_tree().create_timer(2.0, true, false, true).timeout
 	for i in 10:
 		await get_tree().process_frame
 
@@ -2579,7 +2591,7 @@ func _selection_test(mode: String) -> void:
 			lc.pressed = pressed
 			lc.position = at
 			await send.call(lc)
-		print("SELTEST near: player %s, ring %s" % [player.selected, zone_ring.is_open()])
+		print("SELTEST near: player %s" % player.selected)
 		return
 	var press := InputEventMouseButton.new()
 	press.button_index = MOUSE_BUTTON_LEFT
@@ -2607,7 +2619,7 @@ func _selection_test(mode: String) -> void:
 			lc.pressed = pressed
 			lc.position = r.end + Vector2(140, 30)
 			await send.call(lc)
-		print("SELTEST ring %s, selected %s, player %s" % [zone_ring.is_open(), sp.selection(), player.selected])
+		print("SELTEST ground: selected %s, player %s" % [sp.selection(), player.selected])
 		return
 	var target := Vector2(-1, -1)
 	if mode == "player":
