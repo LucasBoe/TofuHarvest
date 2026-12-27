@@ -1375,6 +1375,7 @@ func _open(id: String) -> void:
 	for a: Array in d[1]:
 		_answers.append(a[0])
 	_bubble.say((d[0] as String).format({"want": _want_words()}), PackedStringArray())
+	_bubble.closes = _answers.is_empty()
 	_bubble.visible = true
 	if not _auto:
 		LevelTalk.hold_speed(self, true) # (a talk: the game at 1x till it ends)
@@ -1384,6 +1385,19 @@ func _open(id: String) -> void:
 		_reply.say("", _answers)
 	_said = false
 	_beat = END_BEAT
+
+
+## A click anywhere (on no panel), as in the story's talks (LevelTalk): it
+## fills the talker's line in; the last line - no answers, it goes by itself -
+## the next click ends early.
+func _input(event: InputEvent) -> void:
+	if not talking() or _said or not LevelTalk.click_on_world(event, self, _bubble):
+		return
+	if not _bubble.press():
+		return
+	if _bubble.closing():
+		_end_talk()
+	get_viewport().set_input_as_handled()
 
 
 ## The talk's last line is said: it ends (talked to, at least). Dev (auto):

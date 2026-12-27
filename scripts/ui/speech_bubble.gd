@@ -131,6 +131,11 @@ const CLOSE_SCALE := 0.3
 ## The go-on arrow drops in from CONT_DROP pixels up over CONT_IN.
 const CONT_DROP := 4
 const CONT_IN := 0.15
+## A line just complete (typed out, or shown at once by a click) can't be
+## clicked away, nor its answers picked, for this long (s, real time): a
+## double click, or one meant to fill it in, took it away unread (the user's
+## playtest, 2026-12-27). The arrow is down when it is over.
+const GO_GUARD := 0.4
 const HOP_TIME := 0.12
 const WAVE_SPEED := 7.0
 const WAVE_STEP := 0.8
@@ -219,6 +224,9 @@ var avoid := Rect2()
 var marked := 0
 ## The line only goes on (say's `cont`): the go-on arrow once it is typed.
 var go_on := false
+## The line goes away by itself (a shout); a click once it is complete closes
+## it early. No arrow, and no key does it (the game goes on under it).
+var closes := false
 ## Pitch of the speaker's mumble (lower: a deeper voice); 0: silent.
 var voice := 1.0
 ## The speaker's own mumble (the Emperor's), played instead of the TALK
@@ -639,22 +647,18 @@ func _gui_input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
-			if typing():
-				_skip()
-			else:
+			if not press():
 				var i := _answer_at(mb.position)
 				if i < 0:
 					i = _item_at(mb.position)
 				if i >= 0:
 					_pick(i)
-				elif go_on:
-					_go()
 
 
 ## Enter finishes the typing, goes on or picks the marked answer (not while
 ## the dev console is open: its Enter runs the command).
 func _input(event: InputEvent) -> void:
-	if not visible or _close or not (event is InputEventKey) or not event.pressed or event.echo or DevConsole.is_open() or _held():
+	if not visible or _close or closes or not (event is InputEventKey) or not event.pressed or event.echo or DevConsole.is_open() or _held():
 		return
 	var k := (event as InputEventKey).keycode
 	if k != KEY_ENTER and k != KEY_KP_ENTER:
@@ -667,17 +671,28 @@ func _input(event: InputEvent) -> void:
 
 
 ## What a click on it does, short of picking: finishes the typing, or goes
-## on from a `cont` line. False if neither applies.
+## on from a `cont` line, or closes one that `closes`. False if none applies. (Too soon after the line
+## is complete - GO_GUARD - it is used up and does nothing.)
 func press() -> bool:
 	if not visible or _close or _held():
 		return false
 	if typing():
 		_skip()
+	elif _guarded():
+		pass
 	elif go_on:
 		_go()
+	elif closes:
+		_sound(_click)
+		close()
 	else:
 		return false
 	return true
+
+
+## Complete only just now (GO_GUARD): not to be clicked away or answered yet.
+func _guarded() -> bool:
+	return (go_on or closes or not _answers.is_empty()) and (_done_at < 0.0 or _time - _done_at < GO_GUARD)
 
 
 func _skip() -> void:
@@ -707,8 +722,8 @@ func _draw_go_on(box_top: int) -> void:
 	var right := floori(float(_box.x - _text_at.x) / unit)
 	var base := box_top + _text_at.y + (_lines.size() - 1) * _line_h + _asc
 	var bob := (int(_time * NUDGE) % 2) * CONT_BOB
-	# Dropping in, once the line is typed out.
-	var k := clampf((_time - _done_at) / CONT_IN, 0.0, 1.0) if _done_at >= 0.0 else 0.0
+	# Dropping in, down once a click goes on (GO_GUARD).
+	var k := clampf((_time - _done_at - GO_GUARD + CONT_IN) / CONT_IN, 0.0, 1.0) if _done_at >= 0.0 else 0.0
 	bob -= roundi((1.0 - k) * (1.0 - k) * CONT_DROP)
 	var col := Color(ARROW, k)
 	var x := right - wide
