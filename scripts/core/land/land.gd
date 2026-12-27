@@ -107,6 +107,9 @@ var _spearmen: Spearmen
 const WORN_GROUND := preload("res://scripts/core/land/worn_ground.gd")
 ## The ways people wear into the ground by walking them a lot.
 var worn: WORN_GROUND
+const SETTLED_GROUND := preload("res://scripts/core/land/settled_ground.gd")
+## The land giving way round the player's buildings.
+var settled: SETTLED_GROUND
 ## Prints and trodden trails in the snow (SnowTracks).
 const SNOW_TRACKS := preload("res://scripts/core/land/snow_tracks.gd")
 var snow_tracks: SNOW_TRACKS
@@ -251,6 +254,7 @@ func regenerate() -> void:
 		_palisades.add_cells(Array(_village.hamlet_walled))
 		_palisades.finish_now()
 	worn.setup(self, player_paths.bounds(), [_terrain_mat, _grass.material])
+	settled.setup(self)
 	snow_tracks.setup(self, player_paths.bounds(), [_terrain_mat, _grass.material])
 	_fog.build(generator, overlay, settings, _village.cells)
 	_build_shafts()
@@ -1112,11 +1116,15 @@ func _ensure_nodes() -> void:
 	worn = WORN_GROUND.new()
 	worn.name = "WornGround"
 	add_child(worn)
+	settled = SETTLED_GROUND.new()
+	settled.name = "SettledGround"
+	add_child(settled)
 	snow_tracks = SNOW_TRACKS.new()
 	snow_tracks.name = "SnowTracks"
 	add_child(snow_tracks)
 	worn.tracks = snow_tracks
 	_props.built.connect(worn._index_bushes)
+	_props.built.connect(settled.replant)
 	_vision = FogOfWar.new()
 	_vision.name = "FogOfWar"
 	_vision.walls = _forest_wall

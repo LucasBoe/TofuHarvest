@@ -322,5 +322,6 @@ func _plants(b: int) -> void:
 		elif it[4] and w < BUSH_BACK:
 			it[4] = false
 			# (Not on ground built or ploughed meanwhile.)
-			if not map.village().cells.has(map.generator.cell_at(it[2])) and map.overlay.sample_biome(it[2]).g < 0.2:
+			if not map.village().cells.has(map.generator.cell_at(it[2])) and map.overlay.sample_biome(it[2]).g < 0.2 \
+					and map.settled.at(it[2]) < map.settled.BUSHES.x:
 				map._props.fader.restore(it[0], it[1], it[3])

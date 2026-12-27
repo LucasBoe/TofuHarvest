@@ -2336,7 +2336,7 @@ func _next_cycle(w: Worker) -> void:
 			var cs := gen.settings.cell_size
 			if _timber_alive(w) or _claim_felled(w, w.work, cs * TIMBER_REACH, 3):
 				_to_felled(w)
-			elif _claim_prop(w, "tree", w.work, cs * 1.1, 3):
+			elif _claim_yard_tree(w, cs * TIMBER_REACH) or _claim_prop(w, "tree", w.work, cs * 1.1, 3):
 				w.step = Step.FELL
 				_go(w, St.TO_SOURCE, _beside(w.prop, FELL_REACH, w.pos), true)
 			else:
@@ -5539,6 +5539,25 @@ func _claim_prop(w: Worker, kind: String, center: Vector2, radius: float, among:
 	free.sort_custom(func(a: Vector2, b: Vector2) -> bool:
 		return a.distance_squared_to(center) < b.distance_squared_to(center))
 	w.prop = free[_rng.randi() % mini(among, free.size())]
+	_claims[_prop_key(w.prop)] = true
+	return true
+
+
+## A tree standing in the settlement's yards (SettledGround.yard_tree), if
+## one is within `radius` of the woodcutter's camp: those go first, so the
+## village opens up and every one of them is wood. False if there is none.
+func _claim_yard_tree(w: Worker, radius: float) -> bool:
+	if _overlay == null or _overlay.settled == null or not prop_finder.is_valid():
+		return false
+	var ground := _overlay.settled
+	var free: Array = (prop_finder.call("tree", w.work, radius) as Array).filter(func(p: Vector2) -> bool:
+		return ground.at(p) > ground.yard_tree and not _claims.has(_prop_key(p)) and _dry(p))
+	if free.is_empty():
+		return false
+	free.sort_custom(func(a: Vector2, b: Vector2) -> bool:
+		return a.distance_squared_to(w.work) < b.distance_squared_to(w.work))
+	_unclaim(w)
+	w.prop = free[0]
 	_claims[_prop_key(w.prop)] = true
 	return true
 

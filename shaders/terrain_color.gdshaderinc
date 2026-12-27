@@ -26,7 +26,8 @@ uniform float biome_size = 1.0;
 // Second mask: r = lush forest, g = swamp.
 uniform sampler2D biome2 : filter_linear, repeat_disable;
 // Cleared forests' old dark floor, fading out (r; LandGenerator.scar_at);
-// g: how red the bogs and waters are with iron (VegetationMasks.paint_iron).
+// g: how red the bogs and waters are with iron (VegetationMasks.paint_iron);
+// b: how settled the ground is round the player's buildings (SettledGround).
 uniform sampler2D scar : filter_linear, repeat_disable, hint_default_black;
 uniform sampler2D cliff_apron : filter_linear, repeat_disable, hint_default_black;
 // How far toward the forest floor a scar darkens the meadow.
@@ -122,7 +123,7 @@ vec4 terrain_ground(vec3 world_pos, vec3 world_nrm, float foot) {
 	col = mix(col, mix(col, mud_color, 0.3), px_mask(worn, 0.8, r2));
 
 	vec4 b = texture(biome, (xz - biome_origin) / biome_size);
-	vec2 scar_iron = texture(scar, (xz - biome_origin) / biome_size).rg;
+	vec3 scar_iron = texture(scar, (xz - biome_origin) / biome_size).rgb;
 	float scar_v = scar_iron.r;
 	float iron = scar_iron.g;
 	// (Each kind of ground's own patterns are worked out only where it shows:
@@ -155,6 +156,23 @@ vec4 terrain_ground(vec3 world_pos, vec3 world_nrm, float foot) {
 	// Trampled footpaths: worn earth with tufts left at the edges.
 	// Trampled yards and footpaths: bare brown earth, tufts at the edges.
 	col = mix(col, vec3(0.36, 0.3, 0.22) * (0.93 + floor(r2 * 3.0) * 0.05), px_mask(b2.b, 0.5, r) * 0.85);
+	// Settled ground round the player's buildings: the grass trodden short and
+	// pale, then earth showing through in patches that grow together. The
+	// edge wanders far in and out, so no yard is a circle.
+	float home = scar_iron.b;
+	if (home > 0.02) {
+		float lobes = fbm(xz * 0.26 + 53.0) - 0.5;
+		float bits = fbm(xz * 1.3 + 87.0) - 0.5;
+		float s = home + (lobes * 1.15 + bits * 0.5) * smoothstep(0.0, 0.3, home);
+		col = mix(col, mix(col, vec3(0.43, 0.375, 0.235), 0.45), px_mask(s, 0.26, r) * (1.0 - sw * 0.5));
+		vec3 soil = mix(vec3(0.365, 0.29, 0.195), mud_color * 0.85, sw) * (0.93 + floor(r2 * 3.0) * 0.045);
+		soil = mix(soil, soil * vec3(0.84, 0.83, 0.82), px_mask(fbm(xz * 0.7 + 19.0), 0.58, r2));
+		float bare_soil = px_mask(s, 0.52, r);
+		col = mix(col, soil, bare_soil * 0.85);
+		// (Heather, turf and flowers below keep off it too.)
+		b2.b = max(b2.b, bare_soil * 0.85);
+		b.b *= 1.0 - bare_soil;
+	}
 	// Many small pools between the hummocks: dark water, a lighter rim.
 	// Larger, calm pools with clean edges (light dither only).
 	float pools = 0.0;

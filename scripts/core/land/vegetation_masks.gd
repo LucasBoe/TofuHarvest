@@ -13,6 +13,8 @@ var biome2_texture: ImageTexture
 ## Cleared forests' old dark floor fading out (r, LandGenerator.scar_at):
 ## only the ground's color reads it - for everything else it is meadow.
 ## Its second channel (g): how red bogs and waters are with iron (paint_iron).
+## Its third (b): how settled the ground is round the player's buildings
+## (paint_settled), its fourth (a) how far the plants there have given way.
 var scar_texture: ImageTexture
 var _scar_data := PackedByteArray()
 var biome_origin := Vector2.ZERO
@@ -32,6 +34,8 @@ var _road_band := 0.45
 ## The ways people have worn into the ground (Land.worn; null: none), and how
 ## much quicker one walks on one worn to a road.
 var worn: Node
+## The ground round the player's buildings (SettledGround; null: none).
+var settled: Node
 const WORN_SPEED := 0.2
 
 ## Walking speed on a road (open ground = 1).
@@ -44,6 +48,7 @@ const LUSH_SPEED := 0.8
 func build(p_gen: LandGenerator) -> void:
 	gen = p_gen
 	worn = null # (a new map: untrodden, till Land sets it up)
+	settled = null
 	_build_biome()
 
 
@@ -206,9 +211,9 @@ func _build_biome() -> void:
 	img.generate_mipmaps()
 	biome_texture = ImageTexture.create_from_image(img)
 	_scar_data = PackedByteArray()
-	_scar_data.resize(_biome_res * _biome_res * 2)
+	_scar_data.resize(_biome_res * _biome_res * 4)
 	scar_texture = ImageTexture.create_from_image(
-		Image.create_from_data(_biome_res, _biome_res, false, Image.FORMAT_RG8, _scar_data))
+		Image.create_from_data(_biome_res, _biome_res, false, Image.FORMAT_RGBA8, _scar_data))
 
 
 ## The cleared forests' scars in `rect` (map space) changed: bakes them
@@ -222,8 +227,28 @@ func repaint_scar(rect: Rect2) -> void:
 	for zi in range(clampi(int(lo.y), 0, _biome_res - 1), clampi(int(hi.y), 0, _biome_res - 1) + 1):
 		for xi in range(clampi(int(lo.x), 0, _biome_res - 1), clampi(int(hi.x), 0, _biome_res - 1) + 1):
 			var p := biome_origin + Vector2(xi + 0.5, zi + 0.5) * texel
-			_scar_data[(zi * _biome_res + xi) * 2] = roundi(gen.scar_at(p) * 255.0)
-	scar_texture.update(Image.create_from_data(_biome_res, _biome_res, false, Image.FORMAT_RG8, _scar_data))
+			_scar_data[(zi * _biome_res + xi) * 4] = roundi(gen.scar_at(p) * 255.0)
+	scar_texture.update(Image.create_from_data(_biome_res, _biome_res, false, Image.FORMAT_RGBA8, _scar_data))
+
+
+## One row of settled ground (SettledGround): from texel (x, z) on, what
+## nature keeps of each (1 .. 0) - its turf (b, drawn: show_scars()) and its
+## plants (a, only looked up: settled_at).
+func paint_settled(x: int, z: int, turf: PackedFloat32Array, green: PackedFloat32Array) -> void:
+	var i := (z * _biome_res + x) * 4 + 2
+	for k in turf.size():
+		_scar_data[i] = roundi((1.0 - turf[k]) * 255.0)
+		_scar_data[i + 1] = roundi((1.0 - green[k]) * 255.0)
+		i += 4
+
+
+func show_scars() -> void:
+	scar_texture.update(Image.create_from_data(_biome_res, _biome_res, false, Image.FORMAT_RGBA8, _scar_data))
+
+
+## How far the plants at p have given way (0..1).
+func settled_at(p: Vector2) -> float:
+	return _sample(_scar_data, p).a
 
 
 ## How far (m) the red of iron runs out past its cell's border.
@@ -238,7 +263,7 @@ func paint_iron(id := -1) -> void:
 	for c in gen.cells:
 		if c.id == id or (id < 0 and BogIron.seen(c)):
 			_paint_iron_cell(c)
-	scar_texture.update(Image.create_from_data(_biome_res, _biome_res, false, Image.FORMAT_RG8, _scar_data))
+	scar_texture.update(Image.create_from_data(_biome_res, _biome_res, false, Image.FORMAT_RGBA8, _scar_data))
 
 
 func _paint_iron_cell(c: Cell) -> void:
@@ -277,7 +302,7 @@ func _paint_iron_cell(c: Cell) -> void:
 			var sum := 0.0
 			for k in range(-soft, soft + 1):
 				sum += side[(z + k) * w + x]
-			_scar_data[((lo.y - soft + z) * _biome_res + lo.x - soft + x) * 2 + 1] = roundi(sum / n * 255.0)
+			_scar_data[((lo.y - soft + z) * _biome_res + lo.x - soft + x) * 4 + 1] = roundi(sum / n * 255.0)
 
 
 func _biome_row(zi: int) -> void:
