@@ -1375,7 +1375,7 @@ func builder_picked() -> Dictionary:
 ## left click on one orders it.
 func start_placing(b: String) -> void:
 	zones.soldiers = builder_picked().get("soldiers", false)
-	zones.placing = b if b == "" or build_bar.reason_of(b) == "" or zones.people_reason(b) == "" else ""
+	zones.placing = b if b == "" or build_bar.reason_of(b) == "" or zones.menu_reason(b) == "" else ""
 	_try_key = []
 	_crew_men.assign(map.spearmen().selection().map(map.spearmen().man) if zones.placing != "" and zones.soldiers else [])
 	zones.preview(-1, "")

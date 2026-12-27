@@ -20,7 +20,7 @@ extends Node3D
 ## And a small gate (a wicket) on every side of a walled cell that has no
 ## gate, so that nobody walks all the way round (_wickets).
 ##
-## Besides the lord's (Zones, not in Chapter I), Land walls the neighbouring
+## Besides the lord's (Zones), Land walls the neighbouring
 ## town's cells from the start (Village.hamlet_walled, Jon's village).
 ##
 ## Building: a settlement's wall is planned here (Stake.plan) and put up by
@@ -180,7 +180,17 @@ const STONE_TURN := 0.09
 ## Each piece a shade lighter or darker (range).
 const STONE_SHADE := Vector2(0.56, 0.78)
 
-enum Kind { POINT, BROKEN, POST, BEAM, STONES, STONES_2, PIER }
+## A stone wall's gates (the user, 2026-12-27: "stonewalls need gates"): stone
+## piers, a stone arch from one to the other and wooden doors standing open
+## into the yard, two in a road's gate, one in a small one. Per size (road,
+## small): the piers' height, their width (share of the mesh's), where the arch
+## springs, its crown, its top, how deep it is, the doors' height and width.
+const ARCH_ROAD := {"w": GATE_W, "pier": 2.42, "wide": 1.4, "spring": 1.4, "crown": 1.86, "top": 2.2, "deep": 0.4, "door": Vector2(0.62, 1.42)}
+const ARCH_SMALL := {"w": WICKET_W, "pier": 2.0, "wide": 0.95, "spring": 1.32, "crown": 1.56, "top": 1.8, "deep": 0.32, "door": Vector2(0.72, 1.34)}
+## How far the doors stand open (radians, range).
+const DOOR_OPEN := Vector2(1.25, 1.6)
+
+enum Kind { POINT, BROKEN, POST, BEAM, STONES, STONES_2, PIER, ARCH, ARCH_S, DOOR }
 
 static var _wood: ShaderMaterial
 
@@ -245,6 +255,8 @@ var _falling: Array[Stake] = []
 var _moving: Array[Stake] = []
 ## Battens and lintels: [Stake a, Stake b, height, radius, slot].
 var _beams: Array = []
+## The stone gates: [Stake a, Stake b, slot of its arch, slot of its first door].
+var _arches: Array = []
 var _layers: Array[MultiMeshInstance3D] = []
 var _clock := 0.0
 ## Stakes started since plants were last cleared; walk-grid area to tell.
@@ -1820,6 +1832,7 @@ func _process(delta: float) -> void:
 		_shiver()
 	if not _moving.is_empty():
 		var beams := {}
+		var arches := false
 		var gone := false
 		for i in range(_moving.size() - 1, -1, -1):
 			var s: Stake = _moving[i]
@@ -1837,6 +1850,7 @@ func _process(delta: float) -> void:
 			_place(s)
 			for b in s.beams:
 				beams[b] = true
+			arches = arches or (s.gate and s.stone)
 			if s.down and s.h <= 0.0:
 				_falling.erase(s)
 				gone = true
@@ -1845,6 +1859,9 @@ func _process(delta: float) -> void:
 				_moving.remove_at(i)
 		for b: int in beams:
 			_place_beam(b)
+		if arches:
+			for k in _arches.size():
+				_place_arch(k)
 		if gone and _moving.all(func(s: Stake) -> bool: return not s.down):
 			_rebuild_instances() # (the sunk ones out)
 	if _started.size() >= 8 or (not _started.is_empty() and _moving.is_empty()):
@@ -1900,6 +1917,7 @@ func _rebuild_instances() -> void:
 	# Battens on the inside, a few stakes long, where the stakes stand
 	# close; a lintel over each gate.
 	_beams.clear()
+	_arches.clear()
 	for loop: Array in _lines():
 		var n := loop.size()
 		var i := 0
@@ -1908,7 +1926,9 @@ func _rebuild_instances() -> void:
 			if s.gate:
 				var t: Stake = loop[(i + 1) % n]
 				if t.gate and s.p.distance_to(t.p) < GATE_W * 1.5:
-					if s.small and t.small:
+					if s.stone and t.stone:
+						_arches.append([s, t])
+					elif s.small and t.small:
 						_add_beam(s, t, WICKET_LINTEL_H, WICKET_LINTEL_R)
 					else:
 						_add_beam(s, t, LINTEL_H, LINTEL_R)
@@ -1931,6 +1951,12 @@ func _rebuild_instances() -> void:
 					_add_beam(s, e, hgt + (_rand(s.p, hgt * 7.0) - 0.5) * 0.12, BATTEN_R)
 			i = maxi(j, i + 1)
 	counts[Kind.BEAM] = _beams.size()
+	for g: Array in _arches: # [first post, second, its arch's slot, its first door's]
+		var arch := Kind.ARCH_S if (g[0] as Stake).small else Kind.ARCH
+		g.append(counts[arch])
+		g.append(counts[Kind.DOOR])
+		counts[arch] += 1
+		counts[Kind.DOOR] += 1 if (g[0] as Stake).small else 2
 	for k in _layers.size():
 		_layers[k].multimesh.instance_count = counts[k]
 	for s in all:
@@ -1939,6 +1965,46 @@ func _rebuild_instances() -> void:
 	for b in _beams.size():
 		_place_beam(b)
 		_layers[Kind.BEAM].multimesh.set_instance_color(b, _shade((_beams[b][0] as Stake).p, 3.0))
+	for k in _arches.size():
+		_place_arch(k)
+
+
+## A stone gate's arch, from pier to pier, and its doors, hung on the piers and
+## open into the yard; up with the later of the piers.
+func _place_arch(k: int) -> void:
+	var a: Stake = _arches[k][0]
+	var b: Stake = _arches[k][1]
+	var small := a.small
+	var spec := ARCH_SMALL if small else ARCH_ROAD
+	var mm := _layers[Kind.ARCH_S if small else Kind.ARCH].multimesh
+	var doors := _layers[Kind.DOOR].multimesh
+	var slot: int = _arches[k][2]
+	var first: int = _arches[k][3]
+	if slot >= mm.instance_count:
+		return
+	var up := smoothstep(0.0, 1.0, minf(a.h, b.h))
+	var pa := _ground(a.p)
+	var pb := _ground(b.p)
+	var way := Vector3(pb.x - pa.x, 0.0, pb.z - pa.z)
+	var long := way.length()
+	way /= maxf(long, 0.01)
+	var yard := Vector3(a.inward.x + b.inward.x, 0.0, a.inward.y + b.inward.y)
+	yard = (yard - way * yard.dot(way)).normalized()
+	var low := Vector3(0, (up - 1.0) * (float(spec.top) + STAKE_DEEP), 0)
+	var gone := Transform3D(Basis.from_scale(Vector3.ZERO), pa)
+	mm.set_instance_transform(slot, gone if up <= 0.0 else
+		Transform3D(Basis(way * (long / float(spec.w)), Vector3.UP, way.cross(Vector3.UP)), (pa + pb) * 0.5 + low))
+	mm.set_instance_color(slot, _stone_shade(a.p))
+	var size: Vector2 = spec.door
+	for i in (1 if small else 2):
+		var by := a if i == 0 else b
+		var along := way if i == 0 else -way
+		var open := lerpf(DOOR_OPEN.x, DOOR_OPEN.y, _rand(by.p, 21.0))
+		var to := along * cos(open) + yard * sin(open)
+		var hinge := (pa if i == 0 else pb) + along * (0.17 * float(spec.wide) + 0.03) + yard * 0.1 + low
+		doors.set_instance_transform(first + i, gone if up <= 0.0 else
+			Transform3D(Basis(to * size.x, Vector3.UP * size.y, to.cross(Vector3.UP)), hinge))
+		doors.set_instance_color(first + i, _shade(by.p, 5.0))
 
 
 func _add_beam(a: Stake, b: Stake, hgt: float, r: float) -> void:
@@ -1982,7 +2048,8 @@ func _place(s: Stake) -> void:
 ## A piece of a stone wall (or a gate's pier): along the line, hardly giving
 ## way to a blow; broken, it goes over and sinks.
 func _place_stone(s: Stake, at: Vector3, hgt: float) -> void:
-	var wide := lerpf(STONE_WIDE.x, STONE_WIDE.y, _rand(s.p, 2.0)) * (0.8 if s.gate and s.small else 1.0)
+	var wide := lerpf(STONE_WIDE.x, STONE_WIDE.y, _rand(s.p, 2.0)) \
+		* (float((ARCH_SMALL if s.small else ARCH_ROAD).wide) if s.gate else 1.0)
 	var turn := (_rand(s.p, 4.0) - 0.5) * 2.0 * STONE_TURN + (PI if _rand(s.p, 8.0) < 0.5 else 0.0)
 	var bs := Basis(Vector3.UP, atan2(s.inward.x, s.inward.y) + turn)
 	var over := s.hurt * 0.12 if not s.down else (lerpf(1.3, 0.12, s.h) if s.hurt >= 1.0 else 0.0)
@@ -1999,6 +2066,8 @@ func _place_stone(s: Stake, at: Vector3, hgt: float) -> void:
 
 
 func _height(s: Stake) -> float:
+	if s.gate and s.stone:
+		return float((ARCH_SMALL if s.small else ARCH_ROAD).pier)
 	if s.gate:
 		return WICKET_H + (_rand(s.p, 1.0) - 0.5) * 0.06 if s.small else GATE_H
 	if s.stone:
@@ -2086,7 +2155,30 @@ static func _mesh(kind: int) -> Mesh:
 				var w := (0.36 if k % 2 == 0 else 0.32) + (0.06 if k == 4 else 0.0)
 				b.box(Vector3(0, y, 0), Vector3(w, h + 0.004, w), BuildingGen.Mat.ASHLAR)
 				y += h
+		Kind.ARCH, Kind.ARCH_S:
+			_arch(b, ARCH_SMALL if kind == Kind.ARCH_S else ARCH_ROAD)
+		Kind.DOOR:
+			# 1 x 1 from the hinge along +X: boards, two bars across, a brace.
+			for k in 4:
+				b.box(Vector3(0.125 + 0.25 * k, 0.03, 0), Vector3(0.24, 0.94 + 0.025 * (k % 2), 0.05), BuildingGen.Mat.PLANKS)
+			for y: float in [0.2, 0.74]:
+				b.box(Vector3(0.48, y, 0), Vector3(0.94, 0.075, 0.1), BuildingGen.Mat.METAL)
 	return b.commit(_material())
+
+
+## A gate's arch, true to size, its middle over the origin, along X: blocks from
+## the arch's curve up to its top, a course of flat stones over them.
+static func _arch(b: BuildingGen._B, spec: Dictionary) -> void:
+	var half: float = float(spec.w) * 0.5 - 0.17 * float(spec.wide)
+	var n := 6
+	var step := half * 2.0 / n
+	for k in n:
+		var x := -half + step * (k + 0.5)
+		var under := lerpf(spec.spring, spec.crown, sqrt(maxf(1.0 - pow(x / half, 2.0), 0.0)))
+		b.box(Vector3(x, under, 0), Vector3(step + 0.004, float(spec.top) - under, float(spec.deep) - 0.03 * (k % 2)), BuildingGen.Mat.ASHLAR)
+	var cap := half * 2.0 / 3.0
+	for k in 3:
+		b.box(Vector3(cap * (k - 1), float(spec.top) - 0.01, 0), Vector3(cap - 0.015, 0.1, float(spec.deep) + 0.1), BuildingGen.Mat.ASHLAR)
 
 
 ## A piece of dry stone wall, a bit longer than SPACING so that it runs into

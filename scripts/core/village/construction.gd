@@ -65,16 +65,17 @@ extends Node
 ## work, Mend first for the menders.
 
 ##
-## A standing building is built up to a better one (Buildings.UPGRADES) as a
-## site too (start_upgrade): it stands and its people keep their beds while
-## the goods are brought; with the first unit worked in the old one comes down
-## and the new one goes up in its place (house_raised), the same building with
-## the last (upgraded). Like a repair it is no site of sites(), but new work:
-## helpers bring the units with the others', its trade builds it.
+## A standing building is upgraded (Buildings.UPGRADES) as a site too
+## (start_upgrade): like a repair it is no site of sites(), but new work, brought
+## with the others' and built by its trade. A forge works on and is a weapon
+## smithy with the last unit (upgraded). A hut stands, and its people keep their
+## beds, while the goods are brought; with the first unit worked in it comes
+## down and a town house goes up in its place (house_raised) - the same
+## building all along.
 
 signal site_finished(building: PlacedBuilding)
-## An upgrade was ordered or called off (its ground changed) / the old
-## building is about to come down / it is done (`was`: what it was before).
+## An upgrade built anew was ordered or called off (its ground changed) / the old
+## building is about to come down / an upgrade is done (`was`: its def_id before).
 signal upgrade_laid(building: PlacedBuilding)
 signal house_raised(building: PlacedBuilding)
 signal upgraded(building: PlacedBuilding, was: String)
@@ -168,9 +169,9 @@ class Site:
 	## A fire's wood (start_feed): told of each unit set down there,
 	## Callable(res: String) - it goes on the fire, no carpenter works it in.
 	var feed := Callable()
-	## An upgrade's: what the building becomes ("": none), its model, the
-	## ground it took before.
-	var upgrade := ""
+	## An upgrade's of a building that stands (start_upgrade): its UPGRADES
+	## entry; of one built anew the new model and the ground it took before.
+	var upgrade := {}
 	var model := ""
 	var old_ground := PackedVector2Array()
 	## A repair of a lightly damaged building, or a palisade's breach: mended
@@ -192,7 +193,7 @@ class Site:
 
 	## Whoever brings a unit works it in at once (a new building of ANYONE's).
 	func anyones() -> bool:
-		return trade == Buildings.ANYONE and not wall and not repair.is_valid() and not feed.is_valid()
+		return trade == Buildings.ANYONE and not wall and not repair.is_valid() and not feed.is_valid() and upgrade.is_empty()
 
 	func clearing() -> bool:
 		return not fell.is_empty() or felling > 0
@@ -491,80 +492,86 @@ func sites() -> Array[PlacedBuilding]:
 ## A site for a building that stands (a repair, a fire's wood, an upgrade):
 ## no site of sites().
 static func _stands(s: Site) -> bool:
-	return s.repair.is_valid() or s.feed.is_valid() or s.upgrade != ""
+	return s.repair.is_valid() or s.feed.is_valid() or not s.upgrade.is_empty()
 
 
-# --- buildings built up to better ones (Buildings.UPGRADES) -------------
+# --- upgrades (Buildings.UPGRADES) -------------------------------------
 
-## Orders standing building `b` built up to what UPGRADES has for it. False
-## if it has none, or is at it already.
+## Orders standing building `b` upgraded to what UPGRADES has for it: the
+## helpers bring what it takes, its builder (Buildings.upgrader_of) works it in.
+## False if there is none for it, or it is at it already.
 func start_upgrade(b: PlacedBuilding) -> bool:
 	var up: Dictionary = Buildings.UPGRADES.get(b.def_id, {})
-	if up.is_empty() or _upgrade_of(b) != null:
+	if up.is_empty() or b.upgrade != "" or _upgrade_of(b) != null:
 		return false
 	var s := Site.new()
 	s.building = b
 	s.cell = b.cell_id
-	s.upgrade = up.to
-	s.trade = Buildings.builder_of(up.to)
+	s.upgrade = up
+	s.trade = Buildings.upgrader_of(b.def_id)
 	for res: String in up.cost:
 		for k in int(up.cost[res]):
 			s.todo.append(res)
 	s.total = s.todo.size()
 	s.scale = b.node.basis.get_scale().x
-	var plan := village.house_plan(b)
-	s.model = plan[0]
-	s.old_ground = b.footprint
-	village.set_ground(b, plan[1])
+	if up.has("to"): # (built anew, on ground of its own)
+		var plan := village.house_plan(b)
+		s.model = plan[0]
+		s.old_ground = b.footprint
+		village.set_ground(b, plan[1])
+		upgrade_laid.emit(b)
 	s.door = Villagers._door(b)
 	s.spots = _work_spots(b.footprint, s.door)
 	_placed += 1
 	s.order = _placed
 	_sites.insert(_new_at(), s)
-	upgrade_laid.emit(b)
 	sites_changed.emit(s.cell)
 	return true
 
 
 func _upgrade_of(b: PlacedBuilding) -> Site:
 	for s in _sites:
-		if s.building == b and s.upgrade != "":
+		if s.building == b and not s.upgrade.is_empty():
 			return s
 	return null
 
 
-## Calls `b`'s upgrade off - as long as the old building still stands.
-func cancel_upgrade(b: PlacedBuilding) -> void:
+## Whether an upgrade can still be called off: one built anew only while the
+## old building stands.
+static func _can_drop(s: Site) -> bool:
+	return s.model == "" or s.built == 0
+
+
+## Calls `b`'s upgrade off: what lies there goes back into the stock.
+func drop_upgrade(b: PlacedBuilding) -> void:
 	var s := _upgrade_of(b)
-	if s == null or s.built > 0:
+	if s == null or not _can_drop(s):
 		return
-	for p: Pile in s.piles + s.taken:
-		_give_back(p)
-	s.piles.clear()
-	s.taken.clear()
-	_sites.erase(s)
-	village.set_ground(b, s.old_ground)
-	upgrade_laid.emit(b)
+	drop_repair(s)
+	if s.model != "":
+		village.set_ground(b, s.old_ground)
+		upgrade_laid.emit(b)
 	sites_changed.emit(s.cell)
 
 
-## The buildings being built up, oldest first.
+## The buildings being upgraded, oldest first.
 func upgrades() -> Array[PlacedBuilding]:
 	var out: Array[PlacedBuilding] = []
 	for s in _sites:
-		if s.upgrade != "":
+		if not s.upgrade.is_empty():
 			out.append(s.building)
 	return out
 
 
-## site_info of a building being built up (and `to`, `cost`), {} without.
+## site_info of a building being upgraded (and `upgrade`: its UPGRADES entry,
+## `droppable`: it can still be called off), {} without.
 func upgrade_info(b: PlacedBuilding) -> Dictionary:
 	var s := _upgrade_of(b)
 	if s == null:
 		return {}
-	var out := _told(s)
-	out.to = s.upgrade
-	out.cost = Buildings.UPGRADES[b.def_id].cost
+	var out := _facts(s)
+	out.upgrade = s.upgrade
+	out.droppable = _can_drop(s)
 	return out
 
 
@@ -580,7 +587,8 @@ func _raise_house(s: Site) -> void:
 
 func _finish_upgrade(s: Site) -> void:
 	var was := s.building.def_id
-	village.become(s.building, s.upgrade)
+	if s.upgrade.has("to"):
+		village.become(s.building, s.upgrade.to)
 	upgraded.emit(s.building, was)
 	sites_changed.emit(s.cell)
 
@@ -1052,7 +1060,7 @@ const HAND_BUILT: Array[String] = ["carpenter", "woodcamp"]
 
 ## The first of its kind (HAND_BUILT) going up in its settlement.
 func _hand_built(s: Site) -> bool:
-	return s.upgrade == "" and not s.mends and not s.wall and not s.kept and HAND_BUILT.has(s.building.def_id) \
+	return s.upgrade.is_empty() and not s.mends and not s.wall and not s.kept and HAND_BUILT.has(s.building.def_id) \
 		and village != null and is_first_of(s.building.def_id, village.buildings, s.building.town)
 
 
@@ -1177,7 +1185,13 @@ func built(s: Site, p: Pile, work := 1.0) -> void:
 
 func _add_built(s: Site, work: float) -> void:
 	s.built += 1
-	if s.upgrade != "" and not s.timeline:
+	if not s.upgrade.is_empty() and s.model == "": # (it stands as it is until the last unit is in)
+		if s.built >= s.total:
+			_clear_piles(s)
+			_sites.erase(s)
+			_finish_upgrade(s)
+		return
+	if s.model != "" and not s.timeline:
 		_raise_house(s)
 	s.goal = maxf(s.goal, float(s.built) / s.total)
 	site_progress.emit(s.building, float(s.built) / s.total)
@@ -1193,7 +1207,7 @@ func _add_built(s: Site, work: float) -> void:
 	_sites.erase(s)
 	if s.timeline:
 		_easing.append(s)
-	if s.upgrade != "":
+	if s.model != "":
 		_finish_upgrade(s)
 		return
 	village.finish_site(s.building)
@@ -1239,12 +1253,12 @@ func site_info(b: PlacedBuilding) -> Dictionary:
 
 func _info(b: PlacedBuilding, repair: bool) -> Dictionary:
 	for s in _sites:
-		if s.building == b and s.repair.is_valid() == repair and not s.feed.is_valid() and s.upgrade == "":
-			return _told(s)
+		if s.building == b and s.repair.is_valid() == repair and not s.feed.is_valid() and s.upgrade.is_empty():
+			return _facts(s)
 	return {}
 
 
-func _told(s: Site) -> Dictionary:
+func _facts(s: Site) -> Dictionary:
 	return {"delivered": s.delivered, "built": s.built, "total": s.total,
 		"todo": s.todo.duplicate(), "trees": s.fell.size() + s.felling, "taken": s.taken.size(),
 		"kept": s.kept, "trade": s.trade, "mends": s.mends, "stuff": s.stuff, "hand_built": _hand_built(s)}

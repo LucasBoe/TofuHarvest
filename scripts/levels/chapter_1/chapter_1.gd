@@ -40,7 +40,7 @@ extends Level
 ##   --village[=yaw] --zoom=n  frame the village
 ##   --monsters             swamp monsters out now (use with --time=0), view the first
 ##   --nofow                no fog of war (the whole map and every monster shown)
-##   --palisade[=n]         dev (Sandbox only): a palisade round the hearth cell
+##   --palisade[=n]         dev (not in the story): a palisade round the hearth cell
 ##                          and n-1 cells by it (default 3), standing at once;
 ##     --palisade-rise      going up as in play instead
 ##     --palisade-stone     the hearth cell's of stone
@@ -62,6 +62,7 @@ extends Level
 
 var day_night: DayNightCycle
 ## The season and weather picked in the settings: looks only.
+const LIMITS := preload("res://scripts/campaign/building_limits.gd")
 const FORWARD_FIRES := preload("res://scripts/core/village/forward_fires.gd")
 const SEASON_LOOK := preload("res://scripts/core/weather/season_look.gd")
 var season_look: SEASON_LOOK
@@ -378,7 +379,6 @@ func _level_ready() -> void:
 	details.zones = zones
 	details.rig = rig
 	details.pixel_view = pixel_view
-	details.upgrades = upgrades_on()
 	ui.add_child(details)
 	details.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	details.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -494,6 +494,10 @@ func _level_ready() -> void:
 		story.setup(self)
 	_trainers()
 	_ox_carts()
+	var towers: Node = load("res://scripts/core/village/stone_towers.gd").new()
+	towers.name = "StoneTowers"
+	map.add_child(towers)
+	towers.setup(map)
 	# Out of view, the lord's pin on the edge of the screen, with Space.
 	var marker := FocusMarker.new()
 	if story:
@@ -511,10 +515,11 @@ func _level_ready() -> void:
 ## dead end: the first of an arm). Recruits left waiting say so, once the
 ## camp is in view (RecruitComplaints).
 func _trainers() -> void:
+	_each_town(_limit_town)
+	zones.limits_changed.connect(func() -> void: map.settlements.map(_limit_town))
 	_each_town(func(t: Settlement) -> void:
 		t.villagers.drill_rate = func(camp: PlacedBuilding) -> float:
 			return _trained_by(camp, "spear", t.villagers)
-		t.villagers.archery = archery_on()
 		t.villagers.ram_out = lay_ram
 		t.villagers.arm_rate = func(camp: PlacedBuilding, arm: String) -> float:
 			return _trained_by(camp, arm, t.villagers))
@@ -754,7 +759,7 @@ func _dev_args() -> void:
 	if args.has("fire"):
 		var fp := map.fire_position()
 		rig.set_view(Vector3(fp.x, 0.0, fp.z), deg_to_rad(float(args.fire) if args.fire != "" else 30.0), float(args.get("zoom", "22.5")))
-	if args.has("palisade") and palisades_on():
+	if args.has("palisade") and not held_back(Zones.PALISADE):
 		_dev_palisade(int(args.palisade) if args.palisade != "" else 3)
 	if args.has("village"):
 		var vc := map.village_center()
@@ -1036,7 +1041,7 @@ func _ui_prep() -> void:
 			"carpenter":
 				v.set_bench(b, "bows")
 			"forge":
-				v.set_forge(b, "battle_axes")
+				v.arm_forge(b)
 			"digpit":
 				v.set_dig(b, "ore")
 			"training_camp":
@@ -1782,23 +1787,33 @@ func _build_pause_menu() -> void:
 		func(on: bool) -> void: env.fog_enabled = on)
 
 
-## Palisades (Palisades) can be ordered here: not in Chapter I
-## (Sandbox: yes).
-func palisades_on() -> bool:
+## The buildings this level holds back (BuildingLimits.LIMITS): Chapter I's
+## while its story plays, none in free play.
+func limits() -> Dictionary:
+	return LIMITS.LIMITS[&"chapter_1"] if story_on() else {}
+
+
+## Whether the story has come to `point` (limits()' values).
+func limit_reached(_point: String) -> bool:
 	return false
 
 
-## Buildings can be built up to better ones (Buildings.UPGRADES): not in
-## Chapter I (Sandbox: yes).
-func upgrades_on() -> bool:
-	return false
+## Whether building `id` (or LIMITS.ARMS) is held back at this point.
+func held_back(id: String) -> bool:
+	var l := limits()
+	return l.has(id) and (l[id] == LIMITS.NEVER or not limit_reached(l[id]))
 
 
-## Bows and archers (carpenters switched to bows, master archers at the
-## training camp): not in Chapter I, whose story has no master archer
-## (Sandbox: yes).
-func archery_on() -> bool:
-	return false
+## Settlement `t` as the limits have it now: the arms, and the goods only a
+## building held back makes.
+func _limit_town(t: Settlement) -> void:
+	t.villagers.archery = not held_back(LIMITS.ARMS)
+	t.villagers.town_houses = not held_back("town_house")
+	for b: String in LIMITS.GOODS:
+		if held_back(b):
+			t.villagers.leave_out(LIMITS.GOODS[b])
+		else:
+			t.economy.bring_in(LIMITS.GOODS[b])
 
 
 ## Dev (--palisade=n): a palisade round the hearth cell and the n-1 cells
@@ -1993,7 +2008,8 @@ func _build_zones() -> void:
 	map.add_child(zones)
 	zones.setup(map.generator, map.grid_overlay(), map.village())
 	zones.villagers = map.villagers() # who could build (carpenters, crafts' masters); kept across maps
-	zones.palisades = map.palisades() if palisades_on() else null # (the bar offers them)
+	zones.palisades = map.palisades()
+	zones.held_back = held_back
 	spots = BuildSpots.new()
 	spots.name = "Spots"
 	build_bar = BuildBar.new()
@@ -2088,7 +2104,7 @@ func wire_town(t: Settlement) -> void:
 				f.refresh_paths(b.cell_id)
 		storage.building_added(b)
 		audio.play("builder_placing"))
-	# A building built up to a better one: its ground, its people's door.
+	# Upgrades: a new house's ground and its people's door, a forge's new work.
 	construction.upgrade_laid.connect(func(b: PlacedBuilding) -> void:
 		map.building_added(b)
 		for f in map.folks():
@@ -2097,10 +2113,13 @@ func wire_town(t: Settlement) -> void:
 		map.damage.forget(b)
 		_outline.call_deferred(null)) # (the new house's shape)
 	construction.upgraded.connect(func(b: PlacedBuilding, was: String) -> void:
-		map.building_added(b)
-		folk.house_upgraded(b, was)
-		for f in map.folks():
-			f.refresh_paths(b.cell_id)
+		if was == "forge":
+			folk.arm_forge(b)
+		else:
+			map.building_added(b)
+			folk.house_upgraded(b, was)
+			for f in map.folks():
+				f.refresh_paths(b.cell_id)
 		audio.play("builder_placing"))
 	construction.cell_finished.connect(zones.finish_cell)
 	construction.sites_changed.connect(spots.invalidate_cell)

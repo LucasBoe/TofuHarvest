@@ -538,8 +538,6 @@ func setup(p_level: Chapter1) -> void:
 	assault.setup(self)
 	# The hamlet has no recruit in this chapter: Jon is the one fetched there.
 	level.hamlet_folk.recruiting = false
-	# No stone in this chapter (no quarry, no mason): the forge is wood and mud.
-	map.villagers().leave_out("stone")
 	# Newcomers never take a story person's name (two Harls at the fire).
 	for n: String in COMPANIONS + [KEEPER.name, BROTHER.name, Smiths.MASTER.name, Smiths.APPRENTICE.name,
 			Assault.CAPTIVE.name] + Travellers.PEOPLE.map(func(d: Dictionary) -> String: return d.name):

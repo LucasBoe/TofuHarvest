@@ -81,9 +81,9 @@ func _process(_delta: float) -> void:
 			if town.construction:
 				sites.append_array(town.construction.sites())
 				sites.append_array(town.construction.repairs())
-				for b in town.construction.upgrades():
-					if not sites.has(b): # (damaged meanwhile: that tag)
-						sites.append(b)
+				for u in town.construction.upgrades():
+					if not sites.has(u): # (being mended too: that first)
+						sites.append(u)
 	for b: PlacedBuilding in _tags.keys():
 		if not sites.has(b) or not is_instance_valid(b.node):
 			(_tags[b] as Tag).box.queue_free()
@@ -130,7 +130,7 @@ func _process(_delta: float) -> void:
 		var info: Dictionary = town.construction.site_info(b)
 		if info.is_empty(): # (a damaged building's mending)
 			info = town.construction.repair_info(b)
-		if info.is_empty(): # (built up to a better one)
+		if info.is_empty():
 			info = town.construction.upgrade_info(b)
 		var total := maxi(int(info.get("total", 0)), 1)
 		var fill := BAR_W - 2
@@ -179,10 +179,10 @@ func _make(b: PlacedBuilding) -> Tag:
 	var title := Buildings.building_name(b.def_id)
 	if work.repairs().has(b):
 		title = ("Broken " if level.map.damage.broken(b) else "Damaged ") + b.display_name()
-	elif work.upgrades().has(b):
-		title = Buildings.building_name(work.upgrade_info(b).to)
 	elif work.site_info(b).get("mends", false):
 		title = "Broken " + title
+	elif not work.upgrade_info(b).is_empty():
+		title = String(Buildings.UPGRADES[b.def_id].name)
 	var name_label := HudGlyphs.text_label(title)
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if work.is_first(b):

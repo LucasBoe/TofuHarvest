@@ -33,6 +33,8 @@ const BOOK := {
 		"looks": [["4e4640", "b8743a"]], "carry": "tools"},
 	"mason": {"way": "look", "often": 1.0, "once": true, "crafts": ["mason"], "wants": ["hut", "stone"],
 		"looks": [["8a8478", "4a3426"]], "carry": "stone"},
+	"charburner": {"way": "look", "often": 1.1, "once": true, "crafts": ["charburner"], "wants": ["hut", "peace"],
+		"looks": [["5a5048", "2a221c"]], "carry": "coal"},
 	"boatwright": {"way": "look", "often": 1.0, "once": true, "crafts": ["boatwright"], "wants": ["foods", "water"],
 		"looks": [["3f6f86", "c9a35a"]], "carry": "planks"},
 	"carpenter": {"way": "look", "often": 0.35, "once": true, "crafts": ["carpenter"], "wants": ["hut", "fire"],
@@ -107,7 +109,7 @@ const LEARN_DAYS := Vector2i(5, 7)
 const LATE_DAYS := Vector2i(9, 11)
 const WIVES := ["Liv", "Sanna", "Edda", "Ronja", "Tove"]
 ## What the pedlar's goods are worth.
-const WORTH := {"wood": 1.0, "reed": 1.0, "mud": 1.0, "turf": 1.0, "food": 1.5, "stone": 2.0, "ore": 2.0, "planks": 2.0, "tools": 6.0}
+const WORTH := {"wood": 1.0, "reed": 1.0, "mud": 1.0, "turf": 1.0, "food": 1.5, "stone": 2.0, "ore": 2.0, "coal": 2.0, "planks": 2.0, "tools": 6.0}
 const WORDS := {"turf": "peat"}
 
 var g: Guests
@@ -486,7 +488,7 @@ func arrived(p: Guests.Party) -> void:
 		_:
 			p.leave_at = g.morning()
 	match p.id:
-		"smith", "mason", "boatwright", "carpenter", "couple", "master", "fighter":
+		"smith", "mason", "charburner", "boatwright", "carpenter", "couple", "master", "fighter":
 			if p.data.get("back", false):
 				p.word = "back"
 			p.flags["verdict_at"] = g.evening(1 if g.tod() > 0.4 else 0) + 0.02

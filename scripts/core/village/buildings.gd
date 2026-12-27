@@ -58,7 +58,7 @@ const DEFS := {
 	"boatyard": {"name": "Boatyard", "mesh": "gen://boatyard", "roof": [], "props": []},
 	# An ox and its cart bring goods to the player's other places (OxCarts).
 	"ox_station": {"name": "Ox Carriers", "mesh": "gen://ox_station", "roof": [], "props": []},
-	# A small watch tower archers shoot from (StoneTowers; Splintered Bog only).
+	# A small watch tower archers shoot from (StoneTowers).
 	"stone_tower": {"name": "Stone Tower", "mesh": "gen://stone_tower", "roof": [], "props": []},
 	# A platform on stilts: its village sees far from it (Chapter1's fog sources).
 	"lookout": {"name": "Lookout", "mesh": "gen://lookout", "roof": [], "props": []},
@@ -67,9 +67,9 @@ const DEFS := {
 	# The smith's (the smith craft): tools from bog ore and wood. Also the
 	# heart of Chapter I's bog-iron smiths' own place (Village.add_outpost).
 	"forge": {"name": "Forge", "mesh": "gen://forge", "roof": [], "props": []},
-	# Other folks' places only (Village.add_outpost: Chapter I's bog-iron
-	# smiths), not for the lord to order.
-	"charcoal": {"name": "Charcoal Clamp", "mesh": "gen://charcoal", "roof": [], "props": []},
+	# The charburner's: wood smoulders to coal in it (where there is coal,
+	# Villagers.in_play). Also by the smiths' place in Chapter I.
+	"charcoal": {"name": "Coal Clamp", "mesh": "gen://charcoal", "roof": [], "props": []},
 }
 ## Buildings the lord can order (zone ring, Zones), in ring order:
 ## id -> {type: the cell type the cell becomes, needs: terrain tags, any one
@@ -105,22 +105,13 @@ const PLACEABLE := {
 	"carpenter": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 6, "reed": 2}},
 	# A wattle shed over a clay hearth: mostly mud (the bog pit's).
 	"forge": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 6, "mud": 10}},
+	# Turf and earth over a pit, hardly any wood.
+	"charcoal": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"mud": 4, "wood": 4}},
 	"campfire": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6}, "wild": true},
 	# A burned bridge rebuilt (Chapter I: the smiths' road): its site the
 	# timber yard by the bank; once it stands, the bridge is laid over the
 	# river (Land.rebuild_bridge).
 	"bridge": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 8}, "wild": true},
-}
-
-## What a standing building can be built up to, where it stands (the user,
-## 2026-12-27: "I wanna be able to upgrade the hut using stone into a proper
-## town-house similar to the ones in aremol on the lake"): id -> {to: the
-## building it becomes (its builder: BUILT_BY), cost: as a PLACEABLE's}.
-## Construction.start_upgrade. The carpenter builds the town house (the user,
-## 2026-12-27). Only where the level has them
-## (Chapter1.upgrades_on: the Sandbox so far).
-const UPGRADES := {
-	"hut": {"to": "town_house", "cost": {"stone": 8, "wood": 6, "mud": 2}},
 }
 
 ## Who puts a building up (the user, 2026-12-27: "they build their own
@@ -131,6 +122,22 @@ const ANYONE := "anyone"
 const BUILT_BY := {
 	"hut": ANYONE, "farm": ANYONE, "gatherers": ANYONE, "woodcamp": ANYONE, "campfire": ANYONE,
 	"quarry": "mason", "stone_tower": "mason", "stone_wall": "mason", "forge": "smith",
+	"charcoal": "charburner",
+}
+## What a standing building can be made into, once, where it stands (the user,
+## 2026-12-27: "building upgrades ... to increase efficiency or to specialize"):
+## building -> {name, cost (as a PLACEABLE's; first guesses), and either
+##   to: another building, built anew in its place - by who builds that one;
+##   mesh: only its model then changes - its own builder does it}.
+## Ordered, brought and built the same way: Construction.start_upgrade; whether
+## `b` can be now: Villagers.can_upgrade.
+## The hut: "I wanna be able to upgrade the hut using stone into a proper
+## town-house similar to the ones in aremol", "you need a carpenter for a
+## townhouse". The forge: "forge only upgrade is weapon smith for now. Tools is
+## the base one".
+const UPGRADES := {
+	"hut": {"name": "Town House", "to": "town_house", "cost": {"stone": 8, "wood": 6, "mud": 2}},
+	"forge": {"name": "Weapon Smithy", "mesh": "forge/1", "cost": {"wood": 8, "mud": 8}},
 }
 ## What soldiers ordered to build put up themselves (SoldierBuilders).
 const SOLDIERS_BUILD := ["campfire", "training_camp"]
@@ -138,6 +145,11 @@ const SOLDIERS_BUILD := ["campfire", "training_camp"]
 
 static func builder_of(id: String) -> String:
 	return BUILT_BY.get(id, "carpenter")
+
+
+## Who builds `id`'s upgrade (UPGRADES).
+static func upgrader_of(id: String) -> String:
+	return builder_of(UPGRADES[id].get("to", id))
 
 
 ## A house people live in, of their own (not the clan hall's floor).
@@ -164,6 +176,7 @@ const CRAFTS := {
 	"boatwright": {"name": "Boatwright", "building": "boatyard", "teach_days": 3.0},
 	"mason": {"name": "Mason", "building": "quarry", "teach_days": 3.0},
 	"smith": {"name": "Smith", "building": "forge", "teach_days": 3.0},
+	"charburner": {"name": "Charburner", "building": "charcoal", "teach_days": 2.0},
 }
 
 
@@ -184,7 +197,7 @@ static func craft_name(craft: String) -> String:
 ## that, loose piles hold stock near the clan hall. Water stays at the hall.
 ## Tools too (ToolWear: worn ones are replaced from the nearest), and the
 ## bog ore the smith makes them from. Display order on the storage deck.
-const STORED := ["wood", "planks", "reed", "stone", "turf", "mud", "ore", "tools", "bows", "shields", "battle_axes", "food"]
+const STORED := ["wood", "planks", "reed", "stone", "turf", "mud", "ore", "coal", "tools", "bows", "shields", "battle_axes", "food"]
 ## Storage categories share placement rules but keep their goods separate.
 static func is_storage(id: String) -> bool:
 	return id in ["storage", "food_storage"]

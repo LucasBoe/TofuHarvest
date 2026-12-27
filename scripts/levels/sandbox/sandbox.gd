@@ -108,21 +108,9 @@ func _trained_by(camp: PlacedBuilding, arm: String, folk: Villagers) -> float:
 	return rate * guests.deeds.drill_help() if guests != null else rate
 
 
-## Palisades round whole cells can be ordered here (not in Chapter I).
-func palisades_on() -> bool:
-	return true
-
-
-## Huts built up to town houses: in the free game first (the user, 2026-12-27:
-## "We use the sandbox mode as base before we continue with the campaign"),
-## on none of the campaign's maps. `--upgrades`: here all the same.
-func upgrades_on() -> bool:
-	return scene_file_path == "res://scenes/levels/sandbox.tscn" or args.has("upgrades")
-
-
-## Bows, archers and master archers: here only so far.
-func archery_on() -> bool:
-	return true
+## Every building from the start (BuildingLimits).
+func limits() -> Dictionary:
+	return {}
 
 
 ## Chapter II's beasts on foot: none on the map by itself, the console calls

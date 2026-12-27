@@ -345,6 +345,7 @@ func join_place(i: int, spots := PackedVector2Array()) -> Settlement:
 	t.villagers = Villagers.new()
 	t.villagers.name = "Villagers%d" % t.id
 	t.villagers.dev_commands = false
+	t.villagers.remade.connect(damage.remodel)
 	t.villagers.start_crafts.assign(pl.get("crafts", ["carpenter"]))
 	t.villagers.start_people = int(pl.get("people", Villagers.STARTING_VILLAGERS))
 	t.villagers.start_spots = spots
@@ -1155,6 +1156,7 @@ func _ensure_nodes() -> void:
 
 	_villagers = Villagers.new()
 	_villagers.name = "Villagers"
+	_villagers.remade.connect(damage.remodel)
 	add_child(_villagers)
 
 	_nests = Nests.new()

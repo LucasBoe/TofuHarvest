@@ -193,13 +193,13 @@ func _show(t: Settlement) -> void:
 	_teach(t, camps, axes, men)
 
 
-## The clicks, each the first time: the forge set to battle-axes, Neskon sent
+## The clicks, each the first time: the forge made a weapon smithy, Neskon sent
 ## to the camp, the first axeman taken on.
 func _teach(t: Settlement, camps: Array, axes: int, men: int) -> void:
 	var guide: ClickGuide = story.guide
 	var vg := t.villagers
 	var forges := t.buildings().filter(func(b: PlacedBuilding) -> bool: return b.def_id == "forge")
-	if forges.any(func(b: PlacedBuilding) -> bool: return vg.forge_of(b) == "battle_axes"):
+	if forges.any(func(b: PlacedBuilding) -> bool: return b.upgrade != "" or not t.construction.upgrade_info(b).is_empty()):
 		ClickGuide.learn("forge_axes")
 	var taught := not (story._camp(t, "axe") as Array).is_empty()
 	if taught:
@@ -209,7 +209,7 @@ func _teach(t: Settlement, camps: Array, axes: int, men: int) -> void:
 			return int(i.queued) + int(i.trained) > 0):
 		ClickGuide.learn("axemen")
 	var teacher: int = story._teacher_near(camps[0], "axe") if not camps.is_empty() else -1
-	var ready := {"forge_axes": not forges.is_empty() and axes < AXES, "axe_trainer": teacher >= 0 and men < AXES,
+	var ready := {"forge_axes": forges.any(vg.can_upgrade) and axes < AXES, "axe_trainer": teacher >= 0 and men < AXES,
 		"axemen": taught and t.economy.amount("battle_axes") > 0 and men < AXES}
 	var key := ""
 	for k: String in LESSONS:
@@ -229,8 +229,8 @@ func _teach(t: Settlement, camps: Array, axes: int, men: int) -> void:
 	var shown: PlacedBuilding = details.shown_building() if details else null
 	match key:
 		"forge_axes":
-			if shown in forges and details.action_rect("forge:battle_axes").has_area():
-				guide.point_ui("[LMB] Battle-axes", func() -> Rect2: return details.action_rect("forge:battle_axes"))
+			if shown in forges and details.action_rect("upgrade").has_area():
+				guide.point_ui("[LMB] Weapon smithy", func() -> Rect2: return details.action_rect("upgrade"))
 			else:
 				guide.point("[LMB] The forge", forges[0].node, 1.5)
 		"axe_trainer":
