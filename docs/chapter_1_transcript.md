@@ -956,20 +956,23 @@ Wido gone: Ulf says it.
 
 **Wido:** Their fires burn all night.
 
+The view swings over to the outlaws' camp: its tall smoke trail, labelled
+*Outlaws' camp* (the label stays over the camp until it falls quiet), and
+the land right round it, dim, as if seen before. Wido says it while the
+smoke is in view:
+
 **Wido:** Look. Their smoke.
 
-The view swings over to the outlaws' camp for a few seconds: its tall
-smoke trail, labelled *Outlaws' camp* (the label stays over the camp until
-it falls quiet). Then back:
+A few seconds more on the smoke, then back:
 
 **Wido:** I can lead you there.
 
-*(Wido and Ulf both gone: **Harl:** Look, my lord. Smoke. / **Odo:** Over
-the swamp. Past the smiths. / the view / **Harl:** That's their camp.
+*(Wido and Ulf both gone: the view / **Harl:** Look, my lord. Smoke. /
+**Odo:** Over the swamp. Past the smiths. / back / **Harl:** That's their camp.
 Harl and Odo not with him either: Hedda comes up instead (a "!" and
 *Hedda wants a word* while he is away), **Hedda:** My lord. Look. /
-**Hedda:** Smoke over the bog. / **Hedda:** Past the smiths' place. /
-the view / **Hedda:** That's where they hide. Hedda gone too: the view
+the view / **Hedda:** Smoke over the bog. / **Hedda:** Past the smiths'
+place. / back / **Hedda:** That's where they hide. Hedda gone too: the view
 alone. One of them dying while on the way up: the next one says it.)*
 
 The camp is known: the attack begins (Assault).

@@ -60,6 +60,14 @@ var level: Level
 var auto := false
 ## A talk is on (from the first line until end()).
 var active := false
+## The view rests here (map space) instead of on the speaker while the talk
+## goes on, `look_low` below the middle (CameraController.frame): what is
+## spoken of, far off - the bubble stays at the screen's edge on the
+## speaker's side, low (LOOK_BUBBLE of the height: clear of the quests).
+## INF: the speaker. end() clears it.
+var look_at := Vector2.INF
+var look_low := 0.0
+const LOOK_BUBBLE := 0.8
 
 var _bubble: SpeechBubble
 var _reply: SpeechBubble
@@ -483,6 +491,7 @@ func end() -> void:
 	if not active:
 		return
 	active = false
+	look_at = Vector2.INF
 	hold_speed(self, false)
 	_bubble.close()
 	_reply.close()
@@ -567,6 +576,9 @@ func _process(_delta: float) -> void:
 		_next_shout()
 	if not active or _speaker == null or not is_instance_valid(_speaker):
 		return
+	if look_at.is_finite():
+		level.rig.frame(look_at, look_low)
+		return
 	var cam := level.rig.camera
 	var vh := cam.get_viewport().get_visible_rect().size.y
 	var feet := cam.unproject_position(_speaker.global_position)
@@ -592,7 +604,10 @@ func _place() -> void:
 		return
 	var cam := level.rig.camera
 	var ref := spr.global_position
-	_bubble.anchor = cam.unproject_position(ref + cam.global_basis.y * head_height(spr)).round()
+	var head := cam.unproject_position(ref + cam.global_basis.y * head_height(spr))
+	if look_at.is_finite() and not cam.get_viewport().get_visible_rect().has_point(head):
+		head.y = cam.get_viewport().get_visible_rect().size.y * LOOK_BUBBLE
+	_bubble.anchor = head.round()
 	_reply.avoid = Rect2(_bubble.position, _bubble.size)
 	_reply.anchor = (cam.unproject_position(level.player.global_position) + Vector2(0.0, REPLY_GAP)).round()
 

@@ -6,8 +6,8 @@ extends Node3D
 ## order starts it again at the new spot. Runs in real time (also at 8x).
 ## Shaded by its own light (unshaded, no fog), so it reads by day and night,
 ## with a dark ink rim like the figures' (a slightly bigger back-face hull).
-## Drawn over the fog of war (as SmokePlume: the same render priority, sorted
-## after it), so a ride into land nobody has seen yet still shows its spot.
+## Drawn over the fog of war (as SmokePlume: one render priority on from
+## it), so a ride into land nobody has seen yet still shows its spot.
 ##   var m := WalkMarker.new()
 ##   level.add_child(m)
 ##   m.drop(ground_point)
@@ -90,9 +90,6 @@ func _ready() -> void:
 	rim.render_priority = Material.RENDER_PRIORITY_MAX
 	_arrow.material_override = mat
 	_arrow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# After the fog of war's screen pass (and the smoke over it).
-	_arrow.sorting_offset = SmokePlume.OVER_FOG + 10.0
-	_arrow.sorting_use_aabb_center = false
 	add_child(_arrow)
 	visible = false
 

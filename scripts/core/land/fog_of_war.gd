@@ -368,6 +368,31 @@ func explored(p: Vector2) -> bool:
 	return x >= 0 and z >= 0 and x < _w and z < _h and _seen_ever[z * _w + x] > 0
 
 
+## The land within `r` m of `at` (map space) becomes known without anyone
+## having been there (told of: the outlaws' camp): as land seen before, dim,
+## its edge ragged.
+func learn(at: Vector2, r: float) -> void:
+	if _w == 0:
+		return
+	var c := (at - origin) / CELL
+	var n := ceili(r / CELL)
+	var lo := Vector2i(maxi(floori(c.x) - n, 0), maxi(floori(c.y) - n, 0))
+	var hi := Vector2i(mini(floori(c.x) + n, _w - 1), mini(floori(c.y) + n, _h - 1))
+	for z in range(lo.y, hi.y + 1):
+		for x in range(lo.x, hi.x + 1):
+			var off := Vector2(x + 0.5, z + 0.5) - c
+			var a := off.angle()
+			var ragged := 0.88 + 0.07 * sin(a * 3.0 + at.x) + 0.05 * sin(a * 7.0 + at.y)
+			var i := z * _w + x
+			if off.length() * CELL > r * ragged or _seen_ever[i] > 0:
+				continue
+			_seen_ever[i] = 1
+			_bytes[i * 2] = 255
+			_grew_lo = _grew_lo.min(Vector2i(x, z))
+			_grew_hi = _grew_hi.max(Vector2i(x, z))
+			_changed = true
+
+
 ## 0..1: how far the shade is from the previous upload to the latest one.
 func blend() -> float:
 	if _uploaded_at < 0.0:

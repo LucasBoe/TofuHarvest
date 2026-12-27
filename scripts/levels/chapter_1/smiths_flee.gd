@@ -133,15 +133,21 @@ const FORGE_GAP := 45.0
 const TOOLS_PLENTY: int = Economy.START[ToolWear.RES]
 const PIT_LIFT := 1.5
 
-## The scout: SCOUT_DAYS days after they came at the latest. The view over
-## at the camp for LOOK s (its site LOOK_LOW below the middle: room for
-## the smoke), its label CAMP_LIFT m over the yard's fire.
+## The scout: SCOUT_DAYS days after they came at the latest. The view goes
+## over to the camp as its smoke is spoken of, and rests there LOOK s (real
+## time) past the line: its site LOOK_LOW below the middle - room for the
+## smoke - drawn back to LOOK_ZOOM m of view if it was closer. Its label
+## CAMP_LIFT m over the yard's fire.
 const SCOUT_DAYS := 2
 const CAMP_KEY := "outlaw_camp"
 const CAMP_LABEL := "Outlaws' camp"
 const CAMP_LIFT := 9.0
 const LOOK := 3.5
-const LOOK_LOW := 0.15
+const LOOK_LOW := 0.3
+const LOOK_ZOOM := 36.0
+## The land this far round the camp (m) is known from then on, dim
+## (FogOfWar.learn).
+const CAMP_KNOWN := 20.0
 
 var story: RoadHome
 ## The outlaws' camp is known (the scout told): the attack (Assault) begins.
@@ -176,6 +182,10 @@ var _wants := {}
 var _way := PackedVector3Array()
 var _way_from := Vector2.INF
 var _way_to := Vector2.INF
+## Before the look at the camp: the edge scroll, the zoom; the look's zoom.
+var _edge := true
+var _zoom_was := 0.0
+var _zoom_look := 0.0
 
 
 func setup(p_story: RoadHome) -> void:
@@ -190,9 +200,14 @@ func setup(p_story: RoadHome) -> void:
 
 
 ## The quest (a coroutine of its own: RoadHome starts it and goes on).
+## Dev, --beat=errand --scout: the scout's word at once (Harl and Odo say it).
 func run() -> void:
 	var sm := story.smiths
 	if sm == null or sm.group == null:
+		return
+	if story.level.args.has("scout"): # (dev)
+		forge_burns = true
+		await _scout()
 		return
 	while story.train_men == null or not story.train_men.first_men():
 		await _tick()
@@ -854,6 +869,7 @@ func _scout() -> void:
 	var keeper := w != null and who == RoadHome.KEEPER.name
 	if keeper:
 		await talk.say(w, "My lord. Look.")
+		_look_over()
 		await talk.say(w, "Smoke over the bog.")
 		await talk.say(w, "Past the smiths' place.")
 	elif w:
@@ -862,13 +878,13 @@ func _scout() -> void:
 		await talk.say(w, "To an old fort in the bog.")
 		await talk.say(w, "Past our place.")
 		await talk.say(w, "Their fires burn all night.")
+		_look_over()
 		await talk.say(w, "Look. Their smoke.")
 	else:
+		_look_over()
 		await story._say(0, "Look, my lord. Smoke.")
 		await story._say(1, "Over the swamp. Past the smiths.")
-	talk.end()
 	await _look()
-	await talk.take_floor()
 	if keeper:
 		await talk.say(w, "That's where they hide.")
 		story._let_go(who)
@@ -894,21 +910,51 @@ func _scout_teller(tried: Array[String]) -> String:
 	return ""
 
 
-## The view goes over to the camp for LOOK s (its smoke and its label in
-## view; the controls stay on - a pan by hand ends it), and back.
-func _look() -> void:
+## The view goes over to the camp (its smoke and its label in view), and
+## stays there while the talk goes on, until _look ends. Panning by hand lets
+## go of it; a mouse resting at the screen's edge doesn't.
+func _look_over() -> void:
 	var c := story.camp
 	if c == null:
 		return
 	_show_camp()
+	var fog := story.map.fog_of_war()
+	if fog:
+		fog.learn(c.site, CAMP_KNOWN)
+	story.prompts.in_talk.append(CAMP_KEY)
 	var rig := story.level.rig
-	var secs := LOOK * (0.3 if story.talk.auto else 1.0)
-	var t := 0.0
-	while t < secs and not rig.panned_off():
-		rig.frame(c.site, LOOK_LOW)
-		await get_tree().process_frame
-		t += get_process_delta_time()
-	rig.unframe()
+	story.talk.look_at = c.site
+	story.talk.look_low = LOOK_LOW
+	_edge = rig.edge_scroll
+	rig.edge_scroll = false
+	_zoom_was = rig.target_zoom
+	if _zoom_was < LOOK_ZOOM:
+		rig.zoom_to(LOOK_ZOOM)
+	_zoom_look = rig.target_zoom
+
+
+## The view rests on the camp LOOK s more (the bubble closed), then goes
+## back. With nobody there to speak of it there is no talk: the view alone.
+func _look() -> void:
+	if story.camp == null:
+		return
+	var talk := story.talk
+	var rig := story.level.rig
+	if talk.active:
+		await talk.pause(LOOK)
+	else:
+		LevelTalk.hold_speed(self, true)
+		var until := PauseMenu.play_time() + LOOK * (0.3 if talk.auto else 1.0)
+		while PauseMenu.play_time() < until and not rig.panned_off():
+			rig.frame(story.camp.site, LOOK_LOW)
+			await get_tree().process_frame
+		rig.unframe()
+		LevelTalk.hold_speed(self, false)
+	talk.look_at = Vector2.INF
+	story.prompts.in_talk.erase(CAMP_KEY)
+	rig.edge_scroll = _edge
+	if is_equal_approx(rig.target_zoom, _zoom_look): # (not zoomed by hand meanwhile)
+		rig.zoom_to(_zoom_was)
 
 
 ## The camp's label over its yard fire (CAMP_KEY), until it falls quiet.

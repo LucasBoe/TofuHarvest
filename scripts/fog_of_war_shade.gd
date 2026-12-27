@@ -3,7 +3,9 @@ extends MeshInstance3D
 ## Screen pass (child of the low-res render camera) that draws the fog of war
 ## (FogOfWar): never seen - dark, seen but out of sight - dimmed. Drawn after
 ## every other transparent pass (render_priority), so ground fog, smoke and
-## the heat's glow are covered too.
+## the heat's glow are covered too - but for what shows over land never seen
+## (SmokePlume, WalkMarker): that is one priority on. (A sorting_offset at
+## the same priority did not get them over it: the camp's smoke never showed.)
 
 const SHADER := preload("res://shaders/fog_of_war.gdshader")
 
@@ -21,7 +23,7 @@ func _ready() -> void:
 	mesh = q
 	_mat = ShaderMaterial.new()
 	_mat.shader = SHADER
-	_mat.render_priority = Material.RENDER_PRIORITY_MAX
+	_mat.render_priority = Material.RENDER_PRIORITY_MAX - 1
 	material_override = _mat
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Never frustum-culled: it is placed in clip space by the shader.

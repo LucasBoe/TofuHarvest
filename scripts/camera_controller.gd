@@ -330,6 +330,11 @@ func pan_to(at: Vector2) -> void:
 	_target_pos = Vector3(at.x, 0.0, at.y)
 
 
+## Eases to the zoom step nearest a view `height` m high, about the middle.
+func zoom_to(height: float) -> void:
+	_set_zoom_step(_step_for(height), get_viewport().get_visible_rect().size * 0.5)
+
+
 func follow(target: Node3D) -> void:
 	follow_target = target
 	following = is_instance_valid(target)
