@@ -377,7 +377,7 @@ func options(id: int) -> Array:
 			reason = BuildRange.reason(b)
 		out.append({"id": b, "ok": reason == "", "reason": reason,
 			"slots": free, "max_slots": cap, "needs_people": waits, "far": far, "full": full})
-	if palisades != null:
+	if palisades != null and (_only == "" or _only == PALISADE): # (its cost takes a while)
 		if palisades.has_cell(id):
 			out.append({"id": PALISADE_OFF, "ok": true, "reason": "", "slots": 0, "max_slots": 0,
 				"cost": map.wall_works.cost(id, false) if map else {}})

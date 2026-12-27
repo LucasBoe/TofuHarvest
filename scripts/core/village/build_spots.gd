@@ -46,6 +46,8 @@ const AHEAD_MS := 1.0
 ## An open cell's shore slot this close to a settlement slot is left out.
 const MERGE := 1.5
 const NONE := Vector3.INF
+## Its spots take long to find: worked out ahead (_warm_yards).
+const YARD := "boatyard"
 
 var zones: Zones
 ## Has this map position been seen? (unset: everything counts)
@@ -75,10 +77,18 @@ var _spots := {}
 ## building that was asked for.
 var _asked := {}
 var _asked_for := ""
+## Building -> {cell id: whether its ground takes it} - kept
+## until the map changes (looking takes long, and pegs are gone through
+## again each frame till all are up).
+var _ground := {}
 ## Every cell, nearest the village first: worked out ahead a little each
 ## frame, so the pegs come up at once.
 var _queue := PackedInt32Array()
 var _queue_pos := 0
+## The shore cells in range whose boatyard spots are still to be worked out
+## ahead, and the range they were listed for.
+var _yards := PackedInt32Array()
+var _yards_for := ""
 ## Longest _process so far in µs (dev check: chapter_1.gd --spots).
 var worst_us := 0
 ## Pegs up or on their way: spot (map position) -> [ground point (Vector3),
@@ -145,6 +155,7 @@ func setup(p_zones: Zones) -> void:
 func invalidate() -> void:
 	_spots.clear()
 	_asked.clear()
+	_ground.clear()
 	_dirty = true
 	_queue = PackedInt32Array()
 	_queue_pos = 0
@@ -159,11 +170,13 @@ func invalidate() -> void:
 	ids.sort_custom(func(a: int, b: int) -> bool:
 		return gen.cells[a].centroid.distance_squared_to(home) < gen.cells[b].centroid.distance_squared_to(home))
 	_queue = PackedInt32Array(ids)
+	_yards_for = ""
 
 
 ## A site was laid out or removed in this cell: its spots change.
 func invalidate_cell(id: int) -> void:
 	_spots.erase(id)
+	_yards_for = "" # (what is still right is at hand at once)
 	_asked.clear() # (its neighbours' room too)
 	_dirty = true
 
@@ -223,7 +236,7 @@ func spot_near(p: Vector2, deadline := 0) -> Vector3:
 		var sp := Vector2(s.x, s.y)
 		if explored.is_valid() and not explored.call(sp):
 			continue
-		if not _offered(id, s):
+		if not _offered(id, s, deadline):
 			continue
 		var d := sp.distance_squared_to(p)
 		if d < best_d:
@@ -255,14 +268,16 @@ func _offered(id: int, s: Vector3, deadline := 0) -> Variant:
 	if _asked.has(s):
 		return _asked[s]
 	if not zones.is_story_spot(s):
-		if zones.ground_reason(id, b) != "":
+		if not _ground_takes(id, b):
 			return false
 		if BuildRange.binds(b):
 			var r := BuildRange.radius(zones)
 			var p := Vector2(s.x, s.y)
 			if not Array(_range_points()).any(func(a: Vector2) -> bool: return a.distance_to(p) <= r):
+				_asked[s] = false
 				return false
-	if deadline > 0 and Time.get_ticks_usec() > deadline:
+	if deadline > 0 and (Time.get_ticks_usec() > deadline \
+			or (b == YARD and not zones.village.yard_ready(zones.gen.cells[id], s, deadline))):
 		return null
 	_asked[s] = bool(zones.option_for(id, b, s).ok)
 	return _asked[s]
@@ -419,6 +434,7 @@ func _process(_delta: float) -> void:
 	var ahead := deadline
 	if not show_all:
 		ahead = mini(deadline, Time.get_ticks_usec() + int(AHEAD_MS * 1000.0))
+	_warm_yards(ahead)
 	while _queue_pos < _queue.size() and Time.get_ticks_usec() < ahead:
 		var id := _queue[_queue_pos]
 		if not _ready_in_time(id, ahead):
@@ -427,6 +443,48 @@ func _process(_delta: float) -> void:
 		if show_all and not (_spots[id] as PackedVector3Array).is_empty():
 			_dirty = true
 	worst_us = maxi(worst_us, Time.get_ticks_usec() - deadline + int(BUDGET_MS * 1000.0))
+
+
+## The boatyard's spots worked out before anyone asks (the user,
+## 2026-12-27: "precompute that then!"): every peg of the shore cells in its
+## range, a slice a frame, the nearest first. Again once something was built
+## or the range changed.
+func _warm_yards(deadline: int) -> void:
+	if zones == null or zones.gen == null or zones.village == null or not zones.offered(YARD):
+		return
+	var at := BuildRange.all_anchors(zones, YARD)
+	var key := str(at)
+	if key != _yards_for:
+		_yards_for = key
+		_yards = PackedInt32Array()
+		for id in _queue:
+			if _near_range(id, at) and _ground_takes(id, YARD):
+				_yards.append(id)
+	while not _yards.is_empty() and Time.get_ticks_usec() < deadline:
+		var id := _yards[0]
+		if not _ready_in_time(id, deadline):
+			return
+		for s: Vector3 in _spots[id]:
+			if not zones.village.yard_ready(zones.gen.cells[id], s, deadline):
+				return
+		_yards.remove_at(0)
+
+
+func _ground_takes(id: int, b: String) -> bool:
+	var known: Dictionary = _ground.get_or_add(b, {})
+	if not known.has(id):
+		known[id] = zones.ground_reason(id, b) == ""
+	return known[id]
+
+
+## Whether some of cell `id` lies within the range round `points`.
+func _near_range(id: int, points: PackedVector2Array) -> bool:
+	var r := BuildRange.radius(zones) + zones.gen.settings.cell_size
+	var mid := zones.gen.cells[id].centroid
+	for p in points:
+		if p.distance_to(mid) <= r:
+			return true
+	return false
 
 
 ## Still working the map's spots out in the background.
@@ -449,7 +507,12 @@ func _retarget(deadline: int) -> void:
 	var cur: Vector2 = _cursor if _cursor != null else Vector2.INF
 	_drawn_at = cur if hover else Vector2.INF
 	if show_all:
+		var b := zones.placing
+		var bound := b != "" and not Zones.is_palisade(b) and BuildRange.binds(b)
 		for id in _queue:
+			# (Out of range: no peg there can take it, no need to search.)
+			if bound and not (_near_range(id, _range_points()) and _ground_takes(id, b)) and not _story_in(id):
+				continue
 			if not _ready_in_time(id, deadline):
 				_dirty = true # the rest next frame
 				continue
@@ -466,6 +529,14 @@ func _retarget(deadline: int) -> void:
 	if hover and near == NONE and gen.cell_at(cur) >= 0 and not _spots.has(gen.cell_at(cur)):
 		_dirty = true # the cell under the cursor is not worked out yet
 	_set_focus(near)
+
+
+## Whether a story's own peg stands in cell `id`.
+func _story_in(id: int) -> bool:
+	for s: Vector3 in Array(zones.story_spots) + zones.extra_spots.keys():
+		if zones.gen.cell_at(Vector2(s.x, s.y)) == id:
+			return true
+	return false
 
 
 func _raise(p: Vector2, target: float) -> void:
