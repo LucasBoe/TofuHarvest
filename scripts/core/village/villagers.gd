@@ -451,8 +451,9 @@ const FENCE_ON := 0.8
 ## One without a bed (the beds all taken) never squeezes in anywhere: they
 ## spend the night out by the central fire (_fire_spot), lying down to sleep
 ## there (_asleep, torch out) - warm, but out where the monsters are, and
-## they heal no faster there.
-const BEDS := {"hut": 6, "town_house": 9, "clan_hall": 8}
+## they heal no faster there. The hall has beds for a few only, so the first
+## hut is needed (the user, 2026-12-27; it was 8, all of Chapter I's people).
+const BEDS := {"hut": 6, "town_house": 9, "clan_hall": 4}
 ## Around the fire, on its open side among the benches (cell sizes from it,
 ## and how far either way of the open direction, radians).
 const FIRE_SIT := 0.24
@@ -1194,6 +1195,7 @@ func build(p_gen: LandGenerator, p_village: Village, p_economy: Economy, overlay
 	_field_crops.clear()
 	if not village.field_changed.is_connected(_on_field_changed):
 		village.field_changed.connect(_on_field_changed)
+		village.field_ended.connect(_on_field_ended)
 	if not village.fence_moved.is_connected(_on_fence_moved):
 		village.fence_moved.connect(_on_fence_moved)
 	# One crew per staffed building, gathering around that building (a
@@ -1447,7 +1449,7 @@ func add_building(b: PlacedBuilding) -> void:
 	elif STAFF.has(b.def_id) and not _staffed.has(b):
 		_staff(b)
 	# New beds: newcomers move in over time (_arrivals).
-	for i in int(BEDS.get(b.def_id, 0)):
+	for i in beds_in(b):
 		_free_beds.append(b)
 	_build_paths(Land.cell_rect(gen, b.cell_id))
 	# Dev: --fleet=small,big,... launches those boats at a new boatyard.
@@ -1690,7 +1692,7 @@ func set_broken(b: PlacedBuilding, on: bool) -> void:
 	else:
 		spots = broken[b]
 		broken.erase(b)
-		for i in int(BEDS.get(b.def_id, 0)):
+		for i in beds_in(b):
 			_free_beds.append(b)
 		_relocate_homes()
 	if folk:
@@ -1698,6 +1700,75 @@ func set_broken(b: PlacedBuilding, on: bool) -> void:
 	elif Buildings.craft_of(b.def_id) != "":
 		_refresh_crafts()
 	population_changed.emit()
+
+
+## The first strike lands on `b` (Construction.take_down): what lies in it
+## for its work goes back to the stock at its door - a yard's boats and a
+## camp's recruits are off, a forge's and a workshop's materials given back.
+func clear_out(b: PlacedBuilding) -> void:
+	var boats_due := int(boat_orders.get(b, {}).get("queued", 0))
+	if boats_due > 0:
+		queue_boat(b, -boats_due)
+	for arm: String in KITS:
+		if _queued(b, arm) > 0:
+			queue_training(b, -_queued(b, arm), arm)
+	var back := {}
+	if forges.has(b):
+		var f: Dictionary = forges[b]
+		for res: String in ["ore", Economy.PEAT]:
+			back[res] = int(f.get(res, 0))
+		back[f.item] = int(back.get(f.item, 0)) + _ready_tools(b)
+		forges.erase(b)
+	if benches.has(b):
+		var k: Dictionary = benches[b]
+		back["wood"] = int(k.wood) + int(k.get("spare", 0))
+		back[k.item] = int(back.get(k.item, 0)) + int(k.ready)
+		benches.erase(b)
+	for res: String in back:
+		if int(back[res]) > 0:
+			if storage and Buildings.STORED.has(res):
+				storage.deposit(res, int(back[res]), _door(b), null, true)
+			else:
+				economy.add(res, int(back[res]), true)
+
+
+## `b` is gone (Construction.taken_down): nobody works, sleeps or brings
+## anything there any more. Its people left as it was ordered (set_broken).
+func remove_building(b: PlacedBuilding) -> void:
+	clear_out(b)
+	_empty_beds(b)
+	_staffed.erase(b)
+	_open_jobs = _open_jobs.filter(func(j: Array) -> bool: return j[3] != b)
+	for w in _workers:
+		if w.seat == b:
+			w.seat = null
+			w.seated = false
+		if w.workplace == b and w.craft == "":
+			_to_helping(w)
+		elif w.into == b:
+			if w.haul:
+				_drop_task(w)
+				if w.state != St.HOME and w.state != St.TO_HOME and not _held_up(w):
+					_next_cycle(w)
+			w.into = null
+	for d: Dictionary in [stopped, broken, _apprentice_wanted, digs, pit_loads, boat_orders, _farm_harvests]:
+		d.erase(b)
+	if Buildings.craft_of(b.def_id) != "":
+		_refresh_crafts()
+	if _doors.get(b.def_id, Vector2.INF) == _door(b):
+		_doors.erase(b.def_id)
+		for o in town.buildings():
+			if o.def_id == b.def_id:
+				_doors[b.def_id] = _door(o)
+				break
+	population_changed.emit()
+
+
+## Field `id` is open ground again (its farm taken down).
+func _on_field_ended(id: int) -> void:
+	if _field_cells.erase(id):
+		_field_crops.erase(id)
+		_build_paths.call_deferred(Land.cell_rect(gen, id))
 
 
 ## Nobody sleeps in `b` any more: who has their bed there takes a free one
@@ -1767,7 +1838,7 @@ func _check_farms(delta: float) -> void:
 		return
 	_farm_check = FARM_CHECK
 	for b in town.buildings():
-		if b.def_id == "farm":
+		if b.def_id == "farm" and not (construction != null and construction.coming_down(b)):
 			_first_field(b)
 			_fit_crew(b)
 
@@ -2111,6 +2182,8 @@ func _drop_task(w: Worker) -> void:
 		if construction:
 			construction.release(w.site, w.res, w.tree)
 		_return_load(w)
+		w.site = null # (given back: not a second time below)
+		w.res = ""
 	if w.pile != null:
 		if construction and w.site != null:
 			construction.release_build(w.site, w.pile)
@@ -2445,7 +2518,7 @@ func _next_cycle(w: Worker) -> void:
 			var cs := gen.settings.cell_size
 			if _timber_alive(w) or _claim_felled(w, w.work, cs * TIMBER_REACH, 3):
 				_to_felled(w)
-			elif _claim_prop(w, "tree", w.work, cs * 1.1, 3):
+			elif _claim_yard_tree(w, cs * TIMBER_REACH) or _claim_prop(w, "tree", w.work, cs * 1.1, 3):
 				w.step = Step.FELL
 				_go(w, St.TO_SOURCE, _beside(w.prop, FELL_REACH, w.pos), true)
 			else:
@@ -2985,9 +3058,11 @@ func _put(w: Worker, face: Variant = null) -> void:
 	w.anim = 0.0
 	w.face = face if face != null else w.pos
 	# Who works a unit in hammers it (a carpenter longer while teaching,
-	# standing in) - a mender, or a helper at a site anyone builds, also one
-	# they bring, where they set it down (_set_down).
+	# standing in) - a mender, or a helper at a site anyone builds, also the
+	# last one they bring, where they set it down (_set_down).
 	w.hammer = HAMMER_STRIKES * HAMMER_STRIKE * _put_pace(w) / _work_speed(w) if w.pile != null or _works_in(w) else 0.0
+	if w.pile != null and w.site != null and w.site.strip:
+		w.hammer *= Construction.PRY_TIME # (apart is quicker than together)
 	if face != null:
 		_turn_to(w, face)
 
@@ -3044,8 +3119,8 @@ func _set_down(w: Worker) -> void:
 		w.into = null
 	elif _carries(w):
 		if construction.alive(w.site):
-			# It lies there, a little toward the site, for a carpenter - a
-			# mender works it in at once (the hammering: _put).
+			# It lies there, a little toward the site, for a carpenter - the
+			# mender bringing the last one works on from it (the hammering: _put).
 			var d := w.face - w.pos
 			var at := w.pos + (d.normalized() * 0.3 if d.length() > 0.01 else Vector2.ZERO)
 			var on := _works_in(w)
@@ -3054,6 +3129,8 @@ func _set_down(w: Worker) -> void:
 			if on:
 				var job := construction.take_build(w.pos, w.site)
 				w.pile = job[1] if not job.is_empty() else null
+				if w.pile == null:
+					w.hammer = 0.0 # (more to come first: Construction.Site.ready)
 		else:
 			_return_load(w) # the plan was cancelled
 		if w.pile == null:
@@ -5935,6 +6012,25 @@ func _claim_prop(w: Worker, kind: String, center: Vector2, radius: float, among:
 	return true
 
 
+## A tree standing in the settlement's yards (SettledGround.yard_tree), if
+## one is within `radius` of the woodcutter's camp: those go first, so the
+## village opens up and every one of them is wood. False if there is none.
+func _claim_yard_tree(w: Worker, radius: float) -> bool:
+	if _overlay == null or _overlay.settled == null or not prop_finder.is_valid():
+		return false
+	var ground := _overlay.settled
+	var free: Array = (prop_finder.call("tree", w.work, radius) as Array).filter(func(p: Vector2) -> bool:
+		return ground.at(p) > ground.yard_tree and not _claims.has(_prop_key(p)) and _dry(p))
+	if free.is_empty():
+		return false
+	free.sort_custom(func(a: Vector2, b: Vector2) -> bool:
+		return a.distance_squared_to(w.work) < b.distance_squared_to(w.work))
+	_unclaim(w)
+	w.prop = free[0]
+	_claims[_prop_key(w.prop)] = true
+	return true
+
+
 func _unclaim(w: Worker) -> void:
 	if w.prop != Vector2.INF:
 		_claims.erase(_prop_key(w.prop))
@@ -7366,11 +7462,17 @@ static func _door(b: PlacedBuilding) -> Vector2:
 	return Vector2(p.x, p.z)
 
 
+## The beds in `b` when whole: its own number (PlacedBuilding.own_beds: the
+## old tower), else its kind's (BEDS).
+static func beds_in(b: PlacedBuilding) -> int:
+	return b.own_beds if b.own_beds >= 0 else int(BEDS.get(b.def_id, 0))
+
+
 ## Beds: one entry (the building) per bed in every housing building.
 func _beds() -> Array:
 	var out := []
 	for b in town.buildings():
-		for i in 0 if broken.has(b) else int(BEDS.get(b.def_id, 0)):
+		for i in 0 if broken.has(b) else beds_in(b):
 			out.append(b)
 	return out
 
@@ -8231,6 +8333,11 @@ func housing() -> int:
 	return _beds().size() if village else 0
 
 
+## How many have no bed (they sleep by the fire).
+func homeless() -> int:
+	return _workers.filter(func(w: Worker) -> bool: return w.house == null).size()
+
+
 ## Beds nobody sleeps in yet (kept ones too: beds_kept).
 func free_beds() -> int:
 	return _free_beds.size()
@@ -8261,7 +8368,7 @@ func site_reserved(b: PlacedBuilding, res: String) -> int:
 ## master it is kept for.
 func building_info(b: PlacedBuilding) -> Dictionary:
 	var info := {"job": "", "workers": 0, "max_workers": 0,
-		"residents": 0, "beds": 0 if broken.has(b) else int(BEDS.get(b.def_id, 0)), "crew": [], "people": [], "craft": ""}
+		"residents": 0, "beds": 0 if broken.has(b) else beds_in(b), "crew": [], "people": [], "craft": ""}
 	var helpers := b.def_id == "clan_hall"
 	var craft := Buildings.craft_of(b.def_id)
 	if craft != "":
@@ -8587,6 +8694,10 @@ func _carpenter_line(w: Worker, v: int) -> String:
 				if w.running else "Off to mend %s." % _site_named(w.site.building.display_name())
 		return _variant(["Walking the line, setting stake after stake.", "Putting up the palisade."], v) if w.running \
 			else "Off to the palisade with hammer and wedges."
+	if w.about.begins_with(TAKING) and w.state in [St.TO_DROP, St.PUT]:
+		if w.state == St.TO_DROP:
+			return "Off to take down %s." % site
+		return _variant(["Prying %s apart, board by board." % site, "Taking %s down, piece by piece." % site], v)
 	match w.state:
 		St.TO_DROP:
 			if w.mend != null and w.site == w.mend:
@@ -8656,7 +8767,9 @@ func _craft_line(w: Worker, v: int) -> String:
 	if w.job == Job.CARPENTER:
 		line = _carpenter_line(w, v)
 	elif _at_fire(w) or (w.idle and w.workplace == null):
-		if w.seat != null:
+		if w.seat != null and construction != null and construction.coming_down(w.seat):
+			line = "Waiting by the fire - the %s is being taken down." % place
+		elif w.seat != null:
 			line = "Waiting by the fire for the %s to be %s." % [place, "mended" if broken.has(w.seat) else "built"]
 		else:
 			line = _variant(["Waiting by the fire for a %s to work in." % place,
@@ -8690,6 +8803,8 @@ static func _site_named(building: String) -> String:
 		return "the " + building
 	if building.begins_with(FEEDING): # (wood for a fire: Construction.start_feed)
 		return "the " + building.trim_prefix(FEEDING).to_lower()
+	if building.begins_with(TAKING): # (Construction.take_down)
+		return "the " + building.trim_prefix(TAKING).to_lower()
 	if building == Buildings.building_name(Zones.PALISADE):
 		return "the palisade"
 	return "the stone wall" if building == Buildings.building_name(Zones.STONE_WALL) else "the new " + building
@@ -8697,11 +8812,14 @@ static func _site_named(building: String) -> String:
 
 const DAMAGED := "damaged "
 const FEEDING := "feeding "
+const TAKING := "taking down "
 
 
 static func _site_title(s: Construction.Site) -> String:
 	if s.feed.is_valid():
 		return FEEDING + s.building.display_name()
+	if s.strip:
+		return TAKING + s.building.display_name()
 	return (DAMAGED if s.repair.is_valid() else "") + s.building.display_name()
 
 
@@ -9608,9 +9726,10 @@ func _idle(w: Worker) -> void:
 ## up a mend (Construction.mend_sites: the one put first, the badly damaged,
 ## then the light ones and the palisade's breaches), at most MENDERS at one,
 ## and stays till it is whole (the user, 2026-12-21: "Mend in one go"): a
-## unit or stretch lying there worked in, else a tree in its way felled or a
-## unit of its material fetched and worked in where they set it down
-## (_set_down), a breach's stakes put back along its stretch (_wall_arrive).
+## tree in its way felled, the units of its material fetched and laid down -
+## worked in once all are there (the user, 2026-12-27: "Wait for all of it";
+## Construction.Site.ready) - a breach's stakes put back along its stretch,
+## each as its wood comes (_wall_arrive).
 ## They let go once it is whole or the rest of it is in others' hands, after
 ## MEND_PATIENCE by it with none of its material to be had, or for the mend
 ## put first (Mend first) while it has room. While new sites wait for units

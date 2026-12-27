@@ -3,7 +3,8 @@ extends PanelContainer
 ## Details of the selected building (bottom left), the basics only (the
 ## user, 2026-12-22: "show only the basics within the ui"): its name - click
 ## it and the camera centres on the building - with a torch at the right
-## that stops a workplace and starts it again (lit while they work), then
+## that stops a workplace and starts it again (lit while they work) and a
+## pickaxe that has it taken down (two clicks: the user, 2026-12-27), then
 ## rows made of a few shared pieces: a crew or its residents in a foldout
 ## (names to click: selects them; hovered, they are outlined in the world),
 ## a craft's master and apprentice ("Nils (Master)"), what a camp gathers
@@ -39,6 +40,26 @@ const FOLD_OPEN := ["#####", ".###.", "..#.."]
 const GO_TO := ["..#..", "...#.", "#####", "...#.", "..#.."]
 const LOCATE := ["....#....", "..#####..", ".#..#..#.", ".#.....#.", "###.#.###", ".#.....#.", ".#..#..#.", "..#####..", "....#...."]
 
+## The pickaxe that has a building taken down, and in the colours of its
+## states: can be, asked "sure?", can't be.
+const PICK := [
+	"..mmmmm.....",
+	".mllllmmm...",
+	"......hmmm..",
+	".....hhdmmm.",
+	"....hhd..mm.",
+	"...hhd...mm.",
+	"..hhd....mm.",
+	".hhd.....m..",
+	"hhd.........",
+	"hd..........",
+]
+const PICK_COLORS := {"m": Color("9aa0a8"), "l": Color("d8dce0"), "h": Color("a8703c"), "d": Color("6e4626")}
+const PICK_SURE := {"m": Color("d24a40"), "l": Color("f08a74"), "h": Color("f0e2c2"), "d": Color("b8a486")}
+const PICK_OFF := {"m": Color("6a5c56"), "l": Color("7c6e66"), "h": Color("5a4a42"), "d": Color("483a34")}
+## The second click has to come within this long (s, real time).
+const SURE_FOR := 4.0
+
 var map: Land
 var construction: Construction
 var storage: Storage
@@ -63,6 +84,12 @@ var _building: PlacedBuilding
 var _title: Label
 var _locate: TextureRect
 var _torch: Button
+var _pick: Button
+## "Sure?" over the panel after the first click on the pickaxe, up until
+## _sure_till (ms of the engine's clock; 0: not asked).
+var _sure: PanelContainer
+var _sure_rows: VBoxContainer
+var _sure_till := 0
 var _rows: VBoxContainer
 ## The queue rows (kept across row rebuilds so the queues animate): key
 ## ("boat:small", "arm:spear") -> {row, queue, name, costs (resource ->
@@ -127,6 +154,25 @@ func _ready() -> void:
 	_torch.pressed.connect(_on_torch)
 	_torch.visible = false
 	head.add_child(_torch)
+	_pick = Button.new()
+	_pick.theme_type_variation = "SlotButton"
+	_pick.custom_minimum_size = Vector2(20, 20)
+	_pick.focus_mode = Control.FOCUS_NONE
+	_pick.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pick.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_pick.pressed.connect(_on_pick)
+	_pick.visible = false
+	head.add_child(_pick)
+	# (Over the panel, not a row in it: the panel grows upward, a row would
+	# move the pickaxe from under the cursor.)
+	_sure = PanelContainer.new()
+	_sure.top_level = true
+	_sure.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sure.visible = false
+	add_child(_sure)
+	_sure_rows = VBoxContainer.new()
+	_sure_rows.add_theme_constant_override("separation", 1)
+	_sure.add_child(_sure_rows)
 	box.add_child(HSeparator.new())
 	_rows = VBoxContainer.new()
 	_rows.add_theme_constant_override("separation", 1)
@@ -159,11 +205,13 @@ func show_building(b: PlacedBuilding) -> void:
 	if b: # (its own settlement's builders and goods)
 		construction = map.town_of(b).construction
 		storage = map.town_of(b).storage
+	_show_rows([]) # (one with no rows of its own kept the last one's)
 	_shown = []
 	_tall = 0.0
 	_settle = 3
 	custom_minimum_size.y = 0.0
 	_unlink()
+	_ask_sure(false)
 	visible = b != null
 	_refresh()
 
@@ -177,6 +225,13 @@ func _process(delta: float) -> void:
 	elif size.y > _tall + 0.5:
 		_tall = size.y
 		custom_minimum_size.y = _tall
+	if _sure.visible:
+		if Time.get_ticks_msec() > _sure_till:
+			_ask_sure(false)
+			_update_pick()
+		else:
+			_sure.size = Vector2(size.x, 0.0)
+			_sure.global_position = global_position - Vector2(0.0, _sure.size.y + 2.0)
 	_timer -= delta
 	if _timer <= 0.0:
 		_refresh()
@@ -191,7 +246,10 @@ func _refresh() -> void:
 		return
 	_title.text = _building.display_name()
 	var built := (construction == null or construction.site_info(_building).is_empty()) and not map.damage.broken(_building)
+	if construction != null and construction.coming_down(_building):
+		built = false # (closed)
 	_update_torch(built)
+	_update_pick()
 	var v := map.folk_at(_building)
 	var yard := built and _building.def_id == "boatyard"
 	for kind: StringName in Boats.KINDS:
@@ -256,6 +314,10 @@ func _spec() -> Array:
 	if not site.is_empty():
 		_site_spec(out, site)
 		return out
+	var down := construction.takedown_info(_building) if construction else {}
+	if not down.is_empty():
+		_down_spec(out, down)
+		return out
 	if _building.def_id == "fire":
 		out.append(["row", "Keeps the village warm", "", ""])
 		var hearth := map.town_of(_building).hearth
@@ -317,35 +379,30 @@ func _spec() -> Array:
 	return out
 
 
-## A building site (or a palisade's breach mended): built of the cost, the
-## button putting it first, the goods come of those it needs, what keeps
-## it from going on.
+## A building site (or a palisade's breach mended): its two phases - the
+## materials that have come, the button putting it first, how far it is built
+## (the user, 2026-12-27: "Show both counts always") - the goods come of
+## those it needs until all are there, and what keeps it from going on.
 func _site_spec(out: Array, site: Dictionary) -> void:
 	var v := map.folk_at(_building)
 	var mends: bool = site.get("mends", false)
-	out.append(["row", "Being mended" if mends else (String(site.upgrade.name) if site.has("upgrade") else "Building"), "%d / %d" % [site.built, site.total], "", "", "", _first_button(mends)])
+	out.append(["row", "Materials", "%d / %d" % [site.delivered, site.total], "", "", "", _first_button(mends)])
 	var need: Dictionary = {String(site.stuff): int(site.total)} if mends and site.get("stuff", "") != "" \
 		else site.get("upgrade", Buildings.PLACEABLE.get(_building.def_id, {})).get("cost", {})
-	if not need.is_empty():
+	if not need.is_empty() and int(site.delivered) < int(site.total):
 		out.append(["needs", "Needs", _have(need, site.todo), need])
-	var lying := int(site.delivered) - int(site.built)
+	out.append(["row", "Mended" if mends else (String(site.upgrade.name) if site.has("upgrade") else "Building"), "%d / %d" % [site.built, site.total], "", ""])
 	if int(site.get("trees", 0)) > 0:
 		var t := int(site.trees)
 		out.append(["status", "%d %s to fell before building starts." % [t, "tree" if t == 1 else "trees"]])
 	elif site.get("kept", false) or mends:
 		pass # (a story's own crew builds it, or the helpers mend a breach: no carpenter is waited for)
-	elif site.get("trade", "carpenter") == Buildings.ANYONE:
-		pass # (whoever brings it works it in)
-	elif site.get("trade", "carpenter") != "carpenter":
-		var who := Buildings.craft_name(site.trade).to_lower()
-		if not v.has_master(site.trade):
-			out.append(["warn", "Needs a %s to build it" % who])
-		elif lying > 0:
-			out.append(["status", "%d brought, waiting for the %s." % [lying, who]])
-	elif v.carpenter_count() == 0:
+	elif site.trade == "carpenter" and v.carpenter_count() == 0:
 		out.append(["warn", "No carpenter left: nobody builds"])
-	elif lying > 0:
-		out.append(["status", "%d brought, waiting for a carpenter." % lying])
+	elif not site.trade in ["carpenter", Buildings.ANYONE] and not v.has_master(site.trade):
+		out.append(["warn", "Needs a %s to build it" % Buildings.craft_name(site.trade).to_lower()])
+	else:
+		out.append(["status", SiteLabels.status(site, map.town_of(_building)) + "."])
 	if site.has("upgrade"):
 		if site.droppable:
 			out.append(["action", "Upgrade", "Call off", "What lies here goes back into the store.", true, "upgrade_off"])
@@ -383,6 +440,18 @@ func _upgrade_spec(out: Array) -> void:
 		out.append(["status", "Mended first."])
 
 
+## Being taken down (Construction.take_down): the units off it, what still
+## comes back, what keeps it from going on.
+func _down_spec(out: Array, down: Dictionary) -> void:
+	out.append(["row", "Taking down", "%d / %d" % [down.built, down.total], "", "", "", _first_button(false)])
+	if not (down.back as Dictionary).is_empty():
+		out.append(["cost", "Still to come", down.back])
+	if map.folk_at(_building).carpenter_count() == 0:
+		out.append(["warn", "No carpenter left: nobody takes it down"])
+	elif not down.busy:
+		out.append(["status", "Waiting for a carpenter."])
+
+
 ## Of each good `need` lists, those come already (not in `todo`, the units
 ## still to bring).
 static func _have(need: Dictionary, todo: Array) -> Dictionary:
@@ -398,6 +467,9 @@ static func _have(need: Dictionary, todo: Array) -> Dictionary:
 func _first_button(mends: bool) -> Array:
 	if construction == null or not construction.can_put_first(_building):
 		return []
+	if construction.coming_down(_building):
+		var is_it := construction.is_first(_building)
+		return ["Prioritize", "The carpenters take it down before any other work.", not is_it, "first", is_it]
 	if construction.is_first(_building):
 		return ["Prioritize", "Mended before any other repair." if mends else "Its builders work here before any other new building.", false, "first", true]
 	return ["Prioritize", "The helpers mend it before any other repair, until it is whole." if mends \
@@ -430,6 +502,7 @@ func _harm_spec(out: Array) -> bool:
 	else:
 		var need := {stuff: int(info.total)}
 		out.append(["needs", "Needs", _have(need, info.todo), need, _first_button(true)])
+		out.append(["row", "Mended", "%d / %d" % [info.built, info.total], "", ""])
 		out.append(["status", SiteLabels.status(info, map.town_of(_building)) + "."])
 	return bad and not store
 
@@ -695,6 +768,76 @@ func _on_torch() -> void:
 	_refresh()
 
 
+# --- the pickaxe --------------------------------------------------------
+
+## The pickaxe at the title: takes the building down (the first click asks,
+## the second does it), greyed with the reason while it can't be; while it
+## waits for its carpenter it calls that off.
+func _update_pick() -> void:
+	if _building == null:
+		return
+	_pick.visible = construction != null and Construction.can_come_down(_building) and map.town_of(_building).owns(_building) \
+		and construction.site_info(_building).is_empty()
+	if not _pick.visible:
+		_ask_sure(false)
+		return
+	var down := construction.coming_down(_building)
+	var why := "" if down else construction.why_stays(_building)
+	if why != "":
+		_ask_sure(false)
+	_pick.disabled = why != "" or (down and not construction.can_keep_up(_building))
+	_pick.icon = _pick_icon("off" if _pick.disabled else "sure" if down or _sure.visible else "on")
+	if why != "":
+		_pick.tooltip_text = why
+	elif down:
+		_pick.tooltip_text = "Being taken down" if _pick.disabled else "Keep it after all"
+	else:
+		_pick.tooltip_text = "" if _sure.visible else "Take down"
+
+
+static var _picks := {}
+
+static func _pick_icon(state: String) -> Texture2D:
+	if not _picks.has(state):
+		_picks[state] = _pix_map(PICK, {"on": PICK_COLORS, "sure": PICK_SURE, "off": PICK_OFF}[state])
+	return _picks[state]
+
+
+func _on_pick() -> void:
+	if _building == null or construction == null:
+		return
+	if construction.coming_down(_building):
+		construction.keep_up(_building)
+	elif _sure.visible:
+		_ask_sure(false)
+		construction.take_down(_building, map.damage.hurt(_building))
+	else:
+		_ask_sure(true)
+	_shown = []
+	_refresh()
+
+
+## "Sure?" over the panel, with what would come back (`on`), or gone.
+func _ask_sure(on: bool) -> void:
+	_sure.visible = on
+	_sure_till = Time.get_ticks_msec() + roundi(SURE_FOR * 1000.0) if on else 0
+	if not on:
+		return
+	for c in _sure_rows.get_children():
+		_sure_rows.remove_child(c)
+		c.queue_free()
+	var l := Label.new()
+	l.text = "Take it down? Click again."
+	l.add_theme_color_override("font_color", UIPalette.XP)
+	_sure_rows.add_child(l)
+	var back := Construction.goods_back(_building, map.damage.hurt(_building))
+	if not back.is_empty():
+		_add_cost("Comes back", back, _sure_rows)
+	_sure.reset_size()
+	_sure.size = Vector2(size.x, 0.0)
+	_sure.global_position = global_position - Vector2(0.0, _sure.size.y + 2.0)
+
+
 # --- the title ----------------------------------------------------------
 
 ## Clicked: the camera eases over to the building.
@@ -735,6 +878,9 @@ func _add_row(r: Array) -> void:
 	if icon != "":
 		var t := _icon_rect(icon)
 		if t:
+			if Economy.START.has(icon): # (not "fields")
+				t.tooltip_text = GoodTip.text(icon)
+				t.mouse_filter = Control.MOUSE_FILTER_PASS
 			row.add_child(t)
 	var l := Label.new()
 	l.text = label
@@ -1003,17 +1149,17 @@ func _add_needs(label: String, have: Dictionary, need: Dictionary, btn: Array) -
 	for r: String in need:
 		var h := int(have.get(r, 0))
 		var n := int(need[r])
+		var pair := GoodTip.pair(r)
+		row.add_child(pair)
 		var v := Label.new()
 		v.text = "%d/%d" % [h, n]
 		v.theme_type_variation = "GoldLabel" if h > 0 else "DimLabel"
 		if h >= n:
 			v.add_theme_color_override("font_color", UIPalette.HP)
-		row.add_child(v)
+		pair.add_child(v)
 		var t := _icon_rect(r)
 		if t:
-			t.tooltip_text = Economy.good_name(r).capitalize()
-			t.mouse_filter = Control.MOUSE_FILTER_PASS
-			row.add_child(t)
+			pair.add_child(t)
 		var g := Control.new()
 		g.custom_minimum_size.x = 3
 		row.add_child(g)
@@ -1023,7 +1169,7 @@ func _add_needs(label: String, have: Dictionary, need: Dictionary, btn: Array) -
 
 
 ## "On the cart  8 [wood] 4 [food]".
-func _add_cost(label: String, goods: Dictionary) -> void:
+func _add_cost(label: String, goods: Dictionary, into: Container = _rows) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 1)
 	var l := Label.new()
@@ -1031,17 +1177,19 @@ func _add_cost(label: String, goods: Dictionary) -> void:
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(l)
 	for r: String in goods:
+		var pair := GoodTip.pair(r)
+		row.add_child(pair)
 		var v := Label.new()
 		v.text = str(goods[r])
 		v.theme_type_variation = "GoldLabel"
-		row.add_child(v)
+		pair.add_child(v)
 		var t := _icon_rect(r)
 		if t:
-			row.add_child(t)
+			pair.add_child(t)
 		var g := Control.new()
 		g.custom_minimum_size.x = 3
 		row.add_child(g)
-	_rows.add_child(row)
+	into.add_child(row)
 
 
 ## A storage's goods: icon and count, evenly spaced in four columns.
@@ -1051,8 +1199,7 @@ func _add_grid(goods: Array) -> void:
 	g.add_theme_constant_override("h_separation", 4)
 	g.add_theme_constant_override("v_separation", 4)
 	for it: Array in goods:
-		var cell := HBoxContainer.new()
-		cell.add_theme_constant_override("separation", 3)
+		var cell := GoodTip.pair(it[0], 3)
 		cell.custom_minimum_size = Vector2(40, 14)
 		var t := _icon_rect(it[0])
 		if t:
@@ -1080,6 +1227,8 @@ func _add_trip(place: String, goods: Array) -> void:
 	for r: String in goods:
 		var t := _icon_rect(r)
 		if t:
+			t.tooltip_text = GoodTip.text(r)
+			t.mouse_filter = Control.MOUSE_FILTER_PASS
 			row.add_child(t)
 	_rows.add_child(row)
 
@@ -1131,11 +1280,13 @@ func _queue_row(icon: Texture2D, title: String, cost: Dictionary, tip: String, s
 		var v := Label.new()
 		v.text = str(cost[r])
 		v.theme_type_variation = "GoldLabel"
-		costs.add_child(v)
+		var pair := GoodTip.pair(r)
+		costs.add_child(pair)
+		pair.add_child(v)
 		labels[r] = v
 		var t := _icon_rect(r)
 		if t:
-			costs.add_child(t)
+			pair.add_child(t)
 	_queues.add_child(row)
 	row.visible = false
 	return {"row": row, "queue": q, "name": title_l, "costs": labels, "cost": cost, "tip": tip}
@@ -1298,10 +1449,11 @@ func _icon_rect(id: String) -> TextureRect:
 	var tex := _icon(id)
 	if tex == null:
 		return null
-	var t := TextureRect.new()
+	var t := GoodTip.Icon.new()
 	t.texture = tex
 	t.stretch_mode = TextureRect.STRETCH_KEEP
 	t.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE # (its amount's tooltip: GoodTip.pair)
 	return t
 
 

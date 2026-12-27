@@ -43,6 +43,11 @@ const TOWN_LOOK := preload("res://scripts/core/village/town_look.gd")
 # Palette (sRGB).
 const SUN_LOW := Color(1.0, 0.74, 0.5)
 const SUN_HIGH := Color(1.0, 0.87, 0.7)
+## The afternoon turns golden, the evening orange, so the hour shows in the
+## light (the user, 2026-12-27: "warmer evenings"; mornings and nights stay
+## as they were): the sun's and the shade's colour towards sunset.
+const SUN_EVENING := Color(1.0, 0.58, 0.30)
+const AMB_EVENING := Color(0.50, 0.42, 0.62)
 const MOON := Color(0.55, 0.66, 1.0)
 const MOON_FULL := Color(0.46, 0.60, 1.0)
 ## How light the night is everywhere: the moon, and the light from all round
@@ -124,6 +129,10 @@ func _apply() -> void:
 
 	sun.light_energy = 1.55 * smoothstep(-0.04, 0.1, h)
 	sun.light_color = SUN_LOW.lerp(SUN_HIGH, smoothstep(0.1, 0.55, h))
+	# 0 at noon .. 1 late in the evening, gone with the daylight.
+	var evening := (1.0 - smoothstep(0.25, 0.95, h)) * day if t > 0.5 else 0.0
+	sun.light_color = sun.light_color.lerp(SUN_EVENING, evening * 0.85)
+	sun.light_energy *= 1.0 + 0.25 * evening
 	if map != null:
 		TOWN_LOOK.daylight(smoothstep(-0.05, 0.4, h))
 	sun.visible = sun.light_energy > 0.001
@@ -134,7 +143,7 @@ func _apply() -> void:
 		moon.shadow_opacity = moonlit
 		moon.visible = night > 0.01
 
-	env.ambient_light_color = AMB_NIGHT.lerp(AMB_DAY, day)
+	env.ambient_light_color = AMB_NIGHT.lerp(AMB_DAY, day).lerp(AMB_EVENING, evening * 0.7)
 	env.ambient_light_energy = lerpf(NIGHT_AMBIENT + 0.2 * moonlit, 0.52, day)
 	var dusk := low * (1.0 - night * 0.6)
 	env.fog_light_color = FOG_NIGHT.lerp(FOG_DAY, day).lerp(FOG_DUSK, dusk * 0.6)

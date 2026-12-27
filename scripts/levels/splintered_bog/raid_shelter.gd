@@ -9,7 +9,7 @@ extends Node
 ## the circle. They come out again once the pack has gone and none is near.
 ## (The user, 2026-12-20: Badgehorns go for the fire's people and anyone
 ## caught outside; the circle, the tower and indoors are safe.)
-## The tower takes no more at night than its beds (BEDS.clan_hall; the user,
+## The tower takes no more at night than its beds (old_tower.gd, TOWER_BEDS; the user,
 ## 2026-12-21): those without a bed sleep in the hill's tents or, theirs
 ## broken, in the circle (hill_tents.gd), and in a raid the rest run for the
 ## circle once the tower is full. (Before, the tower took everyone in.)
@@ -366,6 +366,7 @@ func _bells(vg: Villagers) -> void:
 		if bells is AudioStreamPlayer3D and not au.get("_dark") and tower and is_instance_valid(tower.node):
 			bells.global_position = tower.node.global_position + Vector3.UP * 3.0
 			bells.play()
+			au.emit_signal("bells_rang")
 			au.set("_dark", true) # (rung: not again at full dark)
 		for i in vg.villager_count():
 			_bell_at[vg.worker(i)] = _clock + randf_range(BELL_PAUSE.x, BELL_PAUSE.y)
@@ -511,7 +512,7 @@ func _room(vg: Villagers, tower: PlacedBuilding, w: Villagers.Worker) -> bool:
 		var o := vg.worker(i)
 		if o.house == tower or _hid.get(o, "") in ["tower", "night"]:
 			n += 1
-	return n < int(Villagers.BEDS.clan_hall)
+	return n < Villagers.beds_in(tower)
 
 
 ## The hill's tents (hill_tents.gd), or null.

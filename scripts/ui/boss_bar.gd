@@ -6,8 +6,8 @@ extends Control
 
 const WIDE := 440.0
 const TALL := 16.0
-## Below the resource bar.
-const TOP := 32.0
+## Below the resource bar and the sky clock hanging from it (SkyClock).
+const TOP := 62.0
 const PALE_WAIT := 0.45
 const PALE_SPEED := 0.5 # shares of the bar a second
 ## It stays this long after the last show_fight().

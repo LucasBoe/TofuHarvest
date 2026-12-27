@@ -1452,6 +1452,31 @@ func _count_stone(t: Settlement) -> void:
 	_stone_last = now
 
 
+## The running goal that needs building `b` ("": none): the last of a kind
+## the hill's open stage asks for (the camp while its men are trained), a bed
+## of those it or the Quarry's goal counts, the Quarry's ox carriers
+## (Chapter1.takedown_reason).
+func needs_building(b: PlacedBuilding) -> String:
+	var t := map.town_of(b)
+	var key := ""
+	var kinds: Array = []
+	if t == _town(TOWER):
+		key = "hill"
+		kinds = HILL_STAGES[_stage].map(func(n: Array) -> String: return n[0])
+		if _stage in [2, 3]:
+			kinds.append("training_camp")
+	elif t == _town("Quarry"):
+		key = QUARRY_STEPS.KEY
+		kinds = ["beds", "ox_station"]
+	if key == "" or hud.goal_text(key) == "":
+		return ""
+	var beds := int(Villagers.BEDS.get(b.def_id, 0))
+	if (kinds.has(b.def_id) and level.last_of_kind(b)) \
+			or (kinds.has("beds") and beds > 0 and t.villagers.housing() - beds < t.villagers.villager_count()):
+		return hud.goal_text(key)
+	return ""
+
+
 ## How much the hill's village `t` has of `what` (HILL_STAGES).
 func _have(t: Settlement, what: String) -> int:
 	match what:

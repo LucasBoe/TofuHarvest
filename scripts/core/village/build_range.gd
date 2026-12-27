@@ -91,6 +91,15 @@ static func anchors(zones: Zones, building := "", town: Settlement = null) -> Pa
 	return out
 
 
+## Every settlement's workshops: any building may go within range of them.
+static func shops(zones: Zones) -> PackedVector2Array:
+	var towns: Array = zones.towns() if zones.towns().size() > 0 else [null]
+	var out := PackedVector2Array()
+	for t: Settlement in towns:
+		out.append_array(anchors(zones, "", t))
+	return out
+
+
 ## Every settlement's: its workshops, or where it has none yet (and any
 ## building is asked for) its fire - the first one goes there.
 static func all_anchors(zones: Zones, building := "") -> PackedVector2Array:

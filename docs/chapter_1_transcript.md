@@ -73,8 +73,8 @@ monsters rises out of the wood round the camp and circles the edge of the
 light. As the first comes near:
 
 **Harl:** Eyes in the trees!
-**Odo:** What are they? Wolves? *(new draft)*
-**Harl:** No wolf has eyes like that. *(new draft)*
+**Odo:** What are those? *(new draft)*
+**Harl:** I never saw the like. *(new draft; was "Wolves?" / "No wolf has eyes like that.")*
 **The lord:** Stingers. Stay in the light. *(new draft; "Stingers" stands in until the beasts' name is picked)*
 
 Night has fallen, the fire burns, the pack keeps to the dark:
@@ -115,8 +115,10 @@ Morning. *Objective: Ride on.*
 
 ## Phase II: The Stranded Travellers
 
-Further down the road, by a monster nest close to it, a wagon lies on its
-side in the road, its load spilled. Four travellers stand round it: Bram,
+Further down the road a wagon lies on its side in the road, its load
+spilled. Back in the reeds, well off the road but in sight, stands a monster
+nest, five beasts swarming round it day and night: plainly dangerous, and no
+threat to whoever stays on the road. Four travellers stand round the wagon: Bram,
 Ilse, Tobin and Marit, refugees from the war, all in plain undyed
 cloth. Outlaws shot the nest - its arrows still stick out of it - to set
 its beasts on them, and rob them while the beasts kept them busy: this
@@ -135,7 +137,9 @@ As he comes nearer, the outlaws make off into the wood with their loot:
 Once the lord is there, the stings count: each traveller has a health bar,
 and they can die (they lie where they fell; a note says "<Name> is dead.").
 Shouts type over the speaker and close by themselves; nothing stops for
-them. For a few seconds nothing is said: the scene first. Then:
+them. Until he strikes or sends a man, no traveller is hurt, and Harl and
+Odo only fight what comes within their reach. For a few seconds nothing is
+said: the scene first. Then:
 
 **Harl (shout):** At them, my lord!
 
@@ -148,7 +152,8 @@ Ten seconds later, unless he has already sent his men at one:
 *Hint: [LMB] Select Harl and Odo [SEP] [RMB] a beast: they attack it.*
 
 The nest sends four beasts and no more. The goal is beating those off, not
-the nest: it is too much for them. Struck, it sends more:
+the nest: its own swarm stays with it, and it is too much for them. Struck,
+it sends more:
 
 **Harl (shout):** Leave the nest! Too many!
 
@@ -341,7 +346,8 @@ left it sinks to embers, its light low, a *No wood: the fire burns low* tag
 over it, until wood comes in. *(new draft)*
 
 *Objective: Rebuild the village*, with its tasks ticked as each stands:
-- A hut (the hall has no bed for everyone, Jon counted; one per six
+- A hut: 4 have no bed (the hall has 4 beds, so half the village sleeps by the
+  fire; the number is the real count, 5 once Jon is home; one hut per six
   without: "Huts 0/2" for more)
 - A farm
 - A storage (only from a storage can the lord load his horse; food goes in
@@ -352,6 +358,8 @@ over it, until wood comes in. *(new draft)*
 be laid out pulse in a gold frame. Over every building site hangs a tag:
 its name ("Hut", "Farm", ...) and under it a bar of how far along it is
 (gold hammered in, brown set down; hidden during a talk).
+*(2026-12-27)* A site has two phases: its flag stays up until all its
+materials lie there, only then does the carpenter start.
 
 ## The Errand: Jon from the Hamlet
 
@@ -558,6 +566,8 @@ gone.")*
 
 **Odo:** We come with you, my lord. *(new draft)*
 
+*(Both follow him already: neither line - the user, 2026-12-27.)*
+
 *(Harl and Odo not by the lord: once the talk ends they come over, his
 escort from now on, and shout it as they reach him - "To Ulf? We ride with
 you!" / "We come with you, my lord!" Hedda gone: they are called over and
@@ -602,12 +612,12 @@ down." / "We could ride round. Up the river." / "Past the nests, though." /
 "Or Bram builds it anew." Alone: no talk - the note "The bridge is burned
 down", and the goal's steps.)* *(new draft)*
 
-Not a choice: the goal's steps become *Find a new path to the smiths* ·
-*Or rebuild the bridge (optional)* *(new draft)* - the lord rides round, has
+Not a choice: the goal's step becomes *Find a new path to the smiths*
+(no goal for the bridge - the user, 2026-12-27) - the lord rides round, has
 the bridge rebuilt, or both, now or any time later. From here on the
 build bar has the Bridge (8 wood) as well; while it is picked, a peg stands
 in the river where the bridge was, a size bigger than the usual ones. The
-place is labelled "Bridge". The site goes up at a timber yard on the bank, on the village's side.
+place is labelled "Bridge". The site goes up from both banks.
 
 *Hint (within 25 m of the bridge, not ordered): [LMB] The carpenter [SEP] [KEY:B]
 Rebuild the bridge [SEP] [RMB] The far bank: ride round* (after the trade: *[LMB] The carpenter
@@ -633,11 +643,9 @@ Once the Bridge is ordered on the peg (any time):
 **Harl** *(shouts)***:** Bram will see to it. *(new draft)* *(Without Bram: "A
 carpenter will see to it.")*
 
-*Goal: Rebuild the bridge* (stacked), with *Wood 0/8* (" · the store is
-empty" while the village has no wood) · *A carpenter builds it*. *(new draft)*
 The building site by the bank: the helpers carry the wood out, the
 carpenter puts it up. Once it stands, the new bridge is laid over the
-river, and *Or rebuild the bridge (optional)* is ticked:
+river:
 
 **Harl** *(shouts, the lord near)***:** The bridge stands again! *(Far off,
 or without Harl and Odo, a note instead: "The bridge stands again".)*
@@ -699,9 +707,10 @@ The food flies off the horse to Ulf, then three tools fly onto it.
 
 *(Without Harl and Odo: Ulf's lines alone.)*
 
-*Goal: Bring the tools home.* *Hint: [LMB] The tools by your portrait:
-into a storage* (with no storage standing yet: *The tools need a storage:
-build one*). Once they are in, the smiths' quest ends.
+*Goal: Bring the tools home.* *Hint: Ride to the storage: the
+tools go in* (with no storage standing yet: *Ride to the fire: the tools go
+down there*). There they come off the horse by themselves, and the smiths'
+quest ends.
 
 ## They're Still Near: Train Men *(new draft)*
 
@@ -713,7 +722,8 @@ go back after: *(new draft)*
 
 **Odo:** They'll come for us too.
 
-**Harl:** We need a training camp.
+**Harl:** We need a training camp. *(One stands already: "Our training camp
+needs men.")*
 
 **Odo:** I'll teach there.
 
@@ -948,20 +958,23 @@ Wido gone: Ulf says it.
 
 **Wido:** Their fires burn all night.
 
+The view swings over to the outlaws' camp: its tall smoke trail, labelled
+*Outlaws' camp* (the label stays over the camp until it falls quiet), and
+the land right round it, dim, as if seen before. Wido says it while the
+smoke is in view:
+
 **Wido:** Look. Their smoke.
 
-The view swings over to the outlaws' camp for a few seconds: its tall
-smoke trail, labelled *Outlaws' camp* (the label stays over the camp until
-it falls quiet). Then back:
+A few seconds more on the smoke, then back:
 
 **Wido:** I can lead you there.
 
-*(Wido and Ulf both gone: **Harl:** Look, my lord. Smoke. / **Odo:** Over
-the swamp. Past the smiths. / the view / **Harl:** That's their camp.
+*(Wido and Ulf both gone: the view / **Harl:** Look, my lord. Smoke. /
+**Odo:** Over the swamp. Past the smiths. / back / **Harl:** That's their camp.
 Harl and Odo not with him either: Hedda comes up instead (a "!" and
 *Hedda wants a word* while he is away), **Hedda:** My lord. Look. /
-**Hedda:** Smoke over the bog. / **Hedda:** Past the smiths' place. /
-the view / **Hedda:** That's where they hide. Hedda gone too: the view
+the view / **Hedda:** Smoke over the bog. / **Hedda:** Past the smiths'
+place. / back / **Hedda:** That's where they hide. Hedda gone too: the view
 alone. One of them dying while on the way up: the next one says it.)*
 
 The camp is known: the attack begins (Assault).
@@ -1245,7 +1258,7 @@ villages he helped. The Chronicle keeps what it could send: see the end.)*
 draft: Gerd comes up.)* **Gerd:** Alma's still up there, my lord.
 **Hedda:** We'll fetch them.
 
-**Neskon:** My valley lies off your road.
+*(Neskon's word on his valley comes on the ride out, below.)*
 
 *(2026-12-15, the user: Neskon no longer sets the way. Whether to make the
 detour to his valley or take the straight road to the lake town Aremol is
@@ -1293,6 +1306,10 @@ way round - to the outlaws' burned camp, then on past it to the valley's
 edge. *[RMB] Ride on: the arrow shows the way*. If Neskon falls behind:
 
 **Harl:** Neskon can't keep up, my lord!
+
+Ten seconds out of the village:
+
+**Neskon** *(shout)***:** My valley lies off your road.
 
 At the valley's edge past the camp: black.
 

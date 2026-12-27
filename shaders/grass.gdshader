@@ -20,10 +20,45 @@ uniform float saturation = 1.0;      // 0 = grey, 1 = as is, >1 = more color
 uniform float dryness = 0.61;         // -1 all green .. +1 all dry
 uniform float shade = 0.22;           // darkening low in the stand
 
+// Roads stay in sight: a tuft stands only as high as it can without covering
+// the road behind it, as the camera sees it (road_room), and none grows nearer
+// to a road's middle than about this (m).
+uniform float road_bare = 0.8;
+// Places kept low so the men there are seen (Village.open_spots): x, z, radius,
+// the tallest blades (m) in it.
+uniform vec4 low_spots[8];
+uniform int low_count = 0;
+// Where the lord's horse grazes or sleeps (PlayerRider.rested): map x, z,
+// radius, how far the tufts there are down (0 none .. 1), so they don't hide it.
+uniform vec4 rested = vec4(0.0);
+
 varying vec3 world_pos;
 varying vec3 vcol;
 varying float ground_y;
 varying vec2 origin_xz;
+
+// (m) Taller than this nothing is held back.
+const float TALL = 2.0;
+
+// Distance (m) to the nearest road's middle (100: none within road_range).
+float road_off(vec2 xz) {
+	float d = textureLod(road_mask, (xz - biome_origin) / biome_size, 0.0).r;
+	return d > 0.98 ? 100.0 : d * road_range;
+}
+
+// How high (m) a tuft at `xz` may stand without hiding a road from the camera
+// (`eye`: the way to it): looks along the ground its blades would cover.
+float road_room(vec2 xz, vec3 eye) {
+	vec2 back = -normalize(eye.xz);
+	float climb = eye.y / length(eye.xz);
+	float room = TALL;
+	for (int i = 0; i < 6; i++) {
+		float t = float(i) * 0.45;
+		float off = max(road_off(xz + back * t) - road_half, 0.0);
+		room = min(room, 0.12 + t * climb + off * 1.7);
+	}
+	return room;
+}
 
 void vertex() {
 	vcol = COLOR.rgb;
@@ -36,6 +71,24 @@ void vertex() {
 		float down = smoothstep(stands, stands + 0.16, trod);
 		VERTEX.y *= 1.0 - down;
 		VERTEX.xz *= 1.0 - step(0.98, down);
+	}
+	float rise = road_room(origin_xz, normalize(INV_VIEW_MATRIX[2].xyz));
+	for (int i = 0; i < low_count; i++) {
+		// (The edge runs in and out, and the stand rises over a few metres.)
+		float away = distance(origin_xz, low_spots[i].xy) + (fbm(origin_xz * 0.35 + 51.0) - 0.5) * 4.0;
+		rise = min(rise, mix(low_spots[i].w, TALL, smoothstep(low_spots[i].z, low_spots[i].z + 5.0, away)));
+	}
+	if (rise < TALL) {
+		// (Low blades hardly change, tall ones are kept under `rise`.)
+		float cap = rise / (1.0 - rise / TALL);
+		float tall = max(VERTEX.y * length(MODEL_MATRIX[1].xyz), 0.001);
+		float k = cap / tall * tanh(tall / cap);
+		VERTEX.y *= k;
+		VERTEX.xz *= mix(1.0, k, 0.6);
+	}
+	VERTEX *= step(road_bare * (0.75 + 0.5 * fract(sin(dot(origin_xz, vec2(27.17, 61.7))) * 43758.5)), road_off(origin_xz));
+	if (rested.w > 0.0) {
+		VERTEX.y *= 1.0 - 0.88 * rested.w * smoothstep(rested.z, rested.z * 0.65, distance(origin_xz, rested.xy));
 	}
 	// Pressed down under the snow: only the taller tufts still show.
 	float buried = smoothstep(0.50, 0.40, fbm(origin_xz * 0.16 + 77.0)) + 0.55 * fract(sin(dot(origin_xz, vec2(39.3, 11.1))) * 43758.5);

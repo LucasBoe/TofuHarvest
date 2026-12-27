@@ -27,6 +27,8 @@ extends Control
 
 ## Building id (Buildings.PLACEABLE, Zones.PALISADE), "" = put back.
 signal picked(building: String)
+## A building looked at that the stock can't pay for: the goods short.
+signal short_of(goods: Array)
 
 const BUTTON := 26.0
 const GROUP_GAP := 10
@@ -284,6 +286,8 @@ var _buttons := {} # id -> Button
 var _glows := {} # id -> Control
 var _reasons := {} # id -> why it can't be placed ("": it can)
 var _hovered := ""
+## The building short_of was last told of.
+var _blinked := ""
 ## What the picked one's line says (tell), and whether it is a refusal.
 var _told := ""
 var _told_bad := false
@@ -627,12 +631,20 @@ func _line() -> void:
 	_detail.remove_theme_color_override("font_color")
 	_detail.theme_type_variation = "DimLabel"
 	if id == "":
+		_blinked = ""
 		_title.text = "Build"
 		_show_cost("", null)
 		_detail.text = "Pick a building"
 		return
 	_title.text = Zones.option_name(id)
 	_show_cost(id, economy)
+	# (Once as it is looked at, not again with each word of the line.)
+	if economy and id != _blinked and not _gathered(id):
+		var cost := _cost_of(id)
+		var short := cost.keys().filter(func(r: String) -> bool: return economy.amount(r) < int(cost[r]))
+		if not short.is_empty():
+			short_of.emit(short)
+	_blinked = id
 	var reason: String = _reasons.get(id, "")
 	if reason != "":
 		_detail.text = reason
@@ -685,9 +697,7 @@ func _show_cost(building: String, economy: Economy) -> void:
 	_cost.visible = not cost.is_empty()
 	for r: String in cost:
 		# Amount and icon sit tight together; the pairs further apart.
-		var pair := HBoxContainer.new()
-		pair.add_theme_constant_override("separation", 1)
-		pair.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var pair := GoodTip.pair(r)
 		_cost.add_child(pair)
 		var v := Label.new()
 		v.text = str(cost[r]) if int(cost[r]) > 0 else ""

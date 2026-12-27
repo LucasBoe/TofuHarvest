@@ -52,6 +52,7 @@ class Tag:
 	var drawn := Vector2i(-1, -1)
 	var broken := false # (badly damaged when it was made)
 	var first := false # (put first when it was made)
+	var down := false # (being taken down when it was made)
 	var popup: PanelContainer # what the store has none of (red)
 	var short_said := "" # the materials the popup names
 	var short_since := -1.0 # missing since (s; -1: nothing is)
@@ -84,6 +85,7 @@ func _process(_delta: float) -> void:
 				for u in town.construction.upgrades():
 					if not sites.has(u): # (being mended too: that first)
 						sites.append(u)
+				sites.append_array(town.construction.takedowns())
 	for b: PlacedBuilding in _tags.keys():
 		if not sites.has(b) or not is_instance_valid(b.node):
 			(_tags[b] as Tag).box.queue_free()
@@ -104,13 +106,15 @@ func _process(_delta: float) -> void:
 		var t: Tag = _tags.get(b)
 		var broken: bool = level.map.damage.broken(b)
 		var first: bool = level.map.town_of(b).construction.is_first(b)
-		if t != null and (t.broken != broken or t.first != first): # (worse now: another name; put first or not)
+		var down: bool = level.map.town_of(b).construction.coming_down(b)
+		if t != null and (t.broken != broken or t.first != first or t.down != down): # (worse now: another name; put first or not; taken down instead of mended)
 			t.box.queue_free()
 			t = null
 		if t == null:
 			t = _make(b)
 			t.broken = broken
 			t.first = first
+			t.down = down
 			_tags[b] = t
 		var at := b.node.global_position + Vector3.UP * LIFT
 		var over: Vector3 = level.map.damage.bar_top(b) # (a damaged one's: over its health bar)
@@ -132,6 +136,8 @@ func _process(_delta: float) -> void:
 			info = town.construction.repair_info(b)
 		if info.is_empty():
 			info = town.construction.upgrade_info(b)
+		if down:
+			info = town.construction.takedown_info(b)
 		var total := maxi(int(info.get("total", 0)), 1)
 		var fill := BAR_W - 2
 		var built := roundi(fill * float(info.get("built", 0)) / total)
@@ -177,7 +183,9 @@ func _make(b: PlacedBuilding) -> Tag:
 	t.box.add_child(t.popup)
 	var work: Construction = level.map.town_of(b).construction
 	var title := Buildings.building_name(b.def_id)
-	if work.repairs().has(b):
+	if work.coming_down(b):
+		title = "Taking down " + b.display_name()
+	elif work.repairs().has(b):
 		title = ("Broken " if level.map.damage.broken(b) else "Damaged ") + b.display_name()
 	elif work.site_info(b).get("mends", false):
 		title = "Broken " + title
@@ -248,13 +256,14 @@ func _show_short(t: Tag, short: Dictionary) -> void:
 
 
 ## The building site whose tag is under `screen` (viewport px), null if
-## none (the damaged buildings' tags are left out: their buildings stand). A
+## none (the tags of buildings damaged or taken down are left out: they stand). A
 ## palisade's site (a breach's too) also by its stakes at its mark.
 func site_at(screen: Vector2) -> PlacedBuilding:
 	var cam := level.rig.camera if level.rig else null
 	for b: PlacedBuilding in _tags:
 		var t: Tag = _tags[b]
-		if not t.box.visible or not is_instance_valid(b.node) or level.map.town_of(b).construction.repairs().has(b):
+		if not t.box.visible or not is_instance_valid(b.node) or level.map.town_of(b).construction.repairs().has(b) \
+				or level.map.town_of(b).construction.coming_down(b):
 			continue
 		if Rect2(t.box.position, t.box.size).grow(HOVER_PAD).has_point(screen):
 			return b
@@ -281,6 +290,10 @@ static func short_of(info: Dictionary, town: Settlement) -> Dictionary:
 ## What site `info` (Construction.site_info) of settlement `town` is waiting
 ## on, in a few words.
 static func status(info: Dictionary, town: Settlement) -> String:
+	if info.get("strip", false): # (Construction.takedown_info)
+		if info.busy:
+			return "Being taken down"
+		return "No carpenter left" if town.villagers != null and town.villagers.carpenter_count() == 0 else "Waiting for a carpenter"
 	if int(info.get("trees", 0)) > 0:
 		return "Clearing trees"
 	if int(info.get("taken", 0)) > 0 or info.get("kept", false):
@@ -288,18 +301,27 @@ static func status(info: Dictionary, town: Settlement) -> String:
 	var built := int(info.get("built", 0))
 	var delivered := int(info.get("delivered", 0))
 	if delivered > built:
+		var ready: bool = info.get("ready", true) # (all it takes lies there)
 		if info.get("mends", false):
-			return "Waiting for free hands" # (the helpers mend: no carpenter waited for)
-		var vg := town.villagers
-		var trade: String = info.get("trade", "carpenter")
-		if trade == Buildings.ANYONE:
-			return "Waiting for free hands"
-		if trade != "carpenter":
-			var who := Buildings.craft_name(trade).to_lower()
-			return ("Waiting for the " if vg == null or vg.has_master(trade) else "Needs a ") + who
-		if vg != null and vg.carpenter_count() == 0 and vg.bowyer_count() == 0:
-			return "No carpenter left" # (the folk say it too: carpenter_calls.gd)
-		return "Waiting for a carpenter"
+			if ready:
+				return "Waiting for free hands" # (the helpers mend: no carpenter waited for)
+		else:
+			var vg := town.villagers
+			var trade: String = info.get("trade", "carpenter")
+			if trade == Buildings.ANYONE:
+				if ready:
+					return "Waiting for free hands"
+			elif trade != "carpenter":
+				var who := Buildings.craft_name(trade).to_lower()
+				if vg != null and not vg.has_master(trade):
+					return "Needs a " + who
+				if ready:
+					return "Waiting for the " + who
+			else:
+				if vg != null and vg.carpenter_count() == 0 and vg.bowyer_count() == 0:
+					return "No carpenter left" # (the folk say it too: carpenter_calls.gd)
+				if ready:
+					return "Waiting for a carpenter"
 	var todo: Array = info.get("todo", [])
 	var economy := town.economy
 	var short := short_of(info, town)

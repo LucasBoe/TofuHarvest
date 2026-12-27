@@ -15,7 +15,8 @@ extends Level
 ##   Q/E: rotate   R/F: tilt   Wheel: zoom to cursor   Shift: fast   Home: reset
 ##   B: road tool (click to start, click to build, Shift+click removes,
 ##      Esc / right click cancels)
-##   G: grid   H: heat   1-4: speed 1x/2x/4x/8x   P: pause
+##   G: grid   H: heat   , / .: slower / faster (1x/2x/4x/8x)   P: pause
+##   1-9: a control group (MapControls)
 ##   Esc: close / cancel / deselect, else the pause menu (settings: fog
 ##        layers, god rays, zoom clouds, distance fog)
 ##   V: cycle trees (debug)   N: new map   K: one more spearman (debug)
@@ -53,11 +54,11 @@ extends Level
 ##                          lord, framed (with --time: by day awake, by night
 ##                          asleep); --warband=n: n more spearmen by him
 ##   --skirmish[=n]         dev: n spearmen and n archers (3) against as many
-##                          of a rival faction, framed (0: none yet); 1-8 then
+##                          of a rival faction, framed (0: none yet); Alt+1-8 then
 ##                          add one at the cursor: our spearman, our archer, a
 ##                          rival spearman, a rival archer, our shield-bearer, a
-##                          rival shield-bearer, our axeman, a rival axeman
-##                          (Shift: game speed)
+##                          rival shield-bearer, our axeman, a rival axeman;
+##                          Alt+9 / 0: a battering ram, ours / theirs
 @onready var map: Land = $Land
 
 var day_night: DayNightCycle
@@ -365,6 +366,13 @@ func _level_ready() -> void:
 	# Clicking an item in the lord's pack (under his portrait) puts it back.
 	(ui.get_node("PlayerPortrait") as PlayerPortrait).pack_item_clicked.connect(storage_visit.put_back)
 	world_input.setup_world(map, zones, spots, build_bar, storage, storage_visit)
+	var tabs := ControlGroupTabs.new()
+	tabs.name = "ControlGroups"
+	tabs.groups = world_input.groups
+	tabs.spearmen = map.spearmen()
+	tabs.recall = world_input.recall_group
+	tabs.compass = compass
+	ui.add_child(tabs)
 	world_input.hamlet_folk = hamlet_folk
 	world_input.outlaws = outlaws
 	world_input.rams = rams
@@ -477,11 +485,13 @@ func _level_ready() -> void:
 	day_night.setup($Sun, ($WorldEnvironment as WorldEnvironment).environment, map)
 	season_look.bind(day_night, player)
 	(ui.get_node("ResourceBar") as ResourceBar).clock = day_night # rates per in-game day
+	sky_clock.clock = day_night
 	if args.has("time"):
 		day_night.time_of_day = float(args.time)
 		day_night.paused = not args.has("run")
 		day_night._apply()
 	(audio as AudioManager).setup_world(map, day_night)
+	(audio as AudioManager).bells_rang.connect(sky_clock.glow)
 	map.monsters().register_sound = audio.register_3d
 	map.road_built.connect(func() -> void: audio.play("builder_placing"))
 	map.generated.connect(func(_s: Dictionary) -> void:
@@ -661,7 +671,7 @@ func dev_ram(at: Vector2, theirs := false) -> void:
 
 
 ## The rivals of the test fight (dev_skirmish; null: none on): while they are
-## on the map, 1-8 put more fighters at the cursor (dev_fighter).
+## on the map, Alt+1-8 put more fighters at the cursor (dev_fighter).
 var _rivals: Outlaws.Band
 
 
@@ -670,7 +680,7 @@ func skirmish_on() -> bool:
 	return _rivals != null and outlaws.bands().has(_rivals)
 
 
-## Dev: one more fighter at map point `at` (keys 1-8 in a test fight:
+## Dev: one more fighter at map point `at` (keys Alt+1-8 in a test fight:
 ## FIGHTERS), [ours, arm]. He goes
 ## for the nearest enemy; our men standing idle go for a new rival.
 const FIGHTERS := [[true, "spear"], [true, "bow"], [false, "spear"], [false, "bow"], [true, "shield"], [false, "shield"],
@@ -1872,6 +1882,11 @@ func _build_hud() -> void:
 	speed_control.name = "SpeedControl"
 	speed_control.set_speed = set_game_speed
 	bar.add_right(speed_control)
+	sky_clock = SkyClock.new()
+	sky_clock.name = "SkyClock"
+	sky_clock.bar = bar
+	ui.add_child(sky_clock)
+	map.generated.connect(func(_s: Dictionary) -> void: sky_clock.day = 1)
 	workplaces = WorkplacesPanel.new()
 	workplaces.name = "WorkplacesPanel"
 	workplaces.map = map
@@ -2013,6 +2028,9 @@ func _build_zones() -> void:
 	spots = BuildSpots.new()
 	spots.name = "Spots"
 	build_bar = BuildBar.new()
+	build_bar.short_of.connect(func(goods: Array) -> void:
+		if resource_bar:
+			resource_bar.flash_missing(goods))
 	build_bar.name = "BuildBar"
 	build_bar.zones = zones
 	_each_town(wire_town)
@@ -2122,9 +2140,49 @@ func wire_town(t: Settlement) -> void:
 				f.refresh_paths(b.cell_id)
 		_outline.call_deferred(null) # (its new shape)
 		audio.play("builder_placing"))
+	# A building taken down closes at the order, is cleared out at the first
+	# strike and forgotten once it is gone.
+	construction.needed_by = takedown_reason
+	construction.takedown_ordered.connect(func(b: PlacedBuilding) -> void:
+		if map.damage:
+			map.damage.let_go(b)
+		folk.set_broken(b, true))
+	construction.takedown_off.connect(func(b: PlacedBuilding) -> void:
+		if map.damage == null or not map.damage.broken(b):
+			folk.set_broken(b, false))
+	construction.takedown_begun.connect(func(b: PlacedBuilding) -> void:
+		storage.clear_out(b)
+		folk.clear_out(b))
+	construction.taken_down.connect(func(b: PlacedBuilding) -> void:
+		folk.remove_building(b)
+		map.building_removed(b)
+		_forget_building(b)
+		audio.play("builder_placing"))
 	construction.cell_finished.connect(zones.finish_cell)
 	construction.sites_changed.connect(spots.invalidate_cell)
 	construction.site_finished.connect(zones.on_site_finished)
+
+
+## `b` was taken down: let go of if it was picked or under the cursor.
+func _forget_building(b: PlacedBuilding) -> void:
+	if map.selected_building == b:
+		map.set_selected_building(null)
+	if map.hovered_building == b:
+		map.set_hovered_building(null)
+
+
+## The running quest that needs building `b` ("": none): the lord can't have
+## it taken down meanwhile (Construction.needed_by; the user, 2026-12-27).
+func takedown_reason(b: PlacedBuilding) -> String:
+	return story.needs_building(b) if story != null else ""
+
+
+## Is `b` the last of its kind in its settlement (those coming down not
+## counted)?
+func last_of_kind(b: PlacedBuilding) -> bool:
+	var work := map.town_of(b).construction
+	return not map.town_of(b).buildings().any(func(o: PlacedBuilding) -> bool:
+		return o != b and o.def_id == b.def_id and not work.coming_down(o))
 
 
 ## Game speed (1x / 2x / 4x / 8x, 0 = paused): scales the simulation, the
@@ -2132,6 +2190,8 @@ func wire_town(t: Settlement) -> void:
 const GAME_SPEEDS := [1.0, 2.0, 4.0, 8.0]
 var _last_speed := 1.0
 var speed_control: SpeedControl
+## The time of day, hanging from the top bar.
+var sky_clock: SkyClock
 ## The settlement's HUD is up (show_settlement): the speed keys work.
 var _settlement_shown := true
 ## The big fire burns wood or peat from the store (Hearth) - while the village is his.
@@ -2156,6 +2216,19 @@ func _fire_word(t: Settlement) -> void:
 	_fire_tags.put(key, text, t.fire, 1.4)
 
 
+## One speed slower or faster (the , and . keys); faster while paused: on again
+## as it was.
+func _step_speed(by: int) -> void:
+	if not _settlement_shown:
+		return
+	if Engine.time_scale == 0.0:
+		if by > 0:
+			set_game_speed(_last_speed)
+		return
+	var i := GAME_SPEEDS.find(Engine.time_scale)
+	set_game_speed(GAME_SPEEDS[clampi(i + by, 0, GAME_SPEEDS.size() - 1)])
+
+
 func set_game_speed(s: float) -> void:
 	if s > 0.0:
 		_last_speed = s
@@ -2164,9 +2237,18 @@ func set_game_speed(s: float) -> void:
 		speed_control.show_speed(s)
 
 
+## The grass laid down where the lord's horse grazes or sleeps, as last given
+## to it (PlayerRider.rested).
+var _rested := Vector4.ZERO
+
+
 func _process(delta: float) -> void:
 	super._process(delta)
 	player.night = map.heat().night
+	var rest := player.rested()
+	if rest != _rested:
+		_rested = rest
+		map.grass_material().set_shader_parameter("rested", rest)
 	zones.set_lord_position(player.map_position())
 	map.set_shaft_zoom(rig.regular_zoom_fraction(rig.camera.size))
 	if day_night:
@@ -2241,16 +2323,18 @@ func _unhandled_input(event: InputEvent) -> void:
 					pause_menu.close()
 					map.randomize_seed())
 		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8:
-			if skirmish_on() and not k.shift_pressed:
+			if skirmish_on() and k.alt_pressed: # (alone: a control group, MapControls)
 				var hit: Variant = world_input.ground_at(get_viewport().get_mouse_position())
 				if hit != null:
 					dev_fighter(k.physical_keycode - KEY_1, Vector2(hit.x, hit.z))
-			elif _settlement_shown and k.physical_keycode <= KEY_4:
-				set_game_speed(GAME_SPEEDS[k.physical_keycode - KEY_1])
 		KEY_9, KEY_0: # (a test fight: a battering ram, ours or the rivals')
 			var hit: Variant = world_input.ground_at(get_viewport().get_mouse_position())
-			if skirmish_on() and not k.shift_pressed and hit != null:
+			if skirmish_on() and k.alt_pressed and hit != null:
 				dev_ram(Vector2(hit.x, hit.z), k.physical_keycode == KEY_0)
+		KEY_COMMA:
+			_step_speed(-1)
+		KEY_PERIOD:
+			_step_speed(1)
 		KEY_P:
 			if _settlement_shown:
 				set_game_speed(_last_speed if Engine.time_scale == 0.0 else 0.0)

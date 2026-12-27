@@ -39,7 +39,7 @@ Everything said and shown in the prologue, in order.
 
 *[Mouse buttons, throughout: the left button only selects; the right button does everything else (walk, talk, skip a stone, follow, attack). The pixel cursor shows what a right click would do under it: a speech bubble over someone with something to say, a little figure with a chevron over anyone else (follow), a sword over a foe, a thrown stone over the pond's water, a boot over ground he would walk to; else the plain arrow (over the player himself, and while he isn't selected). Buttons and the "back to you" pin show a pixel hand. In cutscenes the cursor is hidden while no one is talking; it comes back for every talk (its bubbles are clicked) and in the pause menu.]*
 
-**Prompt over the pond:** "(RMB) Skip a stone" *(until the first throw; after it, while the cursor is on the water)*
+**Prompt over the pond:** "(RMB) Skip a stone" *(only while the cursor is on the water, and not on someone in front of it)*
 
 **After each throw**, a line in the middle of the screen:
 - "3 skips!" (from the second throw on, with "(best 5)" added), or
@@ -47,7 +47,7 @@ Everything said and shown in the prologue, in order.
 
 **Odo** *(shouts, once, at the first throw of 3 skips or more):* Ha! Nice one, my lord.
 
-*[Barrek comes in through the garden gate: after 22 s at the latest, about 6 s after a throw, or at once if the player walks away from the pond.]*
+*[Barrek comes in through the garden gate: after 8 s at the latest, about 6 s after a throw, or at once if the player walks away from the pond.]*
 
 **Barrek:** I knew I would find you here. What is it about this place?
 > **Player:** It reminds me of home. / It helps me forget the war. / I'm hiding from the Emperor.
@@ -75,6 +75,8 @@ Everything said and shown in the prologue, in order.
 1. Beside the cursor: "(RMB) Walk here" *(while the player is selected, until he has walked 4 m)*
 2. At the bottom: "[W][A][S][D] or (MMB) drag to look around · (MMB) zoom" *(while Barrek is out of view, 8 s at most in all, until the player meets him)*
 
+*[The camera turns only so far, throughout the prologue, that the world's end stays out of view: 15° to either side of the opening view, 5° on the terrace, less the farther it is zoomed out. How far it tilts is limited too.]*
+
 *[From here on, whenever the player is not selected (Esc) and no cutscene or talk is running: "(LMB) Select" over him.]*
 
 *[Once Barrek stands on the circle and the player is beside him:]*
@@ -89,9 +91,9 @@ Everything said and shown in the prologue, in order.
 
 **Prompts** *(until the cutscene below begins)*:
 - Over people: "(RMB) Talk" while the cursor is on them; and once without it, over the first person the player comes within 4.5 m of *(until he has talked to someone, 40 s at most)*.
-- Over Barrek while he waits for the player: "(RMB) Follow" *(gone once the player follows him)*.
+- Over Barrek, whenever the player isn't following him: "(RMB) Follow" *(gone once the player follows him)*.
 
-*[Barrek leads through the court and into the rotunda. When the player falls more than 7 m behind, Barrek stops and turns to him, and walks on once he is back within 4 m. A player who runs ahead isn't waited for. Barrek goes on into the library only once the player follows him (right click): until then he waits at the library's door, turned to the player, with "(RMB) Follow" over him.]*
+*[Barrek leads through the court and into the rotunda, but walks only while the player follows him (right click). Until then he stands where he is, on the circle at first, turned to the player, with "(RMB) Follow" over him. He stops the same way whenever the player breaks off, to talk to someone or to walk elsewhere. Should the player fall more than 7 m behind while following, Barrek waits until he is back within 4 m.]*
 
 *[Once the player follows Barrek and is in the rotunda, it is a cutscene until the fight: the bars slide in, the controls rest, and the player walks behind Barrek through the library and over the bridge to the terrace. In every cutscene the camera can still be panned, and Space brings it back onto the player.]*
 
@@ -213,4 +215,4 @@ Each says their lines when right-clicked (the player rides up to them first), an
 
 *[Fade to black.]*
 
-**Title card:** *End of the Prologue* · *The End of an Age*
+**Title card:** *The End of an Age*

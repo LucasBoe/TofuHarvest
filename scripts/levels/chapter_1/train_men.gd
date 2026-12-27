@@ -72,7 +72,7 @@ func _word() -> void:
 	var smiths := story.smiths
 	await smiths.guard_line(0, "Ulf was right, my lord.")
 	await smiths.guard_line(1, "They'll come for us too.")
-	await smiths.guard_line(0, "We need a training camp.")
+	await smiths.guard_line(0, "Our training camp needs men." if _has_camp() else "We need a training camp.")
 	await smiths.guard_line(1, "I'll teach there.")
 	await smiths.guard_line(0, "Each man cuts his own spear.")
 	await smiths.guard_line(1, "And word spreads. Folk will come.")
@@ -81,6 +81,11 @@ func _word() -> void:
 		sp.send_back(i)
 	# Grim times: people group up - newcomers take free beds again.
 	story.map.villagers().arrivals = true
+
+
+## A training camp stands already, or is being built.
+func _has_camp() -> bool:
+	return story.map.village().buildings.any(func(b: PlacedBuilding) -> bool: return b.def_id == "training_camp")
 
 
 ## The goal and its steps, and the hint.

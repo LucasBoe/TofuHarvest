@@ -52,6 +52,11 @@ func is_warm(_p: Vector2) -> bool:
 	return false
 
 
+## Whether p is on boards (a deck, a gangway): no grass for the horse, no bed.
+func is_built(_p: Vector2) -> bool:
+	return false
+
+
 ## The camera may pan this far from the origin.
 func extent() -> float:
 	return 50.0

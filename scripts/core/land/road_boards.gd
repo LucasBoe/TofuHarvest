@@ -68,6 +68,12 @@ const JOIN := 2.4
 
 enum Under { GROUND, SWAMP, RIVER }
 
+## The burned bridges' spans as last laid (_burned), one each: the boards'
+## two ends on the banks (their undersides) - where BridgeSite puts a new one.
+var burned_spans: Array[PackedVector3Array] = []
+## The burned remains are left out: a new bridge is going up there.
+var burned_gone := false
+
 var _mesh: MeshInstance3D
 static var _wood: ShaderMaterial
 
@@ -84,6 +90,7 @@ func rebuild(gen: LandGenerator) -> void:
 	var b := BuildingGen._B.new()
 	b.rng.seed = gen.settings.world_seed + 991
 	gen.bridge_decks.clear()
+	burned_spans.clear()
 	for line in TerrainBuilder.new(gen).road_lines(gen.roads.keys()):
 		_lay(gen, b, LandGenerator._resample(line, STEP))
 	_mesh.mesh = b.commit(_material())
@@ -325,6 +332,13 @@ func _burned(gen: LandGenerator, b: BuildingGen._B, pts: PackedVector2Array,
 	var d := (e - a) / span
 	var side := d.orthogonal()
 	var width := BRIDGE_BOARDS * (BRIDGE_W.y + GAP)
+	burned_spans.append(PackedVector3Array([
+		Vector3(a.x, maxf(gen.surface_at(a) + LOG_R * 2.0, water + CLEAR), a.y),
+		Vector3(e.x, maxf(gen.surface_at(e) + LOG_R * 2.0, water + CLEAR), e.y)]))
+	if burned_gone:
+		var rng := b.rng # (drawn from as ever: the roads' other boards stay as they lie)
+		b = BuildingGen._B.new()
+		b.rng = rng
 	var save := b.tint
 	for end: Array in [[a, d], [e, -d]]:
 		var p: Vector2 = end[0]

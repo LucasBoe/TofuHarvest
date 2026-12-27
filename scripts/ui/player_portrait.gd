@@ -489,7 +489,7 @@ func _build_pack() -> PanelContainer:
 	slots.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.add_child(slots)
 	for i in PlayerRider.CARRY_MAX:
-		var slot := PanelContainer.new()
+		var slot := GoodTip.Slot.new()
 		slot.theme_type_variation = "IconSlot"
 		slot.mouse_filter = Control.MOUSE_FILTER_STOP # (its tooltip, its click)
 		slot.gui_input.connect(_on_slot_input.bind(slot))
@@ -520,7 +520,7 @@ func _refresh_pack() -> void:
 		var res := items[i] if i < items.size() else ""
 		(_slots[i].get_node("Icon") as TextureRect).texture = \
 			UIPalette.icon(Storage.ICON % Storage.ICON_FILE.get(res, res), ICON_PX) if res != "" else null
-		_slots[i].tooltip_text = "%s - click to put it back into storage" % Economy.good_name(res).capitalize() if res != "" else ""
+		_slots[i].tooltip_text = GoodTip.text(res, "Click: back into storage") if res != "" else ""
 		_slots[i].set_meta("res", res)
 		_slots[i].mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if res != "" else Control.CURSOR_ARROW
 	_place.call_deferred() # (once the minimum sizes have caught up)

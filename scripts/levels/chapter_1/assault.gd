@@ -152,10 +152,32 @@ const CROWD := 8
 ## far off the road.
 const SPIKE_AT := [18.0, 20.0, 16.0, 22.0, 24.0, 14.0, 26.0]
 const SPIKE_SIDE := 2.4
+## No tree this near beside it (x), nor this far toward the camera (y).
+const SPIKE_CLEAR := Vector2(1.5, 5.0)
 ## As the light comes back the view rests on the spike SPIKE_LOOK s (it
 ## SPIKE_LOW below the middle of the screen), then goes back to the lord.
 const SPIKE_LOOK := 3.5
 const SPIKE_LOW := 0.08
+## The head on it, a letter a pixel (SPIKE_INK: the colours of the captain's
+## own sprite - grey hair, its lit side, skin, its shade - and the fights'
+## blood; the outline is drawn round it). Facing us, no eyes, no mouth, blood
+## at the bottom (the user, 2026-12-27).
+const SPIKE_HEAD := [
+	".hHHh..",
+	"hHHhhh.",
+	"hhssshh",
+	"hsssssh",
+	"hsssSSh",
+	"hhsSShh",
+	"hhHhhhh",
+	"h.hHh.h",
+	"h.rrR.h",
+	"..r.R..",
+	"..R....",
+]
+const SPIKE_INK := {"h": Color("847e75"), "H": Color("ede3d2"), "s": Color("f7be73"), "S": Color("846d4a"),
+	"r": FightFx.BLOOD[1], "R": FightFx.BLOOD[0]}
+const SPIKE_SINK := 4
 ## Riding on, the war band sees him off: up to SEE_OFF_MAX of them in a
 ## line SEE_OFF_GAP apart, SEE_OFF_SIDE beside his way out SEE_OFF_AT
 ## (walked) from the fire. He rides by within SEE_OFF_NEAR: they call out;
@@ -169,6 +191,10 @@ const SEE_OFF_GONE := 22.0
 ## Riding on after a fall at the camp: Harl's word this long out of the
 ## village.
 const LUCKY_AFTER := 7.0
+## Neskon's word on his valley: this long out of the village (s), held up
+## this long.
+const VALLEY_AFTER := 10.0
+const VALLEY_HOLD := 5.0
 ## Who came here with the lord, not of the village born: a spearman of
 ## theirs who stays says it is his home now, not that his mother is here.
 const NOT_BORN_HERE := ["Bram", "Ilse", "Tobin", "Marit", "Jon", "Ulf", "Wido", "Gerd", "Alma", "Rike", "Lenz"]
@@ -1008,7 +1034,8 @@ func _smith() -> RoadHome.Voice:
 
 ## The head on its spike: by the road in at the village's edge (SPIKE_AT
 ## from the fire, beside the road on the camera's side where it can be), on
-## open ground. There for the rest of the game.
+## open ground, no tree by it or in front of it if there is such a place.
+## There for the rest of the game.
 func _place_spike() -> void:
 	var v := map.village()
 	var fp := map.fire_position()
@@ -1017,6 +1044,7 @@ func _place_spike() -> void:
 	var yaw := deg_to_rad(Chapter1.START_YAW)
 	var to_cam := Vector2(sin(yaw), cos(yaw))
 	var at := Vector2.INF
+	var second := Vector2.INF # (open, but a tree in the way)
 	if not v.road_in_line.is_empty():
 		for dist: float in SPIKE_AT:
 			var t := 1.0
@@ -1028,15 +1056,61 @@ func _place_spike() -> void:
 				side = -side
 			for s: float in [1.0, -1.0]:
 				var q: Vector2 = (on[0] as Vector2) + side * s * SPIKE_SIDE
-				if _open(q):
+				if not _open(q):
+					continue
+				if _in_sight(q, to_cam):
 					at = q
 					break
+				if not second.is_finite():
+					second = q
 			if at.is_finite():
 				break
+	if not at.is_finite():
+		at = second
 	if not at.is_finite():
 		at = paths.walkable_position(fire + to_cam.rotated(0.8) * float(SPIKE_AT[0]))
 	spike = v.place_item("spike", at, _rng.randf_range(-0.6, 0.6))
 	spike.name = "Spike"
+	_set_head(spike, SPIKE_HEAD)
+
+
+## The captain's head (`rows`: SPIKE_HEAD) on the point of `on`: a sprite in
+## the figures' own pixels, lit and outlined as they are, SPIKE_SINK of its
+## rows below the point.
+static func _set_head(on: MeshInstance3D, rows: Array) -> void:
+	var img := Image.create_empty((rows[0] as String).length() + 2, rows.size() + 2, false, Image.FORMAT_RGBA8)
+	for y in rows.size():
+		var row: String = rows[y]
+		for x in row.length():
+			if SPIKE_INK.has(row[x]):
+				img.set_pixel(x + 1, y + 1, SPIKE_INK[row[x]])
+	var s := Sprite3D.new()
+	s.name = "Head"
+	s.texture = ImageTexture.create_from_image(Villagers.outlined(img, img.get_width(), img.get_height()))
+	s.pixel_size = CameraController.SPRITE_PIXEL
+	s.centered = false
+	s.offset = Vector2(-img.get_width() * 0.5, -SPIKE_SINK)
+	s.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	s.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	s.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+	s.shaded = true
+	s.double_sided = true
+	Villagers.lit(s)
+	var tip: Vector3 = BuildingGen.item("spike").get_meta("tip")
+	s.position = tip
+	s.scale = Vector3.ONE / on.scale # (the spike is scaled, a sprite's pixel not)
+	on.add_child(s)
+
+
+## No tree right by the spike at `q`, nor on the camera's side of it
+## (`to_cam`) where its trunk would hide the head.
+func _in_sight(q: Vector2, to_cam: Vector2) -> bool:
+	for tree: Vector2 in map.find_props("tree", q + to_cam * SPIKE_CLEAR.y * 0.5, SPIKE_CLEAR.y):
+		var off := tree - q
+		var toward := off.dot(to_cam)
+		if toward > -SPIKE_CLEAR.x and toward < SPIKE_CLEAR.y and absf(off.dot(to_cam.orthogonal())) < SPIKE_CLEAR.x:
+			return false
+	return true
 
 
 ## Open ground for the spike: walkable, dry, off the road, clear of the
@@ -1092,9 +1166,6 @@ func _ride_on() -> void:
 	await _line(ulf, hedda, "Grim times ahead.")
 	# The smiths' folk who ran to the reed folk, never fetched.
 	var gerd := await _kin_left()
-	# His valley: a detour off the lord's road - the choice (his valley or
-	# the straight road to Aremol) comes in an interlude, not here.
-	await story.talk.say(neskon.voice, "My valley lies off your road.")
 	# The way out: on along his own road, past the outlaws' burned camp.
 	var by_camp := camp != null and camp.site.is_finite()
 	# The spearmen stay - why, and that it hurts (the user, 2026-12-15:
@@ -1132,12 +1203,20 @@ func _ride_on() -> void:
 	# Out of the village LUCKY_AFTER s, after a fall at the camp: Harl's word.
 	var out_for := 0.0
 	var lucky := falls == 0
+	# His valley: a detour off the lord's road, said once they are on their way
+	# (playtest 2026-12-27: in the farewell it was clicked past) - the choice
+	# (his valley or the straight road to Aremol) comes in an interlude.
+	var valley := false
 	while level.player.map_position().distance_to(_exit) > EXIT_NEAR:
 		if not story.in_village():
 			out_for += EVERY
 		if not lucky and out_for > LUCKY_AFTER and not story.talk.busy():
 			lucky = true
 			story._bark(0, "Second time lucky, my lord." if falls == 1 else "Third time lucky, my lord." if falls == 2 else "Lucky at last, my lord.")
+		if not valley and lucky and out_for > VALLEY_AFTER and not story.talk.busy() and not story.talk.shouting() \
+				and neskon.pos.distance_to(level.player.map_position()) < SPEAK_NEAR:
+			valley = true
+			story.talk.bark(neskon.voice, "My valley lies off your road.", VALLEY_HOLD)
 		if not _passed and level.player.map_position().distance_to(pass_at) < CAMP_PASS:
 			_passed = true
 		var names: Array = []

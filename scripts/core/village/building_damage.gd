@@ -159,7 +159,13 @@ func strike(b: PlacedBuilding, amount: float, from: Vector2, by_men := false) ->
 ## Whether a blow would do anything to `b`.
 func can_strike(b: PlacedBuilding, by_men := false) -> bool:
 	return (on or by_men) and b != null and not b.unbreakable and b.def_id != "fire" and not broken(b) \
-		and is_instance_valid(b.node) and land.village().buildings.has(b)
+		and is_instance_valid(b.node) and land.village().buildings.has(b) and not _coming_down(b)
+
+
+## The lord has `b` taken down: nobody mends or strikes it meanwhile.
+func _coming_down(b: PlacedBuilding) -> bool:
+	var work := land.town_of(b).construction
+	return work != null and work.coming_down(b)
 
 
 ## The nearest building to p a beast can still strike, its walls within
@@ -239,6 +245,8 @@ func _process(delta: float) -> void:
 				work.drop_repair(h.site)
 			_drop_bar(h)
 			_hurt.erase(b)
+		elif _coming_down(b):
+			pass
 		elif day and work and _clock - h.struck_at > HOLD_MENDING:
 			if h.site == null:
 				h.site = work.start_repair(b, units_for(b), _worked_in.bind(b), not h.broken, material_of(b.def_id))
@@ -248,6 +256,13 @@ func _process(delta: float) -> void:
 					work.more_repair(h.site, more)
 				if h.broken:
 					work.hurry(h.site) # (badly damaged since: ahead of the new sites)
+
+
+## `b` is to be taken down: its mending is off (Construction.take_down dropped
+## it) - ordered anew if it is to stay after all.
+func let_go(b: PlacedBuilding) -> void:
+	if _hurt.has(b):
+		(_hurt[b] as Harm).site = null
 
 
 ## A unit was worked into `b`, `left` more to come.

@@ -75,6 +75,8 @@ const OMINOUS_CIRCLE_DIM := 0.55
 ## On the balcony the camera looks out past the player: he sits this far
 ## (fraction of the view's height) below the middle of the screen.
 const BALCONY_LOOK_OUT := 0.3
+## In the widest views less: the painted sky ends above.
+const WIDE_LOOK_OUT := 0.23
 ## The garden (east of the court: GARDEN_AREA, world xz) in the late
 ## afternoon - a low golden sun over its east wall (PrologueMood's
 ## sun_travel: long shadows, its rays over the wall), a warm, soft grade.
@@ -86,6 +88,24 @@ const GARDEN_AMBIENT := Color(0.42, 0.42, 0.52)
 const GARDEN_AMBIENT_ENERGY := 0.16
 const GARDEN_CONTRAST := 1.1
 const GARDEN_SATURATION := 1.0
+## How far the view turns (each way) and tilts (lower, steeper) by hand from
+## the opening one, degrees: past it the world's end shows - sky beyond the
+## castle's walls, and on the terrace the edges of the painted city (a picture
+## square to the opening view: Vista). Less in the widest views (from
+## WIDE_FROM to WIDE_TO, the view's height) - they reach past the walls sooner.
+## The terrace's while the camera goes from TERRACE_FROM to TERRACE_TO (z).
+const TURN := 15.0
+const TILT := Vector2(-12.0, 3.0)
+const WIDE_TURN := 8.0
+const WIDE_TILT := Vector2(-12.0, 0.0)
+const TERRACE_TURN := 5.0
+const TERRACE_TILT := Vector2(-5.0, 0.0)
+const WIDE_TERRACE_TURN := 2.0
+const WIDE_TERRACE_TILT := Vector2(-2.0, 0.0)
+const WIDE_FROM := 19.0
+const WIDE_TO := 32.0
+const TERRACE_FROM := -44.0
+const TERRACE_TO := -58.0
 ## Seconds to blend from one mood to the next.
 const MOOD_TIME := 0.8
 
@@ -178,6 +198,7 @@ func _process(delta: float) -> void:
 			var dim := 1.0 if d == dais else LIBRARY_CIRCLE * lerpf(1.0, OMINOUS_CIRCLE_DIM, ominous)
 			l.light_energy = d.light_energy * breath * dim
 	_update_mood(delta)
+	_limit_view()
 	var indoors := cutaways.is_inside("library") or cutaways.is_inside("rotunda") or cutaways.is_inside("pit")
 	player.set_steps(_steps_in if indoors else _steps_out, STEP_INDOOR_DB if indoors else STEP_OUTDOOR_DB)
 
@@ -191,6 +212,19 @@ static func _steps(paths: Array) -> AudioStreamRandomizer:
 	for path: String in paths:
 		r.add_stream(-1, load(path))
 	return r
+
+
+## Keeps the view from turning or tilting to where the world ends (TURN).
+func _limit_view() -> void:
+	var wide := _wide()
+	var near := smoothstep(0.0, 1.0, inverse_lerp(TERRACE_FROM, TERRACE_TO, rig.position.z))
+	rig.turn_range = deg_to_rad(lerpf(lerpf(TURN, WIDE_TURN, wide), lerpf(TERRACE_TURN, WIDE_TERRACE_TURN, wide), near))
+	rig.tilt_range = TILT.lerp(WIDE_TILT, wide).lerp(TERRACE_TILT.lerp(WIDE_TERRACE_TILT, wide), near) * (PI / 180.0)
+
+
+## How wide the view is, 0..1 from WIDE_FROM to WIDE_TO.
+func _wide() -> float:
+	return clampf(inverse_lerp(WIDE_FROM, WIDE_TO, rig.target_zoom), 0.0, 1.0)
 
 
 ## Eases the light between the court, the library and the balcony as the
@@ -256,7 +290,7 @@ func _update_mood(delta: float) -> void:
 		rig.frame(story.look_at, 0.0)
 		_framed = true
 	elif b > 0.0 and player:
-		rig.frame(Vector2(player.global_position.x, player.global_position.z), BALCONY_LOOK_OUT * b)
+		rig.frame(Vector2(player.global_position.x, player.global_position.z), lerpf(BALCONY_LOOK_OUT, WIDE_LOOK_OUT, _wide()) * b)
 		_framed = true
 	elif _framed:
 		rig.unframe()

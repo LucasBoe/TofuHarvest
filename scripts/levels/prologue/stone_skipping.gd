@@ -11,16 +11,12 @@ extends Node3D
 ## pond's floor, PavedFloor: level_floor's skip_rings), the count over each -
 ## and sinks; sooner, if the next hop would take it out of the water. How
 ## often it skips is luck (SKIP_WEIGHTS). The node stands on the shore of its
-## pond (the nearest Pond) at the water's height; `direction` (degrees on
-## the map: 0 = +x, 90 = +z) and `first_hop` place the first prompt's point
-## out on the water (prompt_spot).
+## pond (the nearest Pond) at the water's height.
 
 ## Every throw: how many times it skipped.
 signal skipped(count: int)
 
-@export var direction := 0.0
-## The first prompt's point: this far out on the water (metres); also the
-## longest the first hop after the touch gets.
+## The longest the first hop after the touch gets (metres).
 @export var first_hop := 2.4
 
 const HOP_SHRINK := 0.72
@@ -93,23 +89,21 @@ func accepts(p: Vector2) -> bool:
 	return _pond() != null and _within_shore(p, CLICK_OUT)
 
 
-## The water under the cursor (Vector3), or null - also while a stone is
+## The water under the cursor (Vector3), or null - also with the cursor on
+## someone or the HUD before it (a click there is theirs), while a stone is
 ## out or the controls are off (a WorldPrompts target: the prompt shows
 ## over it).
 func cursor_water() -> Variant:
 	var lvl := _level()
 	if throwing or lvl == null or lvl.controls == null or not lvl.controls.enabled:
 		return null
+	var who := lvl.controls.hovered()
+	if lvl.controls._mouse_over_ui or (who != null and who != lvl.player):
+		return null
 	var hit: Variant = lvl.controls.ground_at(get_tree().root.get_mouse_position())
 	if hit == null or not accepts(Vector2(hit.x, hit.z)):
 		return null
 	return hit
-
-
-## A point out on the water by the node, for the first prompt.
-func prompt_spot() -> Vector3:
-	var d := _dir()
-	return global_position + Vector3(d.x, 0.0, d.y) * first_hop
 
 
 ## `by` skips a stone at map point `target` (on the water): walks to the
@@ -175,10 +169,6 @@ func throw_at(by: PlayerRider, target: Vector2) -> int:
 	throwing = false
 	skipped.emit(skips)
 	return skips
-
-
-func _dir() -> Vector2:
-	return Vector2(cos(deg_to_rad(direction)), sin(deg_to_rad(direction)))
 
 
 func _skips() -> int:

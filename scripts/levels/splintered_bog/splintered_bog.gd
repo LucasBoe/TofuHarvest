@@ -152,6 +152,10 @@ func _night_goal() -> void:
 	opening.hud.urgent(NIGHT_GOAL if out and opening.home and not opening.night_shown() else "")
 
 
+func takedown_reason(b: PlacedBuilding) -> String:
+	return opening.needs_building(b) if opening != null else super(b)
+
+
 func leaving_loses() -> String:
 	return "This chapter will start over." if opening != null else super()
 

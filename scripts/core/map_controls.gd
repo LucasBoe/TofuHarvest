@@ -20,6 +20,9 @@ extends PlayerControls
 ##   guard it. Selected with the player, they escort him where he rides.
 ##   Double click a spearman: every man with his weapon, wherever they are; Shift:
 ##   on top of those selected.
+##   1-9: select a control group (ControlGroups; twice: the camera goes there);
+##   Ctrl or Cmd + 1-9: those selected become it (nobody: it is given up);
+##   Shift + 1-9: they join it.
 ##   Right click an enemy - a monster or a nest - with the spearmen and/or
 ##   the player selected: they attack it (spearmen hunt a monster / poke a
 ##   nest; he charges and strikes with his torch: LordStrike).
@@ -76,6 +79,10 @@ var box: SelectionBox
 ## player selected too) -> true if that took the order.
 var story_target: Callable
 var story_order: Callable
+## The burning building outlined under the cursor (_outline_fire), and
+## whether one is (it may be out and gone by now).
+var _outlined_fire: CentralFire
+var _fire_outlined := false
 ## A story's right click on a villager with the lord selected (Splintered
 ## Bog: a carpenter asked along to the Quarry): story_lead(worker, do) ->
 ## true if the story takes it (`do` false: only asked, for the cursor).
@@ -112,6 +119,8 @@ var outlaws: Outlaws
 var settle := true
 ## Input prompts over the land (WorldPrompts; ours, made on first use).
 var prompts: WorldPrompts
+## The control groups, and what their number keys do (_group_key).
+var groups: ControlGroups
 ## The building sites' tags (SiteLabels sets itself): a click on one picks
 ## its site.
 var site_tags: SiteLabels
@@ -131,6 +140,10 @@ func setup_world(p_map: Land, p_zones: Zones, p_spots: BuildSpots, p_build_bar: 
 	add_child(lord)
 	lord.setup(player, map.monsters(), map.nests())
 	lord.beasts = map.beasts()
+	groups = ControlGroups.new()
+	groups.name = "ControlGroups"
+	add_child(groups)
+	groups.setup(map, player, rig)
 	box = SelectionBox.new()
 	box.name = "SelectionBox"
 	box.grid = rig.view_scale
@@ -219,6 +232,54 @@ func _cursor_at(pos: Vector2) -> StringName:
 	if hover_unit.get("kind", "") == "player" or ground_at(pos) == null:
 		return &"pointer"
 	return &"walk"
+
+
+## The map's keys, over the player's: the control groups'.
+func _key(k: InputEventKey) -> void:
+	if not _group_key(k):
+		super._key(k)
+
+
+## A number key: Ctrl or Cmd saves those selected as that group, Shift adds
+## them to it, on its own it selects the group (recall_group). (Alt is the
+## test fight's: Chapter1.dev_fighter.)
+func _group_key(k: InputEventKey) -> bool:
+	var n := k.physical_keycode - KEY_0
+	if n < 1 or n > ControlGroups.COUNT or k.alt_pressed or groups == null:
+		return false
+	if k.ctrl_pressed or k.meta_pressed:
+		if groups.save(n):
+			sound.emit("plop_high")
+	elif k.shift_pressed:
+		if groups.add(n):
+			sound.emit("plop_high")
+	else:
+		recall_group(n)
+	return true
+
+
+## Selects group `n` and lets go of everyone else (its number key, a click on
+## its card); again right away: the camera goes there.
+func recall_group(n: int) -> void:
+	if not enabled or groups == null:
+		return
+	var men := groups.men(n)
+	var with_lord := groups.has_lord(n)
+	if men.is_empty() and not with_lord:
+		return
+	if groups.twice(n):
+		groups.look(n)
+	close_bar()
+	map.set_selected_building(null)
+	map.drop_worker()
+	story_selected.clear()
+	_let_go_outlaw()
+	for f in map.folks():
+		if f.boats:
+			f.boats.select(null)
+	map.spearmen().select_many(men)
+	player.selected = with_lord
+	sound.emit("plop_high")
 
 
 ## Selects only the player (left click on him, Space): right clicks then
@@ -1032,6 +1093,23 @@ func _update_outlines() -> void:
 		var over := hover_unit.is_empty() and map.hovered_building == null and not _mouse_over_ui \
 			and not _dragging and not placing() and not map.road_tool
 		boats.set_hovered(boats.pick(_mouse_pos, rig.camera) if over else null)
+	_outline_fire()
+
+
+## The burning building under the cursor (the story's: story_target) in the
+## hovered look, like the buildings - not while the cursor is on someone or
+## a building, except with men selected: a right click sends them to the fire.
+func _outline_fire() -> void:
+	var fire: CentralFire = null
+	if story_target.is_valid() and not (_mouse_over_ui or _dragging or map.road_tool or placing()) \
+			and ((hover_unit.is_empty() and map.hovered_building == null)
+				or not map.spearmen().selection().is_empty() or not story_selected.is_empty()):
+		fire = _story_at(_mouse_pos) as CentralFire
+	if fire == _outlined_fire and (fire != null or not _fire_outlined):
+		return
+	_outlined_fire = fire
+	_fire_outlined = fire != null
+	view.set_look_outlines(map.village().burning_parts(fire) if fire else [])
 
 
 func _cell_at(hit: Variant) -> Cell:

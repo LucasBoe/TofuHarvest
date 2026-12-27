@@ -18,7 +18,10 @@ extends Node3D
 ## settlement slots, plus by the water (shore, swamp) its shore slots (the
 ## fishers hut needs one on the bank). The slow bank search runs a slice per
 ## frame (Village.slots_ready): a cell's pegs show once it is done, and what
-## fits exactly on each is asked of Zones.option_for (_takes). Storage has no slot of its own: it goes on a peg
+## fits on each is asked of Zones.option_for (_offered) - one that doesn't fit
+## exactly shifts a little (Village.fit_near). A spot with room for nothing
+## but the shore's own buildings has a blue peg (SHORE_COLOR). Storage has no
+## slot of its own: it goes on a peg
 ## too, or (cells without pegs, e.g. the hall) wherever it fits.
 
 signal focus_changed
@@ -29,6 +32,8 @@ const STORY_NEAR := 1.2
 ## still reads at the low-res pixel scale from the steep camera.
 const PEG_SIZE := Vector3(0.26, 0.55, 0.26)
 const PEG_COLOR := Color(0.95, 0.92, 0.84, 0.7)
+## Where only the shore's own buildings fit (the user's pick, 2026-12-27).
+const SHORE_COLOR := Color(0.45, 0.78, 0.92, 0.8)
 ## A story's extra peg (Zones.extra_spots: the bridge's, in the river) is
 ## this much bigger.
 const EXTRA_SCALE := 1.6
@@ -46,6 +51,9 @@ const AHEAD_MS := 1.0
 ## An open cell's shore slot this close to a settlement slot is left out.
 const MERGE := 1.5
 const NONE := Vector3.INF
+## The building with the smallest footprint: where not even it fits (shifted
+## too), a spot on the bank is the shore's own buildings' alone.
+const SMALLEST := "training_camp"
 ## Its spots take long to find: worked out ahead (_warm_yards).
 const YARD := "boatyard"
 
@@ -95,6 +103,11 @@ var worst_us := 0
 ## height 0..1, target height 0..1]. Gone once sunk.
 var _pegs := {}
 var _multi: MultiMeshInstance3D
+## The shore's own pegs, and which spots they are (map position -> true).
+var _shore_multi: MultiMeshInstance3D
+var _shore := {}
+var _peg_mesh: Mesh
+var _bank_mesh: Mesh
 var _focus_node: MeshInstance3D
 ## The carpenters' range (BuildRange): its edge on the ground, the points
 ## it was drawn round (as text), and the points as worked out this frame.
@@ -111,26 +124,13 @@ func setup(p_zones: Zones) -> void:
 	zones = p_zones
 	_add_slots_command()
 	if _multi == null:
-		var mat := StandardMaterial3D.new()
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.albedo_color = PEG_COLOR
-		mat.emission_enabled = true
-		mat.emission = Color(PEG_COLOR, 1.0)
-		mat.emission_energy_multiplier = PEG_GLOW
-		var box := BoxMesh.new()
-		box.size = PEG_SIZE
-		box.material = mat
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = box
-		_multi = MultiMeshInstance3D.new()
-		_multi.name = "SpotPegs"
-		_multi.multimesh = mm
-		_multi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(_multi)
+		_peg_mesh = _peg_box(PEG_COLOR)
+		_bank_mesh = _peg_box(SHORE_COLOR)
+		_multi = _peg_multi("SpotPegs", _peg_mesh)
+		_shore_multi = _peg_multi("ShorePegs", _bank_mesh)
 		_focus_node = MeshInstance3D.new()
 		_focus_node.name = "FocusPeg"
-		_focus_node.mesh = box
+		_focus_node.mesh = _peg_mesh
 		_focus_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_focus_node.visible = false
 		add_child(_focus_node)
@@ -150,10 +150,36 @@ func setup(p_zones: Zones) -> void:
 	invalidate()
 
 
+func _peg_multi(p_name: String, mesh: Mesh) -> MultiMeshInstance3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	var mi := MultiMeshInstance3D.new()
+	mi.name = p_name
+	mi.multimesh = mm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	return mi
+
+
+static func _peg_box(col: Color) -> Mesh:
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = col
+	mat.emission_enabled = true
+	mat.emission = Color(col, 1.0)
+	mat.emission_energy_multiplier = PEG_GLOW
+	var box := BoxMesh.new()
+	box.size = PEG_SIZE
+	box.material = mat
+	return box
+
+
 ## The map changed: work every cell's spots out again (cheap after the first
 ## time: Village caches the slots themselves).
 func invalidate() -> void:
 	_spots.clear()
+	_shore.clear()
 	_asked.clear()
 	_ground.clear()
 	_dirty = true
@@ -363,7 +389,12 @@ func _work_out_rules(id: int, deadline := 0) -> Variant:
 			return null
 		if used >= v.slot_capacity(c, c.cell_type):
 			return none
-		return v.free_slots(c, c.cell_type)
+		var free := v.free_slots(c, c.cell_type)
+		if c.cell_type != Buildings.CellType.SHORE:
+			return free
+		for s: Vector3 in free:
+			_shore[Vector2(s.x, s.y)] = true
+		return free
 	# Open cell: settlement slots (gatherers fit anywhere), and by the water
 	# the shore slots too - the fishers hut needs one on the bank, the reed
 	# camp one by the reeds.
@@ -380,8 +411,13 @@ func _work_out_rules(id: int, deadline := 0) -> Variant:
 				if Vector2(s.x, s.y).distance_to(Vector2(o.x, o.y)) < MERGE:
 					apart = false
 					break
-			if apart:
-				out.append(s)
+			if not apart:
+				continue
+			var at := Vector2(s.x, s.y)
+			_shore.erase(at)
+			if v.fit_near(id, SMALLEST, s) == Vector3.INF:
+				_shore[at] = true
+			out.append(s)
 	return out
 
 
@@ -569,6 +605,7 @@ func _set_focus(s: Vector3) -> void:
 			var p := Vector2(s.x, s.y)
 			_raise(p, 1.0)
 			var k := _scale(p)
+			_focus_node.mesh = _bank_mesh if _shore.has(p) else _peg_mesh
 			_focus_node.scale = Vector3.ONE * k
 			_focus_node.position = Vector3(p.x, _base(p) + PEG_SIZE.y * 0.5 * k, p.y)
 	_moving = true
@@ -603,22 +640,23 @@ func _animate() -> void:
 	_moving = not still
 
 
-## Puts the pegs into the multimesh (the focus peg has its own node): each
+## Puts the pegs into the multimeshes (the focus peg has its own node): each
 ## slides out of the ground (buried at height 0, standing on it at 1).
 func _write() -> void:
-	var mm := _multi.multimesh
 	var skip := Vector2(focus.x, focus.y) if focus != NONE else Vector2.INF
 	var n := _pegs.size()
-	if mm.instance_count < n:
-		mm.instance_count = maxi(maxi(n, mm.instance_count * 2), 64)
-	var i := 0
-	for p: Vector2 in _pegs:
-		if p == skip:
-			continue
-		var peg: Array = _pegs[p]
-		var base: Vector3 = peg[0]
-		var k := _scale(p)
-		var y := base.y + PEG_SIZE.y * k * (float(peg[1]) - 0.5)
-		mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * k), Vector3(base.x, y, base.z)))
-		i += 1
-	mm.visible_instance_count = i
+	for mi in [_multi, _shore_multi]:
+		var mm: MultiMesh = mi.multimesh
+		if mm.instance_count < n:
+			mm.instance_count = maxi(maxi(n, mm.instance_count * 2), 64)
+		var i := 0
+		for p: Vector2 in _pegs:
+			if p == skip or _shore.has(p) != (mi == _shore_multi):
+				continue
+			var peg: Array = _pegs[p]
+			var base: Vector3 = peg[0]
+			var k := _scale(p)
+			var y := base.y + PEG_SIZE.y * k * (float(peg[1]) - 0.5)
+			mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * k), Vector3(base.x, y, base.z)))
+			i += 1
+		mm.visible_instance_count = i

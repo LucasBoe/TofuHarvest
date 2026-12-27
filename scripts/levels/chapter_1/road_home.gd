@@ -24,8 +24,9 @@ extends Node
 ##                burns, night falls, and a pack of monsters comes out of
 ##                the wood and circles the light. Resting by the fire, the night passes (a fade)
 ##                to morning.
-##   travellers   Phase II. Further down the road, by a nest close to it
-##                (Village.road_in_wagon), an overturned wagon
+##   travellers   Phase II. Further down the road, a nest in sight of it
+##                back in the reeds, beasts swarming round it
+##                (_set_back_wagon_nest), an overturned wagon
 ##                (WagonWreck) and four travellers (Travellers), refugees
 ##                from the war. Outlaws shot the nest (its arrows stick
 ##                out of it: WagonWreck.arrows) to set its beasts on them
@@ -286,6 +287,20 @@ const BEAST_QUIET := 15.0
 ## Nests this near the road in (m), before the camp's clearing, are taken
 ## off the map as the story starts (_clear_road_nests).
 const ROAD_NESTS := 16.0
+## No nest is left standing in sight by the road home past the wagon, nor by
+## the smiths' road (within ROAD_NESTS): moved within its own swamp to where
+## no road sees it (looked for every NEST_STEP m, up to NEST_LOOK off), or
+## taken off the map (_hide_road_nests).
+const NEST_STEP := 2.0
+const NEST_LOOK := 60.0
+const NEST_HIDDEN := 2.0
+const NEST_SIGHT_STEP := 2.5
+## The wagon's nest is set back from the roads (WAGON_NEST_OFF, m), in sight
+## of the wagon, SWARM beasts about it day and night (_set_back_wagon_nest):
+## plainly dangerous, but it lets be whoever stays on the road.
+const WAGON_NEST_OFF := 14.0
+const WAGON_NEST_LOOK := 26
+const SWARM := 5
 ## Sent at a nest with fewer than NEST_SPEARS going at it (the lord counts),
 ## Harl and Odo warn him (NEST_WARN; by him only) - the attack goes on all
 ## the same. Not again for NEST_WARN_GAP s. [speaker, line]: 0 Harl, 1 Odo.
@@ -399,6 +414,7 @@ var _home := false
 ## (_rebuild_village); the keeper's brother (_errand); the way the edge
 ## arrow points along (_route_ahead).
 var _workshop: PlacedBuilding
+var _apprentice_over := false # (the workshop is needed no more: needs_building)
 var _huts_need := -1
 ## The rebuild's tasks are being kept up to date (_show_rebuild).
 var _rebuild_ticking := false
@@ -561,6 +577,8 @@ func setup(p_level: Chapter1) -> void:
 	_clearing_r = v.road_in_clearing.z
 	_camp_call = v.road_in_clearing_at - (_clearing_r + CAMP_LEAD) / maxf(v.road_in_length(), 1.0)
 	_clear_road_nests()
+	_hide_road_nests()
+	_set_back_wagon_nest()
 	_meet_companions()
 	map.spearmen().task_done.connect(_on_task_done)
 	# Strokes at a burning fire: its hiss and steam (not a hammer).
@@ -613,6 +631,82 @@ func _clear_road_nests() -> void:
 		if n.alive and on.x < v.road_in_clearing_at and on.y < ROAD_NESTS:
 			map.nests().remove(n)
 			map.monsters().nest_destroyed(n)
+
+
+## Past the wagon and on the smiths' road a nest by the way reads as one to
+## destroy, and none is (the user, 2026-12-27): out of sight, or gone.
+func _hide_road_nests() -> void:
+	var v := map.village()
+	var gen := map.generator
+	var smiths_road := Smiths._road_line(gen, smiths.road) if smiths.site.is_finite() else PackedVector2Array()
+	var looks := LandGenerator._resample(v.road_in_line, NEST_SIGHT_STEP)
+	for e: int in gen.roads:
+		looks.append_array(LandGenerator._resample(gen.road_edge_line[e], NEST_SIGHT_STEP))
+	var seen := map.sight_mask(looks)
+	for n in map.nests().list():
+		if not n.alive or n.pos == v.road_in_wagon_nest:
+			continue
+		var on := v.road_in_progress(n.pos)
+		if not (on.x > v.road_in_wagon_at and on.y < ROAD_NESTS) \
+				and Smiths._off_line(n.pos, smiths_road) >= ROAD_NESTS:
+			continue
+		var to := _hidden_spot(n, seen)
+		if to.is_finite():
+			map.move_nest(n, to)
+		else:
+			map.nests().remove(n)
+			map.monsters().nest_destroyed(n)
+
+
+## The spot nearest nest `n` in the swamp it feeds that is out of `seen`
+## (Land.sight_mask) and can be walked to (INF: none).
+func _hidden_spot(n: Nests.Nest, seen: PackedByteArray) -> Vector2:
+	var gen := map.generator
+	var best := Vector2.INF
+	var best_d := NEST_LOOK
+	var k := int(NEST_LOOK / NEST_STEP)
+	for x in range(-k, k + 1):
+		for y in range(-k, k + 1):
+			var p := n.pos + Vector2(x, y) * NEST_STEP
+			var d := p.distance_to(n.pos)
+			if d < best_d and _nest_ground(p) and n.cells.has(gen.cell_at(p)) and map.unseen_near(seen, p, NEST_HIDDEN):
+				best = p
+				best_d = d
+	return best
+
+
+## Dry enough for a nest at `p`, and to be walked to?
+func _nest_ground(p: Vector2) -> bool:
+	var id := map.generator.cell_at(p)
+	return id >= 0 and map.generator.cells[id].terrain == Cell.Terrain.SWAMP and not map.generator.is_water(p, Nests.RADIUS) \
+		and map.player_paths.walkable_position(p).distance_to(p) < 1.0
+
+
+## The wagon's nest back in the reeds: the spot nearest the wagon that far
+## off every road and still in sight from it. (The wagon stays where the
+## nest by the road put it: Village.plan_road_in_wagon.)
+func _set_back_wagon_nest() -> void:
+	var v := map.village()
+	if v.road_in_wagon.z <= 0.0:
+		return
+	var n := map.nests().nearest(v.road_in_wagon_nest)
+	if n == null:
+		return
+	var wagon := Vector2(v.road_in_wagon.x, v.road_in_wagon.y)
+	var seen := map.sight_mask(PackedVector2Array([wagon]))
+	var best := Vector2.INF
+	for x in range(-WAGON_NEST_LOOK, WAGON_NEST_LOOK + 1):
+		for y in range(-WAGON_NEST_LOOK, WAGON_NEST_LOOK + 1):
+			var p := wagon + Vector2(x, y)
+			if (not best.is_finite() or p.distance_to(wagon) < best.distance_to(wagon)) \
+					and map.generator.road_distance(p) >= WAGON_NEST_OFF \
+					and not map.unseen_near(seen, p, 0.0) and _nest_ground(p):
+				best = p
+	if best.is_finite():
+		map.move_nest(n, best)
+		v.road_in_wagon_nest = best
+	map.monsters().swarms[n] = SWARM
+	map.monsters().brood_to[n] = wagon
 
 
 ## Harl and Odo: the first two spearmen, named, voiced, speakers for talks.
@@ -1056,8 +1150,8 @@ func _pack_comes() -> void:
 	_beasts_said_at = _now()
 	_beasts_said = 2 # (these two lines are the first of BEAST_FIRST's kind)
 	await talk.say(_voices[0], "Eyes in the trees!")
-	await talk.say(_voices[1], "What are they? Wolves?")
-	await talk.say(_voices[0], "No wolf has eyes like that.")
+	await talk.say(_voices[1], "What are those?")
+	await talk.say(_voices[0], "I never saw the like.")
 	# (He grew up in this land; they never saw one. "Stingers": a stand-in
 	# until the beasts' name is picked - docs/archive/chapter_1_review/barks.md 9.1.)
 	await talk.say(level.player, "Stingers. Stay in the light.")
@@ -1139,12 +1233,14 @@ func _travellers() -> void:
 	if _outlaws.mode != Travellers.Mode.FLEE:
 		_outlaws_bolt()
 	prompts.remove("wagon")
-	_party.protect = false
 	_party.bars = true
 	# (They take his orders from now on: led off from the wagon, or sent.)
 	_command_party(true)
 	if _nest:
+		_hold_men(true)
 		await _fight()
+		_hold_men(false)
+	_party.protect = false
 	_fighting = false
 	_party.bars = false
 	hud.objective("")
@@ -1201,7 +1297,19 @@ func _outlaws_bolt() -> void:
 	_bark(1, "Outlaws! There!")
 
 
-## The fight: the scene first, then his own strike, then his men's - the
+## Harl and Odo by his side hold back (Spearman.hold: only what comes within
+## their reach) until he has given the fight's first order - else they go in
+## by themselves as ever. Those he sent elsewhere keep his order.
+func _hold_men(on: bool) -> void:
+	for i in _men():
+		var s := map.spearmen().man(i)
+		if s.charge == level.player:
+			s.hold = on
+
+
+## The fight waits for him: until he strikes or sends a man, no traveller
+## is hurt and his men hold (playtest 2026-12-27: it was over without the player).
+## The scene first, then his own strike, then his men's - the
 ## hint follows what he has done, the shouts stop nothing (bark). Over once
 ## the nest's brood is beaten off (none of its monsters out, none left to
 ## send; or the nest fell, its monsters bursting), or nobody is left to
@@ -1213,12 +1321,21 @@ func _fight() -> void:
 	var more_at := -INF
 	var step := -1
 	var warned := false
+	var begun := false
+	var wi := level.world_input as MapControls
 	while not _party.living().is_empty() and _nest.alive \
 			and (mons.defenders(_nest) > 0 or int(mons.brood.get(_nest, 0)) > 0):
 		var t := _now() - t0
 		var sent := _men().any(func(m: int) -> bool:
 			var s := map.spearmen().man(m)
 			return s.hunted or s.charge is Nests.Nest)
+		if not begun and (sent or (wi and wi.lord and wi.lord.target != null)):
+			begun = true
+			_party.protect = false
+			_hold_men(false)
+		if not begun:
+			# (One that dived at his men and fell is replaced: the fight is his to win.)
+			mons.brood[_nest] = maxi(BROOD - mons.defenders(_nest), 0)
 		if step == -1 and t > LOOK:
 			step = 0
 			hud.hint("[RMB] Click a beast: attack it")
@@ -2073,8 +2190,9 @@ func _show_rebuild() -> void:
 	_rebuild_ticking = false
 
 
-## How the rebuild stands: lines (its tasks: [text, done]), done (all
-## stand), placed (all laid out at least) and wanted (the bar's buildings
+## How the rebuild stands: lines (its tasks: [text, done]; the huts' says how
+## many have no bed), done (all stand), placed (all laid out at least) and
+## wanted (the bar's buildings
 ## still to lay out).
 func _rebuild_state() -> Dictionary:
 	var v := map.village()
@@ -2086,6 +2204,9 @@ func _rebuild_state() -> Dictionary:
 		planned[b.def_id] = int(planned.get(b.def_id, 0)) + 1
 	var huts := mini(int(built.get("hut", 0)) - _huts0, _huts_need)
 	var line := "A hut" if _huts_need == 1 else "Huts %d/%d" % [huts, _huts_need]
+	var out := map.villagers().homeless()
+	if huts < _huts_need and out > 0:
+		line += ": %d %s no bed" % [out, "has" if out == 1 else "have"]
 	var lines: Array = [[line, huts >= _huts_need]]
 	var done := huts >= _huts_need
 	var placed := int(planned.get("hut", 0)) - _huts0 >= _huts_need
@@ -2109,7 +2230,7 @@ func _count_huts() -> void:
 	var beds := 0
 	_huts0 = 0
 	for b: PlacedBuilding in v.buildings:
-		beds += int(Villagers.BEDS.get(b.def_id, 0))
+		beds += Villagers.beds_in(b)
 		if b.def_id == "hut":
 			_huts0 += 1
 	_huts_need = maxi(1, ceili(float(people - beds) / int(Villagers.BEDS.hut)))
@@ -2136,6 +2257,7 @@ func _errand() -> void:
 			await _fetch_brother()
 		await _brother_home()
 	await _apprentice()
+	_apprentice_over = true
 	await _rebuild_village()
 	# Not the end: the quests go on (the end comes with the outlaws).
 	hud.objective("")
@@ -2453,6 +2575,36 @@ func _bury_wagon_dead() -> void:
 ## away): stacked under it on the HUD (StoryHud.goal).
 func goal(key: String, text: String, lines: Array = []) -> void:
 	hud.goal(key, text, lines)
+
+
+## The running quest that needs building `b` ("": none), by its goal: the
+## last of what a goal asks for, the workshop until the apprentice is there,
+## the beds promised to the smiths' folk (Chapter1.takedown_reason).
+func needs_building(b: PlacedBuilding) -> String:
+	if b == _workshop and not _apprentice_over:
+		return APPRENTICE_GOAL
+	var last := level.last_of_kind(b)
+	var now := hud.objective_text()
+	if now == STEP1_GOAL and b.def_id == "woodcamp" and last:
+		return STEP1_GOAL
+	if now == REBUILD_GOAL:
+		if last and REBUILD.any(func(r: Array) -> bool: return r[0] == b.def_id):
+			return REBUILD_GOAL
+		if b.def_id == "hut":
+			var huts := map.village().buildings.filter(func(o: PlacedBuilding) -> bool:
+				return o.def_id == "hut" and not level.construction.coming_down(o)).size()
+			if huts <= _huts0 + _huts_need:
+				return REBUILD_GOAL
+	if b.def_id == "training_camp" and last:
+		for key: String in [TrainMen.OWNER, Assault.OWNER]:
+			if hud.goal_text(key) != "":
+				return hud.goal_text(key)
+	if b.def_id in ["forge", "digpit"] and last and hud.goal_text(SmithsFlee.FORGE_KEY) != "":
+		return hud.goal_text(SmithsFlee.FORGE_KEY)
+	var vg := map.villagers()
+	if vg.beds_kept > 0 and Villagers.BEDS.has(b.def_id) and vg.free_beds() - int(Villagers.BEDS[b.def_id]) < vg.beds_kept:
+		return hud.goal_text(SmithsFlee.KIN_KEY)
+	return ""
 
 
 ## Villager `person` lets go of the lord: back to their work.
@@ -2930,7 +3082,7 @@ func _watch_nests() -> void:
 		if level == null or _voices.is_empty():
 			continue
 		var at := _nest_strikers()
-		for n: Nests.Nest in at:
+		for n: Nests.Nest in at.keys():
 			if _nests_at.has(n) or not n.alive or int(at[n]) >= NEST_SPEARS:
 				continue
 			if (_fighting and n == _nest) or talk.busy() or level.in_cutscene \
@@ -2938,6 +3090,9 @@ func _watch_nests() -> void:
 				continue
 			if _companion(0) == null:
 				continue # (nobody by him to say it)
+			if map.monsters().defenders(n) == 0:
+				at.erase(n) # (none of them out yet: said once they are)
+				continue
 			_nest_warned_at = _now()
 			_barks(NEST_WARN)
 		_nests_at = at
