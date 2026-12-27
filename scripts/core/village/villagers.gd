@@ -2080,6 +2080,8 @@ func _drop_task(w: Worker) -> void:
 		if construction:
 			construction.release(w.site, w.res, w.tree)
 		_return_load(w)
+		w.site = null # (given back: not a second time below)
+		w.res = ""
 	if w.pile != null:
 		if construction and w.site != null:
 			construction.release_build(w.site, w.pile)
@@ -2896,7 +2898,7 @@ func _put(w: Worker, face: Variant = null) -> void:
 	w.anim = 0.0
 	w.face = face if face != null else w.pos
 	# A carpenter hammers the unit in (longer while teaching, standing in),
-	# a mender too - one they bring, where they set it down (_set_down).
+	# a mender too - the last they bring, where they set it down (_set_down).
 	var mends := w.mend != null and w.site == w.mend and not w.mend.wall and (w.pile != null or w.carry != "")
 	w.hammer = HAMMER_STRIKES * HAMMER_STRIKE * _put_pace(w) / _work_speed(w) if (w.job == Job.CARPENTER and w.pile != null) or mends else 0.0
 	if w.pile != null and w.site != null and w.site.strip:
@@ -2950,8 +2952,8 @@ func _set_down(w: Worker) -> void:
 		w.into = null
 	elif _carries(w):
 		if construction.alive(w.site):
-			# It lies there, a little toward the site, for a carpenter - a
-			# mender works it in at once (the hammering: _put).
+			# It lies there, a little toward the site, for a carpenter - the
+			# mender bringing the last one works on from it (the hammering: _put).
 			var d := w.face - w.pos
 			var at := w.pos + (d.normalized() * 0.3 if d.length() > 0.01 else Vector2.ZERO)
 			construction.deliver(w.site, w.carry, w.pos, at)
@@ -2959,6 +2961,8 @@ func _set_down(w: Worker) -> void:
 			if w.mend == w.site and not w.site.wall:
 				var job := construction.take_build(w.pos, w.site)
 				w.pile = job[1] if not job.is_empty() else null
+				if w.pile == null:
+					w.hammer = 0.0 # (more to come first: Construction.Site.ready)
 		else:
 			_return_load(w) # the plan was cancelled
 		if w.pile == null:
@@ -9311,9 +9315,10 @@ func _idle(w: Worker) -> void:
 ## up a mend (Construction.mend_sites: the one put first, the badly damaged,
 ## then the light ones and the palisade's breaches), at most MENDERS at one,
 ## and stays till it is whole (the user, 2026-12-21: "Mend in one go"): a
-## unit or stretch lying there worked in, else a tree in its way felled or a
-## unit of its material fetched and worked in where they set it down
-## (_set_down), a breach's stakes put back along its stretch (_wall_arrive).
+## tree in its way felled, the units of its material fetched and laid down -
+## worked in once all are there (the user, 2026-12-27: "Wait for all of it";
+## Construction.Site.ready) - a breach's stakes put back along its stretch,
+## each as its wood comes (_wall_arrive).
 ## They let go once it is whole or the rest of it is in others' hands, after
 ## MEND_PATIENCE by it with none of its material to be had, or for the mend
 ## put first (Mend first) while it has room. While new sites wait for units

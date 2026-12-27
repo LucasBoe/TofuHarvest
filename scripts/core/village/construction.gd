@@ -8,13 +8,21 @@ extends Node
 ## - helpers (free villagers) ask for a task (take_task), fetch one unit of
 ##   the building's cost from the stock, carry it to a spot around the site
 ##   and set it down there (deliver): it lies at the site, a pile of one
-##   (`piles`, its icon from `pile_icon`), the flag comes down at the first;
+##   (`piles`, its icon from `pile_icon`);
 ## - carpenters (the craft: a master carpenter, or an apprentice standing in
 ##   for one; their workshop need not stand) take a unit lying at a site
 ##   (take_build), go there and hammer it in (built): the site goes up by
 ##   its share. When the last unit is in, the site becomes a real building
 ##   (Village.finish_site) and `site_finished` fires (its crew moves in,
 ##   paths and grass update).
+## One after the other (the user, 2026-12-27: "All materials should have to
+## be there in order for the carpenter to be able to start so we get clear
+## phases"): nothing is worked in before all it takes lies there
+## (Site.ready), the flag up until then. Meanwhile the carpenter builds at
+## the oldest site that is ready, else fells and carries for the others as
+## the helpers do. A story's own crew keeps to it too (keep), and the menders
+## of a damaged building; a palisade goes up piece by piece, each stretch
+## with its own wood.
 ## Without a carpenter the materials pile up and nothing goes up - no one
 ## else builds.
 ##
@@ -44,7 +52,7 @@ extends Node
 ##
 ## A building beasts have damaged (BuildingDamage) is mended as a site too
 ## (start_repair), its units of its material (Site.stuff: reed, mud, stone,
-## wood) worked in like any other's - but it is no site of sites(): it
+## wood) worked in like any other's, once all are there - but it is no site of sites(): it
 ## stands. Mending (Site.mending: those and a palisade's breaches) is no
 ## work for the carriers or the carpenter's build: helpers take it up
 ## themselves (mend_sites; Villagers._mend_cycle), fetch its units and work
@@ -151,7 +159,8 @@ class Site:
 	var goal := 0.0
 	var until := 0.0
 	var bounce_tween: Tween
-	## Marks the planned building until its first load is set down.
+	## Marks the planned building until all it takes is there (a palisade:
+	## until its first load is set down).
 	var flag: Node3D
 	## Trees still to fell before the materials come (map positions), and
 	## how many helpers are felling one right now.
@@ -193,6 +202,12 @@ class Site:
 
 	func clearing() -> bool:
 		return not fell.is_empty() or felling > 0
+
+	## Can the units lying here be worked in: all it takes is there. One begun
+	## goes on (a building struck again while it is mended), and a palisade's
+	## stretch waits only for its own wood.
+	func ready() -> bool:
+		return wall or delivered >= total or built > 0
 
 	## A damaged building's repair or a breach in a palisade: menders' work
 	## (mend_sites), not the carriers' or the carpenter's build.
@@ -654,12 +669,12 @@ func waited(s: Site) -> float:
 	return _clock - s.since
 
 
-## Is there work at mend `s` for a mender now: a unit or a stretch lying
-## there to work in, a tree to fell, or a unit in stock to fetch?
+## Is there work at mend `s` for a mender now: units (all of them: ready) or
+## a stretch lying there to work in, a tree to fell, or a unit in stock to fetch?
 func mend_work(s: Site, economy: Economy) -> bool:
 	if not _sites.has(s) or not s.mending():
 		return false
-	if not s.piles.is_empty() or not s.fell.is_empty():
+	if (not s.piles.is_empty() and s.ready()) or not s.fell.is_empty():
 		return true
 	return s.todo.any(func(r: String) -> bool: return in_stock(economy, r))
 
@@ -1156,7 +1171,8 @@ func in_stock(economy: Economy, res: String) -> bool:
 
 
 ## A helper standing at `stand` set a unit of `res` down at `at`: it lies
-## there until a carpenter works it in (the flag comes down at the first).
+## there until a carpenter works it in (the flag comes down once all are
+## there).
 func deliver(s: Site, res: String, stand: Vector2, at: Vector2) -> void:
 	if not _sites.has(s):
 		return
@@ -1182,28 +1198,41 @@ func deliver(s: Site, res: String, stand: Vector2, at: Vector2) -> void:
 	s.delivered += 1
 	var p := Pile.new()
 	p.stand = stand
-	p.at = at
+	p.at = _beside(s, stand, at)
 	p.res = res
-	p.icon = pile_icon.call(res, at) if pile_icon.is_valid() else null
+	p.icon = pile_icon.call(res, p.at) if pile_icon.is_valid() else null
 	s.piles.append(p)
 	if s.landed.is_valid():
 		s.landed.call(p)
-	_remove_flag(s)
+	if s.ready():
+		_remove_flag(s)
 
 
-## Is a unit lying at some new site for a carpenter? (Idle carpenters
-## check; mends are the menders'.)
+## Where a unit set down at `at` lies: more of them than spots around the site
+## (all lie there before the building starts) - halfway to the next spot, not
+## on top of the one there.
+static func _beside(s: Site, stand: Vector2, at: Vector2) -> Vector2:
+	var side := (at - stand).orthogonal().normalized() * SPOT_GAP * 0.5
+	for shift: Vector2 in [Vector2.ZERO, side, -side]:
+		if not s.piles.any(func(p: Pile) -> bool: return p.at.distance_to(at + shift) < SPOT_GAP * 0.3):
+			return at + shift
+	return at
+
+
+## Is there a new site a carpenter can build at now (Site.ready)? (Idle
+## carpenters check; mends are the menders'.)
 func has_build() -> bool:
-	return _sites.any(func(s: Site) -> bool: return not s.kept and not s.mending() and not s.piles.is_empty())
+	return _sites.any(func(s: Site) -> bool:
+		return not s.kept and not s.mending() and not s.piles.is_empty() and s.ready())
 
 
 ## Next unit for the asking carpenter (at `from`) to work in, reserved for
-## them: [Site, Pile] - the oldest site first, there the unit nearest to
-## them; never a mend's. [] if none lies anywhere. `only`: at that site
+## them: [Site, Pile] - the oldest site that is ready first, there the unit
+## nearest to them; never a mend's. [] if none lies anywhere. `only`: at that site
 ## alone (a kept one's crew: keep; a mender at their mend).
 func take_build(from := Vector2.ZERO, only: Site = null) -> Array:
 	for s in _sites:
-		if s.piles.is_empty() or (only != null and s != only) or (only == null and (s.kept or s.mending())):
+		if s.piles.is_empty() or not s.ready() or (only != null and s != only) or (only == null and (s.kept or s.mending())):
 			continue
 		var best := 0
 		for i in s.piles.size():
@@ -1313,7 +1342,7 @@ func cell_progress(cell_id: int) -> float:
 
 ## Site of this building: {delivered, built, total, todo, trees, taken (units
 ## a carpenter is working in now), kept (a story's own crew builds it, not
-## the carpenters: keep)}, or {} if it is finished (the building details
+## the carpenters: keep), ready (Site.ready)}, or {} if it is finished (the building details
 ## panel, the site tags).
 func site_info(b: PlacedBuilding) -> Dictionary:
 	return _info(b, false)
@@ -1324,7 +1353,7 @@ func _info(b: PlacedBuilding, repair: bool) -> Dictionary:
 		if s.building == b and s.repair.is_valid() == repair and not s.feed.is_valid() and not s.strip:
 			return {"delivered": s.delivered, "built": s.built, "total": s.total,
 				"todo": s.todo.duplicate(), "trees": s.fell.size() + s.felling, "taken": s.taken.size(),
-				"kept": s.kept, "mends": s.mends, "stuff": s.stuff, "hand_built": _hand_built(s)}
+				"kept": s.kept, "ready": s.ready(), "mends": s.mends, "stuff": s.stuff, "hand_built": _hand_built(s)}
 	return {}
 
 

@@ -373,18 +373,19 @@ func _spec() -> Array:
 	return out
 
 
-## A building site (or a palisade's breach mended): built of the cost, the
-## button putting it first, the goods come of those it needs, what keeps
-## it from going on.
+## A building site (or a palisade's breach mended): its two phases - the
+## materials that have come, the button putting it first, how far it is built
+## (the user, 2026-12-27: "Show both counts always") - the goods come of
+## those it needs until all are there, and what keeps it from going on.
 func _site_spec(out: Array, site: Dictionary) -> void:
 	var v := map.folk_at(_building)
 	var mends: bool = site.get("mends", false)
-	out.append(["row", "Being mended" if mends else "Building", "%d / %d" % [site.built, site.total], "", "", "", _first_button(mends)])
+	out.append(["row", "Materials", "%d / %d" % [site.delivered, site.total], "", "", "", _first_button(mends)])
 	var need: Dictionary = {String(site.stuff): int(site.total)} if mends and site.get("stuff", "") != "" \
 		else Buildings.PLACEABLE.get(_building.def_id, {}).get("cost", {})
-	if not need.is_empty():
+	if not need.is_empty() and int(site.delivered) < int(site.total):
 		out.append(["needs", "Needs", _have(need, site.todo), need])
-	var lying := int(site.delivered) - int(site.built)
+	out.append(["row", "Mended" if mends else "Building", "%d / %d" % [site.built, site.total], "", ""])
 	if int(site.get("trees", 0)) > 0:
 		var t := int(site.trees)
 		out.append(["status", "%d %s to fell before building starts." % [t, "tree" if t == 1 else "trees"]])
@@ -392,8 +393,8 @@ func _site_spec(out: Array, site: Dictionary) -> void:
 		pass # (a story's own crew builds it, or the helpers mend a breach: no carpenter is waited for)
 	elif v.carpenter_count() == 0:
 		out.append(["warn", "No carpenter left: nobody builds"])
-	elif lying > 0:
-		out.append(["status", "%d brought, waiting for a carpenter." % lying])
+	else:
+		out.append(["status", SiteLabels.status(site, map.town_of(_building)) + "."])
 
 
 ## Being taken down (Construction.take_down): the units off it, what still
@@ -458,6 +459,7 @@ func _harm_spec(out: Array) -> bool:
 	else:
 		var need := {stuff: int(info.total)}
 		out.append(["needs", "Needs", _have(need, info.todo), need, _first_button(true)])
+		out.append(["row", "Mended", "%d / %d" % [info.built, info.total], "", ""])
 		out.append(["status", SiteLabels.status(info, map.town_of(_building)) + "."])
 	return bad and not store
 

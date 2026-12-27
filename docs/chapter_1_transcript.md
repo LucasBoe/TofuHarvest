@@ -358,6 +358,8 @@ there.* The ring offers everything again; the buttons of what is still to
 be laid out pulse in a gold frame. Over every building site hangs a tag:
 its name ("Hut", "Farm", ...) and under it a bar of how far along it is
 (gold hammered in, brown set down; hidden during a talk).
+*(2026-12-27)* A site has two phases: its flag stays up until all its
+materials lie there, only then does the carpenter start.
 
 ## The Errand: Jon from the Hamlet
 

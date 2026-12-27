@@ -294,12 +294,16 @@ static func status(info: Dictionary, town: Settlement) -> String:
 	var built := int(info.get("built", 0))
 	var delivered := int(info.get("delivered", 0))
 	if delivered > built:
+		var ready: bool = info.get("ready", true) # (all it takes lies there)
 		if info.get("mends", false):
-			return "Waiting for free hands" # (the helpers mend: no carpenter waited for)
-		var vg := town.villagers
-		if vg != null and vg.carpenter_count() == 0 and vg.bowyer_count() == 0:
-			return "No carpenter left" # (the folk say it too: carpenter_calls.gd)
-		return "Waiting for a carpenter"
+			if ready:
+				return "Waiting for free hands" # (the helpers mend: no carpenter waited for)
+		else:
+			var vg := town.villagers
+			if vg != null and vg.carpenter_count() == 0 and vg.bowyer_count() == 0:
+				return "No carpenter left" # (the folk say it too: carpenter_calls.gd)
+			if ready:
+				return "Waiting for a carpenter"
 	var todo: Array = info.get("todo", [])
 	var economy := town.economy
 	var short := short_of(info, town)
