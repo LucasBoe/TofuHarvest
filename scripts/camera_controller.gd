@@ -57,9 +57,12 @@ const JUMP_MAX := 1.6
 const FAR_STEPS := [1.3, 1.69]
 ## The limits of the steps' layout, in view pixels per texel.
 @export_range(1, 16) var scale_min: int = 1
-## The closest zoom: a villager about a quarter of the view's height, the
-## lord on his horse a third.
+## The views' tilt, sound and light are spread over the scales up to this
+## one, closer than the steps go now (closest_scale).
 @export_range(1, 64) var scale_max: int = 9
+## The closest zoom, before the art gets too coarse: 12 screen pixels a texel
+## in a 3456x1846 window, a view about 14 m high (user's pick, 2026-12-27).
+@export_range(1.0, 64.0, 0.1) var closest_scale := 3.5
 ## View height limit for regular steps (set by Main from the map size).
 var max_view_height: float = INF
 ## Current integer upscale factor (screen pixels per texel). Read by PixelView.
@@ -160,8 +163,8 @@ func _ready() -> void:
 
 
 ## View height (world units) at a scale in view pixels per texel.
-func zoom_for_scale(s: int) -> float:
-	return TEXEL * get_viewport().get_visible_rect().size.y / float(s)
+func zoom_for_scale(s: float) -> float:
+	return TEXEL * get_viewport().get_visible_rect().size.y / s
 
 
 ## The window's height in real screen pixels (the UI's view is stretched to it).
@@ -185,7 +188,7 @@ func far_zoom_blend() -> float:
 func regular_zoom_fraction(zoom: float) -> float:
 	if _scale_floor == scale_max:
 		return 1.0
-	return clampf(inverse_lerp(zoom_min, overview_zoom, zoom), 0.0, 1.0)
+	return clampf(inverse_lerp(zoom_for_scale(scale_max), overview_zoom, zoom), 0.0, 1.0)
 
 
 ## Clouds and wind only past the overview, full at the widest.
@@ -252,8 +255,8 @@ func _update_zoom_range() -> void:
 
 ## The view heights the steps aim for, widest first: the overview and the
 ## wider ones (FAR_STEPS), then every whole scale in view pixels up to
-## scale_max, with steps in between where those jump further than
-## STEP_RATIO_MAX.
+## closest_scale and that one, with steps in between where those jump further
+## than STEP_RATIO_MAX.
 func _ideal_steps() -> PackedFloat32Array:
 	var out := PackedFloat32Array()
 	var over := zoom_for_scale(_scale_floor)
@@ -261,13 +264,15 @@ func _ideal_steps() -> PackedFloat32Array:
 		var z: float = over * FAR_STEPS[k]
 		if k == 0 or z <= max_view_height:
 			out.append(z)
-	for s in range(_scale_floor, scale_max + 1):
-		out.append(zoom_for_scale(s))
-		if s < scale_max:
-			var ratio := float(s + 1) / float(s)
-			var n := ceili(log(ratio) / log(STEP_RATIO_MAX))
-			for j in range(n - 1, 0, -1):
-				out.append(zoom_for_scale(s + 1) * pow(ratio, float(j) / n))
+	var s := float(_scale_floor)
+	out.append(zoom_for_scale(s))
+	while s < closest_scale:
+		var next := minf(s + 1.0, closest_scale)
+		var ratio := next / s
+		var n := ceili(log(ratio) / log(STEP_RATIO_MAX))
+		for j in range(n - 1, -1, -1):
+			out.append(zoom_for_scale(next) * pow(ratio, float(j) / n))
+		s = next
 	return out
 
 
