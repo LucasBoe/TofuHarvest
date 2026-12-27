@@ -10,6 +10,8 @@ extends Node3D
 ##   Q / E                         rotate        R / F  tilt
 ##   Mouse wheel / + -             zoom toward the cursor in steps
 ##   Home                          reset view
+## A level whose world ends in view past some turn (the prologue) keeps the
+## view within turn_range and tilt_range of its opening one.
 ##
 ## The world is drawn in real screen pixels (PixelView), whatever size the UI
 ## is stretched from. Every zoom step keeps a texel at TEXEL world units and
@@ -126,6 +128,11 @@ var _panning := false
 ## cursor moved DRAG_SLOP window pixels from there, so a right click (Main:
 ## orders) never nudges it.
 var _rmb_from := Vector2(-1, -1)
+## How far the view may be turned (each way) and tilted (x: lower, toward the
+## horizon, negative; y: steeper) by hand from the home view (set_view),
+## radians; INF: freely. Narrowed later, the view eases back inside.
+var turn_range := INF
+var tilt_range := Vector2(-INF, INF)
 const DRAG_SLOP := 6.0 # (Main.CLICK_SLOP)
 var _home := {}
 
@@ -300,7 +307,7 @@ func set_view(pos: Vector3, yaw: float, zoom: float, snap := true) -> void:
 	_zoom_step = _step_for(zoom)
 	_target_zoom = _step_zoom[_zoom_step]
 	_target_tilt = 0.0
-	_home = {"pos": _target_pos, "yaw": yaw, "zoom": _target_zoom}
+	_home = {"pos": _target_pos, "yaw": yaw, "tilt": 0.0, "zoom": _target_zoom}
 	if snap:
 		position = _target_pos
 		_yaw = _target_yaw
@@ -546,6 +553,11 @@ func _process(scaled_delta: float) -> void:
 	if absf(_zoom - _target_zoom) < _target_zoom * 0.002:
 		_zoom = _target_zoom
 	_target_tilt = clampf(_target_tilt, deg_to_rad(pitch_min_deg) - base, deg_to_rad(pitch_max_deg) - base)
+	# And both near the home view, where the level asks for it.
+	if not _home.is_empty():
+		if turn_range < PI:
+			_target_yaw = _home.yaw + clampf(wrapf(_target_yaw - _home.yaw, -PI, PI), -turn_range, turn_range)
+		_target_tilt = clampf(_target_tilt, _home.tilt + tilt_range.x, _home.tilt + tilt_range.y)
 
 	var w := 1.0 - exp(-smoothing * delta)
 	var ground_y := position.y
@@ -598,6 +610,8 @@ func _ground_basis() -> Basis:
 func set_pitch_deg(deg: float) -> void:
 	_target_tilt = deg_to_rad(deg) - _base_pitch(_target_zoom)
 	_tilt = _target_tilt
+	if not _home.is_empty():
+		_home.tilt = _target_tilt
 	_apply()
 
 

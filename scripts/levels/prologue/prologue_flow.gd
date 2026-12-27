@@ -6,8 +6,8 @@ extends Node
 ##             finds the player, tells him the Emperor has asked to see him
 ##             and goes ahead to the courtyard; how to move and look about
 ##   palace    Barrek: "Follow me." He leads through the court (courtiers
-##             to talk to on the way), waiting whenever the player lags -
-##             and at the library's door until the player follows him
+##             to talk to on the way) - only while the player follows him
+##             (a right click on him); else he stands and waits
 ##   library   once the player follows him into the rotunda: on through
 ##             the library up to the terrace, as a cutscene
 ##             (bars, the controls rest; the player walks behind Barrek):
@@ -71,8 +71,9 @@ const CHEER := "Ha! Nice one, my lord."
 const TALK_NEAR := 2.6
 ## Barrek greets the player in the courtyard once he is this close.
 const MEET_NEAR := 3.0
-## Leading: Barrek's pace; he waits while the player is farther behind
-## than LEAD_WAIT - until he is back within LEAD_RESUME.
+## Leading: Barrek's pace; he walks only while the player follows him, and
+## waits too while he is farther behind than LEAD_WAIT - until he is back
+## within LEAD_RESUME.
 const LEAD_SPEED := 2.1
 const LEAD_WAIT := 7.0
 const LEAD_RESUME := 4.0
@@ -381,8 +382,8 @@ func _garden() -> void:
 	level.cutscene(true)
 	await hud.card("Prologue - The End of an Age", "", 2.5)
 	level.cutscene(false)
-	# Over the pebbles until the first throw; after it, while pointed at.
-	prompts.put("stones", "[RMB] Skip a stone", _stones.prompt_spot(), STONES_LIFT)
+	# Over the water, only while the cursor is on it.
+	prompts.put("stones", "[RMB] Skip a stone", _stones.cursor_water, STONES_LIFT)
 	# Barrek comes: after a while, a little after some stones - or at once
 	# if the player wanders off toward the gate.
 	var start := _clock
@@ -393,10 +394,7 @@ func _garden() -> void:
 			break
 		if p.map_position().distance_to(spot) > 6.0:
 			break
-		if _throws > 0:
-			prompts.put("stones", "[RMB] Skip a stone", _stones.cursor_water, STONES_LIFT)
 		await get_tree().process_frame
-	prompts.put("stones", "[RMB] Skip a stone", _stones.cursor_water, STONES_LIFT)
 	while _stones.throwing:
 		await get_tree().process_frame
 	_friend.visible = true
@@ -490,11 +488,12 @@ func _palace() -> void:
 	prompts.remove("stones")
 	_lead(0)
 	# "Talk" offered over the first person he comes near (until he has
-	# talked to someone); "Follow" over Barrek while he waits for him.
+	# talked to someone); "Follow" over Barrek, who stands and waits for
+	# it (_lead), whenever he isn't following him.
 	var p := level.player
 	var t0 := _clock
-	# On until he follows Barrek in the rotunda (Barrek waits at the
-	# library's door for that: _lead) - or past it, run ahead into the library.
+	# On until he follows Barrek in the rotunda - or past it, run ahead
+	# into the library.
 	while not (p.follow_target == _friend and (_in("rotunda") or _ahead())):
 		var offer: Node = null
 		if _talked_to.is_empty() and _clock - t0 < 40.0:
@@ -505,7 +504,7 @@ func _palace() -> void:
 					best = d
 					offer = c
 		_talk_prompts(offer)
-		if _lead_waiting and p.follow_target != _friend:
+		if p.follow_target != _friend:
 			prompts.put("follow", "[RMB] Follow", _friend, FIGURE_LIFT)
 		else:
 			prompts.remove("follow")
@@ -522,9 +521,9 @@ func _ahead() -> bool:
 	return (_in("library") or _in("balcony")) and (cz.contains("rotunda", b) or cz.contains("library", b))
 
 
-## Barrek leads along the route's markers from `first` on, waiting while
-## the player lags behind - and into the library only once the player
-## follows him (right click: PlayerRider.follow_target).
+## Barrek leads along the route's markers from `first` on - only while the
+## player follows him (right click: PlayerRider.follow_target): else he
+## stands, turned to him, and never walks away from the click.
 func _lead(first: int) -> void:
 	if _leading:
 		return
@@ -532,22 +531,16 @@ func _lead(first: int) -> void:
 	var b := _friend
 	b.speed = LEAD_SPEED
 	var route := _route()
-	var gate := _library_gate()
 	for k in range(first, route.size()):
 		var wp: Vector3 = route[k]
-		while k >= gate and level.player.follow_target != b:
-			b.stop()
-			b.face_toward(level.player.map_position())
-			_lead_waiting = true # ("Follow" over him)
-			await get_tree().process_frame
 		while true:
-			while _behind(wp):
+			while _waits(wp):
 				b.stop()
 				b.face_toward(level.player.map_position())
 				await get_tree().process_frame
 			b.walk_to(_flat(wp), wp.y)
 			await get_tree().process_frame
-			while b.is_walking() and not _behind(wp):
+			while b.is_walking() and not _waits(wp):
 				await get_tree().process_frame
 			if not b.is_walking():
 				break # there (or as near as his way goes)
@@ -556,14 +549,15 @@ func _lead(first: int) -> void:
 	_lead_done = true
 
 
-## The player lags behind Barrek on his way to `wp`: far from him, and
-## farther from where he is going (a player ahead is not waited for).
-## With some slack before he goes on.
-func _behind(wp: Vector3) -> bool:
+## Barrek waits on his way to `wp`: the player isn't following him, or lags
+## behind - far from him, and farther from where he is going (one ahead is
+## not waited for). With some slack before he goes on.
+func _waits(wp: Vector3) -> bool:
 	var p := level.player.global_position
 	var b := _friend.global_position
 	var far := p.distance_to(b) > (LEAD_RESUME if _lead_waiting else LEAD_WAIT)
-	_lead_waiting = far and p.distance_to(wp) > b.distance_to(wp)
+	_lead_waiting = level.player.follow_target != _friend \
+		or (far and p.distance_to(wp) > b.distance_to(wp))
 	return _lead_waiting
 
 
@@ -598,17 +592,6 @@ func _library() -> void:
 		await get_tree().process_frame
 	p.follow(null)
 	_set_ominous(1.0)
-
-
-## The first of the route's markers in the library: Barrek goes on to it
-## only while the player follows him.
-func _library_gate() -> int:
-	var cz: CutawayZones = level.get_node("Cutaways")
-	var route := _route()
-	for k in route.size():
-		if cz.contains("library", route[k]):
-			return k
-	return route.size()
 
 
 ## The route marker after the one Barrek stands nearest.
@@ -1258,7 +1241,7 @@ func _beside(at: Vector2) -> Vector2:
 func _ending() -> void:
 	level.cutscene(true)
 	await hud.fade(true, 2.0)
-	await hud.card("End of the Prologue", "The End of an Age", 4.0, false)
+	await hud.card("The End of an Age", "", 4.0, false)
 	# Back to the chronicle, the next chapter open.
 	Campaign.finish(&"prologue")
 	Campaign.open_book()
