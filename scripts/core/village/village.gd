@@ -3087,8 +3087,8 @@ func _even(poly: PackedVector2Array, most: float) -> bool:
 
 ## The clan hall in the fire cell: roughly in the middle of the cell, its L
 ## around the yard (mesh meta "yard") where the fire burns, the yard open to
-## the camera. Places the fire and its benches too. Returns the hall's
-## position, null if it does not fit.
+## the camera; then the two are set apart (_set_apart). Places the fire and
+## its benches too. Returns the hall's position, null if it does not fit.
 func _place_hall(c: Cell, area: PackedVector2Array, path: String, sc: float, facing: float,
 		rng: RandomNumberGenerator, placed: Array) -> Variant:
 	var cs := gen.settings.cell_size
@@ -3104,18 +3104,77 @@ func _place_hall(c: Cell, area: PackedVector2Array, path: String, sc: float, fac
 					var fire := p + _turned(yard, yaw) * sc * shrink
 					if _inside(area, shape) and _dry(shape) and Geometry2D.is_point_in_polygon(fire, area) \
 							and _free_poly(shape, placed):
-						_place(path, p, yaw, sc * shrink, placed, -1.0, _shape(path, p, sc * shrink, yaw, 0.3))
+						# Apart from each other, as far as the cell has room. (The
+						# cells round it are laid out as if they stood close:
+						# `placed` keeps those spots, `_solid` has the true ones.)
+						var open := _turned(Vector2(0, 1), yaw)
+						var apart := _set_apart(c, area, shape, fire, open)
+						var hall_at: Vector2 = p + apart[0]
+						_place(path, hall_at, yaw, sc * shrink, [])
 						var hall := _last_node
-						_fire_place(fire, _turned(Vector2(0, 1), yaw), sc, rng, placed)
+						placed.append(_shape(path, p, sc * shrink, yaw, 0.3))
+						_fire_place(fire + apart[1], open, sc, rng, placed, fire)
 						_last_node = hall # the benches are placed after it
 						_last_path = path
-						return p
+						return hall_at
 	return null
+
+
+## The fire's ring of stones (radius, m) and how near its middle may come to
+## the cell's border (the user, 2026-12-27: as far from the hall as it goes,
+## right up to the border).
+const FIRE_STONES := 1.35
+const FIRE_BORDER := 1.3
+## How far the hall may step back / aside and the fire come forward / aside
+## for it (m), tried in steps of APART_STEP.
+const APART_HALL := Vector2(1.25, 1.0)
+const APART_FIRE := Vector2(3.0, 1.0)
+const APART_STEP := 0.25
+
+
+## How far the hall (`shape`, its footprint) and its fire move apart: [the
+## hall's move, the fire's], for the most clear ground between them the cell
+## has room for. `open`: the way the hall faces.
+func _set_apart(c: Cell, area: PackedVector2Array, shape: PackedVector2Array, fire: Vector2, open: Vector2) -> Array:
+	var side := Vector2(open.y, -open.x)
+	var fires: Array[Vector2] = [] # the fire's moves with room for it
+	for f in int(APART_FIRE.x / APART_STEP) + 1:
+		for a in range(-int(APART_FIRE.y / APART_STEP), int(APART_FIRE.y / APART_STEP) + 1):
+			var move := (open * f + side * a) * APART_STEP
+			var at := fire + move
+			if move == Vector2.ZERO or (Geometry2D.is_point_in_polygon(at, c.outline)
+					and _to_outline(at, c.outline) >= FIRE_BORDER and _dry(_circle(at, FIRE_STONES))):
+				fires.append(move)
+	var best := [Vector2.ZERO, Vector2.ZERO]
+	var best_s := -INF
+	for b in int(APART_HALL.x / APART_STEP) + 1:
+		for a in range(-int(APART_HALL.y / APART_STEP), int(APART_HALL.y / APART_STEP) + 1):
+			var back: Vector2 = (side * a - open * b) * APART_STEP
+			var moved := Transform2D(0.0, back) * shape
+			if not _inside(area, moved) or not _dry(moved):
+				continue
+			for move in fires:
+				# (Of two as good, the smaller move.)
+				var s := _to_outline(fire + move, moved) - 0.05 * (back.length() + move.length())
+				if s > best_s:
+					best_s = s
+					best = [back, move]
+	return best
+
+
+## How far p is from a polygon's outline.
+static func _to_outline(p: Vector2, poly: PackedVector2Array) -> float:
+	var d := INF
+	for i in poly.size():
+		d = minf(d, p.distance_to(Geometry2D.get_closest_point_to_segment(p, poly[i], poly[(i + 1) % poly.size()])))
+	return d
 
 
 ## The central fire at p and log benches around it on its open side (`open`:
 ## the direction the yard opens to), the player starting in front of it.
-func _fire_place(p: Vector2, open: Vector2, sc: float, rng: RandomNumberGenerator, placed: Array) -> void:
+## `kept`: the spot to keep for it in `placed` instead (_place_hall).
+func _fire_place(p: Vector2, open: Vector2, sc: float, rng: RandomNumberGenerator, placed: Array,
+		kept := Vector2.INF) -> void:
 	var cs := gen.settings.cell_size
 	fire_pos = p
 	spawn_pos = p + open * cs * 0.3
@@ -3128,8 +3187,10 @@ func _fire_place(p: Vector2, open: Vector2, sc: float, rng: RandomNumberGenerato
 		if bp.distance_to(spawn_pos) > cs * 0.1 and _free_poly(foot, placed):
 			benches.append(foot)
 			_place("gen://bench", bp, atan2(look.x, look.y) + PI * 0.5, sc, [], 0.3 * sc)
-	placed.append(_circle(p, cs * 0.14))
-	placed.append_array(benches)
+	var off := (kept - p) if kept.is_finite() else Vector2.ZERO
+	placed.append(_circle(p + off, cs * 0.14))
+	for b in benches:
+		placed.append(Transform2D(0.0, off) * b)
 	_solid.append(_circle(p, cs * 0.12))
 	_solid.append(_circle(spawn_pos, cs * 0.06))
 	_solid.append_array(benches)
