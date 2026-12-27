@@ -224,6 +224,7 @@ static func _drawn(key: String) -> _B:
 		"ox_station": load("res://scripts/core/village/ox_station_gen.gd").build(b)
 		"stone_tower": load("res://scripts/core/village/stone_tower_gen.gd").build(b)
 		"lookout": load("res://scripts/core/village/lookout_gen.gd").build(b)
+		"town_house": load("res://scripts/core/village/town_house_gen.gd").build(b, variant)
 		"fort_ruin": _fort_ruin(b)
 		"hay": _hay(b)
 		"bench": _bench(b)

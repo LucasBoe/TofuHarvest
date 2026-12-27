@@ -1042,7 +1042,7 @@ func _see(what: String) -> Array:
 		"hut":
 			var at := c
 			for b in home.buildings():
-				if b.def_id == "hut" and is_instance_valid(b.node):
+				if Buildings.is_home(b.def_id) and is_instance_valid(b.node):
 					at = Storage.door(b)
 			return [vg.free_huts() > 0, at]
 		"fire":

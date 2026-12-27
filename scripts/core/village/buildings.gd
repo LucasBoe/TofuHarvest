@@ -40,6 +40,9 @@ const DEFS := {
 	# mesh "res://meshes/buildings/clan_house/clan_house.obj", scale 0.13.)
 	"clan_hall": {"name": "Clan Hall", "mesh": "gen://clan_hall", "roof": [], "props": []},
 	"hut": {"name": "Hut", "mesh": "gen://hut", "variants": 4, "roof": [], "props": []},
+	# What a hut is built up to (UPGRADES), never ordered by itself: its recipe
+	# is TownHouseGen, its size what its ground has room for (Village.house_plan).
+	"town_house": {"name": "Town House", "mesh": "gen://town_house", "roof": [], "props": []},
 	"gatherers": {"name": "Gatherers Hut", "mesh": "gen://gatherers", "roof": [], "props": []},
 	# Mud or bog ore, as the lord picks in its panel (Villagers.set_dig).
 	"digpit": {"name": "Bog Pit", "mesh": "gen://digpit", "roof": [], "props": []},
@@ -109,6 +112,17 @@ const PLACEABLE := {
 	"bridge": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 8}, "wild": true},
 }
 
+## What a standing building can be built up to, where it stands (the user,
+## 2026-12-27: "I wanna be able to upgrade the hut using stone into a proper
+## town-house similar to the ones in aremol on the lake"): id -> {to: the
+## building it becomes (its builder: BUILT_BY), cost: as a PLACEABLE's}.
+## Construction.start_upgrade. The carpenter builds the town house (the user,
+## 2026-12-27). Only where the level has them
+## (Chapter1.upgrades_on: the Sandbox so far).
+const UPGRADES := {
+	"hut": {"to": "town_house", "cost": {"stone": 8, "wood": 6, "mud": 2}},
+}
+
 ## Who puts a building up (the user, 2026-12-27: "they build their own
 ## workplace but masons also build stone buildings, helpers build basics,
 ## carpenters the rest", "Boatyard should be carpenter as well"): ANYONE (the helpers, a carpenter too), or a craft
@@ -124,6 +138,11 @@ const SOLDIERS_BUILD := ["campfire", "training_camp"]
 
 static func builder_of(id: String) -> String:
 	return BUILT_BY.get(id, "carpenter")
+
+
+## A house people live in, of their own (not the clan hall's floor).
+static func is_home(id: String) -> bool:
+	return id in ["hut", "town_house"]
 
 
 ## A camp out in the wild (PLACEABLE `wild`).

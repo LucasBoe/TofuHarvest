@@ -78,6 +78,8 @@ var storage_visit: StorageVisit
 var hamlet_folk: HamletFolk
 ## The world's controls (Level.controls): units, buildings, the build bar, roads.
 var world_input: MapControls
+## Draws the outlines of what is hovered and selected anew.
+var _outline: Callable
 ## The chapter's story ("The Road Home"; null with --sandbox).
 var story: RoadHome
 ## The outlaws (Outlaws): the bands a story spawns (spawn_band).
@@ -199,6 +201,7 @@ func _level_ready() -> void:
 		if peg:
 			t.append([peg, false, true]) # (no line at its foot)
 		pixel_view.set_outlines(t)
+	_outline = outline
 	map.hovered_building_changed.connect(outline)
 	map.selected_building_changed.connect(outline)
 	_each_town(func(t: Settlement) -> void:
@@ -375,6 +378,7 @@ func _level_ready() -> void:
 	details.zones = zones
 	details.rig = rig
 	details.pixel_view = pixel_view
+	details.upgrades = upgrades_on()
 	ui.add_child(details)
 	details.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	details.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -1784,6 +1788,12 @@ func palisades_on() -> bool:
 	return false
 
 
+## Buildings can be built up to better ones (Buildings.UPGRADES): not in
+## Chapter I (Sandbox: yes).
+func upgrades_on() -> bool:
+	return false
+
+
 ## Bows and archers (carpenters switched to bows, master archers at the
 ## training camp): not in Chapter I, whose story has no master archer
 ## (Sandbox: yes).
@@ -2077,6 +2087,20 @@ func wire_town(t: Settlement) -> void:
 			if f != folk:
 				f.refresh_paths(b.cell_id)
 		storage.building_added(b)
+		audio.play("builder_placing"))
+	# A building built up to a better one: its ground, its people's door.
+	construction.upgrade_laid.connect(func(b: PlacedBuilding) -> void:
+		map.building_added(b)
+		for f in map.folks():
+			f.refresh_paths(b.cell_id))
+	construction.house_raised.connect(func(b: PlacedBuilding) -> void:
+		map.damage.forget(b)
+		_outline.call_deferred(null)) # (the new house's shape)
+	construction.upgraded.connect(func(b: PlacedBuilding, was: String) -> void:
+		map.building_added(b)
+		folk.house_upgraded(b, was)
+		for f in map.folks():
+			f.refresh_paths(b.cell_id)
 		audio.play("builder_placing"))
 	construction.cell_finished.connect(zones.finish_cell)
 	construction.sites_changed.connect(spots.invalidate_cell)

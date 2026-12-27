@@ -86,6 +86,8 @@ var _ghost: StandardMaterial3D
 var _icons := {}
 
 
+## Buildings can be built up to better ones here (Chapter1.upgrades_on).
+var upgrades := false
 ## A level's own rows for a building (_spec's kind; CircleRefuge), and what
 ## its buttons ("more:...") do.
 var more := Callable()
@@ -308,6 +310,8 @@ func _spec() -> Array:
 		_forge_spec(out, seats)
 	if info.beds > 0:
 		out.append(["fold", "residents", "Residents", "%d / %d" % [info.residents, info.beds], info.people])
+	if upgrades and Buildings.UPGRADES.has(_building.def_id):
+		_upgrade_spec(out)
 	if info.job == "" and info.beds == 0 and seats.is_empty():
 		out.append(["row", "No workers or beds", "", ""])
 	return out
@@ -319,9 +323,9 @@ func _spec() -> Array:
 func _site_spec(out: Array, site: Dictionary) -> void:
 	var v := map.folk_at(_building)
 	var mends: bool = site.get("mends", false)
-	out.append(["row", "Being mended" if mends else "Building", "%d / %d" % [site.built, site.total], "", "", "", _first_button(mends)])
+	out.append(["row", "Being mended" if mends else (Buildings.building_name(site.to) if site.has("to") else "Building"), "%d / %d" % [site.built, site.total], "", "", "", _first_button(mends)])
 	var need: Dictionary = {String(site.stuff): int(site.total)} if mends and site.get("stuff", "") != "" \
-		else Buildings.PLACEABLE.get(_building.def_id, {}).get("cost", {})
+		else site.get("cost", Buildings.PLACEABLE.get(_building.def_id, {}).get("cost", {}))
 	if not need.is_empty():
 		out.append(["needs", "Needs", _have(need, site.todo), need])
 	var lying := int(site.delivered) - int(site.built)
@@ -342,8 +346,37 @@ func _site_spec(out: Array, site: Dictionary) -> void:
 		out.append(["warn", "No carpenter left: nobody builds"])
 	elif lying > 0:
 		out.append(["status", "%d brought, waiting for a carpenter." % lying])
-	if zones != null and not mends and not Zones.is_palisade(_building.def_id) and not _building.has_meta(Zones.NO_CANCEL):
+	if site.has("to"):
+		if int(site.built) == 0: # (the old one still stands)
+			out.append(["action", "Upgrade", "Call off", "What lies here goes back into the store.", true, "call_off_upgrade"])
+	elif zones != null and not mends and not Zones.is_palisade(_building.def_id) and not _building.has_meta(Zones.NO_CANCEL):
 		out.append(["action", "Building site", "Call off", "What lies here goes back into the store.", true, "call_off"])
+
+
+## A building that can be built up to a better one (Buildings.UPGRADES): what
+## that takes, of it what the store has, and the button; under way, how far
+## it is.
+func _upgrade_spec(out: Array) -> void:
+	var info := construction.upgrade_info(_building)
+	if not info.is_empty():
+		_site_spec(out, info)
+		return
+	var up: Dictionary = Buildings.UPGRADES[_building.def_id]
+	var by := Buildings.builder_of(up.to)
+	var who := Buildings.craft_name(by).to_lower()
+	var able := by == Buildings.ANYONE or map.folk_at(_building).has_master(by)
+	var beds := [int(Villagers.BEDS.get(up.to, 0)), int(Villagers.BEDS.get(_building.def_id, 0))]
+	var whole := map.damage.hurt(_building) <= 0.0
+	out.append(["action", Buildings.building_name(up.to), "Upgrade", "%d beds instead of %d.\nSpecialists move in first.\nThe %s builds it where this stands." % [beds[0], beds[1], who],
+		able and whole, "upgrade"])
+	var have := {}
+	for r: String in up.cost:
+		have[r] = mini(storage.available(r) if storage else 0, int(up.cost[r]))
+	out.append(["needs", "Needs", have, up.cost])
+	if not able:
+		out.append(["warn", "Needs a " + who])
+	elif not whole:
+		out.append(["status", "Mended first."])
 
 
 ## Of each good `need` lists, those come already (not in `todo`, the units
@@ -1349,6 +1382,10 @@ func _seat_action(what: String) -> void:
 			map.set_selected_building(null)
 			zones.cancel_site(b)
 			return
+		"upgrade":
+			construction.start_upgrade(_building)
+		"call_off_upgrade":
+			construction.cancel_upgrade(_building)
 		"first":
 			construction.put_first(_building)
 		_:

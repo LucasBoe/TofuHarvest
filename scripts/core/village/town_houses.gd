@@ -730,7 +730,8 @@ static func _openings(b: B._B, walls: Array, h: Dictionary, y0: float, roof_y: C
 
 ## A framed opening on wall w ([a, e, length, out]) at `t` along it, its foot
 ## at height y: the pane (or door, or dark passage) and a timber frame.
-static func _framed(b: B._B, w: Array, t: float, y: float, width: float, height: float, mat: int, sill: bool) -> void:
+static func _framed(b: B._B, w: Array, t: float, y: float, width: float, height: float, mat: int, sill: bool,
+		own := false) -> void:
 	var a: Vector2 = w[0]
 	var e: Vector2 = w[1]
 	var o: Vector2 = w[3]
@@ -738,9 +739,10 @@ static func _framed(b: B._B, w: Array, t: float, y: float, width: float, height:
 	var al := Vector3(e.x - a.x, 0, e.y - a.y).normalized()
 	var nn := Vector3(o.x, 0, o.y)
 	var base := Vector3(p.x, y, p.y)
-	# (A window's pane dark: TownLife lights it, some and not all, at night.)
-	B._rect_on(b, base + nn * 0.025, al, nn, width, height, B.Mat.DARK if mat == B.Mat.WINDOW else mat)
-	if mat == B.Mat.WINDOW or mat == B.Mat.DOOR:
+	# (A window's pane dark: TownLife lights it, some and not all, at night -
+	# but the player's `own` (TownHouseGen), which glow with the village's.)
+	B._rect_on(b, base + nn * 0.025, al, nn, width, height, B.Mat.DARK if mat == B.Mat.WINDOW and not own else mat)
+	if not own and (mat == B.Mat.WINDOW or mat == B.Mat.DOOR):
 		_windows.append({"at": base + nn * 0.03 + Vector3(0, _wl + height * 0.5, 0), "al": al, "n": nn, "w": width, "h": height,
 			"door": mat == B.Mat.DOOR})
 	var f := nn * 0.04

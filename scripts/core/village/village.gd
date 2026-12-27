@@ -3336,6 +3336,7 @@ func _place_pool(area: PackedVector2Array, id: String, path: String, node: MeshI
 			if not (_inside(area, rect) and _dry(rect) and _free_poly(_rect(p, size * sc, iyaw, 0.08), _solid)):
 				continue
 			_place_item(key, mesh, p, iyaw, sc)
+			get_child(get_child_count() - 1).set_meta("deco", rect) # (swap_model clears it)
 			placed.append(rect)
 			_solid.append(rect)
 			deco_footprints.append(rect)
@@ -4536,6 +4537,89 @@ func finish_site(wb: PlacedBuilding) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(Vector2i(gen.settings.world_seed, wb.cell_id * 31 + buildings.size()))
 	_place_pool(build_area(gen.cells[wb.cell_id]), wb.def_id, path, node, rng, placed)
+
+
+# --- a building built up to a better one (Construction.start_upgrade) ---
+
+## The town house hut `b` can be built up to: [model path, footprint] - the
+## biggest TownHouseGen size with room for it there, beside what stands, is
+## planned, and the cell's free slots (a peg is a promise); the smallest
+## stands on the hut's own ground, so every hut can be.
+func house_plan(b: PlacedBuilding) -> Array:
+	var node := b.node
+	var c := gen.cells[b.cell_id]
+	var sc := node.basis.get_scale().x
+	var yaw := node.rotation.y
+	var p := Vector2(node.position.x, node.position.z)
+	var mesh := (node as MeshInstance3D).mesh
+	var look := int(String(mesh.get_meta("gen_key", "hut/0")).get_slice("/", 1)) # (0-1 on the ground, 2-3 on stilts)
+	var placed := _placed_shapes()
+	placed.append_array(gen.cliff_footprints.get(b.cell_id, []))
+	placed.append_array(_way_feet(c))
+	for s in _solid:
+		if not deco_footprints.has(s):
+			placed.append(s) # (the fire and its benches, too)
+	placed = placed.filter(func(q: PackedVector2Array) -> bool: return q != b.footprint)
+	for s in _slots(c, c.cell_type):
+		var spot := _rect(Vector2(s.x, s.y), _footprint(_variants_by_size("hut", _platform_hut(c, "hut"))[0]) * sc, s.z, 0.35)
+		if Geometry2D.intersect_polygons(spot, b.footprint).is_empty() and _free_poly(spot, placed):
+			placed.append(spot)
+	var area := build_area(c)
+	for size in range(HOUSE.SIZES.size() - 1, 0, -1):
+		var path: String = "gen://town_house/%d" % (size * HOUSE.LOOKS + look)
+		if area.size() >= 3 and _fits(c, area, path, p, sc, yaw, 0.35, placed):
+			return [path, _shape(path, p, sc, yaw, 0.0)]
+	var least := "gen://town_house/%d" % look
+	return [least, _shape(least, p, sc, yaw, 0.0)]
+
+
+const HOUSE := preload("res://scripts/core/village/town_house_gen.gd")
+
+
+## Standing building `b` takes up `ground` from now on (paths go round it).
+func set_ground(b: PlacedBuilding, ground: PackedVector2Array) -> void:
+	_solid.erase(b.footprint)
+	b.footprint = ground
+	_solid.append(ground)
+
+
+## The model `path` takes the place of building `b`'s, on the same spot; what
+## stood about on its ground is cleared off.
+func swap_model(b: PlacedBuilding, path: String) -> void:
+	var node := b.node as MeshInstance3D
+	var mesh := Vegetation.model_mesh(path) as ArrayMesh
+	node.mesh = mesh
+	var p := Vector2(node.position.x, node.position.z)
+	var y := gen.surface_at(p) # (on the lowest ground under it, as _place)
+	for q in b.footprint:
+		y = minf(y, gen.surface_at(q))
+	node.position.y = y - 0.05
+	b.local_box = mesh.get_aabb()
+	for ch in node.get_children():
+		if String(ch.name).begins_with("ContactShadow"):
+			node.remove_child(ch)
+			ch.queue_free()
+	_contact_shadow(node)
+	if node.has_meta("attached_part"):
+		(node.get_meta("attached_part") as Node).queue_free()
+		node.remove_meta("attached_part")
+	_add_attached(path, node)
+	var grown := Geometry2D.offset_polygon(b.footprint, 0.2)
+	var ground: PackedVector2Array = grown[0] if not grown.is_empty() else b.footprint
+	for ch in get_children():
+		if ch.has_meta("deco") and Geometry2D.is_point_in_polygon(Vector2((ch as Node3D).position.x, (ch as Node3D).position.z), ground):
+			var rect: PackedVector2Array = ch.get_meta("deco")
+			_solid.erase(rect)
+			deco_footprints.erase(rect)
+			ch.queue_free()
+
+
+## `b` is a `to` from now on.
+func become(b: PlacedBuilding, to: String) -> void:
+	var of := gen.cells[b.cell_id].buildings
+	of.erase(b.def_id)
+	of.append(to)
+	b.def_id = to
 
 
 ## Takes a finished building away (a story's: Chapter I's bridge timber

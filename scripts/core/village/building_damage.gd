@@ -48,7 +48,7 @@ const MEND := {
 	"storage": "reed", "quarry": "reed", "ox_station": "reed", "woodcamp": "reed", "reedcamp": "reed",
 	"digpit": "reed", "fishers": "reed", "boatyard": "reed",
 	"forge": "mud", "food_storage": "mud",
-	"stone_tower": "stone",
+	"stone_tower": "stone", "town_house": "stone",
 }
 ## Looked at this often (s), by day (as WallWorks).
 const EVERY := 1.5
@@ -268,6 +268,20 @@ func _worked_in(left: int, b: PlacedBuilding) -> void:
 	if h.broken:
 		land.folk_at(b).set_broken(b, false)
 	mended.emit(b)
+
+
+## `b` is built anew (Construction.house_raised): whatever harm it had goes
+## with the old walls.
+func forget(b: PlacedBuilding) -> void:
+	var h: Harm = _hurt.get(b)
+	if h == null:
+		return
+	if h.shake and h.shake.is_valid():
+		h.shake.custom_step(10.0)
+	var work := land.town_of(b).construction
+	if h.site and work:
+		work.drop_repair(h.site)
+	_worked_in(0, b)
 
 
 ## The building as it looks at its share of harm.

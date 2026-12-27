@@ -439,12 +439,13 @@ const WALL_KNOCK := 3
 const STONE_PACE := 0.5
 const FENCE_TAKE := 0.4
 const FENCE_ON := 0.8
-## Housing: only huts and the clan hall provide beds; workplaces house nobody.
+## (A town house: nine, the user, 2026-12-27; specialists first, _claim_houses.)
+## Housing: only huts, town houses and the clan hall provide beds; workplaces house nobody.
 ## One without a bed (the beds all taken) never squeezes in anywhere: they
 ## spend the night out by the central fire (_fire_spot), lying down to sleep
 ## there (_asleep, torch out) - warm, but out where the monsters are, and
 ## they heal no faster there.
-const BEDS := {"hut": 6, "clan_hall": 8}
+const BEDS := {"hut": 6, "town_house": 9, "clan_hall": 8}
 ## Around the fire, on its open side among the benches (cell sizes from it,
 ## and how far either way of the open direction, radians).
 const FIRE_SIT := 0.24
@@ -1267,6 +1268,8 @@ func _spawn(job: int, work: Vector2, spots: PackedVector2Array, at_home := false
 		_place(w, w.home)
 		w.state = St.HOME
 		w.sprite.visible = w.house == null
+	if craft != "":
+		_claim_houses()
 	population_changed.emit()
 	return w
 
@@ -1436,6 +1439,75 @@ func add_building(b: PlacedBuilding) -> void:
 			boats.launch(b, Boats.kind_of(StringName(k))) # (old kinds: their new one)
 	_relocate_homes()
 	population_changed.emit()
+
+
+## `b`, a `was` till now, is built up (Construction.upgraded): its people keep
+## their beds, by its new door; the beds it has more of are free.
+func house_upgraded(b: PlacedBuilding, was: String) -> void:
+	for w in _workers:
+		if w.house == b:
+			w.home = _door(b)
+			if w.state == St.TO_HOME:
+				_go(w, St.TO_HOME, w.home)
+	for i in 0 if broken.has(b) else int(BEDS.get(b.def_id, 0)) - int(BEDS.get(was, 0)):
+		_free_beds.append(b)
+	_build_paths(Land.cell_rect(gen, b.cell_id))
+	_relocate_homes()
+	population_changed.emit()
+
+
+## A town house fits a specialist's standing (the user, 2026-12-27: "preferred
+## by specialists over basic villagers"): whoever has a craft (apprentices too)
+## and lives elsewhere takes the nearest free bed in one - else changes beds
+## with somebody without a craft who lives there. What is left over is anyone's.
+func _claim_houses() -> void:
+	for w in _workers:
+		if w.craft == "" or (w.house != null and w.house.def_id == FINE_HOME):
+			continue
+		var bed: PlacedBuilding = null
+		var other: Worker = null
+		var nearest := INF
+		for b: PlacedBuilding in _free_beds:
+			var d := _door(b).distance_squared_to(w.work)
+			if b.def_id == FINE_HOME and d < nearest:
+				bed = b
+				nearest = d
+		if bed == null:
+			for o in _workers:
+				if o.craft == "" and o.house != null and o.house.def_id == FINE_HOME:
+					var d := _door(o.house).distance_squared_to(w.work)
+					if d < nearest:
+						bed = o.house
+						other = o
+						nearest = d
+		if bed == null:
+			return # (none to be had, for the others either)
+		var old := w.house
+		if other == null:
+			_free_beds.erase(bed)
+			if old:
+				_free_beds.append(old)
+		else:
+			if old == null and not _free_beds.is_empty():
+				old = _take_bed(_free_beds, other.work)
+			_move_home(other, old)
+		_move_home(w, bed)
+
+
+const FINE_HOME := "town_house"
+
+
+## `w` lives in `b` from now on (null: by the fire); on the way home, or there
+## already, they walk over.
+func _move_home(w: Worker, b: PlacedBuilding) -> void:
+	w.house = b
+	w.home = _door(b) if b else _fire_spot(w)
+	if w.state == St.HOME and not w.resting: # (one resting moves once up)
+		# Walk from the old home to the new one, even after dusk.
+		w.sprite.visible = true
+		_go(w, St.TO_HOME, w.home)
+	elif w.state == St.TO_HOME:
+		_go(w, St.TO_HOME, w.home)
 
 
 ## Hires `b`'s crew from the helpers (those empty-handed); the jobs no
@@ -7047,14 +7119,20 @@ func _beds() -> Array:
 
 ## Move into closer free beds after housing or workplaces change. Releasing
 ## the old bed lets another worker improve their commute on the next pass.
+## Specialists have the first claim on town houses, and don't leave one for a
+## nearer hut.
 func _relocate_homes() -> void:
+	_claim_houses()
 	var changed := true
 	while changed:
 		changed = false
 		for w in _workers:
 			var best := -1
 			var distance := w.home.distance_squared_to(w.work) if w.house else INF
+			var stays := w.craft != "" and w.house != null and w.house.def_id == FINE_HOME
 			for i in _free_beds.size():
+				if stays and _free_beds[i].def_id != FINE_HOME:
+					continue
 				var d := _door(_free_beds[i]).distance_squared_to(w.work)
 				if d + 0.01 < distance:
 					best = i
@@ -7062,16 +7140,9 @@ func _relocate_homes() -> void:
 			if best < 0:
 				continue
 			var old := w.house
-			w.house = _free_beds.pop_at(best)
-			w.home = _door(w.house)
+			_move_home(w, _free_beds.pop_at(best))
 			if old:
 				_free_beds.append(old)
-			if w.state == St.HOME and not w.resting: # (one resting moves once up)
-				# Walk from the old home to the new one, even after dusk.
-				w.sprite.visible = true
-				_go(w, St.TO_HOME, w.home)
-			elif w.state == St.TO_HOME:
-				_go(w, St.TO_HOME, w.home)
 			changed = true
 
 
@@ -8776,9 +8847,9 @@ func send_off(w: Worker) -> void:
 	_leave(w)
 
 
-## A free bed in a house of its own (a hut, not the clan hall's floor).
+## A free bed in a house of its own (Buildings.is_home, not the clan hall's floor).
 func free_huts() -> int:
-	return _free_beds.filter(func(b: PlacedBuilding) -> bool: return b.def_id == "hut").size()
+	return _free_beds.filter(func(b: PlacedBuilding) -> bool: return Buildings.is_home(b.def_id)).size()
 
 
 ## A specialist is one no longer: a helper as everyone else.
@@ -9098,6 +9169,7 @@ func _make_apprentice(w: Worker, b: PlacedBuilding, restart := true) -> void:
 	w.idle = false
 	w.sheets = _craft_sheets(craft)
 	_settle(w, false)
+	_claim_houses()
 	if restart and w.state != St.HOME and w.state != St.TO_HOME and not _held_up(w):
 		_next_cycle(w)
 	population_changed.emit()
