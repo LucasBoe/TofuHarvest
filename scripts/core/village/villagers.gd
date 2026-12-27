@@ -2445,6 +2445,20 @@ func _next_cycle(w: Worker) -> void:
 			_go(w, St.TO_SOURCE, _pick(w.spots, w.work))
 
 
+## What villager `index` can be told to build, as Buildings.builder_of has it
+## (BuildBar): anyone the basics, a craft's people their own too; children,
+## the old, and who lies fallen nothing.
+func trades_of(index: int) -> Array[String]:
+	var out: Array[String] = []
+	var w := worker(index)
+	if w == null or w.job == Job.IDLER or is_down(index):
+		return out
+	out.append(Buildings.ANYONE)
+	if w.craft != "":
+		out.append(w.craft)
+	return out
+
+
 ## The sites helpers build at themselves (Buildings.BUILT_BY).
 const BASICS: Array[String] = [Buildings.ANYONE]
 
@@ -2462,7 +2476,7 @@ func _take_unit(w: Worker, trades: Array[String]) -> bool:
 	return true
 
 
-## A mason, smith or boatwright builds their craft's own (Buildings.BUILT_BY:
+## A mason or smith builds their craft's own (Buildings.BUILT_BY:
 ## the workplace, a mason's stone towers) before their usual work: the next
 ## unit helpers set down there. A master, or whoever learns the craft if no
 ## master is left.

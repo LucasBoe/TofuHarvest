@@ -92,8 +92,8 @@ const BUILD_STEP := "A carpenter builds it"
 const NO_WOOD := " · the store is empty"
 ## By the burned bridge (within HINT_NEAR, not ordered): the hint - both
 ## ways while the trade is wanted, the rebuild after.
-const BRIDGE_HINT := "[KEY:B] Pick the bridge: rebuild it [SEP] [RMB] The far bank: ride round"
-const PEG_HINT := "[KEY:B] Pick the bridge [SEP] [LMB] the peg in the river"
+const BRIDGE_HINT := "[LMB] The carpenter [SEP] [KEY:B] Rebuild the bridge [SEP] [RMB] The far bank: ride round"
+const PEG_HINT := "[LMB] The carpenter [SEP] [KEY:B] The bridge [SEP] [LMB] the peg in the river"
 const HINT_NEAR := 25.0
 ## Their name tag shows this near them (the edge arrow points the way).
 const LABEL_NEAR := 40.0

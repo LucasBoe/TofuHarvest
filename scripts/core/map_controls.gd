@@ -140,6 +140,7 @@ func setup_world(p_map: Land, p_zones: Zones, p_spots: BuildSpots, p_build_bar: 
 	add_child(soldier_builders)
 	soldier_builders.setup(map)
 	build_bar.allowed = func() -> bool: return settle and enabled and not map.road_tool
+	build_bar.person = builder_picked
 	build_bar.picked.connect(func(b: String) -> void:
 		start_placing(b)
 		sound.emit("plop_high"))
@@ -149,7 +150,7 @@ func _process(delta: float) -> void:
 	if map == null:
 		return
 	super._process(delta)
-	zones.soldiers = not (_crew_men if placing() else map.spearmen().selection()).is_empty()
+	zones.soldiers = not _crew_men.is_empty() if placing() else builder_picked().get("soldiers", false)
 	build_bar.soldiers = zones.soldiers
 	if placing() and (not settle or map.road_tool or not enabled):
 		stop_placing()
@@ -1351,13 +1352,32 @@ func placing() -> bool:
 	return zones != null and zones.placing != ""
 
 
+## Who is selected to build something (BuildBar.person): a villager, else the
+## soldiers; {} for nobody (the lord builds nothing himself).
+func builder_picked() -> Dictionary:
+	var folk := map.picked_folk()
+	var i := folk.selected_worker()
+	if i >= 0:
+		var trades := folk.trades_of(i)
+		if trades.is_empty():
+			return {}
+		var home: Settlement = map.settlements[0]
+		for t: Settlement in map.settlements:
+			if t.villagers == folk:
+				home = t
+		return {"key": str(folk.worker(i).get_instance_id()), "soldiers": false, "trades": trades, "town": home}
+	if map.spearmen().selection().is_empty():
+		return {}
+	return {"key": "soldiers", "soldiers": true, "trades": [], "town": (get_parent() as Level).get("shown_town")}
+
+
 ## Picks building `b` to place ("": puts it back): its pegs show, the next
 ## left click on one orders it.
 func start_placing(b: String) -> void:
-	zones.soldiers = not map.spearmen().selection().is_empty()
+	zones.soldiers = builder_picked().get("soldiers", false)
 	zones.placing = b if b == "" or build_bar.reason_of(b) == "" or zones.people_reason(b) == "" else ""
 	_try_key = []
-	_crew_men.assign(map.spearmen().selection().map(map.spearmen().man) if zones.placing != "" else [])
+	_crew_men.assign(map.spearmen().selection().map(map.spearmen().man) if zones.placing != "" and zones.soldiers else [])
 	zones.preview(-1, "")
 	spots.invalidate_asked()
 	build_bar.chosen = zones.placing

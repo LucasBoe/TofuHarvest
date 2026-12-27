@@ -1,11 +1,12 @@
 class_name BuildBar
 extends Control
-## The build menu (the user, 2026-12-27: a bar sorted by who builds it): a
-## small "Build" button at the bottom; it, or B, opens the bar - every
-## building of this map in groups by who puts it up (Zones.menu,
-## Buildings.BUILT_BY). A group with nobody there is locked: its buildings
-## greyed, the reason while hovered ("Needs a mason"). Nothing is left out
-## silently.
+## The build menu, opened from a person (the user, 2026-12-27: "Only from a
+## person"): whoever is selected (MapControls.builder_picked) has a "Build"
+## button in their panel (attach); it, or B, opens the bar beside the panel
+## with what they can put up (Buildings.BUILT_BY): a carpenter the basics and
+## the carpenter's, a helper the basics, soldiers their own
+## (Buildings.SOLDIERS_BUILD). What can't be built now is greyed, the reason
+## while hovered ("Needs a boatwright"). Nobody selected: B says so.
 ##
 ## A click picks a building to place (picked; MapControls: its pegs show, a
 ## click on one orders it), a click on the picked one puts it back. The top
@@ -15,7 +16,8 @@ extends Control
 ## A craft's building opening up (Zones.unlocked: a smith joined - the
 ## forge) gets a short note on screen (announce_unlock; held while the
 ## settlement's HUD is away) and a pulsing gold frame; so do the buildings a
-## story wants (highlight) - and the Build button while the bar is shut.
+## story wants (highlight) - and the Build button of whoever can build one,
+## while the bar is shut.
 ##
 ## Sizes are in UI pixels (the theme's native 1x; the project's stretch
 ## scales the whole view to the window).
@@ -26,7 +28,7 @@ signal picked(building: String)
 const BUTTON := 26.0
 const GROUP_GAP := 10
 ## Room kept over the screen's lower edge, and left of the bar for the
-## selection panels (BuildingDetails.WIDTH and its margin).
+## selected person's panel (BuildingDetails.WIDTH and its margin).
 const EDGE := 6.0
 ## Room the line always has for its words (few buildings: a narrow bar).
 const DETAIL := 190.0
@@ -47,7 +49,9 @@ const NEWS_AT := 0.28
 const NEWS_BELOW := 24.0
 ## The groups, in order: who builds (Buildings.builder_of) -> title.
 const GROUPS := [[Buildings.ANYONE, "Anyone"], ["carpenter", "Carpenter"], ["mason", "Mason"],
-	["smith", "Smith"], ["boatwright", "Boatwright"]]
+	["smith", "Smith"]]
+## B with nobody to build it selected.
+const NOBODY := "Select who should build first"
 const ICON_DIR := "res://sprites/icons/icon_%s.png"
 ## Resource -> icon file, where they differ (cost row).
 const RESOURCE_ICON := {"reed": "grain"}
@@ -203,10 +207,12 @@ const PIXEL_COLORS := {
 	"m": Color("d6dae0"), "y": Color("f2c14e"),
 }
 
-## What it builds from: the map's buildings (set by Main), and the settlement
-## looked at (Callable() -> Settlement), whose people and stock count.
+## What it builds from: the map's buildings (set by Main), and who is
+## selected to build: Callable() -> {key: who (another: another list),
+## soldiers: bool, trades: what they build (Buildings.builder_of), town: the
+## Settlement whose people and stock count}, {} for nobody.
 var zones: Zones
-var town: Callable
+var person: Callable
 ## May the bar show at all (MapControls: building is on, no cutscene)?
 var allowed: Callable
 ## The building picked to place ("" none; MapControls sets it).
@@ -224,8 +230,11 @@ var soldiers := false
 var highlight := PackedStringArray()
 
 var _open := false
-var _tab: Button
-var _tab_glow: Control
+## The panels' rows with the Build button (attach): [row, button, glow].
+var _tabs: Array = []
+## Who is selected (person's answer), and what they can build (Zones.menu's).
+var _who: Dictionary = {}
+var _menu: Array = []
 var _panel: PanelContainer
 var _title: Label
 var _cost: HBoxContainer
@@ -259,14 +268,6 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_to_group(Zones.BAR_GROUP) # (announce_unlock)
 	_build_news()
-	_tab = Button.new()
-	_tab.name = "Tab"
-	_tab.text = "Build [B]"
-	_tab.focus_mode = Control.FOCUS_NONE
-	_tab.pressed.connect(open)
-	add_child(_tab)
-	_tab_glow = _glow()
-	_tab.add_child(_tab_glow)
 	_panel = PanelContainer.new()
 	_panel.name = "Panel"
 	_panel.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -310,10 +311,51 @@ func is_open() -> bool:
 	return _open and _panel.is_visible_in_tree()
 
 
+## The bar for whoever is selected; with nobody who can build, a word on
+## screen instead.
 func open() -> void:
+	_look()
+	if _menu.is_empty():
+		if not allowed.is_valid() or bool(allowed.call()):
+			_flash(null, NOBODY)
+		return
 	_open = true
 	_timer = 0.0
 	_show()
+
+
+## Puts the Build button at the foot of a person's panel (NpcDetails).
+func attach(panel: NpcDetails) -> void:
+	var row := HBoxContainer.new()
+	row.name = "Build"
+	row.visible = false
+	var l := Label.new()
+	l.text = "Can build"
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(l)
+	var b := Button.new()
+	b.text = "Build [B]"
+	b.toggle_mode = true
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(toggle)
+	row.add_child(b)
+	var g := _glow()
+	b.add_child(g)
+	panel.add_row(row)
+	_tabs.append([row, b, g])
+
+
+## The Build button on screen (Rect2() if none shows): a lesson's frame.
+func tab_rect() -> Rect2:
+	for t: Array in _tabs:
+		if (t[1] as Button).is_visible_in_tree():
+			return (t[1] as Button).get_global_rect()
+	return Rect2()
+
+
+## Whether whoever is selected can build `id` (offered, locked or not).
+func offers(id: String) -> bool:
+	return _menu.any(func(o: Dictionary) -> bool: return o.id == id)
 
 
 ## Shut again: the picked building is put back.
@@ -349,11 +391,11 @@ func reason_of(id: String) -> String:
 	return _reasons.get(id, "Not on this map")
 
 
-## How far up from the screen's lower edge the bar, or its button, reaches.
+## How far up from the screen's lower edge the bar reaches (0: shut).
 func foot() -> float:
 	if _panel.is_visible_in_tree():
 		return _panel.size.y + EDGE
-	return _tab.size.y + EDGE if _tab.is_visible_in_tree() else 0.0
+	return 0.0
 
 
 ## The button of `id` on screen (Rect2() if not shown): a lesson's frame.
@@ -365,36 +407,57 @@ func button_rect(id: String) -> Rect2:
 func _show() -> void:
 	var may := not allowed.is_valid() or bool(allowed.call())
 	_panel.visible = _open and may
-	_tab.visible = not _open and may
+	for t: Array in _tabs:
+		(t[0] as Control).visible = may and not _menu.is_empty()
+		(t[1] as Button).set_pressed_no_signal(_open)
 	if _panel.visible:
 		_refresh()
+
+
+## Who is selected now, and what they can build. Someone else: the picked
+## building is put back; nobody who can build: the bar shuts.
+func _look() -> void:
+	var who: Dictionary = person.call() if person.is_valid() and zones != null and zones.gen != null else {}
+	var other: bool = who.get("key") != _who.get("key")
+	_who = who
+	_menu = []
+	if not who.is_empty():
+		_menu = zones.menu(who.town).filter(func(o: Dictionary) -> bool:
+			return Buildings.SOLDIERS_BUILD.has(o.id) if who.soldiers else (who.trades as Array).has(o.by))
+	if other and chosen != "":
+		picked.emit("")
+	if _menu.is_empty():
+		close()
 
 
 func _process(delta: float) -> void:
 	_show_news_due()
 	_timer -= delta
+	if person.is_valid() and (person.call() as Dictionary).get("key") != _who.get("key"):
+		_timer = 0.0 # (someone else: at once)
 	if _timer <= 0.0:
 		_timer = REFRESH
+		_look()
 		_show()
 	var k := lerpf(0.35, 1.0, 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.001 * GLOW_PULSE))
 	for id: String in _glows:
 		var g: Control = _glows[id]
 		g.visible = id == chosen or ((highlight.has(id) or _fresh.has(id)) and _reasons.get(id, "") == "" and chosen == "")
 		g.modulate.a = 1.0 if id == chosen else k
-	_tab_glow.visible = not highlight.is_empty() or not _fresh.is_empty()
-	_tab_glow.modulate.a = k
+	var wanted := not _open and _menu.any(func(o: Dictionary) -> bool:
+		return o.reason == "" and (highlight.has(o.id) or _fresh.has(o.id)))
+	for t: Array in _tabs:
+		(t[2] as Control).visible = wanted
+		(t[2] as Control).modulate.a = k
 	_place()
 
 
-## Bottom middle, clear of the selection panels at the left.
+## Beside the selected person's panel, at the bottom.
 func _place() -> void:
 	var vs := get_viewport_rect().size
-	if _tab.visible:
-		_tab.reset_size()
-		_tab.position = Vector2((vs.x - _tab.size.x) * 0.5, vs.y - _tab.size.y - EDGE).floor()
 	if _panel.visible:
 		_panel.reset_size()
-		var x := maxf((vs.x - _panel.size.x) * 0.5, minf(LEFT_ROOM, vs.x - _panel.size.x - EDGE))
+		var x := minf(LEFT_ROOM, vs.x - _panel.size.x - EDGE)
 		_panel.position = Vector2(x, vs.y - _panel.size.y - EDGE).floor()
 
 
@@ -402,12 +465,10 @@ func _place() -> void:
 func _refresh() -> void:
 	if zones == null or _groups == null:
 		return
-	var t: Settlement = town.call() if town.is_valid() else null
-	var menu := zones.menu(t)
-	var key := str(menu)
+	var key := "%s %s" % [_who.get("soldiers", false), _menu]
 	if key != _listed:
 		_listed = key
-		_list(menu)
+		_list(_menu)
 	_line()
 
 
@@ -418,8 +479,9 @@ func _list(menu: Array) -> void:
 	_buttons.clear()
 	_glows.clear()
 	_reasons.clear()
-	for g: Array in GROUPS:
-		var mine := menu.filter(func(o: Dictionary) -> bool: return o.by == g[0])
+	var ours: bool = _who.get("soldiers", false) # (all in one group)
+	for g: Array in ([["", "Soldiers"]] if ours else GROUPS):
+		var mine := menu.filter(func(o: Dictionary) -> bool: return ours or o.by == g[0])
 		if mine.is_empty():
 			continue
 		var box := VBoxContainer.new()
@@ -488,7 +550,7 @@ func _glow() -> Control:
 ## why it is locked, or where it goes.
 func _line() -> void:
 	var id := _hovered if _hovered != "" and _buttons.has(_hovered) else chosen
-	var t: Settlement = town.call() if town.is_valid() else null
+	var t: Settlement = _who.get("town")
 	var economy := t.economy if t else null
 	var key := "%s|%s|%s|%s|%s|%s" % [id, _told, _told_bad, soldiers, _reasons.get(id, ""), _stock_key(id, economy)]
 	if key == _built:
@@ -604,7 +666,7 @@ func _short_hint(building: String, economy: Economy) -> String:
 # ---------------------------------------------------------------------------
 
 ## A craft's building can be ordered for the first time (Zones.unlocked,
-## through Zones.BAR_GROUP): "The forge can be built now" on screen, and a pulsing
+## through Zones.BAR_GROUP): "Your smith can build the forge now" on screen, and a pulsing
 ## frame round it till the bar is closed again.
 func announce_unlock(building: String) -> void:
 	_fresh[building] = true
@@ -652,8 +714,15 @@ func _build_news() -> void:
 
 
 func _show_news(building: String) -> void:
-	_news_icon.texture = _icon(building)
-	_news_text.text = "The %s can be built now" % NEWS_NAMES.get(building, Buildings.building_name(building).to_lower())
+	_flash(_icon(building), "Your %s can build the %s now" % [Buildings.craft_name(Buildings.builder_of(building)).to_lower(),
+		NEWS_NAMES.get(building, Buildings.building_name(building).to_lower())])
+
+
+## A short note on screen, with an icon or without.
+func _flash(icon: Texture2D, text: String) -> void:
+	_news_icon.texture = icon
+	_news_icon.visible = icon != null
+	_news_text.text = text
 	_news.reset_size()
 	var vs := get_viewport().get_visible_rect().size
 	_news.position = Vector2(roundf((vs.x - _news.size.x) * 0.5), roundf(vs.y * NEWS_AT + NEWS_BELOW))

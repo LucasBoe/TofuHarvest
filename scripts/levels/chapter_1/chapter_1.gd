@@ -437,6 +437,9 @@ func _level_ready() -> void:
 	guard.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	guard.position += Vector2(6, -6)
 	map.spearmen().selected_changed.connect(guard.show_worker)
+	# (The build menu opens from either.)
+	build_bar.attach(npc)
+	build_bar.attach(guard)
 	# The selected outlaw (same corner): who he is, what he does.
 	var foe := NpcDetails.new()
 	foe.name = "OutlawDetails"
@@ -1982,7 +1985,6 @@ func _build_zones() -> void:
 	build_bar = BuildBar.new()
 	build_bar.name = "BuildBar"
 	build_bar.zones = zones
-	build_bar.town = func() -> Settlement: return shown_town
 	_each_town(wire_town)
 	construction = map.settlements[0].construction
 	storage = map.settlements[0].storage
@@ -2313,6 +2315,10 @@ func _zone_test() -> void:
 			print("PLANNED %s in cell %d on peg %s -> site at %s" % [first[0].id, pid, at0, Vector2(n.position.x, n.position.z)])
 	# --zonetest=<building>: the bar open with it picked, its pegs up.
 	var pick := String(args.get("zonetest", ""))
+	var folk := map.villagers()
+	for i in folk.villager_count():
+		if folk.trades_of(i).has(Buildings.builder_of(pick if pick != "" else "carpenter")):
+			folk.select_worker(i)
 	world_input.build_bar.open()
 	if Buildings.PLACEABLE.has(pick) or pick == Zones.PALISADE:
 		world_input.start_placing(pick)

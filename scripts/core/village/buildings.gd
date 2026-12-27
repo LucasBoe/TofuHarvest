@@ -108,12 +108,12 @@ const PLACEABLE := {
 
 ## Who puts a building up (the user, 2026-12-27: "they build their own
 ## workplace but masons also build stone buildings, helpers build basics,
-## carpenters the rest"): ANYONE (the helpers, a carpenter too), or a craft
+## carpenters the rest", "Boatyard should be carpenter as well"): ANYONE (the helpers, a carpenter too), or a craft
 ## (CRAFTS); those not listed: the carpenter.
 const ANYONE := "anyone"
 const BUILT_BY := {
 	"hut": ANYONE, "farm": ANYONE, "gatherers": ANYONE, "woodcamp": ANYONE, "campfire": ANYONE,
-	"quarry": "mason", "stone_tower": "mason", "forge": "smith", "boatyard": "boatwright",
+	"quarry": "mason", "stone_tower": "mason", "forge": "smith",
 }
 ## What soldiers ordered to build put up themselves (SoldierBuilders).
 const SOLDIERS_BUILD := ["campfire", "training_camp"]

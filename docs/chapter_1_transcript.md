@@ -56,9 +56,9 @@ clearing opens beside the road:
 
 **Harl:** Pick a spot. We'll fetch wood.
 
-*Objective: Make camp in the clearing.* *Hint: [LMB] Pick the
-campfire below [SEP] [LMB] a peg in the clearing.* *A "Clearing" label marks
-it; the build bar opens by itself.*
+*Objective: Make camp in the clearing.* *Hint: [LMB] Harl or Odo [SEP] [KEY:B] Campfire [SEP] [LMB] a peg in the clearing.* The first time
+click by click: *[LMB] Select Harl*, *[LMB] Build* in his panel, *[LMB] Campfire*, *[LMB] A peg in the clearing.* *A "Clearing" label marks
+it while the campfire is picked.*
 
 The lord orders the campfire like any building: in the bar
 (it offers only the campfire), then a peg in the clearing; a flag goes up. Harl and Odo gather
@@ -317,8 +317,7 @@ story goes on to the apprentice (Jon teaches). *(Was: "Wait for a
 carpenter" - a wandering one came down the road; no master walks in from
 the map's edge any more, 2026-12-21.)*
 
-The carpenter's workshop comes first: until it is ordered, the build bar (open by
-itself) offers only it, on any peg on solid ground (never in the swamp - it needs firm
+The carpenter's workshop comes first: until it is ordered, the build bar offers only it, on any peg on solid ground (never in the swamp - it needs firm
 ground; the village's ruins all stand in swamp cells). Building over a ruin
 clears it away. Once the fires are out the ruins slowly settle into the
 ground: a day later they start to sink, one after another, and a day on
@@ -326,9 +325,10 @@ they are gone.
 
 *Objective: Rebuild the workshop and woodcamp* *(new draft)*, its tasks
 ticked as each stands: *The carpenter's workshop* · *A woodcutter's camp*.
-*Hint: [LMB] Pick the carpenter below [SEP] [LMB] a peg on solid ground.*
+*Hint: [LMB] The carpenter [SEP] [KEY:B] Workshop [SEP] [LMB] a peg on solid ground.* (The first time click by
+click, as the campfire: *[LMB] Select Bram* ...)
 Once the workshop is laid out, the bar offers the woodcamp, framed in gold:
-*Hint: [LMB] Pick the woodcamp below [SEP] [LMB] a peg by the forest.* (Both come first so
+*Hint: [LMB] Anyone [SEP] [KEY:B] Woodcamp [SEP] [LMB] a peg by the forest.* (Both come first so
 wood keeps coming while the rest is built.) As the step starts, the store
 holds the reed and wood the step and the rebuild cost, a little more: the
 village kept that much from the fire. Bram builds them. When both stand:
@@ -347,8 +347,8 @@ over it, until wood comes in. *(new draft)*
 - A storage (only from a storage can the lord load his horse; food goes in
   the food store, which still stands)
 
-*Hint (until the first is placed): [KEY:B] Pick a building [SEP] [LMB] a
-peg: it goes there.* The bar offers everything again; the buttons of what is still to
+*Hint (until the first is placed): [LMB] Someone [SEP] [KEY:B] What they build [SEP]
+[LMB] a peg.* The bar offers everything again; the buttons of what is still to
 be laid out pulse in a gold frame. Over every building site hangs a tag:
 its name ("Hut", "Farm", ...) and under it a bar of how far along it is
 (gold hammered in, brown set down; hidden during a talk).
@@ -609,9 +609,9 @@ build bar has the Bridge (8 wood) as well; while it is picked, a peg stands
 in the river where the bridge was, a size bigger than the usual ones. The
 place is labelled "Bridge". The site goes up at a timber yard on the bank, on the village's side.
 
-*Hint (within 25 m of the bridge, not ordered): [KEY:B] Pick the bridge:
-rebuild it [SEP] [RMB] The far bank: ride round* (after the trade: *[KEY:B]
-Pick the bridge [SEP] [LMB] the peg in the river*). *(new draft)* The "Bridge" label goes
+*Hint (within 25 m of the bridge, not ordered): [LMB] The carpenter [SEP] [KEY:B]
+Rebuild the bridge [SEP] [RMB] The far bank: ride round* (after the trade: *[LMB] The carpenter
+[SEP] [KEY:B] The bridge [SEP] [LMB] the peg in the river*). *(new draft)* The "Bridge" label goes
 once the lord has reached Ulf; it can still be built.
 
 The edge arrow (while the trade is on) follows the smiths' road until the
@@ -728,12 +728,12 @@ people group up in grim times), so huts mean hands to train.
 
 *Goal (a quest): Train men for a war band* - *A training camp* · *A
 spearman at the camp, to teach* · *Spearmen trained 0/3*. The hint, step by
-step: *[KEY:B] Pick a training camp [SEP] [LMB] a free peg*, then *[LMB] A spearman [SEP]
+step: *[LMB] A soldier [SEP] [KEY:B] Training camp [SEP] [LMB] a free peg*, then *[LMB] A spearman [SEP]
 [RMB] The training camp: he teaches there* (any spearman teaches - the user,
 2026-12-15), then *[LMB] The training camp: queue
 spearmen*; while it waits: *Nobody is free to train: build huts for
 newcomers, or stop a workplace* (or, while a hut waits on reed with none
-in store: *The hut needs reed: [KEY:B] a
+in store: *The hut needs reed: [LMB] the carpenter [SEP] [KEY:B]
 Reedcamp [SEP] [LMB] a peg by the water*) / *A spear
 takes 2 wood: the store is empty* / the trainer hint again. Recruits drill only while a spearman stands at the camp
 as trainer. Each recruit cuts his own spear
@@ -857,9 +857,9 @@ The lord rides up to them:
 
 **Alma:** Build us a roof first.
 
-Then the hint *A hut has 6 beds: [KEY:B] pick it [SEP] [LMB] a free peg*, the
+Then the hint *A hut has 6 beds: [LMB] anyone [SEP] [KEY:B] Hut [SEP] [LMB] a free peg*, the
 hut's button framed in gold in the bar (until the huts laid out give enough beds). A hut site
-waiting on reed with none in stock and no Reedcamp: the hint *The hut needs reed: [KEY:B] a
+waiting on reed with none in stock and no Reedcamp: the hint *The hut needs reed: [LMB] the carpenter [SEP] [KEY:B]
 Reedcamp [SEP] [LMB] a peg by the water*, the Reedcamp framed in gold. Riding up
 to them again (after riding off) before the beds are there:
 
@@ -912,9 +912,9 @@ With the mud already in store (10 or more) no pit is asked for the forge
 *A Bog Pit, to dig bog ore* · *The pit digs bog ore* · *A tool forged*.
 
 The Bog Pit's and the forge's buttons are framed in gold in the bar until
-each is laid out. The hint, step by step: *[KEY:B] Pick a Bog Pit [SEP]
+each is laid out. The hint, step by step: *[LMB] The carpenter [SEP] [KEY:B] Bog Pit [SEP]
 [LMB] a peg in the swamp*; (the pit set to bog ore while mud is short: *[LMB] The Bog Pit · then:
-Mud*); *[KEY:B] Pick the forge [SEP] [LMB] a free peg*; once the forge stands, *[LMB] The Bog
+Mud*); *[LMB] The smith [SEP] [KEY:B] Forge [SEP] [LMB] a free peg*; once the forge stands, *[LMB] The Bog
 Pit · then: Bog ore*. The first time that last step is a click lesson: the
 pit pulses (*[LMB] The Bog Pit*), then its panel's button (*[LMB] Bog ore*).
 
