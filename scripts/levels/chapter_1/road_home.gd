@@ -24,8 +24,9 @@ extends Node
 ##                burns, night falls, and a pack of monsters comes out of
 ##                the wood and circles the light. Resting by the fire, the night passes (a fade)
 ##                to morning.
-##   travellers   Phase II. Further down the road, by a nest close to it
-##                (Village.road_in_wagon), an overturned wagon
+##   travellers   Phase II. Further down the road, a nest in sight of it
+##                back in the reeds, beasts swarming round it
+##                (_set_back_wagon_nest), an overturned wagon
 ##                (WagonWreck) and four travellers (Travellers), refugees
 ##                from the war. Outlaws shot the nest (its arrows stick
 ##                out of it: WagonWreck.arrows) to set its beasts on them
@@ -284,6 +285,20 @@ const BEAST_QUIET := 15.0
 ## Nests this near the road in (m), before the camp's clearing, are taken
 ## off the map as the story starts (_clear_road_nests).
 const ROAD_NESTS := 16.0
+## No nest is left standing in sight by the road home past the wagon, nor by
+## the smiths' road (within ROAD_NESTS): moved within its own swamp to where
+## no road sees it (looked for every NEST_STEP m, up to NEST_LOOK off), or
+## taken off the map (_hide_road_nests).
+const NEST_STEP := 2.0
+const NEST_LOOK := 60.0
+const NEST_HIDDEN := 2.0
+const NEST_SIGHT_STEP := 2.5
+## The wagon's nest is set back from the roads (WAGON_NEST_OFF, m), in sight
+## of the wagon, SWARM beasts about it day and night (_set_back_wagon_nest):
+## plainly dangerous, but it lets be whoever stays on the road.
+const WAGON_NEST_OFF := 14.0
+const WAGON_NEST_LOOK := 26
+const SWARM := 5
 ## Sent at a nest with fewer than NEST_SPEARS going at it (the lord counts),
 ## Harl and Odo warn him (NEST_WARN; by him only) - the attack goes on all
 ## the same. Not again for NEST_WARN_GAP s. [speaker, line]: 0 Harl, 1 Odo.
@@ -562,6 +577,8 @@ func setup(p_level: Chapter1) -> void:
 	_clearing_r = v.road_in_clearing.z
 	_camp_call = v.road_in_clearing_at - (_clearing_r + CAMP_LEAD) / maxf(v.road_in_length(), 1.0)
 	_clear_road_nests()
+	_hide_road_nests()
+	_set_back_wagon_nest()
 	_meet_companions()
 	map.spearmen().task_done.connect(_on_task_done)
 	# Strokes at a burning fire: its hiss and steam (not a hammer).
@@ -614,6 +631,82 @@ func _clear_road_nests() -> void:
 		if n.alive and on.x < v.road_in_clearing_at and on.y < ROAD_NESTS:
 			map.nests().remove(n)
 			map.monsters().nest_destroyed(n)
+
+
+## Past the wagon and on the smiths' road a nest by the way reads as one to
+## destroy, and none is (the user, 2026-12-27): out of sight, or gone.
+func _hide_road_nests() -> void:
+	var v := map.village()
+	var gen := map.generator
+	var smiths_road := Smiths._road_line(gen, smiths.road) if smiths.site.is_finite() else PackedVector2Array()
+	var looks := LandGenerator._resample(v.road_in_line, NEST_SIGHT_STEP)
+	for e: int in gen.roads:
+		looks.append_array(LandGenerator._resample(gen.road_edge_line[e], NEST_SIGHT_STEP))
+	var seen := map.sight_mask(looks)
+	for n in map.nests().list():
+		if not n.alive or n.pos == v.road_in_wagon_nest:
+			continue
+		var on := v.road_in_progress(n.pos)
+		if not (on.x > v.road_in_wagon_at and on.y < ROAD_NESTS) \
+				and Smiths._off_line(n.pos, smiths_road) >= ROAD_NESTS:
+			continue
+		var to := _hidden_spot(n, seen)
+		if to.is_finite():
+			map.move_nest(n, to)
+		else:
+			map.nests().remove(n)
+			map.monsters().nest_destroyed(n)
+
+
+## The spot nearest nest `n` in the swamp it feeds that is out of `seen`
+## (Land.sight_mask) and can be walked to (INF: none).
+func _hidden_spot(n: Nests.Nest, seen: PackedByteArray) -> Vector2:
+	var gen := map.generator
+	var best := Vector2.INF
+	var best_d := NEST_LOOK
+	var k := int(NEST_LOOK / NEST_STEP)
+	for x in range(-k, k + 1):
+		for y in range(-k, k + 1):
+			var p := n.pos + Vector2(x, y) * NEST_STEP
+			var d := p.distance_to(n.pos)
+			if d < best_d and _nest_ground(p) and n.cells.has(gen.cell_at(p)) and map.unseen_near(seen, p, NEST_HIDDEN):
+				best = p
+				best_d = d
+	return best
+
+
+## Dry enough for a nest at `p`, and to be walked to?
+func _nest_ground(p: Vector2) -> bool:
+	var id := map.generator.cell_at(p)
+	return id >= 0 and map.generator.cells[id].terrain == Cell.Terrain.SWAMP and not map.generator.is_water(p, Nests.RADIUS) \
+		and map.player_paths.walkable_position(p).distance_to(p) < 1.0
+
+
+## The wagon's nest back in the reeds: the spot nearest the wagon that far
+## off every road and still in sight from it. (The wagon stays where the
+## nest by the road put it: Village.plan_road_in_wagon.)
+func _set_back_wagon_nest() -> void:
+	var v := map.village()
+	if v.road_in_wagon.z <= 0.0:
+		return
+	var n := map.nests().nearest(v.road_in_wagon_nest)
+	if n == null:
+		return
+	var wagon := Vector2(v.road_in_wagon.x, v.road_in_wagon.y)
+	var seen := map.sight_mask(PackedVector2Array([wagon]))
+	var best := Vector2.INF
+	for x in range(-WAGON_NEST_LOOK, WAGON_NEST_LOOK + 1):
+		for y in range(-WAGON_NEST_LOOK, WAGON_NEST_LOOK + 1):
+			var p := wagon + Vector2(x, y)
+			if (not best.is_finite() or p.distance_to(wagon) < best.distance_to(wagon)) \
+					and map.generator.road_distance(p) >= WAGON_NEST_OFF \
+					and not map.unseen_near(seen, p, 0.0) and _nest_ground(p):
+				best = p
+	if best.is_finite():
+		map.move_nest(n, best)
+		v.road_in_wagon_nest = best
+	map.monsters().swarms[n] = SWARM
+	map.monsters().brood_to[n] = wagon
 
 
 ## Harl and Odo: the first two spearmen, named, voiced, speakers for talks.

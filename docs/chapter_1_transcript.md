@@ -115,8 +115,10 @@ Morning. *Objective: Ride on.*
 
 ## Phase II: The Stranded Travellers
 
-Further down the road, by a monster nest close to it, a wagon lies on its
-side in the road, its load spilled. Four travellers stand round it: Bram,
+Further down the road a wagon lies on its side in the road, its load
+spilled. Back in the reeds, well off the road but in sight, stands a monster
+nest, five beasts swarming round it day and night: plainly dangerous, and no
+threat to whoever stays on the road. Four travellers stand round the wagon: Bram,
 Ilse, Tobin and Marit, refugees from the war, all in plain undyed
 cloth. Outlaws shot the nest - its arrows still stick out of it - to set
 its beasts on them, and rob them while the beasts kept them busy: this
@@ -150,7 +152,8 @@ Ten seconds later, unless he has already sent his men at one:
 *Hint: [LMB] Select Harl and Odo [SEP] [RMB] a beast: they attack it.*
 
 The nest sends four beasts and no more. The goal is beating those off, not
-the nest: it is too much for them. Struck, it sends more:
+the nest: its own swarm stays with it, and it is too much for them. Struck,
+it sends more:
 
 **Harl (shout):** Leave the nest! Too many!
 

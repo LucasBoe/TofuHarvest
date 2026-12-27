@@ -1504,6 +1504,18 @@ func unseen_near(mask: PackedByteArray, p: Vector2, r: float) -> bool:
 ## ground kept clear of trees, bushes and grass as the swamps' nests' is.
 func add_nest(at: Vector2) -> Nests.Nest:
 	var n := _nests.add(at)
+	_clear_nest_ground(at)
+	return n
+
+
+## Nest `n` set down at `at` instead (Nests.move), its guards with it.
+func move_nest(n: Nests.Nest, at: Vector2) -> void:
+	_nests.move(n, at)
+	_monsters.nest_moved(n)
+	_clear_nest_ground(at)
+
+
+func _clear_nest_ground(at: Vector2) -> void:
 	_village.clear_spots.append([at, Nests.CLEAR])
 	var r := Nests.CLEAR + 1.0
 	var area := Rect2(at - Vector2.ONE * r, Vector2.ONE * r * 2.0)
@@ -1511,7 +1523,6 @@ func add_nest(at: Vector2) -> Nests.Nest:
 	_props.clear_where(area, func(p: Vector2) -> bool: return p.distance_to(at) < Nests.CLEAR, at)
 	_grass.clear_where(area, func(p: Vector2) -> bool: return p.distance_to(at) < Nests.CLEAR * 0.6, at)
 	_refresh_paths(area)
-	return n
 
 
 ## The burned bridge at `at` (LandGenerator.burned_bridges) is rebuilt: a
