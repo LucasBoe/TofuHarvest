@@ -366,6 +366,7 @@ func _bells(vg: Villagers) -> void:
 		if bells is AudioStreamPlayer3D and not au.get("_dark") and tower and is_instance_valid(tower.node):
 			bells.global_position = tower.node.global_position + Vector3.UP * 3.0
 			bells.play()
+			au.emit_signal("bells_rang")
 			au.set("_dark", true) # (rung: not again at full dark)
 		for i in vg.villager_count():
 			_bell_at[vg.worker(i)] = _clock + randf_range(BELL_PAUSE.x, BELL_PAUSE.y)

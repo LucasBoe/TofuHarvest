@@ -468,11 +468,13 @@ func _level_ready() -> void:
 	day_night.setup($Sun, ($WorldEnvironment as WorldEnvironment).environment, map)
 	season_look.bind(day_night, player)
 	(ui.get_node("ResourceBar") as ResourceBar).clock = day_night # rates per in-game day
+	sky_clock.clock = day_night
 	if args.has("time"):
 		day_night.time_of_day = float(args.time)
 		day_night.paused = not args.has("run")
 		day_night._apply()
 	(audio as AudioManager).setup_world(map, day_night)
+	(audio as AudioManager).bells_rang.connect(sky_clock.glow)
 	map.monsters().register_sound = audio.register_3d
 	map.road_built.connect(func() -> void: audio.play("builder_placing"))
 	map.generated.connect(func(_s: Dictionary) -> void:
@@ -1839,6 +1841,11 @@ func _build_hud() -> void:
 	speed_control.name = "SpeedControl"
 	speed_control.set_speed = set_game_speed
 	bar.add_right(speed_control)
+	sky_clock = SkyClock.new()
+	sky_clock.name = "SkyClock"
+	sky_clock.bar = bar
+	ui.add_child(sky_clock)
+	map.generated.connect(func(_s: Dictionary) -> void: sky_clock.day = 1)
 	workplaces = WorkplacesPanel.new()
 	workplaces.name = "WorkplacesPanel"
 	workplaces.map = map
@@ -2081,6 +2088,8 @@ func wire_town(t: Settlement) -> void:
 const GAME_SPEEDS := [1.0, 2.0, 4.0, 8.0]
 var _last_speed := 1.0
 var speed_control: SpeedControl
+## The time of day, hanging from the top bar.
+var sky_clock: SkyClock
 ## The settlement's HUD is up (show_settlement): the speed keys work.
 var _settlement_shown := true
 ## The big fire burns wood or peat from the store (Hearth) - while the village is his.

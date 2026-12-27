@@ -43,6 +43,8 @@ const BELLS_DB := -4.0
 const BELLS_DARK := 0.98
 const BELLS_DAY := 0.5
 var _bells: AudioStreamPlayer3D
+## The bells ring (the sky clock glows: SkyClock).
+signal bells_rang
 var _dark := false
 ## The lake: a 2D loop by how much water the view holds (sampled like the
 ## forest share); quieter at night, as the meadow's day sounds are.
@@ -261,6 +263,7 @@ func _ring_bells() -> void:
 		if b.def_id == "clan_hall" and is_instance_valid(b.node):
 			_bells.global_position = b.node.global_position + Vector3.UP * 3.0
 			_bells.play()
+			bells_rang.emit()
 			return
 
 
