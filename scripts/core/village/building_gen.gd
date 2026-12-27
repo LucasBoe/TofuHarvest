@@ -2498,8 +2498,9 @@ static func _i_grave(b: _B) -> void:
 
 ## A spike at a village's edge (Chapter I, the judgment): a crooked pole
 ## cut green and sharpened, driven into a heap of dug earth wedged with
-## stones, a rag of rope round it, a head on top - for all to see. Rough,
-## by hand: nothing on it straight.
+## stones, a rag of rope round it. Rough, by hand: nothing on it straight.
+## Meta "tip" (Vector3): its point, where the head goes (Assault: a pixel
+## sprite, as the figures).
 static func _i_spike(b: _B) -> void:
 	var r := b.rng
 	b.tint = Color(0.85, 0.78, 0.7)
@@ -2528,20 +2529,8 @@ static func _i_spike(b: _B) -> void:
 			b.beam(prev, p, 0.008, 3, Mat.CLOTH)
 		prev = p
 	b.beam(prev, prev + Vector3(0.02, -0.12, 0.04), 0.007, 3, Mat.CLOTH)
-	# The head on the point: a lump turned a little aside, the hair lank
-	# and dark over it, hanging down at the back.
-	var save := b.xf
-	b.xf = save * Transform3D(Basis(Vector3.UP, r.randf_range(-0.5, 0.5)).rotated(Vector3.RIGHT, 0.18), top + Vector3(0, 0.04, 0))
-	b.tint = Color(0.62, 0.5, 0.44)
-	b.box(Vector3(0, 0.0, 0), Vector3(0.1, 0.12, 0.11), Mat.HIDE)
-	b.box(Vector3(0, -0.03, 0.015), Vector3(0.07, 0.04, 0.07), Mat.HIDE)
-	b.tint = Color(0.22, 0.18, 0.16)
-	b.box(Vector3(0, 0.11, -0.01), Vector3(0.115, 0.03, 0.125), Mat.HIDE)
-	b.box(Vector3(0, 0.0, -0.05), Vector3(0.11, 0.12, 0.035), Mat.HIDE)
-	b.box(Vector3(0.05, -0.01, -0.01), Vector3(0.02, 0.1, 0.08), Mat.HIDE)
-	b.box(Vector3(-0.05, -0.01, -0.01), Vector3(0.02, 0.1, 0.08), Mat.HIDE)
-	b.xf = save
 	b.tint = Color.WHITE
+	b.meta["tip"] = top
 	b.footprint = Vector2(0.36, 0.36)
 
 
