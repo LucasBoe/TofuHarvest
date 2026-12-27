@@ -441,8 +441,9 @@ const FENCE_ON := 0.8
 ## One without a bed (the beds all taken) never squeezes in anywhere: they
 ## spend the night out by the central fire (_fire_spot), lying down to sleep
 ## there (_asleep, torch out) - warm, but out where the monsters are, and
-## they heal no faster there.
-const BEDS := {"hut": 6, "clan_hall": 8}
+## they heal no faster there. The hall has beds for a few only, so the first
+## hut is needed (the user, 2026-12-27; it was 8, all of Chapter I's people).
+const BEDS := {"hut": 6, "clan_hall": 4}
 ## Around the fire, on its open side among the benches (cell sizes from it,
 ## and how far either way of the open direction, radians).
 const FIRE_SIT := 0.24
@@ -1426,7 +1427,7 @@ func add_building(b: PlacedBuilding) -> void:
 	elif STAFF.has(b.def_id) and not _staffed.has(b):
 		_staff(b)
 	# New beds: newcomers move in over time (_arrivals).
-	for i in int(BEDS.get(b.def_id, 0)):
+	for i in beds_in(b):
 		_free_beds.append(b)
 	_build_paths(Land.cell_rect(gen, b.cell_id))
 	# Dev: --fleet=small,big,... launches those boats at a new boatyard.
@@ -1589,7 +1590,7 @@ func set_broken(b: PlacedBuilding, on: bool) -> void:
 	else:
 		spots = broken[b]
 		broken.erase(b)
-		for i in int(BEDS.get(b.def_id, 0)):
+		for i in beds_in(b):
 			_free_beds.append(b)
 		_relocate_homes()
 	if folk:
@@ -7065,11 +7066,17 @@ static func _door(b: PlacedBuilding) -> Vector2:
 	return Vector2(p.x, p.z)
 
 
+## The beds in `b` when whole: its own number (PlacedBuilding.own_beds: the
+## old tower), else its kind's (BEDS).
+static func beds_in(b: PlacedBuilding) -> int:
+	return b.own_beds if b.own_beds >= 0 else int(BEDS.get(b.def_id, 0))
+
+
 ## Beds: one entry (the building) per bed in every housing building.
 func _beds() -> Array:
 	var out := []
 	for b in town.buildings():
-		for i in 0 if broken.has(b) else int(BEDS.get(b.def_id, 0)):
+		for i in 0 if broken.has(b) else beds_in(b):
 			out.append(b)
 	return out
 
@@ -7931,6 +7938,11 @@ func housing() -> int:
 	return _beds().size() if village else 0
 
 
+## How many have no bed (they sleep by the fire).
+func homeless() -> int:
+	return _workers.filter(func(w: Worker) -> bool: return w.house == null).size()
+
+
 ## Beds nobody sleeps in yet (kept ones too: beds_kept).
 func free_beds() -> int:
 	return _free_beds.size()
@@ -7961,7 +7973,7 @@ func site_reserved(b: PlacedBuilding, res: String) -> int:
 ## master it is kept for.
 func building_info(b: PlacedBuilding) -> Dictionary:
 	var info := {"job": "", "workers": 0, "max_workers": 0,
-		"residents": 0, "beds": 0 if broken.has(b) else int(BEDS.get(b.def_id, 0)), "crew": [], "people": [], "craft": ""}
+		"residents": 0, "beds": 0 if broken.has(b) else beds_in(b), "crew": [], "people": [], "craft": ""}
 	var helpers := b.def_id == "clan_hall"
 	var craft := Buildings.craft_of(b.def_id)
 	if craft != "":

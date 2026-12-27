@@ -2041,7 +2041,8 @@ func _show_rebuild() -> void:
 	_rebuild_ticking = false
 
 
-## How the rebuild stands: lines (its tasks: [text, done]), done (all
+## How the rebuild stands: lines (its tasks: [text, done]; the huts' says how
+## many have no bed), done (all
 ## stand), placed (all laid out at least) and wanted (the ring's buildings
 ## still to lay out).
 func _rebuild_state() -> Dictionary:
@@ -2054,6 +2055,9 @@ func _rebuild_state() -> Dictionary:
 		planned[b.def_id] = int(planned.get(b.def_id, 0)) + 1
 	var huts := mini(int(built.get("hut", 0)) - _huts0, _huts_need)
 	var line := "A hut" if _huts_need == 1 else "Huts %d/%d" % [huts, _huts_need]
+	var out := map.villagers().homeless()
+	if huts < _huts_need and out > 0:
+		line += ": %d %s no bed" % [out, "has" if out == 1 else "have"]
 	var lines: Array = [[line, huts >= _huts_need]]
 	var done := huts >= _huts_need
 	var placed := int(planned.get("hut", 0)) - _huts0 >= _huts_need
@@ -2077,7 +2081,7 @@ func _count_huts() -> void:
 	var beds := 0
 	_huts0 = 0
 	for b: PlacedBuilding in v.buildings:
-		beds += int(Villagers.BEDS.get(b.def_id, 0))
+		beds += Villagers.beds_in(b)
 		if b.def_id == "hut":
 			_huts0 += 1
 	_huts_need = maxi(1, ceili(float(people - beds) / int(Villagers.BEDS.hut)))

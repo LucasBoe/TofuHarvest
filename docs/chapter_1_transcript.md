@@ -343,7 +343,8 @@ left it sinks to embers, its light low, a *No wood: the fire burns low* tag
 over it, until wood comes in. *(new draft)*
 
 *Objective: Rebuild the village*, with its tasks ticked as each stands:
-- A hut (the hall has no bed for everyone, Jon counted; one per six
+- A hut: 4 have no bed (the hall has 4 beds, so half the village sleeps by the
+  fire; the number is the real count, 5 once Jon is home; one hut per six
   without: "Huts 0/2" for more)
 - A farm
 - A storage (only from a storage can the lord load his horse; food goes in

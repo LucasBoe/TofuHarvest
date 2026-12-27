@@ -15,6 +15,8 @@ var local_box := AABB()
 var footprint := PackedVector2Array()
 ## Beasts can't harm it (BuildingDamage): the old tower.
 var unbreakable := false
+## Beds in it, if not as many as its kind has (Villagers.beds_in; -1: those).
+var own_beds := -1
 
 
 func _init(p_def: String, p_cell: int, p_node: Node3D, box: AABB, p_footprint: PackedVector2Array) -> void:

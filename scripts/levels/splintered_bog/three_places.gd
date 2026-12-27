@@ -699,7 +699,7 @@ func _watchtower(pl: Dictionary) -> void:
 	land.village().first_shop_from = PackedVector2Array([p]) # (or by the circle's fire)
 	var off: Array = [[p, HALL_ROOM], [land.village().spawn_pos, 1.6], [land.village().fire_pos, 2.6]]
 	var folk := land.settlements[0].villagers
-	var beds := folk.villager_count() - int(Villagers.BEDS.clan_hall)
+	var beds := folk.villager_count() - Villagers.beds_in(_tower.hall)
 	var spots := _pitch(pl, HOME_TENTS.slice(0, maxi(beds, 0)), off)
 	var yard := pl.duplicate()
 	yard.center = p + DOWN * 5.2
