@@ -2183,9 +2183,18 @@ func set_game_speed(s: float) -> void:
 		speed_control.show_speed(s)
 
 
+## The grass laid down where the lord's horse grazes or sleeps, as last given
+## to it (PlayerRider.rested).
+var _rested := Vector4.ZERO
+
+
 func _process(delta: float) -> void:
 	super._process(delta)
 	player.night = map.heat().night
+	var rest := player.rested()
+	if rest != _rested:
+		_rested = rest
+		map.grass_material().set_shader_parameter("rested", rest)
 	zones.set_lord_position(player.map_position())
 	map.set_shaft_zoom(rig.regular_zoom_fraction(rig.camera.size))
 	if day_night:

@@ -28,6 +28,9 @@ uniform float road_bare = 0.8;
 // the tallest blades (m) in it.
 uniform vec4 low_spots[8];
 uniform int low_count = 0;
+// Where the lord's horse grazes or sleeps (PlayerRider.rested): map x, z,
+// radius, how far the tufts there are down (0 none .. 1), so they don't hide it.
+uniform vec4 rested = vec4(0.0);
 
 varying vec3 world_pos;
 varying vec3 vcol;
@@ -84,6 +87,9 @@ void vertex() {
 		VERTEX.xz *= mix(1.0, k, 0.6);
 	}
 	VERTEX *= step(road_bare * (0.75 + 0.5 * fract(sin(dot(origin_xz, vec2(27.17, 61.7))) * 43758.5)), road_off(origin_xz));
+	if (rested.w > 0.0) {
+		VERTEX.y *= 1.0 - 0.88 * rested.w * smoothstep(rested.z, rested.z * 0.65, distance(origin_xz, rested.xy));
+	}
 	// Pressed down under the snow: only the taller tufts still show.
 	float buried = smoothstep(0.50, 0.40, fbm(origin_xz * 0.16 + 77.0)) + 0.55 * fract(sin(dot(origin_xz, vec2(39.3, 11.1))) * 43758.5);
 	float sunk = clamp(season.y * (0.25 + buried), 0.0, 1.0);

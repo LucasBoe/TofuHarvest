@@ -43,6 +43,10 @@ func is_warm(p: Vector2) -> bool:
 	return gen.cells[gen.cell_at(p)].heat != FireHeat.Level.COLD
 
 
+func is_built(p: Vector2) -> bool:
+	return map.generator.on_deck(p)
+
+
 func extent() -> float:
 	return map.extent()
 

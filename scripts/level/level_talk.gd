@@ -99,6 +99,11 @@ static func hold_speed(holder: Object, on: bool) -> void:
 		_speed_before = 0.0
 
 
+## A conversation is on, of any talk system.
+static func talking() -> bool:
+	return not _speed_holders.is_empty()
+
+
 ## A timer of `secs` real seconds (the game's speed doesn't stretch a talk's
 ## beats) - standing still while the game is paused, and behind the menu.
 func _wait(secs: float) -> void:
