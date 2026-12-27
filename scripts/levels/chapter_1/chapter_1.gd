@@ -1979,6 +1979,9 @@ func _build_zones() -> void:
 	spots = BuildSpots.new()
 	spots.name = "Spots"
 	zone_ring = ZoneRing.new()
+	zone_ring.short_of.connect(func(goods: Array) -> void:
+		if resource_bar:
+			resource_bar.flash_missing(goods))
 	zone_ring.name = "ZoneRing"
 	_each_town(wire_town)
 	construction = map.settlements[0].construction

@@ -541,16 +541,26 @@ func _finish() -> void:
 	queue_redraw()
 
 
+## Someone's words (a talk's, not a storage's list): while the game is paused
+## the line stands still - no typing, nothing goes on (playtest 2026-12-27).
+var stops_in_pause := false
+
+
+func _held() -> bool:
+	return stops_in_pause and Engine.time_scale <= 0.0
+
+
 func _process(scaled_delta: float) -> void:
 	if not visible:
 		_last_tick = 0
 		return
 	var delta := _real_delta(scaled_delta)
 	_time += delta
-	_shown = minf(_shown + delta * TYPE_SPEED, _total + HOP_TIME * TYPE_SPEED)
+	if not _held():
+		_shown = minf(_shown + delta * TYPE_SPEED, _total + HOP_TIME * TYPE_SPEED)
 	if _done_at < 0.0 and not typing():
 		_done_at = _time
-	if typing() and voice > 0.0:
+	if typing() and voice > 0.0 and not _held():
 		if not _talk.playing:
 			_mumble()
 		elif _talk.volume_linear < db_to_linear(TALK_DB):
@@ -570,7 +580,8 @@ func _process(scaled_delta: float) -> void:
 
 ## This frame's real time (s): a bubble types, pops and closes at its own
 ## pace whatever the game's speed - paused (no engine delta: the clock) or
-## at 8x. (A paused game froze the bubbles, half open and unclickable.)
+## at 8x. (A paused game once froze them half open. Now they open all the way;
+## only the words wait: stops_in_pause.)
 func _real_delta(scaled_delta: float) -> float:
 	var now := Time.get_ticks_usec()
 	var dt := 0.016
@@ -611,7 +622,7 @@ func _scale_pop() -> void:
 ## typing or picks the answer / item row under it.
 func _gui_input(event: InputEvent) -> void:
 	accept_event()
-	if _close:
+	if _close or _held():
 		return
 	if event is InputEventMouseMotion:
 		var i := _answer_at(event.position)
@@ -643,7 +654,7 @@ func _gui_input(event: InputEvent) -> void:
 ## Enter finishes the typing, goes on or picks the marked answer (not while
 ## the dev console is open: its Enter runs the command).
 func _input(event: InputEvent) -> void:
-	if not visible or _close or not (event is InputEventKey) or not event.pressed or event.echo or DevConsole.is_open():
+	if not visible or _close or not (event is InputEventKey) or not event.pressed or event.echo or DevConsole.is_open() or _held():
 		return
 	var k := (event as InputEventKey).keycode
 	if k != KEY_ENTER and k != KEY_KP_ENTER:
@@ -658,7 +669,7 @@ func _input(event: InputEvent) -> void:
 ## What a click on it does, short of picking: finishes the typing, or goes
 ## on from a `cont` line. False if neither applies.
 func press() -> bool:
-	if not visible or _close:
+	if not visible or _close or _held():
 		return false
 	if typing():
 		_skip()

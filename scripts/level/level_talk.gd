@@ -99,10 +99,16 @@ static func hold_speed(holder: Object, on: bool) -> void:
 		_speed_before = 0.0
 
 
-## A timer of `secs` real seconds (the game's speed, even paused, doesn't
-## stretch a talk's beats) - standing still behind the pause menu.
+## A timer of `secs` real seconds (the game's speed doesn't stretch a talk's
+## beats) - standing still while the game is paused, and behind the menu.
 func _wait(secs: float) -> void:
-	await get_tree().create_timer(secs, false, false, true).timeout
+	var last := Time.get_ticks_usec()
+	while secs > 0.0:
+		await get_tree().process_frame
+		var now := Time.get_ticks_usec()
+		if Engine.time_scale > 0.0 and not get_tree().paused:
+			secs -= clampf((now - last) / 1e6, 0.0, 0.1)
+		last = now
 
 
 ## Places the bubbles once the pixel view has snapped its camera.
@@ -149,6 +155,7 @@ func _ready() -> void:
 	for b: SpeechBubble in [_bubble, _reply, _shout]:
 		b.ui = true
 		b.max_width = LINE_W
+		b.stops_in_pause = true
 	var placer := Placer.new()
 	placer.name = "TalkPlacer"
 	placer.run = _place
@@ -497,12 +504,14 @@ func _exit_tree() -> void:
 
 
 func _process(_delta: float) -> void:
-	# The shout stays up for real seconds (readable at 8x too).
+	# The shout stays up for real seconds (readable at 8x too), not counting
+	# while the game is paused.
 	var now := Time.get_ticks_usec()
 	var real := clampf((now - _last_tick) / 1e6, 0.0, 0.1) if _last_tick > 0 else 0.0
 	_last_tick = now
 	if _shout.visible and not _shout.closing() and not _shout.typing():
-		_shout_left -= real
+		if Engine.time_scale > 0.0:
+			_shout_left -= real
 		if _shout_left <= 0.0 or active:
 			_shout.close()
 	if not active or _speaker == null or not is_instance_valid(_speaker):

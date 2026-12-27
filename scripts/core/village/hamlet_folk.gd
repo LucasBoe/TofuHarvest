@@ -285,8 +285,6 @@ var _answers := PackedStringArray()
 var _said := false
 var _next := ""
 var _beat := 0.0
-## The clock at the last talk frame while paused (_talk: real seconds).
-var _beat_tick := 0
 var _mark_base: Texture2D
 var _mark_lit: Texture2D
 var _mark_beat := 0.0
@@ -353,10 +351,12 @@ func setup(map: Land, lord: PlayerRider, overlay: Node2D, render_cam: Camera3D,
 	_mark.texture = _mark_base
 	_overlay.add_child(_mark)
 	_bubble = SpeechBubble.new()
+	_bubble.stops_in_pause = true
 	_bubble.name = "HamletBubble"
 	_bubble.visible = false
 	ui.add_child(_bubble)
 	_reply = SpeechBubble.new()
+	_reply.stops_in_pause = true
 	_reply.name = "HamletReply"
 	_reply.tail_up = true
 	_reply.fill = SpeechBubble.FILL_PLAYER
@@ -1311,14 +1311,9 @@ func _talk(delta: float) -> void:
 	# Turns: the talker's line typed out, then the lord's answers; once he
 	# said one (and a beat passed), the talker goes on (or the talk ends). A
 	# line without answers ends the talk a beat after it is typed.
-	# The beats count real seconds (paused or at 8x the talk goes on as at 1x).
+	# The beats count real seconds (at 8x the talk goes on as at 1x); paused,
+	# the talk waits.
 	var real := delta / Engine.time_scale if Engine.time_scale > 0.0 else 0.0
-	if Engine.time_scale <= 0.0:
-		var now := Time.get_ticks_usec()
-		real = clampf((now - _beat_tick) / 1e6, 0.0, 0.1) if _beat_tick > 0 else 0.0
-		_beat_tick = now
-	else:
-		_beat_tick = 0
 	if _said:
 		if not _reply.typing():
 			_beat -= real

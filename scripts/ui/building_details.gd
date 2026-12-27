@@ -157,6 +157,7 @@ func show_building(b: PlacedBuilding) -> void:
 	if b: # (its own settlement's builders and goods)
 		construction = map.town_of(b).construction
 		storage = map.town_of(b).storage
+	_show_rows([]) # (one with no rows of its own kept the last one's)
 	_shown = []
 	_tall = 0.0
 	_settle = 3

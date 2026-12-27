@@ -86,10 +86,6 @@ const TOLD_GOAL := "Trade with Ulf, the smith"
 const FOOD_STEP := "Food on your horse %d/%d"
 const RIDE_STEP := "Ride to Ulf, over the river"
 const PATH_STEP := "Find a new path to the smiths"
-const BRIDGE_STEP := "Or rebuild the bridge (optional)"
-const BRIDGE_GOAL := "Rebuild the bridge"
-const BUILD_STEP := "A carpenter builds it"
-const NO_WOOD := " · the store is empty"
 ## By the burned bridge (within HINT_NEAR, not ordered): the hint - both
 ## ways while the trade is wanted, the rebuild after.
 const BRIDGE_HINT := "[LMB] The peg: rebuild the bridge [SEP] [RMB] The far bank: ride round"
@@ -115,9 +111,13 @@ const ROUSE_NEAR := 20.0
 ## The edge arrow's way is worked out again once the lord moved this far.
 const WAY_AGAIN := 6.0
 const HOME_GOAL := "Bring the tools home"
-const PUT_HINT := "[LMB] The tools by your portrait: into a storage"
-## (No storage with room for them yet.)
-const NO_STORE_HINT := "The tools need a storage: build one"
+## Brought within BRING_NEAR of a storage's door (none built: of the fire) the
+## tools come off the horse by themselves (playtest 2026-12-27: nobody found
+## the click on the pack, which still works).
+const PUT_HINT := "Ride to the storage: the tools go in"
+const NO_STORE_HINT := "Ride to the fire: the tools go down there"
+const BRING_NEAR := 6.0
+const AT_FIRE := 9.0
 
 ## Not told of yet; told (the trade wanted); traded (the tools on the
 ## horse); home (in a storage: the ask stands).
@@ -223,6 +223,12 @@ func run() -> void:
 	story.goal("smiths", HOME_GOAL)
 	while int(story.level.player.cargo.get("tools", 0)) > 0:
 		_put_hint(true)
+		var store := _tool_store()
+		var lord := story.level.player.map_position()
+		if not story.talk.busy() and lord.distance_to(_tools_to()) < (BRING_NEAR if store else AT_FIRE):
+			var visit := story.map.get_node_or_null("StorageVisit") as StorageVisit
+			if visit:
+				await visit.bring_in(ToolWear.RES, store)
 		await get_tree().create_timer(EVERY, false).timeout
 	_put_hint(false)
 	stage = Stage.HOME
@@ -241,7 +247,6 @@ func _show_trade() -> void:
 		var lines: Array = [[FOOD_STEP % [have, PRICE_FOOD], have >= PRICE_FOOD]]
 		if found:
 			lines.append([PATH_STEP, met])
-			lines.append([BRIDGE_STEP, crossing == Vector2.INF])
 		else:
 			lines.append([RIDE_STEP, met])
 		story.goal("smiths", TOLD_GOAL, lines)
@@ -269,8 +274,9 @@ func _word() -> void:
 		await story.talk.say(keeper, "We paid in food. Five for three.")
 		await story.talk.say(keeper, "Will you take him food?")
 		if guards_near():
-			await guard_line(0, "To Ulf? We ride with you.")
-			await guard_line(1, "We come with you, my lord.")
+			if not (_follows(0) and _follows(1)): # (both ride with him anyway: nothing to offer)
+				await guard_line(0, "To Ulf? We ride with you.")
+				await guard_line(1, "We come with you, my lord.")
 			# (Said by him: his escort from now on - off the training camp
 			# or whatever they guarded, the one away coming over too.)
 			story._follow_me(story._men())
@@ -279,7 +285,8 @@ func _word() -> void:
 		await story.map.spearmen().come_over(story._men(), story.level.player)
 		await guard_line(0, "Our tools are wearing out.")
 		await guard_line(0, "A smith over the river trades them.")
-		await guard_line(1, "We come with you, my lord.")
+		if not (_follows(0) and _follows(1)):
+			await guard_line(1, "We come with you, my lord.")
 	story.talk.end()
 	story._let_go(RoadHome.KEEPER.name)
 	stage = Stage.TOLD
@@ -294,7 +301,7 @@ func _word() -> void:
 func _guards_come() -> void:
 	var sp := story.map.spearmen()
 	var lord := story.level.player
-	var said: Array[bool] = [false, false]
+	var said: Array[bool] = [_follows(0), _follows(1)]
 	var men := story._men()
 	if men.is_empty():
 		return
@@ -318,6 +325,11 @@ func _guards_come() -> void:
 ## Harl (k 0) or Odo (k 1) is alive.
 func _guard_alive(k: int) -> bool:
 	return k < story._voices.size() and story._voices[k].sprite() != null and story._man(k) != null
+
+
+## Harl (k 0) or Odo (k 1) follows the lord already: his escort.
+func _follows(k: int) -> bool:
+	return _guard_alive(k) and story._man(k).charge == story.level.player
 
 
 ## Harl (k 0) or Odo (k 1) is with the lord: alive and going with him
@@ -595,8 +607,7 @@ func _way_ahead() -> PackedVector3Array:
 			# The bridge found: straight at them - the way is his to find.
 			_way = PackedVector3Array()
 		else:
-			var fp := story.map.fire_position()
-			_way = story._path3(lord, site if stage == Stage.TOLD else Vector2(fp.x, fp.z))
+			_way = story._path3(lord, _tools_to())
 	if _way.is_empty():
 		var gen := story.map.generator
 		return PackedVector3Array([Vector3(lord.x, gen.surface_at(lord) + 0.2, lord.y),
@@ -689,7 +700,7 @@ func _bank_flags_down() -> void:
 
 
 ## A site went up: the bridge's (ordered on its peg) - its peg and label
-## gone, the wood counted under the goal while it is built.
+## gone (its own panel counts the wood: no goal for it, the user, 2026-12-27).
 func _on_site_started(b: PlacedBuilding) -> void:
 	if b.def_id != "bridge" or ordered:
 		return
@@ -701,22 +712,6 @@ func _on_site_started(b: PlacedBuilding) -> void:
 	story.prompts.remove("bridge")
 	story.hud.hint("", "bridge")
 	story._bark(0, "%s will see to it." % _builder())
-	_show_rebuild.call_deferred() # (still in Construction.start: the site is listed after)
-
-
-## The rebuild's goal, its wood counted as it comes, while the site stands.
-func _show_rebuild() -> void:
-	var c := story.level.construction
-	while _yard and crossing != Vector2.INF:
-		var info := c.site_info(_yard)
-		if info.is_empty():
-			break
-		var all: bool = info.delivered >= info.total
-		var wood := "Wood %d/%d" % [info.delivered, info.total]
-		if not all and story.map.economy.amount("wood") <= 0:
-			wood += NO_WOOD
-		story.goal("bridge", BRIDGE_GOAL, [[wood, all], [BUILD_STEP, false]])
-		await get_tree().create_timer(0.5, false).timeout
 
 
 ## A site stood: the bridge's - it is laid over the river, the way short.
@@ -732,7 +727,6 @@ func _on_site_finished(b: PlacedBuilding) -> void:
 	story.level.spots.invalidate.call_deferred()
 	var near := story.level.player.map_position().distance_to(crossing) < LABEL_NEAR
 	crossing = Vector2.INF
-	story.hud.goal_done("bridge")
 	if near and guards_near():
 		story._bark(0, "The bridge stands again!")
 	else:
@@ -783,14 +777,25 @@ func _trade() -> void:
 	lord.carry(ToolWear.RES, TOOLS_FOR)
 
 
+## The storage the tools go to (null: none stands).
+func _tool_store() -> PlacedBuilding:
+	return story.level.storage.storage_for(story.level.player.map_position(), ToolWear.RES)
+
+
+## Where he brings them: its door, else the fire.
+func _tools_to() -> Vector2:
+	var store := _tool_store()
+	var fp := story.map.fire_position()
+	return Storage.door(store) if store else Vector2(fp.x, fp.z)
+
+
 ## The put-back hint while the tools are on the horse - or, with no
 ## storage for them, that one is needed (its own: owner "smiths"; not
 ## during a talk).
 func _put_hint(on: bool) -> void:
 	var text := ""
 	if on and not story.talk.busy():
-		var lord := story.level.player
-		text = PUT_HINT if story.level.storage.storage_for(lord.map_position(), ToolWear.RES) else NO_STORE_HINT
+		text = PUT_HINT if _tool_store() else NO_STORE_HINT
 	if story.hud.hint_of("smiths") != text:
 		story.hud.hint(text, "smiths")
 

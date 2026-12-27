@@ -757,6 +757,28 @@ static func _text_width(label: Label, text: String) -> float:
 		label.get_theme_font_size("font_size")).x
 
 
+## Goods missing for what the player looks at (the build ring): each blinks
+## red, icon and amount, MISSING_BLINKS times.
+const MISSING_BLINKS := 3
+const MISSING_TINT := Color(1.0, 0.3, 0.25)
+
+
+func flash_missing(goods: Array) -> void:
+	for r: String in goods:
+		var e: Dictionary = _entries.get(r, {})
+		if e.is_empty():
+			continue
+		var box: Control = e.box
+		if e.get("missing"):
+			(e.missing as Tween).kill()
+		box.modulate = Color.WHITE
+		var t := box.create_tween().set_loops(MISSING_BLINKS).set_ignore_time_scale(true)
+		t.tween_property(box, "modulate", MISSING_TINT, 0.12)
+		t.tween_interval(0.15)
+		t.tween_property(box, "modulate", Color.WHITE, 0.18)
+		e.missing = t
+
+
 func _flash(e: Dictionary, delta: int) -> void:
 	var label: Label = e.label
 	var hit: Color = UIPalette.HP if delta > 0 else UIPalette.XP

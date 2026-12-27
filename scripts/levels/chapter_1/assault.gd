@@ -169,6 +169,10 @@ const SEE_OFF_GONE := 22.0
 ## Riding on after a fall at the camp: Harl's word this long out of the
 ## village.
 const LUCKY_AFTER := 7.0
+## Neskon's word on his valley: this long out of the village (s), held up
+## this long.
+const VALLEY_AFTER := 10.0
+const VALLEY_HOLD := 5.0
 ## Who came here with the lord, not of the village born: a spearman of
 ## theirs who stays says it is his home now, not that his mother is here.
 const NOT_BORN_HERE := ["Bram", "Ilse", "Tobin", "Marit", "Jon", "Ulf", "Wido", "Gerd", "Alma", "Rike", "Lenz"]
@@ -1092,9 +1096,6 @@ func _ride_on() -> void:
 	await _line(ulf, hedda, "Grim times ahead.")
 	# The smiths' folk who ran to the reed folk, never fetched.
 	var gerd := await _kin_left()
-	# His valley: a detour off the lord's road - the choice (his valley or
-	# the straight road to Aremol) comes in an interlude, not here.
-	await story.talk.say(neskon.voice, "My valley lies off your road.")
 	# The way out: on along his own road, past the outlaws' burned camp.
 	var by_camp := camp != null and camp.site.is_finite()
 	# The spearmen stay - why, and that it hurts (the user, 2026-12-15:
@@ -1132,12 +1133,20 @@ func _ride_on() -> void:
 	# Out of the village LUCKY_AFTER s, after a fall at the camp: Harl's word.
 	var out_for := 0.0
 	var lucky := falls == 0
+	# His valley: a detour off the lord's road, said once they are on their way
+	# (playtest 2026-12-27: in the farewell it was clicked past) - the choice
+	# (his valley or the straight road to Aremol) comes in an interlude.
+	var valley := false
 	while level.player.map_position().distance_to(_exit) > EXIT_NEAR:
 		if not story.in_village():
 			out_for += EVERY
 		if not lucky and out_for > LUCKY_AFTER and not story.talk.busy():
 			lucky = true
 			story._bark(0, "Second time lucky, my lord." if falls == 1 else "Third time lucky, my lord." if falls == 2 else "Lucky at last, my lord.")
+		if not valley and lucky and out_for > VALLEY_AFTER and not story.talk.busy() and not story.talk.shouting() \
+				and neskon.pos.distance_to(level.player.map_position()) < SPEAK_NEAR:
+			valley = true
+			story.talk.bark(neskon.voice, "My valley lies off your road.", VALLEY_HOLD)
 		if not _passed and level.player.map_position().distance_to(pass_at) < CAMP_PASS:
 			_passed = true
 		var names: Array = []

@@ -328,6 +328,23 @@ func receive(res: String, n: int, from: Node3D) -> int:
 	return maxi(count, 0)
 
 
+## All of `res` in his pack into storage `into`, one after another (null: set
+## down where he is) - without a click (a quest's goods brought home).
+func bring_in(res: String, into: PlacedBuilding) -> void:
+	var store := _storage
+	for s in _all():
+		if into != null and s.storages().has(into):
+			store = s
+	for k in to_give(res):
+		if into != null and not is_instance_valid(into.node):
+			return
+		if into == null:
+			_set_down(res)
+		else:
+			_put_into(res, into, store)
+		await get_tree().create_timer(HAND_GAP, false).timeout
+
+
 ## Set down this far (m) from him, toward the bottom of the screen.
 const SET_DOWN := 1.2
 
@@ -361,21 +378,24 @@ func _set_down(res: String) -> void:
 
 ## Storage b takes `res` and has room for one more (counting what is on its
 ## way in from the pack).
-func _fits(b: PlacedBuilding, res: String) -> bool:
+func _fits(b: PlacedBuilding, res: String, store: Storage) -> bool:
 	return Buildings.storage_accepts(b.def_id, res) \
-		and _storage.room(b) - int(_landing.get(b, 0)) - _pending.size() > 0
+		and store.room(b) - int(_landing.get(b, 0)) - _pending.size() > 0
 
 
 ## Off the horse's back in an arc onto _target's deck, stored when it lands
 ## (back in the settlement's stock).
 func _put(res: String) -> void:
-	var into := _target
-	var store := _storage # (he may be off to another place before it lands)
+	_put_into(res, _target, _storage)
+
+
+## (`store`: `into`'s own - he may be off to another place before it lands.)
+func _put_into(res: String, into: PlacedBuilding, store: Storage) -> void:
 	if into == null or not Buildings.storage_accepts(into.def_id, res) or not _lord.unpack(res):
 		return
-	var flyer := _storage.item_sprite(res)
+	var flyer := store.item_sprite(res)
 	# A full storage: set down by its door instead (deposit: loose there).
-	var room := _fits(into, res)
+	var room := _fits(into, res, store)
 	_landing[into] = int(_landing.get(into, 0)) + (1 if room else 0)
 	var from := _lord.back_position()
 	var box := into.local_box

@@ -1003,8 +1003,8 @@ func _pack_comes() -> void:
 	_beasts_said_at = _now()
 	_beasts_said = 2 # (these two lines are the first of BEAST_FIRST's kind)
 	await talk.say(_voices[0], "Eyes in the trees!")
-	await talk.say(_voices[1], "What are they? Wolves?")
-	await talk.say(_voices[0], "No wolf has eyes like that.")
+	await talk.say(_voices[1], "What are those?")
+	await talk.say(_voices[0], "I never saw the like.")
 	# (He grew up in this land; they never saw one. "Stingers": a stand-in
 	# until the beasts' name is picked - docs/archive/chapter_1_review/barks.md 9.1.)
 	await talk.say(level.player, "Stingers. Stay in the light.")
@@ -1086,12 +1086,14 @@ func _travellers() -> void:
 	if _outlaws.mode != Travellers.Mode.FLEE:
 		_outlaws_bolt()
 	prompts.remove("wagon")
-	_party.protect = false
 	_party.bars = true
 	# (They take his orders from now on: led off from the wagon, or sent.)
 	_command_party(true)
 	if _nest:
+		_hold_men(true)
 		await _fight()
+		_hold_men(false)
+	_party.protect = false
 	_fighting = false
 	_party.bars = false
 	hud.objective("")
@@ -1148,7 +1150,19 @@ func _outlaws_bolt() -> void:
 	_bark(1, "Outlaws! There!")
 
 
-## The fight: the scene first, then his own strike, then his men's - the
+## Harl and Odo by his side hold back (Spearman.hold: only what comes within
+## their reach) until he has given the fight's first order - else they go in
+## by themselves as ever. Those he sent elsewhere keep his order.
+func _hold_men(on: bool) -> void:
+	for i in _men():
+		var s := map.spearmen().man(i)
+		if s.charge == level.player:
+			s.hold = on
+
+
+## The fight waits for him: until he strikes or sends a man, no traveller
+## is hurt and his men hold (playtest 2026-12-27: it was over without the player).
+## The scene first, then his own strike, then his men's - the
 ## hint follows what he has done, the shouts stop nothing (bark). Over once
 ## the nest's brood is beaten off (none of its monsters out, none left to
 ## send; or the nest fell, its monsters bursting), or nobody is left to
@@ -1160,12 +1174,21 @@ func _fight() -> void:
 	var more_at := -INF
 	var step := -1
 	var warned := false
+	var begun := false
+	var wi := level.world_input as MapControls
 	while not _party.living().is_empty() and _nest.alive \
 			and (mons.defenders(_nest) > 0 or int(mons.brood.get(_nest, 0)) > 0):
 		var t := _now() - t0
 		var sent := _men().any(func(m: int) -> bool:
 			var s := map.spearmen().man(m)
 			return s.hunted or s.charge is Nests.Nest)
+		if not begun and (sent or (wi and wi.lord and wi.lord.target != null)):
+			begun = true
+			_party.protect = false
+			_hold_men(false)
+		if not begun:
+			# (One that dived at his men and fell is replaced: the fight is his to win.)
+			mons.brood[_nest] = maxi(BROOD - mons.defenders(_nest), 0)
 		if step == -1 and t > LOOK:
 			step = 0
 			hud.hint("[RMB] Click a beast: attack it")
@@ -2872,7 +2895,7 @@ func _watch_nests() -> void:
 		if level == null or _voices.is_empty():
 			continue
 		var at := _nest_strikers()
-		for n: Nests.Nest in at:
+		for n: Nests.Nest in at.keys():
 			if _nests_at.has(n) or not n.alive or int(at[n]) >= NEST_SPEARS:
 				continue
 			if (_fighting and n == _nest) or talk.busy() or level.in_cutscene \
@@ -2880,6 +2903,9 @@ func _watch_nests() -> void:
 				continue
 			if _companion(0) == null:
 				continue # (nobody by him to say it)
+			if map.monsters().defenders(n) == 0:
+				at.erase(n) # (none of them out yet: said once they are)
+				continue
 			_nest_warned_at = _now()
 			_barks(NEST_WARN)
 		_nests_at = at

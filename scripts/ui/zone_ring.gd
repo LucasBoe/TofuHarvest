@@ -23,6 +23,8 @@ extends Control
 
 ## Building id (Buildings.PLACEABLE), "" = cancel the plan / nothing hovered.
 signal picked(building: String)
+## A building looked at that the stock can't pay for: the goods short.
+signal short_of(goods: Array)
 signal hovered(building: String)
 signal closed
 
@@ -404,6 +406,10 @@ func _show_cost(building: String) -> void:
 		c.queue_free()
 	var cost := _cost_of(building)
 	_cost.visible = not cost.is_empty()
+	if economy and not Buildings.is_wild(building):
+		var short := cost.keys().filter(func(r: String) -> bool: return economy.amount(r) < int(cost[r]))
+		if not short.is_empty():
+			short_of.emit(short)
 	for r: String in cost:
 		# Amount and icon sit tight together; the pairs further apart.
 		var pair := HBoxContainer.new()
