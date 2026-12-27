@@ -2351,6 +2351,18 @@ func _fade_ruins(delta: float) -> void:
 			ruins.remove_at(i)
 
 
+## What stands of the building `fire` burns on, for its outline: its ruin
+## and the roof frame over it.
+func burning_parts(fire: CentralFire) -> Array:
+	var out: Array = []
+	for r: Dictionary in ruins:
+		if r.fire == fire and is_instance_valid(r.node):
+			out.append(r.node)
+	if fire.roof_frame():
+		out.append(fire.roof_frame())
+	return out
+
+
 ## Ruins under a new building's ground (`shape`) are cleared away.
 func _clear_ruins(shape: PackedVector2Array) -> void:
 	for r: Dictionary in ruins.duplicate():

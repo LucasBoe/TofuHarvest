@@ -77,6 +77,10 @@ var box: SelectionBox
 ## player selected too) -> true if that took the order.
 var story_target: Callable
 var story_order: Callable
+## The burning building outlined under the cursor (_outline_fire), and
+## whether one is (it may be out and gone by now).
+var _outlined_fire: CentralFire
+var _fire_outlined := false
 ## A story's right click on a villager with the lord selected (Splintered
 ## Bog: a carpenter asked along to the Quarry): story_lead(worker, do) ->
 ## true if the story takes it (`do` false: only asked, for the cursor).
@@ -1078,6 +1082,23 @@ func _update_outlines() -> void:
 		var over := hover_unit.is_empty() and map.hovered_building == null and not _mouse_over_ui \
 			and not _dragging and not zone_ring.is_open() and not map.road_tool
 		boats.set_hovered(boats.pick(_mouse_pos, rig.camera) if over else null)
+	_outline_fire()
+
+
+## The burning building under the cursor (the story's: story_target) in the
+## hovered look, like the buildings - not while the cursor is on someone or
+## a building, except with men selected: a right click sends them to the fire.
+func _outline_fire() -> void:
+	var fire: CentralFire = null
+	if story_target.is_valid() and not (_mouse_over_ui or _dragging or map.road_tool or zone_ring.is_open()) \
+			and ((hover_unit.is_empty() and map.hovered_building == null)
+				or not map.spearmen().selection().is_empty() or not story_selected.is_empty()):
+		fire = _story_at(_mouse_pos) as CentralFire
+	if fire == _outlined_fire and (fire != null or not _fire_outlined):
+		return
+	_outlined_fire = fire
+	_fire_outlined = fire != null
+	view.set_look_outlines(map.village().burning_parts(fire) if fire else [])
 
 
 func _cell_at(hit: Variant) -> Cell:
