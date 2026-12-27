@@ -126,6 +126,20 @@ func building_added(b: PlacedBuilding) -> void:
 		_dirty = true
 
 
+## Storage `b` is cleared out (it is taken down): what it holds lies loose
+## by its door, and it is no storage any more. Nothing else has any there.
+func clear_out(b: PlacedBuilding) -> void:
+	if not _held.has(b):
+		return
+	var held: Dictionary = _held[b]
+	_held.erase(b)
+	_incoming.erase(b)
+	for r: String in held:
+		if int(held[r]) > 0:
+			drop_loose(r, int(held[r]), door(b))
+	_dirty = true
+
+
 ## From the day / night cycle (0 day .. 1 night).
 func set_night(night: float) -> void:
 	var t := DAY_TINT.lerp(NIGHT_TINT, night)

@@ -2078,9 +2078,49 @@ func wire_town(t: Settlement) -> void:
 				f.refresh_paths(b.cell_id)
 		storage.building_added(b)
 		audio.play("builder_placing"))
+	# A building taken down closes at the order, is cleared out at the first
+	# strike and forgotten once it is gone.
+	construction.needed_by = takedown_reason
+	construction.takedown_ordered.connect(func(b: PlacedBuilding) -> void:
+		if map.damage:
+			map.damage.let_go(b)
+		folk.set_broken(b, true))
+	construction.takedown_off.connect(func(b: PlacedBuilding) -> void:
+		if map.damage == null or not map.damage.broken(b):
+			folk.set_broken(b, false))
+	construction.takedown_begun.connect(func(b: PlacedBuilding) -> void:
+		storage.clear_out(b)
+		folk.clear_out(b))
+	construction.taken_down.connect(func(b: PlacedBuilding) -> void:
+		folk.remove_building(b)
+		map.building_removed(b)
+		_forget_building(b)
+		audio.play("builder_placing"))
 	construction.cell_finished.connect(zones.finish_cell)
 	construction.sites_changed.connect(spots.invalidate_cell)
 	construction.site_finished.connect(zones.on_site_finished)
+
+
+## `b` was taken down: let go of if it was picked or under the cursor.
+func _forget_building(b: PlacedBuilding) -> void:
+	if map.selected_building == b:
+		map.set_selected_building(null)
+	if map.hovered_building == b:
+		map.set_hovered_building(null)
+
+
+## The running quest that needs building `b` ("": none): the lord can't have
+## it taken down meanwhile (Construction.needed_by; the user, 2026-12-27).
+func takedown_reason(b: PlacedBuilding) -> String:
+	return story.needs_building(b) if story != null else ""
+
+
+## Is `b` the last of its kind in its settlement (those coming down not
+## counted)?
+func last_of_kind(b: PlacedBuilding) -> bool:
+	var work := map.town_of(b).construction
+	return not map.town_of(b).buildings().any(func(o: PlacedBuilding) -> bool:
+		return o != b and o.def_id == b.def_id and not work.coming_down(o))
 
 
 ## Game speed (1x / 2x / 4x / 8x, 0 = paused): scales the simulation, the

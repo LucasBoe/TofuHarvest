@@ -649,6 +649,28 @@ func building_added(b: PlacedBuilding) -> void:
 	_refresh_paths(area)
 
 
+## A building the lord had taken down is gone (Construction.taken_down): a
+## pit's hole closes, the way over its ground is free. (What was cleared
+## for it stays cleared.)
+func building_removed(b: PlacedBuilding) -> void:
+	_terrain_mat.set_shader_parameter("holes", _village.terrain_holes())
+	if _palisades.touches(b.cell_id):
+		_palisades.relayout()
+	_refresh_paths(cell_rect(generator, b.cell_id))
+
+
+## Field `id` is open ground again (Village.field_ended): its ground and
+## its neighbours' borders painted anew, its footpath with them.
+func _on_field_ended(id: int) -> void:
+	_fields_seen.erase(id)
+	_field_ease.erase(id)
+	var rect := cell_rect(generator, id)
+	for nb in generator.cells[id].neighbors:
+		rect = rect.merge(cell_rect(generator, nb))
+	overlay.repaint(rect, true)
+	_refresh_paths(rect)
+
+
 ## A farm raised a field or ploughed it further (Village.field_changed):
 ## a new one gets its footpath, joins the fields next to it and (drained out
 ## of the swamp) leaves its neighbours' bog a dry margin at once; then
@@ -696,13 +718,17 @@ func _process(delta: float) -> void:
 	_field_tick = FIELD_REPAINT
 	for id: int in _field_ease.keys():
 		var c := generator.cells[id]
-		var goal := _village.field_shown(id) if _village.field_farm.has(id) else 1.0
+		var gone: bool = _village.fallow.has(id) # (its farm taken down: the crop goes back)
+		var goal := 0.0 if gone else _village.field_shown(id) if _village.field_farm.has(id) else 1.0
 		c.field_grow = move_toward(c.field_grow, goal, step)
 		overlay.repaint(cell_rect(generator, id))
 		if is_equal_approx(c.field_grow, goal):
 			c.field_grow = goal
 			_field_ease.erase(id)
-			_clear_field(id)
+			if gone:
+				_village.end_fallow(id)
+			else:
+				_clear_field(id)
 
 
 ## A forest cell felled to its last tree becomes meadow, its old dark floor
@@ -1140,6 +1166,7 @@ func _ensure_nodes() -> void:
 	_village.boulders = _props.boulders
 	add_child(_village)
 	_village.field_changed.connect(_on_field_changed)
+	_village.field_ended.connect(_on_field_ended)
 	_village.fence_moved.connect(_refresh_paths)
 
 	_fences = FieldFences.new()

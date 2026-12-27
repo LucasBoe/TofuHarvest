@@ -416,6 +416,8 @@ func plan(p_gen: LandGenerator) -> void:
 	field_farm.clear()
 	field_work.clear()
 	field_drained.clear()
+	field_was.clear()
+	fallow.clear()
 	field_slots.clear()
 	gen.field_parts.clear()
 	fences.clear()
@@ -3323,6 +3325,9 @@ func _place_pool(area: PackedVector2Array, id: String, path: String, node: MeshI
 			placed.append(rect)
 			_solid.append(rect)
 			deco_footprints.append(rect)
+			var own: Array = node.get_meta("deco", []) # (goes with the building: remove_building)
+			own.append([get_child(get_child_count() - 1), rect])
+			node.set_meta("deco", own)
 			break
 
 
@@ -3664,6 +3669,8 @@ func add_site(cell_id: int, b: String, at := Vector3.INF) -> PlacedBuilding:
 ## A farm's field changed - raised, or ploughed further: Land spreads its
 ## ground, the villagers learn where to work.
 signal field_changed(id: int)
+## Field `id` is open ground again, its farm gone.
+signal field_ended(id: int)
 
 ## Fields a farm raises round it at most, and how far out (cell sizes from
 ## the farm) the farthest may lie.
@@ -3697,6 +3704,67 @@ var field_farm: Dictionary = {}
 var field_work: Dictionary = {}
 ## Fields drained out of the swamp (cell id -> true).
 var field_drained: Dictionary = {}
+
+
+## What the ground was before it became a field (cell id -> Cell.Terrain),
+## and the fields of a farm that is gone, their crop going back (cell id ->
+## true): open ground again once it is (end_fallow, by Land).
+var field_was: Dictionary = {}
+var fallow: Dictionary = {}
+
+
+## Farm `farm` is gone: its fence comes down and its fields are nobody's;
+## their crop goes back until only open ground is left - but a wild golden
+## field, which stays as it was found.
+func _drop_fields(farm: PlacedBuilding) -> void:
+	var fence := fence_of(farm)
+	for p in fence:
+		p.gone = true
+	fences.erase(farm)
+	var at := Vector2(farm.node.position.x, farm.node.position.z)
+	for i in range(gen.trodden.size() - 2, -1, -2): # (the footpaths into them)
+		if gen.trodden[i].is_equal_approx(at):
+			gen.trodden.remove_at(i + 1)
+			gen.trodden.remove_at(i)
+	var own := fields_of(farm)
+	farm_fields.erase(farm)
+	for id in own:
+		field_farm.erase(id)
+		field_work.erase(id)
+		var k := field_ids.find(id)
+		if k >= 0:
+			field_ids.remove_at(k)
+		if not gen.field_parts.has(id) and field_was.get(id, Cell.Terrain.MEADOW) == Cell.Terrain.FIELD:
+			gen.cells[id].cell_type = Buildings.CellType.NONE
+			cells.erase(id)
+			field_was.erase(id)
+			field_ended.emit(id)
+		else:
+			fallow[id] = true
+			field_changed.emit(id)
+	fence_laid.emit(farm)
+	if not fence.is_empty():
+		fence_moved.emit(_fence_rect(fence))
+
+
+## The last of field `id`'s crop is gone (Land): open ground, free for
+## anything. (Drained swamp stays dry: meadow.)
+func end_fallow(id: int) -> void:
+	if not fallow.erase(id):
+		return
+	var c := gen.cells[id]
+	c.field_grow = 1.0
+	if gen.field_parts.has(id):
+		gen.field_parts.erase(id)
+		field_slots.erase(id)
+	else:
+		var was: int = field_was.get(id, Cell.Terrain.MEADOW)
+		c.terrain = Cell.Terrain.MEADOW if was == Cell.Terrain.SWAMP else was
+		c.cell_type = Buildings.CellType.NONE
+		cells.erase(id)
+		gen.update_type_borders(id)
+	field_was.erase(id)
+	field_ended.emit(id)
 
 
 ## The farm's fields, ploughed or not.
@@ -3765,6 +3833,7 @@ func raise_field(farm: PlacedBuilding) -> int:
 		return _raise_part(farm)
 	var c := gen.cells[id]
 	var wild := c.terrain == Cell.Terrain.FIELD
+	field_was[id] = c.terrain
 	if c.terrain == Cell.Terrain.SWAMP:
 		field_drained[id] = true
 	c.cell_type = Buildings.CellType.FIELDS
@@ -4042,7 +4111,7 @@ func _field_cell(farm: PlacedBuilding) -> int:
 func _field_ok(c: Cell) -> bool:
 	if not c.playable or c.rim or c.has_river or c.rock or c.land_share < 0.95:
 		return false
-	if c.cell_type != Buildings.CellType.NONE or not c.buildings.is_empty() or cells.has(c.id) or field_farm.has(c.id):
+	if c.cell_type != Buildings.CellType.NONE or not c.buildings.is_empty() or cells.has(c.id) or field_farm.has(c.id) or fallow.has(c.id):
 		return false
 	if not _way_feet(c).is_empty():
 		return false # (a way up's trail: only fields on part of the cell, beside it)
@@ -4522,13 +4591,31 @@ func finish_site(wb: PlacedBuilding) -> void:
 	_place_pool(build_area(gen.cells[wb.cell_id]), wb.def_id, path, node, rng, placed)
 
 
-## Takes a finished building away (a story's: Chapter I's bridge timber
-## yard, once its planks are the bridge).
+## Takes a finished building away: one the lord had taken down
+## (Construction.take_down), or a story's (Chapter I's bridge timber yard,
+## once its planks are the bridge). Its parts, its deco and a pit's hole go
+## with it, a farm's fields turn to open ground again (_drop_fields). What
+## was cleared for it stays cleared; its spot is free.
 func remove_building(wb: PlacedBuilding) -> void:
 	if not buildings.has(wb):
 		return
 	buildings.erase(wb)
 	_solid.erase(wb.footprint)
+	if wb.def_id == "farm":
+		_drop_fields(wb)
+	if is_instance_valid(wb.node):
+		if wb.node.has_meta("attached_part") and is_instance_valid(wb.node.get_meta("attached_part")):
+			(wb.node.get_meta("attached_part") as Node).queue_free()
+		for d: Array in wb.node.get_meta("deco", []):
+			if is_instance_valid(d[0]):
+				(d[0] as Node).queue_free()
+			_solid.erase(d[1])
+			deco_footprints.erase(d[1])
+		if wb.def_id == "digpit":
+			var at := wb.node.position
+			for i in range(holes.size() - 1, -1, -1):
+				if Vector2(holes[i].x, holes[i].y).distance_to(Vector2(at.x, at.z)) < 0.05:
+					holes.remove_at(i)
 	var c := gen.cells[wb.cell_id]
 	c.buildings.erase(wb.def_id)
 	if c.buildings.is_empty() and not buildings.any(func(o: PlacedBuilding) -> bool: return o.cell_id == wb.cell_id):

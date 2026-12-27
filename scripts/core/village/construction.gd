@@ -60,6 +60,15 @@ extends Node
 ## it is whole (the user, 2026-12-22: "I wanna prioritize what is mended as
 ## well, not only what's build new"): Build first for the carpenter's new
 ## work, Mend first for the menders.
+##
+## A finished building can be taken down again (take_down; the user,
+## 2026-12-27: "Can't deconstruct already built buildings"): it closes at
+## once - its crew and residents leave - and a carpenter takes it apart, a
+## unit of its cost at a time, in half the time it takes to hammer one in,
+## the model coming down as it went up. Every unit goes back into the stock
+## where it lies, fewer from a damaged one (units_back). It can be called
+## off until the first strike (keep_up). Such a site (Site.strip) is no site
+## of sites(): the building still stands.
 
 signal site_finished(building: PlacedBuilding)
 ## A palisade's site is done (all of it up, or mended), or another stretch
@@ -80,6 +89,13 @@ signal tree_felled(building: PlacedBuilding, pos: Vector2)
 signal sites_changed(cell_id: int)
 ## Every site of the cell is done.
 signal cell_finished(cell_id: int)
+## Building `building` is to be taken down (it closes) / called off again /
+## the first strike lands on it (what is kept there is cleared out) / it is
+## gone (already out of Village.buildings; its node goes this frame).
+signal takedown_ordered(building: PlacedBuilding)
+signal takedown_off(building: PlacedBuilding)
+signal takedown_begun(building: PlacedBuilding)
+signal taken_down(building: PlacedBuilding)
 
 ## Build dust: a 9-frame puff animation (24 px frames, white, tinted here).
 const DUST_SHEET := preload("res://sprites/fx/build_dust.png")
@@ -152,6 +168,9 @@ class Site:
 	## A fire's wood (start_feed): told of each unit set down there,
 	## Callable(res: String) - it goes on the fire, no carpenter works it in.
 	var feed := Callable()
+	## The building is taken down (take_down): its piles are the units still
+	## to come off it (res "": a broken one, nothing comes back).
+	var strip := false
 	## A repair of a lightly damaged building, or a palisade's breach: mended
 	## after the badly damaged ones (hurry moves a building's up once it is
 	## badly damaged).
@@ -218,6 +237,9 @@ var to_hand: Callable
 ## A tree on a palisade's line comes down, away from `from`:
 ## Callable(pos: Vector2, from: Vector2) (Land.fell_tree_at).
 var wall_feller: Callable
+## Why a building may not be taken down now, "" if it may (a running quest
+## needs it): Callable(PlacedBuilding) -> String, set by the level.
+var needed_by: Callable
 
 
 ## The sites' shaders were drawn once already (_warm).
@@ -390,8 +412,9 @@ func take_spot(s: Site) -> Vector2:
 
 func _process(delta: float) -> void:
 	_clock += delta
-	for s in _sites:
-		_ease(s, delta)
+	for s: Site in _sites.duplicate():
+		if _ease(s, delta) and s.strip and s.built >= s.total:
+			_gone(s)
 	for s in _easing.duplicate():
 		if _ease(s, delta):
 			_easing.erase(s)
@@ -407,6 +430,13 @@ func _ease(s: Site, delta: float) -> bool:
 	var node := s.building.node as MeshInstance3D
 	if node == null:
 		return true
+	if s.strip:
+		if s.shown > s.goal:
+			var rest := s.until - _clock
+			s.shown = s.goal if rest <= delta else s.shown + (s.goal - s.shown) * delta / rest
+			for mi in _models(s.building):
+				mi.set_instance_shader_parameter("build_progress", s.shown)
+		return s.shown <= 0.0
 	if s.shown < s.goal:
 		var left := s.until - _clock
 		s.shown = s.goal if left <= delta else s.shown + (s.goal - s.shown) * delta / left
@@ -448,10 +478,10 @@ func sites() -> Array[PlacedBuilding]:
 	return out
 
 
-## A site for a building that stands (a repair, a fire's wood): no site of
-## sites().
+## A site for a building that stands (a repair, a fire's wood, one being
+## taken down): no site of sites().
 static func _stands(s: Site) -> bool:
-	return s.repair.is_valid() or s.feed.is_valid()
+	return s.repair.is_valid() or s.feed.is_valid() or s.strip
 
 
 # --- damaged buildings (BuildingDamage) --------------------------------
@@ -643,6 +673,184 @@ func drop_repair(s: Site) -> void:
 ## site_info of a damaged building ordered mended, {} without.
 func repair_info(b: PlacedBuilding) -> Dictionary:
 	return _info(b, true)
+
+
+# --- taking buildings down ----------------------------------------------
+
+## A damaged building gives back less of its cost: this share is lost of a
+## badly damaged one, of a damaged one its part of that.
+const LOST_BROKEN := 0.5
+## Prying a unit off takes this share of the time to hammer one in.
+const PRY_TIME := 0.5
+
+
+## The kinds of building the lord can have taken down: those he can order
+## (not a camp in the wild, nor a story's bridge).
+static func can_come_down(b: PlacedBuilding) -> bool:
+	return b != null and Buildings.PLACEABLE.has(b.def_id) and not Buildings.is_wild(b.def_id)
+
+
+## Why `b` can't be taken down now ("": it can).
+func why_stays(b: PlacedBuilding) -> String:
+	if not can_come_down(b) or not town.owns(b):
+		return "It can't be taken down"
+	if b.def_id == "carpenter" and not town.buildings().any(func(o: PlacedBuilding) -> bool:
+			return o != b and o.def_id == "carpenter" and not coming_down(o)):
+		return "Your last carpenter's workshop"
+	var quest := String(needed_by.call(b)) if needed_by.is_valid() else ""
+	if quest != "":
+		return "Needed for: %s" % quest
+	if town.villagers != null and town.villagers.carpenter_count() == 0:
+		return "No carpenter to take it down"
+	return ""
+
+
+## The units a building of kind `def_id` gives back, `hurt` of it broken
+## (BuildingDamage.hurt), in the order of its cost; "" for each one lost.
+static func units_back(def_id: String, hurt: float) -> Array[String]:
+	var out: Array[String] = []
+	var cost: Dictionary = Buildings.PLACEABLE.get(def_id, {}).get("cost", {})
+	for res: String in cost:
+		for k in int(cost[res]):
+			out.append(res)
+	var whole := roundi(out.size() * (1.0 - LOST_BROKEN * clampf(hurt, 0.0, 1.0)))
+	var n := out.size()
+	for i in n: # (those lost spread over the whole cost)
+		if (i + 1) * whole / n == i * whole / n:
+			out[i] = ""
+	return out
+
+
+## The same counted: good -> units.
+static func goods_back(def_id: String, hurt: float) -> Dictionary:
+	var out := {}
+	for res in units_back(def_id, hurt):
+		if res != "":
+			out[res] = int(out.get(res, 0)) + 1
+	return out
+
+
+## Orders `b` taken down, `hurt` of it broken. False if it can't be.
+func take_down(b: PlacedBuilding, hurt := 0.0) -> bool:
+	if coming_down(b) or why_stays(b) != "":
+		return false
+	for o: Site in _sites.duplicate():
+		if o.building == b and o.repair.is_valid():
+			drop_repair(o)
+	for o: Site in _easing.duplicate(): # (only just finished)
+		if o.building == b:
+			_easing.erase(o)
+	var s := Site.new()
+	s.building = b
+	s.strip = true
+	s.scale = b.node.basis.get_scale().x
+	s.door = Villagers._door(b)
+	s.spots = _work_spots(b.footprint, s.door)
+	var mi := b.node as MeshInstance3D
+	s.timeline = mi != null and mi.mesh != null and mi.mesh.has_meta("build_pieces")
+	s.shown = 1.0
+	s.goal = 1.0
+	var mid := Vector2(b.node.global_position.x, b.node.global_position.z)
+	for res in units_back(b.def_id, hurt):
+		var p := Pile.new()
+		p.stand = take_spot(s)
+		p.at = p.stand + (mid - p.stand).normalized() * 0.3
+		p.res = res
+		s.piles.append(p)
+	s.total = s.piles.size()
+	s.delivered = s.total
+	_placed += 1
+	s.order = _placed
+	_sites.insert(_new_at(), s)
+	takedown_ordered.emit(b)
+	return true
+
+
+## Can taking `b` down still be called off (nobody has struck yet)?
+func can_keep_up(b: PlacedBuilding) -> bool:
+	var s := _strip_of(b)
+	return s != null and s.built == 0
+
+
+## Calls taking `b` down off: it opens again.
+func keep_up(b: PlacedBuilding) -> void:
+	if not can_keep_up(b):
+		return
+	_sites.erase(_strip_of(b))
+	takedown_off.emit(b)
+
+
+## Is `b` to be taken down, or on its way down?
+func coming_down(b: PlacedBuilding) -> bool:
+	return _strip_of(b) != null
+
+
+## The buildings to be taken down, oldest order first.
+func takedowns() -> Array[PlacedBuilding]:
+	var out: Array[PlacedBuilding] = []
+	for s in _sites:
+		if s.strip:
+			out.append(s.building)
+	return out
+
+
+## How far taking `b` down is: {built (units off it), total, taken (being
+## pried off now), back (good -> units still to come off), busy (somebody is
+## at it or on the way)}; {} if it isn't.
+func takedown_info(b: PlacedBuilding) -> Dictionary:
+	var s := _strip_of(b)
+	if s == null:
+		return {}
+	var back := {}
+	for p: Pile in s.piles + s.taken:
+		if p.res != "":
+			back[p.res] = int(back.get(p.res, 0)) + 1
+	return {"strip": true, "built": s.built, "delivered": s.built, "total": s.total, "taken": s.taken.size(), "back": back,
+		"busy": not s.taken.is_empty() or s.until > _clock}
+
+
+func _strip_of(b: PlacedBuilding) -> Site:
+	for s in _sites:
+		if s.strip and s.building == b:
+			return s
+	return null
+
+
+## Unit `p` comes off the building over `work` seconds.
+func _pried(s: Site, p: Pile, work: float) -> void:
+	if s.built == 0:
+		if s.timeline:
+			for mi in _models(s.building):
+				mi.material_override = BuildingGen.site_material()
+				mi.set_instance_shader_parameter("build_progress", 1.0)
+		takedown_begun.emit(s.building)
+	s.built += 1
+	s.goal = 1.0 - float(s.built) / s.total
+	s.until = maxf(s.until, _clock + work)
+	if p.res != "" and refund.is_valid():
+		refund.call(p.res, p.at)
+	if s.timeline:
+		_bounce(s, 0.03)
+	else:
+		_rise(s)
+
+
+## The building's model and the parts fixed to it (Village._add_attached).
+static func _models(b: PlacedBuilding) -> Array[MeshInstance3D]:
+	var out: Array[MeshInstance3D] = []
+	if is_instance_valid(b.node) and b.node is MeshInstance3D:
+		out.append(b.node as MeshInstance3D)
+		if b.node.has_meta("attached_part") and is_instance_valid(b.node.get_meta("attached_part")):
+			out.append(b.node.get_meta("attached_part") as MeshInstance3D)
+	return out
+
+
+## The last of it is off: the building is gone.
+func _gone(s: Site) -> void:
+	_sites.erase(s)
+	village.remove_building(s.building)
+	taken_down.emit(s.building)
+	sites_changed.emit(s.building.cell_id)
 
 
 # --- a fire's wood (ForwardFires) --------------------------------------
@@ -1015,6 +1223,9 @@ func built(s: Site, p: Pile, work := 1.0) -> void:
 		return
 	s.taken.erase(p)
 	_free_icon(p)
+	if s.strip:
+		_pried(s, p, work)
+		return
 	if s.wall:
 		s.stretches.erase(p.stretch)
 		s.built += 1
@@ -1095,7 +1306,7 @@ func site_info(b: PlacedBuilding) -> Dictionary:
 
 func _info(b: PlacedBuilding, repair: bool) -> Dictionary:
 	for s in _sites:
-		if s.building == b and s.repair.is_valid() == repair and not s.feed.is_valid():
+		if s.building == b and s.repair.is_valid() == repair and not s.feed.is_valid() and not s.strip:
 			return {"delivered": s.delivered, "built": s.built, "total": s.total,
 				"todo": s.todo.duplicate(), "trees": s.fell.size() + s.felling, "taken": s.taken.size(),
 				"kept": s.kept, "mends": s.mends, "stuff": s.stuff, "hand_built": _hand_built(s)}
@@ -1118,7 +1329,8 @@ static func _free_icon(p: Pile) -> void:
 
 ## Models without a build timeline: squashed flat, rising as it is built.
 func _rise(s: Site) -> void:
-	var f := lerpf(START_HEIGHT, 1.0, float(s.built) / maxf(s.total, 1))
+	var up := float(s.built) / maxf(s.total, 1)
+	var f := lerpf(START_HEIGHT, 1.0, 1.0 - up if s.strip else up)
 	s.building.node.scale = Vector3(s.scale, s.scale * f, s.scale)
 
 

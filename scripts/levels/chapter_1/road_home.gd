@@ -397,6 +397,7 @@ var _home := false
 ## (_rebuild_village); the keeper's brother (_errand); the way the edge
 ## arrow points along (_route_ahead).
 var _workshop: PlacedBuilding
+var _apprentice_over := false # (the workshop is needed no more: needs_building)
 var _huts_need := -1
 ## The rebuild's tasks are being kept up to date (_show_rebuild).
 var _rebuild_ticking := false
@@ -2103,6 +2104,7 @@ func _errand() -> void:
 			await _fetch_brother()
 		await _brother_home()
 	await _apprentice()
+	_apprentice_over = true
 	await _rebuild_village()
 	# Not the end: the quests go on (the end comes with the outlaws).
 	hud.objective("")
@@ -2420,6 +2422,36 @@ func _bury_wagon_dead() -> void:
 ## away): stacked under it on the HUD (StoryHud.goal).
 func goal(key: String, text: String, lines: Array = []) -> void:
 	hud.goal(key, text, lines)
+
+
+## The running quest that needs building `b` ("": none), by its goal: the
+## last of what a goal asks for, the workshop until the apprentice is there,
+## the beds promised to the smiths' folk (Chapter1.takedown_reason).
+func needs_building(b: PlacedBuilding) -> String:
+	if b == _workshop and not _apprentice_over:
+		return APPRENTICE_GOAL
+	var last := level.last_of_kind(b)
+	var now := hud.objective_text()
+	if now == STEP1_GOAL and b.def_id == "woodcamp" and last:
+		return STEP1_GOAL
+	if now == REBUILD_GOAL:
+		if last and REBUILD.any(func(r: Array) -> bool: return r[0] == b.def_id):
+			return REBUILD_GOAL
+		if b.def_id == "hut":
+			var huts := map.village().buildings.filter(func(o: PlacedBuilding) -> bool:
+				return o.def_id == "hut" and not level.construction.coming_down(o)).size()
+			if huts <= _huts0 + _huts_need:
+				return REBUILD_GOAL
+	if b.def_id == "training_camp" and last:
+		for key: String in [TrainMen.OWNER, Assault.OWNER]:
+			if hud.goal_text(key) != "":
+				return hud.goal_text(key)
+	if b.def_id in ["forge", "digpit"] and last and hud.goal_text(SmithsFlee.FORGE_KEY) != "":
+		return hud.goal_text(SmithsFlee.FORGE_KEY)
+	var vg := map.villagers()
+	if vg.beds_kept > 0 and Villagers.BEDS.has(b.def_id) and vg.free_beds() - int(Villagers.BEDS[b.def_id]) < vg.beds_kept:
+		return hud.goal_text(SmithsFlee.KIN_KEY)
+	return ""
 
 
 ## Villager `person` lets go of the lord: back to their work.

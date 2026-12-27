@@ -40,7 +40,9 @@ func _process(delta: float) -> void:
 		if not _climbs.has(b):
 			_add(b)
 		var c: ROCK = _climbs[b]
-		var broken := map.damage != null and map.damage.broken(b)
+		var work := map.town_of(b).construction
+		var broken := (map.damage != null and map.damage.broken(b)) \
+			or (work != null and work.coming_down(b)) # (nobody up there while it is taken down)
 		if broken and not c.ways.is_empty():
 			c.ways.clear()
 		elif not broken and c.ways.is_empty():
