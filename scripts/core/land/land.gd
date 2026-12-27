@@ -236,6 +236,7 @@ func regenerate() -> void:
 		_village.buildings.append(_fire_building(_fire, _village.hearth_cell, _village.fire_pos))
 	_props.blocked_cells = _village.cells
 	_props.clear_spots = _village.clear_spots
+	_props.open_spots = _village.open_spots
 	_props.build(generator, overlay)
 	# (The villagers' ways were laid before the boulders lay there.)
 	for f in folks():
@@ -1440,6 +1441,8 @@ func add_camp(at: Vector2, view_yaw := 0.0, sleepers := Village.CAMP_SLEEP) -> D
 	_props.blocked_cells = _village.cells
 	_props.clear_spots = _village.clear_spots
 	_props.clear_cell(cp.cell, area)
+	_props.clear_open(at)
+	_grass.show_low()
 	var walls: Array = cp.walls
 	var spots: Array = _village.clear_spots.filter(func(s: Array) -> bool: return area.has_point(s[0]))
 	_grass.clear_where(area, func(p: Vector2) -> bool:

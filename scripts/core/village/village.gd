@@ -37,6 +37,11 @@ var first_shop_from := PackedVector2Array()
 var spawn_pos := Vector2.ZERO
 ## Spots props must keep clear of (woodcamp in the forest): [[Vector2, r]].
 var clear_spots: Array = []
+## Ground kept open to the eye where men fight (add_camp): x, z, radius, the
+## tallest grass (m; 0: grass as it is). No trees or bushes there but in
+## forest nobody walks through (it still hides what lies behind it), and no
+## say in where one walks or how far one sees, unlike clear_spots.
+var open_spots: Array[Vector4] = []
 ## Walkable spots for villagers (settlement + farm cells): ids.
 var settlement_cells := PackedInt32Array()
 ## Every placed building as its own selectable object.
@@ -1560,6 +1565,7 @@ func build(p_gen: LandGenerator) -> void:
 	for c in get_children():
 		c.queue_free()
 	clear_spots.clear()
+	open_spots.clear()
 	for cs: Vector3 in [road_in_clearing, road_in_clearing_view]:
 		if cs.z > 0.0:
 			clear_spots.append([Vector2(cs.x, cs.y), cs.z])
@@ -2045,6 +2051,12 @@ const CAMP_STAKE := Vector2(0.62, 1.3)
 ## gap; the camp's trodden ways run this far (m) out of its gaps.
 const CAMP_CLEAR := 2.2
 const CAMP_WAY_OUT := 3.0
+## Round a camp the reeds are trodden down to CAMP_STUBBLE (m) as far as
+## CAMP_OPEN (m) from its middle, and the trees and bushes gone - on the
+## camera's side to CAMP_VIEW.x + CAMP_VIEW.y: the fight there stays in sight.
+const CAMP_OPEN := 13.0
+const CAMP_VIEW := Vector2(9.0, 9.0)
+const CAMP_STUBBLE := 0.12
 
 
 ## Lays a camp in an old watch fort fallen to ruin at `at` on the made map
@@ -2252,6 +2264,9 @@ func add_camp(at: Vector2, view_yaw := 0.0, sleepers := CAMP_SLEEP) -> Dictionar
 	gen.trodden_yards.append(Vector3(at.x, at.y, yard * sc * 0.9))
 	clear_spots.append([at, outer * sc + CAMP_CLEAR])
 	clear_spots.append([at + to_cam * (outer * sc + CAMP_CLEAR * 1.5), outer * sc * 0.9])
+	open_spots.append(Vector4(at.x, at.y, CAMP_OPEN, CAMP_STUBBLE))
+	var front := at + to_cam * CAMP_VIEW.x
+	open_spots.append(Vector4(front.x, front.y, CAMP_VIEW.y, 0.0))
 	var cp := {"cell": id, "center": at, "yaw": view_yaw, "scale": sc, "ruin": ruin, "walls": walls,
 		"fires": fires, "plume": plume, "gaps": gap_w, "gap_out": gap_out,
 		"sleep": sleep, "sleep_face": sleep_face, "guard": guard, "guard_face": guard_face,

@@ -14,6 +14,8 @@ const MAX_ZOOM := 80.0
 ## How far (m) reeds stand back from a road on the viewer's side (the bog only).
 const REEDS_BACK := 0.6
 const STEP := 0.9
+## Trodden places the shader holds (grass.gdshader low_spots).
+const MAX_LOW := 8
 
 ## [name, blades, min height, max height, radius, blade width, seed-head chance]
 const CLUSTERS := [
@@ -58,6 +60,7 @@ func build(gen: LandGenerator, overlay: VegetationMasks, village: Village) -> vo
 		rng.seed = 4711
 		for c: Array in CLUSTERS:
 			_meshes.append(_cluster(rng, c[1], c[2], c[3], c[4], c[5], c[6]))
+	show_low()
 	_density.seed = gen.settings.world_seed + 31
 	_density.frequency = 0.045
 	_density.fractal_octaves = 3
@@ -201,6 +204,18 @@ func clear_where(area: Rect2, drop: Callable, from: Vector2) -> void:
 	for it: Array in fader.scan(self, area):
 		if drop.call(it[2]):
 			fader.fade(it[0], it[1], InstanceFader._hash01(it[0], it[1]) * InstanceFader.STAGGER, InstanceFader.FLATTEN, from)
+
+
+## The ground kept open for a fight (Village.open_spots): the shader treads
+## the grass down there.
+func show_low() -> void:
+	var low := PackedVector4Array()
+	for o: Vector4 in _village.open_spots:
+		if o.w > 0.0 and low.size() < MAX_LOW:
+			low.append(o)
+	material.set_shader_parameter("low_count", low.size())
+	low.resize(MAX_LOW)
+	material.set_shader_parameter("low_spots", low)
 
 
 ## The footprint grown by the grass-free margin around buildings.
