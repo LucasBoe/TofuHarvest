@@ -6,7 +6,10 @@ extends Control
 ## with what they can put up (Buildings.BUILT_BY): a carpenter the basics and
 ## the carpenter's, a helper the basics, soldiers their own
 ## (Buildings.SOLDIERS_BUILD). What can't be built now is greyed, the reason
-## while hovered ("Needs a boatwright"). Nobody selected: B says so.
+## while hovered ("Needs a boatwright"). Whoever is selected, the buildings of
+## a craft with nobody here (a mason's, a smith's) stand greyed at the end,
+## that craft's little figure on each (the user, 2026-12-27, of four
+## versions). Nobody selected: B says so.
 ##
 ## A click picks a building to place (picked; MapControls: its pegs show, a
 ## click on one orders it), a click on the picked one puts it back. The top
@@ -52,6 +55,10 @@ const GROUPS := [[Buildings.ANYONE, "Anyone"], ["carpenter", "Carpenter"], ["mas
 	["smith", "Smith"]]
 ## B with nobody to build it selected.
 const NOBODY := "Select who should build first"
+## The group of what a missing craft would build.
+const MISSING := "Nobody here yet"
+## A missing craft's figure sits this far over its button's upper right corner.
+const BADGE_OUT := Vector2(3, 4)
 const ICON_DIR := "res://sprites/icons/icon_%s.png"
 ## Resource -> icon file, where they differ (cost row).
 const RESOURCE_ICON := {"reed": "grain"}
@@ -235,6 +242,8 @@ var _tabs: Array = []
 ## Who is selected (person's answer), and what they can build (Zones.menu's).
 var _who: Dictionary = {}
 var _menu: Array = []
+## What the crafts nobody here has would build (as _menu's).
+var _missing: Array = []
 var _panel: PanelContainer
 var _title: Label
 var _cost: HBoxContainer
@@ -421,9 +430,14 @@ func _look() -> void:
 	var other: bool = who.get("key") != _who.get("key")
 	_who = who
 	_menu = []
+	_missing = []
 	if not who.is_empty():
-		_menu = zones.menu(who.town).filter(func(o: Dictionary) -> bool:
-			return Buildings.SOLDIERS_BUILD.has(o.id) if who.soldiers else (who.trades as Array).has(o.by))
+		var folk: Villagers = who.town.villagers
+		for o: Dictionary in zones.menu(who.town):
+			if Buildings.SOLDIERS_BUILD.has(o.id) if who.soldiers else (who.trades as Array).has(o.by):
+				_menu.append(o)
+			elif o.reason != "" and not o.by in [Buildings.ANYONE, "carpenter"] and not folk.has_master(o.by):
+				_missing.append(o)
 	if other and chosen != "":
 		picked.emit("")
 	if _menu.is_empty():
@@ -465,7 +479,7 @@ func _place() -> void:
 func _refresh() -> void:
 	if zones == null or _groups == null:
 		return
-	var key := "%s %s" % [_who.get("soldiers", false), _menu]
+	var key := "%s %s %s" % [_who.get("soldiers", false), _menu, _missing]
 	if key != _listed:
 		_listed = key
 		_list(_menu)
@@ -481,23 +495,46 @@ func _list(menu: Array) -> void:
 	_reasons.clear()
 	var ours: bool = _who.get("soldiers", false) # (all in one group)
 	for g: Array in ([["", "Soldiers"]] if ours else GROUPS):
-		var mine := menu.filter(func(o: Dictionary) -> bool: return ours or o.by == g[0])
-		if mine.is_empty():
-			continue
-		var box := VBoxContainer.new()
-		box.add_theme_constant_override("separation", 2)
-		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var l := Label.new()
-		l.text = g[1]
-		l.theme_type_variation = "GoldLabel" if mine.any(func(o: Dictionary) -> bool: return o.reason == "") else "DimLabel"
-		box.add_child(l)
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 3)
-		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		box.add_child(row)
-		for o: Dictionary in mine:
-			row.add_child(_make_button(o.id, o.reason))
-		_groups.add_child(box)
+		_add_group(g[1], menu.filter(func(o: Dictionary) -> bool: return ours or o.by == g[0]))
+	_add_group(MISSING, _missing, true)
+
+
+## A group of buttons under its `title`; `missing`: each with the figure of
+## who is missing.
+func _add_group(title: String, mine: Array, missing := false) -> void:
+	if mine.is_empty():
+		return
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var l := Label.new()
+	l.text = title
+	l.theme_type_variation = "GoldLabel" if mine.any(func(o: Dictionary) -> bool: return o.reason == "") else "DimLabel"
+	box.add_child(l)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 3)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(row)
+	for o: Dictionary in mine:
+		var b := _make_button(o.id, o.reason)
+		row.add_child(b)
+		if missing:
+			_badge(b, o.by)
+	_groups.add_child(box)
+
+
+## `craft`'s little figure (the top bar's) on button `b`.
+func _badge(b: Button, craft: String) -> void:
+	var top := get_parent().get_node_or_null("ResourceBar") as ResourceBar
+	var pic := top.picture("@" + craft) if top else null
+	if pic == null:
+		return
+	var t := TextureRect.new()
+	t.texture = pic
+	t.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(t)
+	t.position = Vector2(BUTTON - pic.get_width() + BADGE_OUT.x, -BADGE_OUT.y)
 
 
 func _make_button(id: String, reason: String) -> Button:
