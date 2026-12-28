@@ -3,6 +3,7 @@ extends SceneTree
 ## The build pipeline, run through `addons/kit/pipeline/kit` (`kit.cmd` on Windows) or by CI:
 ##   test [--timeout=SECONDS] [filter ...]      import, start the game for a moment, run every tests/*_test.tscn
 ##   export <windows|macos|linux|web|all> ... [--preset=NAME] [--debug] [--official-templates]   zips in builds/
+##   build [windows|macos|linux|web|all ...]   has GitHub export the pushed branch and downloads the zips into builds/
 ##   update [version] [--modules=...] [--dsn=URL] [--force] [--dry-run]   the newest kit release, or the named one
 ## test and export take --verbose, which prints everything Godot said.
 ## Exit code 0 when everything passed, 1 otherwise, 2 for a wrong call.
@@ -22,6 +23,10 @@ const SMOKE_FRAMES := "300"
 const DEFAULT_TIMEOUT_SECONDS := 300.0
 const IMPORT_TIMEOUT_SECONDS := 1800.0
 const EXPORT_TIMEOUT_SECONDS := 3600.0
+const WORKFLOW := "kit.yml"
+const WORKFLOW_SECRET := "SENTRY_DSN"
+const RUN_START_TRIES := 30
+const RUN_START_POLL_MS := 2000
 const POLL_MS := 50
 const PIPE_CHUNK_BYTES := 65536
 const TIMED_OUT := -1
@@ -59,7 +64,12 @@ func _initialize() -> void:
 			if words.is_empty() or words.any(func(word: String) -> bool: return word != "all" and not PLATFORMS.has(word)):
 				_usage()
 				return
-			_export(PLATFORMS.keys() if "all" in words else words)
+			_export(words)
+		"build":
+			if words.any(func(word: String) -> bool: return word != "all" and not PLATFORMS.has(word)):
+				_usage()
+				return
+			_build(words)
 		"update":
 			_update(words.front() if not words.is_empty() else "")
 		_:
@@ -83,7 +93,7 @@ func _remove_folder(folder: String) -> void:
 	DirAccess.remove_absolute(folder)
 
 func _usage() -> void:
-	printerr("Usage: kit test [--timeout=SECONDS] [filter ...]\n       kit export <windows|macos|linux|web|all> ... [--preset=NAME] [--debug] [--official-templates]\n       kit update [version] [--modules=console,crash,ci|none] [--dsn=URL] [--force] [--dry-run]")
+	printerr("Usage: kit test [--timeout=SECONDS] [filter ...]\n       kit export <windows|macos|linux|web|all> ... [--preset=NAME] [--debug] [--official-templates]\n       kit build [windows|macos|linux|web|all ...]\n       kit update [version] [--modules=console,crash,ci|none] [--dsn=URL] [--force] [--dry-run]")
 	quit(2)
 
 func _import() -> bool:
@@ -133,6 +143,8 @@ func _export(platforms: Array) -> void:
 	if presets.load(_game_dir.path_join(PRESETS_FILE)) != OK:
 		_fail("%s is missing; install the kit again to get its presets." % PRESETS_FILE)
 		return
+	if "all" in platforms:
+		platforms = PLATFORMS.keys().filter(func(platform: String) -> bool: return not _find_preset(presets, PLATFORMS[platform]).is_empty())
 	if not _has_sentry_address(platforms):
 		return
 	if not _import():
@@ -253,6 +265,98 @@ func _zip_folder(folder: String, archive: String) -> Error:
 		packer.write_file(FileAccess.get_file_as_bytes(folder.path_join(file)))
 		packer.close_file()
 	return packer.close()
+
+#endregion
+
+#region build
+
+## Needs GitHub's command-line tool, signed in. Never pushes: the caller decides what goes to GitHub.
+func _build(platforms: Array[String]) -> void:
+	if _call("gh", ["--version"])["exit_code"] != 0:
+		_fail("build: GitHub's command-line tool is missing. Install it (https://cli.github.com), then run: gh auth login")
+		return
+	if _call("gh", ["auth", "status"])["exit_code"] != 0:
+		_fail("build: not signed in to GitHub. Run: gh auth login")
+		return
+	var root := _git(["rev-parse", "--show-toplevel"])
+	var workflow := FileAccess.get_file_as_string(root.path_join(".github/workflows").path_join(WORKFLOW))
+	if not "workflow_dispatch" in workflow:
+		_fail("build: no .github/workflows/%s. The kit's module ci or build brings it." % WORKFLOW)
+		return
+	var branch := _git(["branch", "--show-current"])
+	var commit := _git(["rev-parse", "HEAD"])
+	if branch.is_empty() or _call("git", ["-C", _game_dir, "fetch", "--quiet", "origin"])["exit_code"] != 0:
+		_fail("build: no branch is checked out, or GitHub can't be reached.")
+		return
+	if _git(["rev-parse", "--quiet", "--verify", "origin/" + branch]) != commit:
+		_fail("build: %s differs from GitHub's. Push or pull first." % branch)
+		return
+	if not _git(["status", "--porcelain"]).is_empty():
+		print("Note: uncommitted changes in this folder aren't in the build.")
+	var remote := _git(["remote", "get-url", "origin"]).trim_suffix("/").trim_suffix(".git").replace(":", "/").split("/")
+	var repository := ["--repo", "/".join(remote.slice(-2))]
+	if not _has_secret(repository):
+		_fail("build: the repository has no secret %s for the crash reports. Run in the game's folder: gh secret set %s" % [WORKFLOW_SECRET, WORKFLOW_SECRET])
+		return
+
+	var newest := ["run", "list", "--workflow", WORKFLOW, "--event", "workflow_dispatch", "--commit", commit, "--limit", "1", "--json", "databaseId", "--jq", ".[0].databaseId // empty"] + repository
+	var before: String = _call("gh", newest)["output"]
+	var start := ["workflow", "run", WORKFLOW, "--ref", branch] + repository
+	if not platforms.is_empty():
+		start += ["-f", "platforms=" + " ".join(platforms)]
+	var started := _call("gh", start)
+	if started["exit_code"] != 0:
+		_fail("build: GitHub refused: " + started["output"])
+		return
+	var run := ""
+	for attempt in RUN_START_TRIES:
+		var found: String = _call("gh", newest)["output"]
+		if found.is_valid_int() and found != before:
+			run = found
+			break
+		OS.delay_msec(RUN_START_POLL_MS)
+	if run.is_empty():
+		_fail("build: GitHub didn't start it; see the repository's Actions page.")
+		return
+	print("Building %s of %s: %s" % [commit.left(7), branch, _call("gh", ["run", "view", run, "--json", "url", "--jq", ".url"] + repository)["output"]])
+	if _call("gh", ["run", "watch", run, "--exit-status", "--interval", "20"] + repository)["exit_code"] != 0:
+		_fail("build: it failed, or the connection did. See: gh run view %s --log-failed" % run)
+		return
+	_download_builds(run, repository)
+
+func _download_builds(run: String, repository: Array) -> void:
+	var folder := _work_dir.path_join("download")
+	var downloaded := _call("gh", ["run", "download", run, "--name", "builds", "--dir", folder] + repository)
+	if downloaded["exit_code"] != 0:
+		_fail("build: download failed: " + downloaded["output"])
+		return
+	var builds := _game_dir.path_join(BUILDS_DIR)
+	DirAccess.make_dir_recursive_absolute(builds)
+	FileAccess.open(builds.path_join(".gdignore"), FileAccess.WRITE)
+	for file in DirAccess.get_files_at(folder):
+		if DirAccess.copy_absolute(folder.path_join(file), builds.path_join(file)) == OK:
+			print("      " + builds.path_join(file))
+		else:
+			_fail("Could not write " + builds.path_join(file))
+
+## Better known now than after minutes of building. A game with its address in project.godot needs no secret.
+func _has_secret(repository: Array) -> bool:
+	var project := ConfigFile.new()
+	project.load(_game_dir.path_join("project.godot"))
+	if not DirAccess.dir_exists_absolute(_game_dir.path_join(CRASH_MODULE)) or not str(project.get_value("sentry", "options/dsn", "")).is_empty():
+		return true
+	var secrets := _call("gh", ["secret", "list", "--json", "name", "--jq", ".[].name"] + repository)
+	# Who may build but not see the secrets finds out from the build.
+	return secrets["exit_code"] != 0 or WORKFLOW_SECRET in secrets["output"].split("\n")
+
+func _git(arguments: Array) -> String:
+	var result := _call("git", ["-C", _game_dir] + arguments)
+	return result["output"] if result["exit_code"] == 0 else ""
+
+func _call(program: String, arguments: Array) -> Dictionary:
+	var output := []
+	var exit_code := OS.execute(program, PackedStringArray(arguments), output, true)
+	return {"exit_code": exit_code, "output": str(output[0]).strip_edges() if not output.is_empty() else ""}
 
 #endregion
 

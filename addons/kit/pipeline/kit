@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The kit's pipeline: `addons/kit/pipeline/kit test` `... kit export windows macos` or `... kit update`. GODOT names the editor executable.
+# The kit's pipeline: `addons/kit/pipeline/kit test` `... kit export windows macos` `... kit build windows` (on GitHub) or `... kit update`. GODOT names the editor executable.
 godot="${GODOT:-}"
 [ -n "$godot" ] || godot="$(command -v godot || true)"
 [ -n "$godot" ] || godot="/Applications/Godot.app/Contents/MacOS/Godot"

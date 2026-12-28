@@ -1,4 +1,5 @@
-# Installed by GodotKit; updating the kit replaces it. Tests every push; tags and manual runs also export.
+# Installed by GodotKit; updating the kit replaces it. Tags and manual runs (`kit build`) export.
+# Tests run on every push, and before an export.
 name: Kit
 
 on:
@@ -55,3 +56,4 @@ jobs:
           name: builds
           path: "builds/*.zip"
           compression-level: 0
+          retention-days: 3 # private repositories have little storage
