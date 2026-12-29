@@ -616,7 +616,7 @@ func _start_piles() -> void:
 	var hall := _hall()
 	if hall == null:
 		if town.id > 0:
-			_pile_up(_round_fire())
+			_pile_up(_round_fire(), town.fire_pos + Vector2(0.0, FIRE_CLEAR))
 		return
 	var front := door(hall)
 	var c := Vector2(hall.node.global_position.x, hall.node.global_position.z)
@@ -631,7 +631,7 @@ func _start_piles() -> void:
 				var p := front + fwd * row + side * s
 				if _clear(p):
 					spots.append(p)
-	_pile_up(spots)
+	_pile_up(spots, front)
 
 
 ## Clear spots round the fire, nearest first (a place without a hall).
@@ -645,17 +645,25 @@ func _round_fire() -> Array[Vector2]:
 	return spots
 
 
-## One pile of each good in the stock, on `spots` in turn.
-func _pile_up(spots: Array[Vector2]) -> void:
+## One pile of each good in the stock, on `spots` in turn. With fewer spots
+## than goods (water or buildings close by) the rest share the piles laid;
+## with none, all lie at `fallback`. None may be left out: the stock counts
+## only what lies somewhere (_check_count).
+func _pile_up(spots: Array[Vector2], fallback: Vector2) -> void:
+	if spots.is_empty():
+		spots = [fallback]
+	var laid: Array[Pile] = []
 	var k := 0
 	for r: String in Buildings.STORED:
 		var n := economy.amount(r)
-		if n <= 0 or k >= spots.size():
+		if n <= 0:
 			continue
-		var pile := Pile.new()
-		pile.pos = spots[k]
-		pile.items[r] = n
-		_piles.append(pile)
+		if k < spots.size():
+			var pile := Pile.new()
+			pile.pos = spots[k]
+			laid.append(pile)
+			_piles.append(pile)
+		laid[k % spots.size()].items[r] = n
 		k += 1
 
 
