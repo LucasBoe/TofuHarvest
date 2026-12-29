@@ -83,8 +83,14 @@ extends Node3D
 ## morning (a flame + light at the stick's tip, and a lit circle in the
 ## night darkening, see torch_points).
 ##
-## Down, not dead: at 0 health (monster stings, hurt) a villager falls and
-## lies where they were (DOWN, drawn lying, the health bar at nothing) until
+## Attacked (the user, 2026-12-27: "They should either flee if attacked and heal
+## at home or die if overwhelmed. Only special narrative NPCs are never
+## dying."): a hit makes a villager drop what they carry and run home (flee_home;
+## without a bed to the clan hall, else the fire), where they rest until they
+## are whole again. At 0 health they die, there and then (_die).
+##
+## Down, not dead - a story's own people only (spared): at 0 health they fall and
+## lie where they were (DOWN, drawn lying, the health bar at nothing) until
 ## dawn - out of work, no torch, left alone by the monsters (not out and
 ## about: outdoor). The lord can carry them home (carry_home: a right click
 ## on them - he rides over, takes them up across the horse's back), and at
@@ -92,11 +98,11 @@ extends Node3D
 ## near it (RESCUE_REACH), carrying them on their shoulders (PERSON). Laid down in
 ## their bed - else the clan hall, else by the fire - they rest (resting)
 ## until RECOVER of their health is back. Nobody came by the morning
-## (WORK_START): they die (_die).
+## (WORK_START): they come round by themselves (_dawn).
 
 ## A hit that took health, including a lethal hit.
 signal damaged(pos: Vector2)
-## A villager fell (0 health): `person` lies at `pos`, down until dawn
+## One of `spared` fell (0 health): `person` lies at `pos`, down until dawn
 ## unless someone carries them home.
 signal fell(person: String, pos: Vector2)
 ## A villager died (_die).
@@ -669,7 +675,7 @@ var night := 0.0
 const TORCH_ON := 0.25
 const TORCH_RADIUS := 4.5
 ## Health: monster stings take it (hurt), it comes back slowly - faster while
-## resting at home; at 0 the villager falls (DOWN, see the top). A bar over
+## resting at home; at 0 the villager dies (`spared`: falls, see the top). A bar over
 ## the head shows it while they are hurt.
 const MAX_HEALTH := 10.0
 const REGEN := 0.02
@@ -679,6 +685,8 @@ const REGEN_HOME := 0.25
 ## (no bed, no clan hall) they mend at FIRE_REST of REGEN_HOME.
 const RECOVER := 0.6
 const FIRE_REST := 0.5
+## Running from an attack (share of their walk; as Splintered Bog's hurt do).
+const FLEE_PACE := 2.1
 ## At night one sleeping by the home fire wakes and fetches the fallen lying
 ## within this many cell sizes of it: its light (one ring of cells) and the
 ## near dark past it, among the huts.
@@ -808,6 +816,8 @@ var never_learn := PackedStringArray()
 ## Names a story keeps for its own people (Chapter I: the smiths' folk, who
 ## join later): never given to a newcomer (_new_name).
 var kept_names := PackedStringArray()
+## A story's own people here, by name: they never die (hurt, _go_hungry).
+var spared := PackedStringArray()
 ## The bodies' built sheets (_make_sheets): Folk's, and the specialists' per
 ## craft (craft -> Look; worn through _craft_sheets).
 var _folk: Look
@@ -1079,8 +1089,12 @@ class Worker:
 	var line: MeshInstance3D
 	var health := MAX_HEALTH
 	var bar: Sprite3D
-	## Down, not dead: in-game days left until dawn while they lie (DOWN) -
-	## then they die; resting after they were carried home (until RECOVER),
+	## Running home from an attack (flee_home), then resting there until whole; when
+	## they were last struck (play time, s).
+	var fleeing := false
+	var struck_at := -INF
+	## Down, not dead: in-game days left until dawn while they lie (DOWN);
+	## resting after they were carried home (until RECOVER),
 	## where they were laid down (a door: indoors; else by the fire) and
 	## whether that is indoors.
 	var dawn_in := 0.0
@@ -2293,6 +2307,9 @@ func _think(w: Worker, delta: float) -> void:
 			return
 		St.TO_HOME:
 			if _walk(w, delta):
+				if w.fleeing:
+					_rest(w) # (until whole: _heal)
+					return
 				w.state = St.HOME
 				# Indoors - or, without a bed, out by the fire all night.
 				w.sprite.visible = w.house == null
@@ -5522,6 +5539,7 @@ func _done_working(w: Worker) -> void:
 ## a spot beside a tree or mushroom, at the water's edge).
 func _go(w: Worker, state: int, to: Vector2, exact := false) -> void:
 	w.running = false # (a fence walk ends with any new way)
+	w.fleeing = false
 	w.state = state
 	w.target = to if exact else to + Vector2(_rng.randf_range(-0.25, 0.25), _rng.randf_range(-0.25, 0.25))
 	w.path = _way(w.pos, w.target)
@@ -5569,6 +5587,8 @@ func _walk(w: Worker, delta: float) -> bool:
 func _pace(w: Worker) -> float:
 	if w.state == St.TO_STORY:
 		return w.story_pace
+	if w.fleeing:
+		return FLEE_PACE
 	if not w.running:
 		return 1.0
 	if w.pile != null and w.job == Job.MASON:
@@ -6136,8 +6156,8 @@ static func _prop_key(p: Vector2) -> Vector2i:
 # ---------------------------------------------------------------------------
 
 ## A villager takes `amount` damage (anyone else, e.g. the player, is
-## ignored); at 0 health they fall (_fall). One lying down or carried takes
-## no more.
+## ignored) and runs home (flee_home); at 0 health they die, one of `spared`
+## falls (_fall). One lying down or carried takes no more.
 func hurt(target: Object, amount: float) -> void:
 	if amount <= 0.0 or not (target is Worker) or not _workers.has(target):
 		return
@@ -6146,13 +6166,38 @@ func hurt(target: Object, amount: float) -> void:
 		return
 	w.health -= amount
 	w.doze = 0.0 # (woken: up on their feet)
-	damaged.emit(w.pos)
+	w.struck_at = PauseMenu.play_time()
+	damaged.emit(w.pos) # (Splintered Bog's people run for the nearest shelter: raid_shelter.gd)
 	if w.health <= 0.0:
-		_fall(w)
+		_struck_down(w)
+	else:
+		flee_home(w)
 
 
-## A villager at 0 health falls where they stand and lies there (DOWN) until
-## dawn, out of the day's round: what they carry falls with them
+## At 0 health: dead where they stand - one of `spared` falls instead.
+func _struck_down(w: Worker) -> void:
+	_fall(w)
+	if not spared.has(w.name):
+		_animate(w, 0.0, get_viewport().get_camera_3d()) # (drawn lying: the body stays so)
+		_die(w)
+
+
+## `w` drops what they carry and runs home (_rest_place) to heal. Not one on a
+## boat or with the ox, on a story's errand, or indoors already.
+func flee_home(w: Worker) -> void:
+	if w.fleeing or w.resting or not w.sprite.visible or w.aboard or w.cart != null \
+			or (w.trip != null and w.trip_step != TRIP_WALK) or w.state in [St.TO_STORY, St.STORY]:
+		return
+	_end_rescue(w)
+	_drop_load(w)
+	w.idle = false
+	w.crouch = false
+	_go(w, St.TO_HOME, _rest_place(w)[0])
+	w.fleeing = true
+
+
+## One at 0 health falls where they stand and lies there (DOWN) until dawn,
+## out of the day's round: what they carry falls with them
 ## (_drop_load) - one they were carrying home is laid down beside them.
 func _fall(w: Worker) -> void:
 	_end_rescue(w)
@@ -6161,8 +6206,10 @@ func _fall(w: Worker) -> void:
 	w.resting = false
 	w.idle = false
 	w.crouch = false
+	w.fleeing = false
 	_lay_down(w, w.pos)
-	fell.emit(w.name, w.pos)
+	if spared.has(w.name):
+		fell.emit(w.name, w.pos)
 	# (for the log: who fell, where and when - "why did he die?")
 	print("FELL %s (%s) at (%.0f, %.0f), time %.2f%s" % [w.name,
 		w.craft if w.craft != "" else String(JOB_TITLES.get(w.job, "villager")),
@@ -6262,10 +6309,11 @@ func _heal(w: Worker, delta: float) -> void:
 		var rate := REGEN
 		if w.resting:
 			rate = REGEN_HOME if w.rest_in else REGEN_HOME * FIRE_REST
-		elif w.state == St.HOME and w.house != null:
+		elif (w.state == St.HOME and w.house != null) or (w.state == St.STORY and not w.sprite.visible): # (hiding indoors)
 			rate = REGEN_HOME
 		w.health = minf(MAX_HEALTH, w.health + delta * rate)
-	if w.resting and w.health >= MAX_HEALTH * RECOVER:
+	# (One who fled rests until whole; hungry nobody mends: up again then.)
+	if w.resting and (w.health >= MAX_HEALTH or w.fleeing and hungry or not w.fleeing and w.health >= MAX_HEALTH * RECOVER):
 		_get_up(w)
 
 
@@ -6449,8 +6497,8 @@ func _lay_down(w: Worker, at: Vector2) -> void:
 	_place(w, at)
 
 
-## The fallen nobody reached by the morning (WORK_START; `days`: in-game days
-## since the last frame) die (_die).
+## The fallen (`spared`) nobody reached by the morning (WORK_START; `days`:
+## in-game days since the last frame) come round and get up.
 func _dawn(days: float) -> void:
 	if days <= 0.0:
 		return
@@ -6458,7 +6506,10 @@ func _dawn(days: float) -> void:
 		if w.state == St.DOWN:
 			w.dawn_in -= days
 			if w.dawn_in <= 0.0:
-				_die(w)
+				w.health = MAX_HEALTH * RECOVER
+				w.state = St.WAIT
+				w.timer = 0.0
+				_next_cycle(w)
 
 
 ## Where the fallen `w` is laid to rest: [map position, the building they
@@ -6505,6 +6556,7 @@ func _rest(w: Worker) -> void:
 ## fire without one).
 func _get_up(w: Worker) -> void:
 	w.resting = false
+	w.fleeing = false
 	if _working_hours(w):
 		w.sprite.visible = true
 		_place(w, w.rest_at)
@@ -6614,6 +6666,20 @@ func _rescue_done(w: Worker) -> void:
 func is_down(index: int) -> bool:
 	var w := worker(index)
 	return w != null and w.state == St.DOWN
+
+
+## Whether villager `index` runs from an attack: home, or for a level's shelter.
+func is_fleeing(index: int) -> bool:
+	var w := worker(index)
+	return w != null and w.sprite.visible and PauseMenu.play_time() - w.struck_at < 15.0 \
+		and (w.fleeing and w.state == St.TO_HOME or w.state == St.TO_STORY)
+
+
+## Whether somebody is on the way to the fallen villager `index`: the lord, or
+## one from the fire.
+func help_coming(index: int) -> bool:
+	var w := worker(index)
+	return w != null and (w == _lord_ward or _bearer(w) != null)
 
 
 ## Sends `lord` to pick the fallen villager `index` up: he rides up beside them
@@ -6757,7 +6823,7 @@ func _fallen_line(w: Worker, v: int) -> String:
 				return "Down and hurt - %s is coming with a torch." % b.name
 			if night > TORCH_ON:
 				return _variant(["Down in the dark, waiting for help.",
-					"Lying hurt in the dark, hoping someone comes before dawn."], v)
+					"Lying hurt in the dark, hoping someone comes."], v)
 			return _variant(["Lying where they fell, waiting for help.",
 				"Down and hurt - someone must carry them home."], v)
 		St.CARRIED:
@@ -6774,6 +6840,8 @@ func _fallen_line(w: Worker, v: int) -> String:
 		St.PUT:
 			if w.ward != null:
 				return "Laying %s down to rest." % w.ward.name
+	if w.fleeing and w.state == St.TO_HOME:
+		return "Hurt - running for home!"
 	if w.resting:
 		if not w.rest_in:
 			return "Lying by the fire, getting their strength back."
@@ -7102,8 +7170,7 @@ func _set_hungry(on: bool) -> void:
 
 
 ## Hunger for `days`: everyone out and about loses HUNGER_PER_DAY a day;
-## at nothing they fall (as from a sting: down until someone carries them
-## home, dead by the morning if nobody does). At home or lying down they
+## at nothing they die (as from a sting: _struck_down). At home or lying down they
 ## lose nothing more - but nobody heals while hungry (_heal).
 func _go_hungry(days: float) -> void:
 	var loss := HUNGER_PER_DAY * days
@@ -7121,7 +7188,7 @@ func _go_hungry(days: float) -> void:
 			continue
 		w.health -= loss
 		if w.health <= 0.0:
-			_fall(w)
+			_struck_down(w)
 
 
 # ---------------------------------------------------------------------------

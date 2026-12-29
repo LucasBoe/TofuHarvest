@@ -444,14 +444,22 @@ func _settle(vg: Villagers) -> void:
 		if _quiet[w] >= CLEAR_FOR:
 			_quiet.erase(w)
 			_belled.erase(w)
-			_out(vg, w)
+			_out_well(vg, w)
 	var now := PauseMenu.play_time()
 	for w: Villagers.Worker in _fled.keys():
 		if not _hid.has(w) or not vg.has_worker(w):
 			_fled.erase(w)
 		elif vg._working_hours(w) and now - float(_fled[w]) > FLED_FOR / maxf(Engine.time_scale, 0.01) \
 				and w.state == Villagers.St.STORY:
-			_out(vg, w)
+			_out_well(vg, w)
+
+
+## Out again, now that it is safe - whoever is still hurt goes home first, to
+## heal there (Villagers.flee_home; the user, 2026-12-27).
+func _out_well(vg: Villagers, w: Villagers.Worker) -> void:
+	_out(vg, w)
+	if vg.has_worker(w) and w.health < Villagers.MAX_HEALTH:
+		vg.flee_home(w)
 
 
 ## In: in the tower nobody sees them; among the stones they sit.

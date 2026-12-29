@@ -277,6 +277,8 @@ func setup(p_level: Chapter1) -> void:
 	for n: String in MEN.map(func(m: Array) -> String: return m[0]) + FOLK.map(func(m: Array) -> String: return m[0]) + [CAPTAIN[0], KEEPER[0]]:
 		if not vg.kept_names.has(n):
 			vg.kept_names.append(n)
+	if not vg.spared.has(KEEPER[0]):
+		vg.spared.append(KEEPER[0]) # (the story's own: never dies)
 	level.world_input.settle = false
 	level.show_settlement(false)
 	level.day_night.paused = true

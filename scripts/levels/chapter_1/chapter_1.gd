@@ -539,6 +539,10 @@ func _trainers() -> void:
 	calls.name = "CarpenterCalls" # (the last carpenter gone: said in a bark)
 	add_child(calls)
 	calls.setup(self)
+	var cries: Node = load("res://scripts/levels/chapter_1/flee_calls.gd").new()
+	cries.name = "FleeCalls" # (who is attacked cries for help)
+	add_child(cries)
+	cries.setup(self)
 
 
 ## 1 while a veteran of `arm` trains at `camp` - or nobody of `folk` carries

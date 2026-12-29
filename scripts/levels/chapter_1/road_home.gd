@@ -559,6 +559,8 @@ func setup(p_level: Chapter1) -> void:
 			Assault.CAPTIVE.name] + Travellers.PEOPLE.map(func(d: Dictionary) -> String: return d.name):
 		if not map.villagers().kept_names.has(n):
 			map.villagers().kept_names.append(n)
+		if not map.villagers().spared.has(n):
+			map.villagers().spared.append(n) # (the story's people never die)
 	# The story's people only: no newcomers turn up on their own (until the
 	# war band's training starts: TrainMen), and the keeper and her brother
 	# are never taken as an apprentice.
