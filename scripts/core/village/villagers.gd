@@ -1715,7 +1715,7 @@ func clear_out(b: PlacedBuilding) -> void:
 	var back := {}
 	if forges.has(b):
 		var f: Dictionary = forges[b]
-		for res: String in ["ore", Economy.PEAT]:
+		for res: String in ["ore", Economy.PEAT, "coal"]:
 			back[res] = int(f.get(res, 0))
 		back[f.item] = int(back.get(f.item, 0)) + _ready_tools(b)
 		forges.erase(b)
