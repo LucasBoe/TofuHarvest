@@ -76,6 +76,14 @@ const FIGURE_HATS := {
 		".kHSSSk..",
 		"..kkSkk..",
 	],
+	"healer": [
+		"...kkk...",
+		"..kWZWk..",
+		".kWWWWWk.",
+		".kwWSSk..",
+		".kwWSSk..",
+		".kwWWWk..",
+	],
 	"smith": [
 		"...kkk...",
 		"..kGJGk..",
@@ -103,6 +111,7 @@ const FIGURE_HAT_COLORS := {
 	"K": Color8(178, 128, 36), "q": Color8(124, 84, 24), "Y": Color8(212, 164, 64),
 	"P": Color8(120, 84, 52), "p": Color8(84, 58, 36), "Q": Color8(152, 110, 70),
 	"G": Color8(74, 70, 70), "J": Color8(104, 100, 98),
+	"W": Color8(138, 122, 98), "w": Color8(108, 94, 76), "Z": Color8(162, 146, 118),
 	"N": Color8(150, 62, 38), "n": Color8(150, 62, 38), "M": Color8(190, 92, 52),
 }
 
@@ -631,8 +640,8 @@ func _update_crafts() -> void:
 		var plus: Label = labels[1]
 		plus.text = "+%d" % learning
 		plus.visible = learning > 0
-		# (No charburner on a map without coal.)
-		(labels[2] as Control).visible = c != "charburner" or bool(k.get("play", true)) or masters + learning > 0
+		# (No charburner on a map without coal, no healer on one without herbs.)
+		(labels[2] as Control).visible = c not in ["charburner", "healer"] or bool(k.get("play", true)) or masters + learning > 0
 
 
 ## The people strip's controls, after the population (else at the end): a

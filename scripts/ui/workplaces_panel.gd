@@ -14,7 +14,7 @@ const PRODUCT := {
 	"woodcamp": "wood", "farm": "fields", "gatherers": "food", "fishers": "fish",
 	"reedcamp": "grain", "digpit": "mud", "sawmill": "planks", "well": "water",
 	"carpenter": "planks", "boatyard": "big_boat", "quarry": "stone", "forge": "tools",
-	"charcoal": "coal",
+	"charcoal": "coal", "healer": "herbs",
 	"ox_station": "coin",
 }
 const REFRESH_MS := 250

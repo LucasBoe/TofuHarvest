@@ -44,6 +44,8 @@ const SIGHT_BUILDING := 12.0
 ## From a lookout's platform (Buildings "lookout"), over woods one walks through
 ## too - never into forest nobody can (walls).
 const SIGHT_LOOKOUT := 38.0
+## With somebody up there (Lookouts; the user, 2026-12-29).
+const SIGHT_MANNED := 54.0
 ## World units per texel of the grid.
 const CELL := 1.0
 ## Tree density (per square unit): below LO nothing blocks, at HI (and over)

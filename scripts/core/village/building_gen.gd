@@ -224,6 +224,7 @@ static func _drawn(key: String) -> _B:
 		"ox_station": load("res://scripts/core/village/ox_station_gen.gd").build(b)
 		"stone_tower": load("res://scripts/core/village/stone_tower_gen.gd").build(b)
 		"lookout": load("res://scripts/core/village/lookout_gen.gd").build(b)
+		"healer": load("res://scripts/core/village/healer_gen.gd").build(b)
 		"town_house": load("res://scripts/core/village/town_house_gen.gd").build(b, variant)
 		"fort_ruin": _fort_ruin(b)
 		"hay": _hay(b)
@@ -1243,6 +1244,9 @@ static func _boatyard(b: _B) -> void:
 	# it (finger pier, right arm) at the yard's floor + "deck" high.
 	b.meta["berth"] = Vector4(-(ex0 + ex1) * 0.5, -zi, -zr, ew)
 	b.meta["deck"] = dh
+	# The water between the piers, as placed (YardSlip digs it where the yard
+	# stands on a bank): x from and to (both bays), inner end z, mouth z.
+	b.meta["basin"] = Vector4(-ex1, -bx0, -zi, -zg)
 
 
 ## How far the boatyard's base, posts and stilts reach below its floor

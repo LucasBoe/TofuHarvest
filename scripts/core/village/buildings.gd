@@ -62,6 +62,9 @@ const DEFS := {
 	"stone_tower": {"name": "Stone Tower", "mesh": "gen://stone_tower", "roof": [], "props": []},
 	# A platform on stilts: its village sees far from it (Chapter1's fog sources).
 	"lookout": {"name": "Lookout", "mesh": "gen://lookout", "roof": [], "props": []},
+	# The hurt rest and are treated with herbs in it (Villagers.healer_on);
+	# only where herbs grow (LandSettings.wild_finds).
+	"healer": {"name": "Healer's Hut", "mesh": "gen://healer", "roof": [], "props": []},
 	"campfire": {"name": "Campfire", "mesh": "gen://campfire", "roof": [], "props": []},
 	"bridge": {"name": "Bridge", "mesh": "gen://bridge", "roof": [], "props": []},
 	# The smith's (the smith craft): tools from bog ore and wood. Also the
@@ -74,7 +77,8 @@ const DEFS := {
 ## Buildings the lord can order (zone ring, Zones), in ring order:
 ## id -> {type: the cell type the cell becomes, needs: terrain tags, any one
 ## of which must hold}. Tags: "meadow" (meadow, wildflowers, golden field),
-## "swamp", "forest" (dark or lush), "shore" (cell at a water's edge), "any".
+## "swamp", "forest" (dark or lush), "shore" (cell at a water's edge), "iron
+## shore" (one whose water shows iron: the user, 2026-12-29), "any".
 ## `avoid` (optional): tags none of which may hold (e.g. no swamp).
 ## The folk build as many of it as fit the cell's slots. `cost`: what helpers
 ## carry from the stock to the site, one unit per trip, per building.
@@ -93,11 +97,12 @@ const PLACEABLE := {
 	"fishers": {"type": CellType.SHORE, "needs": ["shore"], "cost": {"wood": 8, "reed": 2}},
 	"boatyard": {"type": CellType.SHORE, "needs": ["shore"], "cost": {"wood": 10, "reed": 2}},
 	"woodcamp": {"type": CellType.WOODLAND, "needs": ["forest"], "cost": {"wood": 6}},
-	"digpit": {"type": CellType.SETTLEMENT, "needs": ["swamp"], "cost": {"wood": 4}},
+	"digpit": {"type": CellType.SETTLEMENT, "needs": ["swamp", "iron shore"], "cost": {"wood": 4}},
 	"quarry": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 8, "reed": 2}},
 	"ox_station": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 10, "reed": 4}},
 	"stone_tower": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"stone": 8, "wood": 6}},
 	"lookout": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 10, "reed": 2}},
+	"healer": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6, "mud": 4, "reed": 4}},
 	"storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6}},
 	# Mud-walled, reed-roofed: keeps food cool (the user, 2026-12-21: every map).
 	"food_storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"mud": 4, "reed": 4, "wood": 4}},
@@ -122,7 +127,7 @@ const ANYONE := "anyone"
 const BUILT_BY := {
 	"hut": ANYONE, "farm": ANYONE, "gatherers": ANYONE, "woodcamp": ANYONE, "campfire": ANYONE,
 	"quarry": "mason", "stone_tower": "mason", "stone_wall": "mason", "forge": "smith",
-	"charcoal": "charburner",
+	"charcoal": "charburner", "healer": "healer",
 }
 ## What a standing building can be made into, once, where it stands (the user,
 ## 2026-12-27: "building upgrades ... to increase efficiency or to specialize"):
@@ -177,6 +182,8 @@ const CRAFTS := {
 	"mason": {"name": "Mason", "building": "quarry", "teach_days": 3.0},
 	"smith": {"name": "Smith", "building": "forge", "teach_days": 3.0},
 	"charburner": {"name": "Charburner", "building": "charcoal", "teach_days": 2.0},
+	# (The user, 2026-12-29: "Make it a craft like smith or mason, with apprentices".)
+	"healer": {"name": "Healer", "building": "healer", "teach_days": 3.0},
 }
 
 
@@ -197,7 +204,7 @@ static func craft_name(craft: String) -> String:
 ## that, loose piles hold stock near the clan hall. Water stays at the hall.
 ## Tools too (ToolWear: worn ones are replaced from the nearest), and the
 ## bog ore the smith makes them from. Display order on the storage deck.
-const STORED := ["wood", "planks", "reed", "stone", "turf", "mud", "ore", "coal", "tools", "bows", "shields", "battle_axes", "food"]
+const STORED := ["wood", "planks", "reed", "stone", "turf", "mud", "ore", "coal", "herbs", "tools", "bows", "shields", "battle_axes", "food"]
 ## Storage categories share placement rules but keep their goods separate.
 static func is_storage(id: String) -> bool:
 	return id in ["storage", "food_storage"]
@@ -213,7 +220,7 @@ static func storage_accepts(id: String, res: String) -> bool:
 
 ## Display names of the terrain tags (for "Needs meadow or swamp").
 const NEED_NAMES := {
-	"meadow": "meadow", "swamp": "swamp", "forest": "forest", "shore": "a water's edge",
+	"meadow": "meadow", "swamp": "swamp", "forest": "forest", "shore": "a water's edge", "iron shore": "a shore with iron",
 }
 
 ## Which surface of each building model is its roof.

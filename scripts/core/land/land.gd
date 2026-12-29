@@ -18,6 +18,8 @@ signal town_joined(town: Settlement)
 ## High places that see the land round them on their own (the fog of war's
 ## `sources`): any object -> Vector3(x, z, radius). Emptied with each map.
 var lookouts := {}
+## Who keeps watch up on the lookout buildings (Lookouts; the level makes it).
+var watch: Node
 ## Where the home village's fire burns, if not in its town (INF: there, the
 ## usual): Splintered Bog's Watchtower has none of its own - the Last Watch's
 ## circle is its fire (the user, 2026-12-21). Set by the map's script before
@@ -180,6 +182,7 @@ func regenerate() -> void:
 		HIGHLAND_ROCKS.stone_material().set_shader_parameter("cliff_texture", settings.cliff_texture)
 		HIGHLAND_ROCKS.build_ledges(_cliffs, generator, _village.cells, _terrain_mat)
 		HUGE_ROCKS.build(_cliffs, generator, _village)
+	_slips.clear()
 	_terrain.mesh = builder.build_terrain()
 	_water.mesh = builder.build_water()
 	overlay.build(generator)
@@ -567,6 +570,10 @@ func _forest_wall(p: Vector2) -> bool:
 ## rest of what the finished building leaves no room for (its cell's trees,
 ## three in four tufts of grass) from the site outward with the progress.
 func site_started(b: PlacedBuilding) -> void:
+	if b.node.has_meta("slip_water"):
+		for t in settlements:
+			if t.storage:
+				t.storage.make_way(b.footprint)
 	var area := cell_rect(generator, b.cell_id)
 	_props.blocked_cells = _village.cells
 	_props.clear_spots = _village.clear_spots
@@ -608,18 +615,21 @@ func fell_tree_at(pos: Vector2, from: Vector2) -> Timber.Felled:
 	return _props.fell(pos, from)
 
 
-## A gatherer picked the mushroom at `pos` (it grows back later).
-func pick_mushroom_at(pos: Vector2) -> void:
-	_props.pick_mushroom(pos)
+## A gatherer picked the mushroom at `pos` (it grows back later), or the
+## "herb" or "stone" there.
+func pick_mushroom_at(pos: Vector2, kind := "mushroom") -> void:
+	_props.pick_mushroom(pos, kind)
 
 
 ## Share of the site's cost worked in so far (0..1).
 func site_progress(b: PlacedBuilding, progress: float) -> void:
+	_slips.dig(b, progress)
 	_fader.progress(b, progress)
 
 
 ## A site was cancelled: what is cleared stays cleared.
 func site_cancelled(b: PlacedBuilding) -> void:
+	_slips.fill(b)
 	_fader.drop(b)
 	_fell.erase(b)
 	_grass.site_cancelled(b)
@@ -645,6 +655,7 @@ func building_added(b: PlacedBuilding) -> void:
 	var grown := Geometry2D.offset_polygon(b.footprint, 0.3)
 	_timber.clear_in(grown[0] if not grown.is_empty() else b.footprint)
 	_grass.clear_building(b, area)
+	_slips.flood(b)
 	_terrain_mat.set_shader_parameter("holes", _village.terrain_holes())
 	if _palisades.touches(b.cell_id):
 		_palisades.relayout()
@@ -655,10 +666,36 @@ func building_added(b: PlacedBuilding) -> void:
 ## pit's hole closes, the way over its ground is free. (What was cleared
 ## for it stays cleared.)
 func building_removed(b: PlacedBuilding) -> void:
+	_slips.fill(b)
 	_terrain_mat.set_shader_parameter("holes", _village.terrain_holes())
 	if _palisades.touches(b.cell_id):
 		_palisades.relayout()
 	_refresh_paths(cell_rect(generator, b.cell_id))
+
+
+var _slips := preload("res://scripts/core/village/yard_slip.gd").new(self)
+
+
+## The ground's raster changed within `area` (a slip dug, YardSlip).
+func ground_reshaped(area: Rect2) -> void:
+	TerrainBuilder.new(generator).refresh_terrain(_terrain.mesh as ArrayMesh, area)
+	_refresh_heights()
+
+
+## So did the water: its surface, everyone's ways and the boats' waters.
+func water_reshaped(area: Rect2) -> void:
+	_water.mesh = TerrainBuilder.new(generator).build_water()
+	_refresh_paths(area)
+	for f in folks():
+		f._paths.refresh(area)
+		if f.boats:
+			f.boats.waters_changed(area)
+
+
+## Grass, reeds, trees and stones in `area` where `drop` (map point -> bool).
+func clear_plants(area: Rect2, drop: Callable) -> void:
+	_grass.clear_where(area, drop, area.get_center())
+	Vegetation.hide_instances(_props, area, drop)
 
 
 ## Field `id` is open ground again (Village.field_ended): its ground and
@@ -1043,14 +1080,21 @@ func _apply_terrain_uniforms(builder: TerrainBuilder) -> void:
 		if highland:
 			LandGenerator.HIGHLAND_CLIFFS.set_uniforms(m, generator, span)
 	if highland:
-		var side := generator.terrain_side
-		var heights := Image.create_from_data(side, side, false, Image.FORMAT_RF,
-			generator.terrain_heights.to_byte_array())
-		_terrain_mat.set_shader_parameter("cliff_ground_heights", ImageTexture.create_from_image(heights))
+		_refresh_heights()
 		_terrain_mat.set_shader_parameter("cliff_grid_origin", generator.terrain_origin)
 		_terrain_mat.set_shader_parameter("cliff_grid_step", generator.terrain_step)
 	else:
 		_terrain_mat.set_shader_parameter("cliff_ground_heights", null)
+
+
+## The ground's heights as the highland ground's shader reads them.
+func _refresh_heights() -> void:
+	if settings.map_type != LandSettings.MapType.ROCKY_HIGHLANDS:
+		return
+	var side := generator.terrain_side
+	var heights := Image.create_from_data(side, side, false, Image.FORMAT_RF,
+		generator.terrain_heights.to_byte_array())
+	_terrain_mat.set_shader_parameter("cliff_ground_heights", ImageTexture.create_from_image(heights))
 
 
 ## Render layers (bit values). Everything is drawn on every layer; they only

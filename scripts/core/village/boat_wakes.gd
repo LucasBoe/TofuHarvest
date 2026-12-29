@@ -129,7 +129,7 @@ func _boat(boats: Boats, b: Boats.Boat, delta: float) -> void:
 	var want := clampf(b.speed / maxf(full, 0.01), 0.0, 1.0) if b.sailing else 0.0
 	st.way = move_toward(st.way, want, delta * 1.2)
 	var way: float = st.way
-	var side := Vector2(b.dir.y, -b.dir.x)
+	var side := Vector2(b.way_dir().y, -b.way_dir().x)
 	var wl := _waterline(b)
 	# The wake: points laid where the hull leaves the water - the lines from
 	# its sides near the stern, the churn from the stern itself.
@@ -161,7 +161,7 @@ func _boat(boats: Boats, b: Boats.Boat, delta: float) -> void:
 				var t := _rng.randf_range(0.55, 0.95)
 				var o := _wl_at(wl, b, t) + side * sd * (_wl_hw(wl, t) + 0.05)
 				# Carried along with the boat, thrown a little out and up.
-				var v := b.dir * b.speed * 0.9 + side * sd * _rng.randf_range(0.3, 0.8) * (0.4 + raw) * sqrt(bow_size)
+				var v := b.way_dir() * b.speed * 0.9 + side * sd * _rng.randf_range(0.3, 0.8) * (0.4 + raw) * sqrt(bow_size)
 				_drops.append({"p": Vector3(o.x, y + 0.04, o.y), "v": Vector3(v.x, _rng.randf_range(1.3, 2.3) * (0.5 + 0.5 * raw) * sqrt(bow_size), v.y),
 					"y": y, "big": _rng.randf() < 0.45 * minf(bow_size, 2.0)})
 	# Oars and pole: in, and out again.
@@ -188,7 +188,7 @@ func _boat(boats: Boats, b: Boats.Boat, delta: float) -> void:
 					if spray and not wrapped:
 						# Off the blade as it comes out (with the boat's way).
 						for d in 2:
-							var dv := b.dir * b.speed * 0.8 + Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(0.1, 0.35)
+							var dv := b.way_dir() * b.speed * 0.8 + Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(0.1, 0.35)
 							_drops.append({"p": Vector3(p.x, y + 0.06, p.y), "v": Vector3(dv.x, _rng.randf_range(0.5, 1.0), dv.y),
 								"y": y, "big": false})
 	# At rest: a lap ring now and then round the waterline, as it rocks.
@@ -198,7 +198,7 @@ func _boat(boats: Boats, b: Boats.Boat, delta: float) -> void:
 			st.lap = _rng.randf_range(2.2, 3.6)
 			var ra := (float(wl.z1) - float(wl.z0)) * float(wl.s) * 0.5 + 0.08
 			_fx.append({"kind": "ring", "p": _wl_at(wl, b, 0.0), "y": y, "t": _time, "life": 2.4,
-				"r0": ra, "r1": ra + 0.7, "ax": b.dir, "ratio": (float(wl.max) + 0.08) / maxf(ra, 0.01), "str": 0.5})
+				"r0": ra, "r1": ra + 0.7, "ax": b.way_dir(), "ratio": (float(wl.max) + 0.08) / maxf(ra, 0.01), "str": 0.5})
 
 
 ## The two lines of the V, and the churned water just behind the stern;
@@ -238,7 +238,7 @@ func _wake(trail: Array, now: Dictionary, life: float, l: float) -> void:
 func _bow(wl: Dictionary, b: Boats.Boat, side: Vector2, y: float, l: float, beam: float, way: float) -> void:
 	var bs := bow_size
 	var sc := clampf(l / 9.0, 0.7, 1.3) * bs
-	var dir := b.dir
+	var dir := b.way_dir()
 	var stem := _wl_at(wl, b, 1.0)
 	var ahead := beam * (0.16 + 0.16 * way) * bs
 	var half := _wl_hw(wl, 0.6) + beam * (0.12 + 0.1 * way) * bs
@@ -315,7 +315,7 @@ func _waterline(b: Boats.Boat) -> Dictionary:
 ## On the keel line at t (-1: where the stern leaves the water .. 1: the stem).
 func _wl_at(wl: Dictionary, b: Boats.Boat, t: float) -> Vector2:
 	var z := lerpf(float(wl.z0), float(wl.z1), (t + 1.0) * 0.5) * float(wl.s)
-	return b.pos + b.dir * z
+	return b.pos + b.way_dir() * z
 
 
 ## The waterline's half width at t (world units).

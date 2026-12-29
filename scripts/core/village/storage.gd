@@ -288,6 +288,29 @@ func deposit(res: String, n: int, at: Vector2, into: PlacedBuilding = null, buil
 	_dirty = true
 
 
+## The ground within `shape` is dug up (YardSlip): loose piles there go to the
+## nearest clear ground beside it.
+func make_way(shape: PackedVector2Array) -> void:
+	var grown := Geometry2D.offset_polygon(shape, 0.7)
+	var off := grown[0] if not grown.is_empty() else shape
+	for pile in _piles:
+		if not Geometry2D.is_point_in_polygon(pile.pos, off):
+			continue
+		var to := Vector2.INF
+		for ring in range(1, 16):
+			for a in 16:
+				var p := pile.pos + Vector2.from_angle(TAU * a / 16.0) * (ring * 0.7)
+				if not Geometry2D.is_point_in_polygon(p, off) and _clear(p) \
+						and _piles.all(func(q: Pile) -> bool: return q == pile or q.pos.distance_to(p) > PILE_RADIUS):
+					to = p
+					break
+			if to.is_finite():
+				break
+		if to.is_finite():
+			pile.pos = to
+			_dirty = true
+
+
 ## Where the loose piles lie.
 func pile_spots() -> PackedVector2Array:
 	var out := PackedVector2Array()

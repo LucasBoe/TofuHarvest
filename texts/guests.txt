@@ -153,6 +153,16 @@ There's nothing here to cut.
 :warns stone
 I'm cutting gravel, lord.
 
+// Herbs growing near, or some in the store. (New, 29 December.)
+:good herbs
+Someone could live off this.
+:bad herbs
+Nettles. Only nettles.
+:misses herbs
+Nothing grows here that helps.
+:warns herbs
+I've picked everything there is, lord.
+
 // Open water near.
 :good water
 That would carry a hull.
@@ -444,6 +454,35 @@ Still got all those trees?
 
 :leaves
 I go where it's quieter.
+
+
+// 8c. The healer (new, 29 December). Wants a roof, and herbs about.
+[healer]
+names = Ida
+
+:hello
+Who's bleeding?
+Nobody? Then I look round tomorrow.
+
+:misses hut
+And where do I sleep? With the sick?
+
+:offer
+Good herbs you have. You walk all over them.
+> Stay with us. = yes
+> We don't bleed. = no
+
+:yes
+Show me your tongue.
+
+:no
+Everyone does.
+
+:back
+Still got all your fingers?
+
+:leaves
+I go where it hurts.
 
 
 // 9. The boatwright. Wants open water, and more than one kind of food.

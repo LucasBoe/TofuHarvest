@@ -6,6 +6,7 @@ extends Node3D
 
 const WOOD: Array[String] = ["5e4128", "6e4c30", "85603c", "4a3222"]
 const REED: Array[String] = ["8a7a4e", "a08c5a", "6e5c38", "5e4128"]
+const SLIME: Array[String] = ["6b9e33", "557d2a", "86b34a", "5e4128"]
 const MOST := 60
 ## Seconds they lie, and take to sink.
 const LIE := 6.0

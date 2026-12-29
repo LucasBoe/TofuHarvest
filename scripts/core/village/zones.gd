@@ -63,6 +63,7 @@ const COLORS := {
 	"ox_station": Color("a8703f"),
 	"stone_tower": Color("a8a59c"),
 	"lookout": Color("c9b27a"),
+	"healer": Color("a98bd0"),
 	"palisade": Color("d8b47a"),
 	"stone_wall": Color("a8a59c"),
 	"palisade_off": Color("c8584a"),
@@ -472,6 +473,8 @@ func _terrain_tags(c: Cell) -> Array:
 	var wet := village.wet_share(c)
 	if wet >= 0.03 and wet <= 0.55:
 		tags.append("shore")
+		if BogIron.on_shore(gen, c):
+			tags.append("iron shore")
 	return tags
 
 
@@ -675,8 +678,12 @@ func preview(id: int, building: String, at := Vector3.INF) -> void:
 		if palisades != null:
 			var ids: Array = []
 			var lines := {}
-			for w in palisades.preview_lines(id, building != PALISADE_OFF):
-				lines[ids.size()] = _drape(w)
+			for w in palisades.preview_lines(id, building != PALISADE_OFF,
+					building == STONE_WALL or (building == PALISADE_OFF and palisades.is_stone(id))):
+				var line := PackedVector3Array()
+				for p in w:
+					line.append(Vector3(p.x, GridOverlay._Ribbons._ground(gen, p) + GridOverlay.LIFT, p.y))
+				lines[ids.size()] = line
 				ids.append(ids.size())
 			_preview_line.mesh = GridLines._lines_mesh(ids, lines)
 			_preview_line.material_override = _line_mat(col, 6)

@@ -21,7 +21,7 @@ signal goods_changed
 ## Villagers.set_bench) arm the archers and shield-bearers.
 ## (Raised after the 2026-12-15 playtest: x1.5, food x2.)
 const START := {
-	"reed": 15, "food": 50, "stone": 18, "wood": 60, "turf": 12, "mud": 12, "ore": 0, "coal": 0, "tools": 8, "bows": 0, "shields": 0, "battle_axes": 0,
+	"reed": 15, "food": 50, "stone": 18, "wood": 60, "turf": 12, "mud": 12, "ore": 0, "coal": 0, "herbs": 0, "tools": 8, "bows": 0, "shields": 0, "battle_axes": 0,
 }
 
 ## Peat's key among the goods.

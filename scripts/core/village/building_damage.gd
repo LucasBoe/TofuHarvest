@@ -3,8 +3,8 @@ extends Node
 ## Splintered Bog). A blow (strike) takes some of what a building stands;
 ## from SHOWS on it looks damaged (BuildingHurt: holes, snapped posts, boards
 ## about), and once all is gone it is badly damaged: it stops working
-## (Villagers.set_broken) and can be struck no further. No building is ever
-## lost. From the first blow a health bar hangs over it (the units' bar,
+## (Villagers.set_broken) and beasts strike it no further: they never bring one
+## down for good. From the first blow a health bar hangs over it (the units' bar,
 ## Villagers.health_bar), until it is whole again.
 ##
 ## By day it is ordered mended (Construction.start_repair): the settlement's
@@ -19,17 +19,25 @@ extends Node
 ## whole and works again. Without the material or free hands it waits.
 ##
 ## Men strike them on every map (`by_men`): a ram hard (Rams), a soldier's own
-## weapon weakly (Spearmen.batter, Outlaws._raze).
+## weapon weakly (Spearmen.batter, Outlaws._raze) - stone towers and campfires
+## too, which beasts leave alone. And men bring it down (the user, 2026-12-29:
+## "destroyed buildings remain on the map as obstacles"): with their last blow
+## it falls in and is gone (_fall), its ground free, the goods in it lying
+## there. Only what a running quest needs (Construction.needed_by) stays, badly
+## damaged, to be mended - and the clan hall, which can't be built again, until
+## the player is out of the game (the user, 2026-12-29; player_out).
 ##
 ## Made by Land (`map.damage`). The old tower (PlacedBuilding.unbreakable),
-## the fire, sites going up and buildings that are nobody's yet can't be
-## harmed. Walls in between are the beast's matter (Palisades.bars).
+## the village's fire, sites going up and buildings that are nobody's yet can't
+## be harmed. Walls in between are the beast's matter (Palisades.bars).
 
 ## A blow landed on `b`, coming from `from` (map point).
 signal struck(b: PlacedBuilding, from: Vector2)
 ## `b` is badly damaged now / whole again.
 signal broke(b: PlacedBuilding)
 signal mended(b: PlacedBuilding)
+## Men brought `b` down: it is gone.
+signal fell(b: PlacedBuilding)
 
 ## What a building stands, in the measure of a palisade's stakes
 ## (Palisades.STAKE_HEALTH, 18 each): a small one, and one of more than BIG
@@ -37,6 +45,14 @@ signal mended(b: PlacedBuilding)
 const STANDS := 30.0
 const STANDS_BIG := 45.0
 const BIG := 22.0
+## ... and what is neither (building -> what it stands; mine): solid stone; a
+## heap of logs.
+const STANDS_OWN := {"stone_tower": 90.0, "campfire": 9.0}
+## What men can break though beasts can't (PlacedBuilding.unbreakable).
+const MEN_ONLY: Array[String] = ["stone_tower", "campfire"]
+## Falling in: seconds it takes, how far over it leans (radians).
+const FALL := 0.85
+const FALL_LEAN := 0.16
 ## It looks damaged once this share of it is gone (before: only its bar).
 const SHOWS := 0.34
 ## Units to mend a badly damaged one (a damaged one: its share, rounded up).
@@ -46,7 +62,7 @@ const WOOD := 3
 const MEND := {
 	"hut": "reed", "gatherers": "reed", "farm": "reed", "carpenter": "reed", "training_camp": "reed",
 	"storage": "reed", "quarry": "reed", "ox_station": "reed", "woodcamp": "reed", "reedcamp": "reed",
-	"digpit": "reed", "fishers": "reed", "boatyard": "reed",
+	"digpit": "reed", "fishers": "reed", "boatyard": "reed", "healer": "reed",
 	"forge": "mud", "food_storage": "mud", "charcoal": "mud",
 	"stone_tower": "stone", "town_house": "stone",
 }
@@ -138,6 +154,9 @@ func strike(b: PlacedBuilding, amount: float, from: Vector2, by_men := false) ->
 			h.site = null
 	h.share = minf(h.share + amount / stands(b) + 1e-6, 1.0) # (so many blows of a share add up to all)
 	struck.emit(b, from)
+	if h.share >= 1.0 and by_men and falls(b):
+		_fall(b, h, from)
+		return true
 	if h.share >= 1.0 and not h.broken:
 		h.broken = true
 		land.folk_at(b).set_broken(b, true)
@@ -158,8 +177,66 @@ func strike(b: PlacedBuilding, amount: float, from: Vector2, by_men := false) ->
 
 ## Whether a blow would do anything to `b`.
 func can_strike(b: PlacedBuilding, by_men := false) -> bool:
-	return (on or by_men) and b != null and not b.unbreakable and b.def_id != "fire" and not broken(b) \
+	return (on or by_men) and b != null and b.def_id != "fire" \
+		and (not b.unbreakable or (by_men and MEN_ONLY.has(b.def_id))) and (not broken(b) or (by_men and falls(b))) \
 		and is_instance_valid(b.node) and land.village().buildings.has(b) and not _coming_down(b)
+
+
+## Whether `b` comes down for good under men's blows: what can be ordered anew
+## and no running quest needs.
+func falls(b: PlacedBuilding) -> bool:
+	if b.def_id == "campfire":
+		return not b.has_meta(&"own_fire") # (ForwardFires.OWN_FIRE: a story's)
+	if not Construction.can_come_down(b) and not (b.def_id == "clan_hall" and player_out()):
+		return false
+	var work := land.town_of(b).construction
+	return work != null and (not work.needed_by.is_valid() or String(work.needed_by.call(b)) == "")
+
+
+## Nobody of the player's is left, villager or soldier, in any settlement (the
+## lord alone holds nothing): out of the game.
+func player_out() -> bool:
+	return land.spearmen().count() == 0 \
+		and land.settlements.all(func(t: Settlement) -> bool: return t.villagers == null or t.villagers.population() == 0)
+
+
+## `b` falls in, away from `from`: whoever is in it comes out, the goods in it
+## lie before its door, and it is gone.
+func _fall(b: PlacedBuilding, h: Harm, from: Vector2) -> void:
+	if h.shake and h.shake.is_valid():
+		h.shake.custom_step(10.0)
+	_show(b, h)
+	if not h.broken:
+		h.broken = true
+		land.folk_at(b).set_broken(b, true)
+		broke.emit(b)
+	_drop_bar(h)
+	var away := (Vector2(b.node.global_position.x, b.node.global_position.z) - from).normalized()
+	for mi in Construction._models(b):
+		_sink(mi, away)
+	_hurt.erase(b)
+	land.town_of(b).construction.wreck(b)
+	fell.emit(b)
+
+
+## A picture of model `mi` leans over and sinks into the ground.
+func _sink(mi: MeshInstance3D, away: Vector2) -> void:
+	var g := MeshInstance3D.new()
+	g.name = "Falling"
+	g.mesh = mi.mesh
+	g.material_override = mi.material_override
+	mi.get_parent().add_child(g)
+	g.global_transform = mi.global_transform
+	var rest := g.basis
+	var y := g.position.y
+	var deep := mi.get_aabb().size.y * rest.get_scale().y + 0.3
+	var axis := Vector3(away.y, 0.0, -away.x)
+	var t := g.create_tween()
+	t.tween_method(func(k: float) -> void:
+		var q := k * k
+		g.basis = (Basis(axis, FALL_LEAN * q) if axis.length_squared() > 0.5 else Basis()) * rest
+		g.position.y = y - deep * q, 0.0, 1.0, FALL)
+	t.tween_callback(g.queue_free)
 
 
 ## The lord has `b` taken down: nobody mends or strikes it meanwhile.
@@ -210,6 +287,8 @@ func broken(b: PlacedBuilding) -> bool:
 
 ## What `b` stands.
 static func stands(b: PlacedBuilding) -> float:
+	if STANDS_OWN.has(b.def_id):
+		return STANDS_OWN[b.def_id]
 	var a := 0.0
 	for i in b.footprint.size():
 		a += b.footprint[i].cross(b.footprint[(i + 1) % b.footprint.size()])

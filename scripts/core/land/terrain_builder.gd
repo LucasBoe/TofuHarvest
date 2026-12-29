@@ -50,6 +50,36 @@ func build_terrain() -> ArrayMesh:
 	return mesh
 
 
+## The points of terrain mesh `mesh` within `area` at the raster's heights as
+## they are now, without building it all anew.
+func refresh_terrain(mesh: ArrayMesh, area: Rect2) -> void:
+	var side := gen.terrain_side
+	var step := gen.terrain_step
+	var c0 := Vector2i(((area.position - gen.terrain_origin) / step).floor()).clampi(1, side - 2)
+	var c1 := Vector2i(((area.end - gen.terrain_origin) / step).ceil()).clampi(1, side - 2)
+	var n := side * side
+	var format := mesh.surface_get_format(0)
+	var stride := RenderingServer.mesh_surface_get_format_vertex_stride(format, n)
+	var n_stride := RenderingServer.mesh_surface_get_format_normal_tangent_stride(format, n)
+	var n_at := RenderingServer.mesh_surface_get_format_offset(format, n, RenderingServer.ARRAY_NORMAL)
+	var wide := c1.x - c0.x + 1
+	for z in range(c0.y, c1.y + 1):
+		var rows := []
+		rows.resize(z + 1)
+		_terrain_row(z, rows)
+		var points := (rows[z][0] as PackedVector3Array).slice(c0.x, c1.x + 1)
+		var normals := (rows[z][1] as PackedVector3Array).slice(c0.x, c1.x + 1)
+		var packed := PackedByteArray()
+		packed.resize(wide * n_stride)
+		for i in wide:
+			var o := normals[i].octahedron_encode()
+			packed.encode_u16(i * n_stride, clampi(int(o.x * 65535.0), 0, 65535))
+			packed.encode_u16(i * n_stride + 2, clampi(int(o.y * 65535.0), 0, 65535))
+		var first := z * side + c0.x
+		mesh.surface_update_vertex_region(0, first * stride, points.to_byte_array())
+		mesh.surface_update_vertex_region(0, n_at + first * n_stride, packed)
+
+
 ## Row zi of the terrain mesh: rows[zi] = [points, normals].
 func _terrain_row(zi: int, rows: Array) -> void:
 	var side := gen.terrain_side

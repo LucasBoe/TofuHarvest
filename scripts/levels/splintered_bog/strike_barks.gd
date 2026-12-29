@@ -17,7 +17,7 @@ const WRECKED := "They've wrecked %s!"
 ## How folk call the buildings (else their name, small).
 const PLACES := {"hut": "huts", "carpenter": "workshop", "storage": "store", "food_storage": "pantry",
 	"gatherers": "gatherers' hut", "fishers": "fishers' hut", "training_camp": "camp", "digpit": "bog pit",
-	"ox_station": "oxen", "charcoal": "clamp"}
+	"ox_station": "oxen", "charcoal": "clamp", "healer": "healer's hut"}
 ## Between two calls about one building, between any two of these calls (s);
 ## a call not made within DUE s is dropped.
 const AGAIN := 45.0

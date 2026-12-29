@@ -111,6 +111,20 @@ const STRIKE_FLARE := 1.8
 ## (woken, he is up at once).
 const IDLE_SHEET := "res://sprites/characters/player_idle.png"
 const IDLE_CELL := Vector2i(40, 24)
+## On foot, up a ladder (climb): his sheet, its steps cut to CLIMBER_CELL, the
+## hand's torch in it (from its bottom left), his pace (m/s), frames a metre.
+const CLIMBER := "res://sprites/characters/player_no_horae_spritesheet.png"
+const CLIMBER_CELL := Vector2i(12, 13)
+const CLIMBER_FRAMES := 4
+const CLIMBER_TORCH := Vector2(10, 8)
+const LADDER_UP := 1.5
+const LADDER_DOWN := 2.2
+const LADDER_STEPS := 4.0
+const HugeRock := preload("res://scripts/core/land/huge_rock.gd")
+## The horse without him: cells of the idles (standing, grazing), and the
+## row the saddle starts at.
+const STEED: Array[Vector2i] = [Vector2i(0, 0), Vector2i(1, 3), Vector2i(2, 3)]
+const STEED_SADDLE := 16
 const IDLES := {
 	"shift": {"in": [[0, 0.5], [1, 1.6], [2, 0.25], [1, 1.4], [0, 0.4]]},
 	"tail": {"in": [[0, 0.12], [1, 0.16], [0, 0.12], [2, 0.16], [0, 0.12], [1, 0.16], [0, 0.12], [2, 0.2]]},
@@ -254,6 +268,19 @@ var walk_orders := 0
 ## Aboard a boat (Boats.board_lord): the boat sets where he is each frame
 ## (ride_at); he goes nowhere himself till he steps off (step_off).
 var riding := false
+## Off his horse, up a ladder or on it (climb; Lookouts): the way, how far up
+## (m), whether coming down, and where he goes then.
+var aloft := false
+var _ladder := PackedVector3Array()
+var _ladder_len := 0.0
+var _ladder_i := 0.0
+var _ladder_down := false
+var _after := Vector2.INF
+var _foot_tex: Texture2D
+## The horse waiting at the foot.
+var _steed: Sprite3D
+var _steed_t := 0.0
+var _look_t := 0.0
 
 
 func setup(p_ground: LevelGround, start: Vector2) -> void:
@@ -346,6 +373,7 @@ func _build() -> void:
 
 func teleport(p: Vector2) -> void:
 	wake()
+	_mount()
 	follow_target = null
 	_target = p
 	_moving = false
@@ -422,6 +450,7 @@ func feet_player() -> AudioStreamPlayer3D:
 ## Aboard a boat: where he stands on it now (Boats, each frame).
 func ride_at(at: Vector3) -> void:
 	wake()
+	_mount()
 	riding = true
 	position = at
 	halt()
@@ -431,6 +460,113 @@ func ride_at(at: Vector3) -> void:
 func step_off(p: Vector2) -> void:
 	riding = false
 	teleport(p)
+
+
+## Gets off his horse and goes up `way` (world, from the ground up); the horse
+## waits. His next order brings him down first (climb_down).
+func climb(way: PackedVector3Array) -> void:
+	if aloft or _foot_frames > 0 or way.size() < 2:
+		return
+	halt()
+	wake()
+	_strike_t = -1.0
+	aloft = true
+	_ladder = way
+	_ladder_len = HugeRock.length(way)
+	_ladder_i = 0.0
+	_ladder_down = false
+	_after = Vector2.INF
+	if _foot_tex == null:
+		_foot_tex = ImageTexture.create_from_image(climber_sheet(Villagers.rgba(load(CLIMBER))))
+	if _steed == null:
+		_steed = _sprite.duplicate(0) as Sprite3D
+		for c in _steed.get_children():
+			c.free()
+		_steed.name = "Horse waiting"
+		_steed.top_level = true
+		_steed.material_override = null # (its own: the picture is in it)
+		_steed.position = Vector3.ZERO
+		_steed.texture = ImageTexture.create_from_image(steed_sheet(Villagers.rgba(load(IDLE_SHEET))))
+		_steed.hframes = STEED.size()
+		_steed.vframes = 1
+		_steed.offset = Vector2(-IDLE_CELL.x * 0.5 - 1, -1)
+		Villagers.lit(_steed)
+		add_child(_steed)
+		_steed.add_child(Villagers.blob_shadow(2.4))
+	_steed.global_position = global_position
+	_steed.flip_h = _sprite.flip_h
+	_steed.frame = 0
+	_steed_t = 0.0
+	_steed.visible = true
+	_shadow.visible = false
+	_horse.stop()
+	_sprite.texture = _foot_tex
+	_sprite.hframes = CLIMBER_FRAMES
+	_sprite.vframes = 1
+	_sprite.frame = 0
+	_sprite.offset = Vector2(-CLIMBER_CELL.x * 0.5 - 1, -1)
+	_figure_px = Vector2(CLIMBER_CELL.y, 6)
+	_bar_lift = CLIMBER_CELL.y + 3.0
+
+
+func climb_down() -> void:
+	_ladder_down = aloft
+
+
+func coming_down() -> bool:
+	return aloft and _ladder_down
+
+
+## How far up the ladder he is (m).
+func ladder_at() -> float:
+	return _ladder_i if aloft else 0.0
+
+
+## On the horse again where it stands (at once: carried off, or down).
+func _mount() -> void:
+	if not aloft:
+		return
+	aloft = false
+	_ladder_down = false
+	_steed.visible = false
+	_shadow.visible = true
+	_sprite.position = Vector3.ZERO
+	_sprite.flip_h = _steed.flip_h
+	_sprite.texture = _awake_tex
+	_sprite.hframes = 1 + TROT.size() + STRIKE.size()
+	_sprite.frame = 0
+	_sprite.offset = Vector2(-_art_w * 0.5 - 1, -1)
+	_figure_px = FIGURE_PX
+	_bar_lift = BAR_LIFT_PX
+	position = _steed.global_position
+
+
+func _ladder_step(delta: float) -> void:
+	var was := _ladder_i
+	_ladder_i = move_toward(_ladder_i, 0.0 if _ladder_down else _ladder_len, (LADDER_DOWN if _ladder_down else LADDER_UP) * delta)
+	if _ladder_down and _ladder_i <= 0.0:
+		_mount()
+		if _after.is_finite():
+			_go(_after)
+		return
+	var cam := get_viewport().get_camera_3d()
+	position = HugeRock.along(_ladder, _ladder_i) + Vector3.UP * 0.05
+	# (Before the poles, not between them.)
+	_sprite.position = cam.global_basis.z * Spearmen.TOP_CLEAR if cam else Vector3.ZERO
+	if was != _ladder_i:
+		_walk_t += absf(_ladder_i - was) * LADDER_STEPS
+		_sprite.frame = int(_walk_t) % CLIMBER_FRAMES
+		_look_t = 0.0
+	else:
+		_sprite.frame = 1
+		_look_t -= delta
+		if _look_t <= 0.0:
+			_look_t = randf_range(3.0, 8.0)
+			_sprite.flip_h = randf() < 0.5
+	# The horse grazes now and then.
+	_steed_t += delta
+	var t := fmod(_steed_t, 14.0)
+	_steed.frame = 0 if t < 5.0 else 1 + int(t * 1.5) % 2
 
 
 func walk_to(p: Vector2) -> void:
@@ -459,6 +595,9 @@ func face_toward(p: Vector2) -> void:
 ## blow over the horse's head - `struck` - and back). False if he can't (on
 ## foot, or a strike under way). Face the target first (face_toward).
 func strike() -> bool:
+	if aloft: # (down to it first)
+		_ladder_down = true
+		return false
 	if _foot_frames > 0 or _strike_t >= 0.0 or _sprite == null:
 		return false
 	wake()
@@ -547,6 +686,10 @@ func carries_person() -> bool:
 ## Walks to `p` (at height `y` on a stacked ground, if given).
 func _go(p: Vector2, y := NAN) -> void:
 	wake()
+	if aloft: # (down first)
+		_after = p
+		_ladder_down = true
+		return
 	if ground == null:
 		return
 	if not is_nan(y) and ground is GridGround:
@@ -639,7 +782,7 @@ func _process(delta: float) -> void:
 		_follow_step()
 	var here := map_position()
 	_learn_way(here)
-	if _moving and not riding:
+	if _moving and not riding and not aloft:
 		var step := speed * delta * ground.speed_factor(here) * (STAGGER_PACE if stagger > 0.0 else 1.0)
 		_walk_t += step / _step_len
 		while _path_i < _path.size():
@@ -654,7 +797,9 @@ func _process(delta: float) -> void:
 			_path_i += 1
 		if _path_i >= _path.size():
 			_moving = false
-	if not riding:
+	if aloft:
+		_ladder_step(delta)
+	elif not riding:
 		position = Vector3(here.x, ground.height_at(here) + 0.05, here.y)
 	# Trot frames while riding (the torch rides up and down with him).
 	var f := int(_walk_t) % TROT.size() if _moving else -1
@@ -662,7 +807,9 @@ func _process(delta: float) -> void:
 	var flare := 1.0
 	_idle_step(delta, here)
 	_press_step(delta, here)
-	if _foot_frames > 0:
+	if aloft:
+		torch = CLIMBER_TORCH
+	elif _foot_frames > 0:
 		# (The even frames put a foot down.)
 		var ff := int(_walk_t) % _foot_frames if _moving else 0
 		if _moving and ff != _sprite.frame and ff % 2 == 0 and _feet.stream:
@@ -696,7 +843,7 @@ func _process(delta: float) -> void:
 	# The torch hand, mirrored with him (the art faces right).
 	var px := CameraController.SPRITE_PIXEL
 	_hand.position.z = 0.02
-	_hand.position.x = (torch.x - _art_w * 0.5) * px * (-1.0 if _sprite.flip_h else 1.0)
+	_hand.position.x = (torch.x - (CLIMBER_CELL.x if aloft else _art_w) * 0.5) * px * (-1.0 if _sprite.flip_h else 1.0)
 	_hand.position.y = torch.y * px
 	if is_asleep(): # (as drawn, on the sprite's own plane: right on its stick)
 		var view := get_viewport().get_camera_3d()
@@ -746,7 +893,7 @@ func is_asleep() -> bool:
 ## On horseback, left standing: starts and plays his idles. In a talk or a
 ## cutscene he only stirs, and does not look away.
 func _idle_step(delta: float, here: Vector2) -> void:
-	if _foot_frames > 0:
+	if _foot_frames > 0 or aloft:
 		return
 	if _moving or riding or stagger > 0.0 or _strike_t >= 0.0:
 		wake()
@@ -780,6 +927,8 @@ func rested() -> Vector4:
 
 
 func _press_step(delta: float, here: Vector2) -> void:
+	if aloft:
+		here = Vector2(_steed.global_position.x, _steed.global_position.z)
 	if (_idle == "graze" or is_asleep()) and (_press <= 0.0 or here.distance_to(_press_at) < 0.5):
 		_press_at = here
 		_press = minf(_press + delta / PRESS_IN, 1.0)
@@ -946,6 +1095,9 @@ func _pack_offset() -> Vector3:
 	var f := int(_walk_t) % TROT.size() if _moving else -1
 	var y := at.y + (TROT[f][4] as int if f >= 0 else 0)
 	var b := cam.global_basis
+	if aloft: # (it stays on the horse)
+		x = (at.x - _art_w * 0.5) * (-1.0 if _steed.flip_h else 1.0)
+		return _steed.global_position - global_position + (b.x * x + b.y * y) * texel - b.z * PACK_BEHIND
 	return _sprite.position + (b.x * x + b.y * y) * texel - b.z * PACK_BEHIND
 
 
@@ -1052,6 +1204,41 @@ static func idle_sheet(art: Image) -> Image:
 	for y in n.y:
 		for x in n.x:
 			out.blit_rect(art, Rect2i(Vector2i(x, y) * c, c), Vector2i(x, y) * (c + Vector2i(2, 2)) + Vector2i.ONE)
+	return Villagers.outlined(out, c.x + 2, c.y + 2)
+
+
+## Him on foot, crown and all, climbing (CLIMBER: four steps, 10 px apart),
+## a torch in his hand; a pixel of room round each for the outline.
+static func climber_sheet(art: Image) -> Image:
+	var c := CLIMBER_CELL
+	var out := Image.create_empty(CLIMBER_FRAMES * (c.x + 2), c.y + 2, false, Image.FORMAT_RGBA8)
+	for i in CLIMBER_FRAMES:
+		var o := Vector2i(i * (c.x + 2) + 1, 1)
+		out.blit_rect(art, Rect2i(2 + i * 10, 0, 10, 11), o + Vector2i(0, c.y - 11))
+		for y in 3: # (the torch's stick)
+			out.set_pixelv(o + Vector2i(CLIMBER_TORCH.x, c.y - 1 - CLIMBER_TORCH.y + 1 + y), Color("772e00"))
+	return Villagers.outlined(out, c.x + 2, c.y + 2)
+
+
+## His horse without him, from the idles (STEED's cells): of what is above the
+## saddle only the horse's own whites stay, his leg over it is saddle.
+static func steed_sheet(art: Image) -> Image:
+	var c := IDLE_CELL
+	var out := Image.create_empty(STEED.size() * (c.x + 2), c.y + 2, false, Image.FORMAT_RGBA8)
+	for i in STEED.size():
+		var cell := art.get_region(Rect2i(STEED[i] * c, c))
+		for y in c.y:
+			for x in c.x:
+				var p := cell.get_pixel(x, y)
+				var white := minf(p.r, minf(p.g, p.b)) > 0.6 # (his skin has less blue)
+				var his := p.r > p.g * 1.5 and p.b > p.g * 1.5 # (purple)
+				if p.a < 0.5:
+					continue
+				if y < STEED_SADDLE and not white:
+					cell.set_pixel(x, y, Color("c3a9a9") if absf(p.r - p.b) < 0.1 and p.r > 0.5 and not his else Color(0, 0, 0, 0))
+				elif his:
+					cell.set_pixel(x, y, Color("a75502"))
+		out.blit_rect(cell, Rect2i(Vector2i.ZERO, c), Vector2i(i * (c.x + 2) + 1, 1))
 	return Villagers.outlined(out, c.x + 2, c.y + 2)
 
 

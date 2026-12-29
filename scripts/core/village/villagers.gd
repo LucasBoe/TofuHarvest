@@ -202,7 +202,7 @@ const FRAME_W := 20
 const PAD_TOP := 9
 ## Resources workers carry (icon names).
 const CARRIED := ["wood", "grain", "water", "planks", "food", "reed", "mud", "stone", "turf", "fish", "mushrooms",
-	"tools", "ore", "coal", "bows", "shields", "battle_axes"]
+	"tools", "ore", "coal", "herbs", "bows", "shields", "battle_axes"]
 ## Carried goods drawn with another resource's icon (or an image path): food
 ## as a loaf (icon_food shows all of bread, fish and mushrooms), mushrooms as
 ## the one that grows in the woods.
@@ -225,10 +225,12 @@ const CARRY_ICON := {"reed": "grain", "food": "bread", "mushrooms": Vegetation.M
 ## TRAINEE: a helper who took up a spearman queued at a training camp.
 ## SAWYER: saws planks at a sawmill (no such building yet).
 ## BURNER: the charburner (coal at the clamp, _burn_task).
+## HEALER: the healer craft; treats the hurt lying in the healer's hut (healer_on); nobody there:
+## out picking herbs for it, as the gatherers do.
 ## IDLER: a child, or someone too old to work: they eat, sleep and are about
 ## the fire, nothing more (Guests brings them; Worker.old: which).
 enum Job { WOODCUTTER, FARMER, SAWYER, WATER, GATHERER, FISHER, REEDCUTTER, DIGGER, HELPER, TRAINEE, CARPENTER,
-	BOATWRIGHT, MASON, SMITH, CAPTAIN, DRIVER, IDLER, BURNER }
+	BOATWRIGHT, MASON, SMITH, CAPTAIN, DRIVER, IDLER, BURNER, HEALER }
 ## PUT: arrived with a load, bending down to set it on the ground (handed in
 ## at the bottom), then standing up again.
 ## FELL: a helper chopping down a tree that stands where a site goes.
@@ -326,6 +328,7 @@ const JOB_WORK := {
 	Job.WOODCUTTER: "axe", Job.FARMER: "hoe", Job.GATHERER: "pick", Job.FISHER: "rod",
 	Job.REEDCUTTER: "sickle", Job.DIGGER: "spade", Job.HELPER: "axe", Job.TRAINEE: "spear",
 	Job.MASON: "pickaxe", Job.SMITH: "pickaxe", Job.BURNER: "spade",
+	Job.HEALER: "pick",
 }
 ## Jobs whose strokes wear tools out (ToolWear; which strokes: _tool_work),
 ## and what the worker calls the tool worn out (_tool_note). Not the smith:
@@ -366,15 +369,38 @@ const STAFF := {
 	"sawmill": [Job.SAWYER, 1], "well": [Job.WATER, 1],
 	"carpenter": [Job.CARPENTER, 1], "boatyard": [Job.BOATWRIGHT, 1], "quarry": [Job.MASON, 1],
 	"forge": [Job.SMITH, 1], "charcoal": [Job.BURNER, 1], "ox_station": [Job.DRIVER, 1],
+	"healer": [Job.HEALER, 1],
 }
 ## Each craft's job (Buildings.CRAFTS id -> Job).
 const CRAFT_JOBS := {"carpenter": Job.CARPENTER, "boatwright": Job.BOATWRIGHT, "mason": Job.MASON,
-	"smith": Job.SMITH, "charburner": Job.BURNER}
+	"smith": Job.SMITH, "charburner": Job.BURNER, "healer": Job.HEALER}
 ## Forage around a gatherers' hut at `at` (the user, 2026-12-21: shown as
 ## it is placed and on its panel, every map): mushrooms within the
 ## gatherers' middle reach (cell sizes) - FORAGE_WOODS or more: full loads;
 ## FORAGE_SOME: a few; none: they forage the open ground, one find a trip.
 const FORAGE_REACH := 1.6
+## What a gatherers' hut gathers (the lord's pick in its panel, set_forage;
+## the user, 2026-12-29; only on maps with LandSettings.wild_finds): as
+## YIELD's, and the kind of prop picked (Vegetation.find). Herbs grow back,
+## loose stones don't. None in reach: they pick mushrooms meanwhile.
+const FORAGES := {
+	"food": ["mushrooms", "food", 1, "hall", 6.0],
+	"herbs": ["herbs", "herbs", 1, "hall", 7.0],
+	"stone": ["stone", "stone", 2, "hall", 9.0], # (two a stone: they are few)
+}
+const FORAGE_KIND := {"food": "mushroom", "herbs": "herb", "stone": "stone"}
+## How far they go for it (cell sizes).
+const FORAGE_FAR := 2.5
+## A healer's hut (the user, 2026-12-29: "I would add a special hut for that!")
+## with its healer and herbs in the store: the hurt rest there instead of at
+## home, SICKBEDS at a time, and heal HERB_PACE times as fast - soldiers within
+## HEALER_NEAR of it too; one herb is used up per HERB_HEALS more health. With
+## HERB_STORE of them the healer stops picking more. (First guesses.)
+const SICKBEDS := 3
+const HEALER_NEAR := 7.0
+const HERB_STORE := 20
+const HERB_PACE := 3.0
+const HERB_HEALS := 5.0
 const FORAGE_WOODS := 8
 const FORAGE_SOME := 2
 
@@ -408,6 +434,7 @@ const YIELD := {
 	Job.WATER: ["water", "water", 1, "hall", 3.0],
 	Job.MASON: ["stone", "stone", 1, "camp", 6.5],
 	Job.BURNER: ["coal", "coal", CLAMP_COAL, "camp", CLAMP_RAKE], # (its own round: _burn_task)
+	Job.HEALER: ["herbs", "herbs", 1, "hall", 7.0],
 }
 ## Whoever makes a good carries CARRY_LOAD of it a trip (the user,
 ## 2026-12-15): the producers gather on at the source until they hold that
@@ -537,7 +564,7 @@ const FOOD_PER_DAY := 0.5
 ## 2026-12-21, every map: the hill's store ran empty by day 6).
 const FOOD_YIELD := 0.75
 const TORCH_WOOD_PER_DAY := 1.0
-const UPKEEP_USES := {"food": "Meals", "wood": "Torches"}
+const UPKEEP_USES := {"food": "Meals", "wood": "Torches", "herbs": "Healing"}
 ## Builds first (the user, 2026-12-15): the wood the building sites still
 ## need from the stock is never burned (spare_wood). The torches and the big
 ## fire (burn_fuel, Hearth) burn only what is left over: short, the torches
@@ -640,7 +667,8 @@ const SPEC_LIGHT := Color(0.85, 0.85, 0.85)
 ## story.
 const NEWS_TIME := 45.0
 ## What each craft's workplace is called in the stories.
-const CRAFT_PLACES := {"carpenter": "workshop", "boatwright": "boatyard", "mason": "quarry", "smith": "forge", "charburner": "coal clamp"}
+const CRAFT_PLACES := {"carpenter": "workshop", "boatwright": "boatyard", "mason": "quarry", "smith": "forge", "charburner": "coal clamp",
+	"healer": "healer's hut"}
 
 ## Walking speed on open ground (m/s; the ground's: VegetationMasks.walk_factor),
 ## and their walk's frames per meter of it.
@@ -783,6 +811,10 @@ var clamps: Dictionary = {}
 var _clamp_smoke: Dictionary = {}
 ## What each bog pit digs (PlacedBuilding -> a DIGS key; unset: mud).
 var digs: Dictionary = {}
+## What each gatherers' hut gathers (PlacedBuilding -> a FORAGES key; unset:
+## food), and the health the herbs gave since the last one used up (/ HERB_HEALS).
+var forages: Dictionary = {}
+var _herbs_due := 0.0
 ## Loads begun at each bog pit (PlacedBuilding -> int): which are peat.
 var pit_loads: Dictionary = {}
 ## Carpenters' workshops switched over to arms once (_bench): PlacedBuilding
@@ -920,6 +952,8 @@ class Worker:
 	var peat := false
 	## What else it is (a DIGS key), settled as the load is begun.
 	var dig := "mud"
+	## What a gatherer is after (a FORAGES key), settled likewise.
+	var finds := "food"
 	## Where this worker gathers (around their own building).
 	var spots := PackedVector2Array()
 	var state: int = St.HOME
@@ -1101,6 +1135,8 @@ class Worker:
 	var resting := false
 	var rest_at := Vector2.ZERO
 	var rest_in := false
+	## The healer's hut they are treated in, or on their way to be (_rest_place).
+	var sickbed: PlacedBuilding = null
 	## Seconds at their spot by the fire tonight (no bed: _asleep); 0 in any
 	## other state, and when a hit wakes them.
 	var doze := 0.0
@@ -1167,6 +1203,8 @@ func build(p_gen: LandGenerator, p_village: Village, p_economy: Economy, overlay
 	clamps.clear()
 	_clamp_smoke.clear() # (its nodes went with the children)
 	digs.clear()
+	forages.clear()
+	_herbs_due = 0.0
 	pit_loads.clear()
 	benches.clear()
 	_forge_fires.clear() # (their nodes went with the children)
@@ -1765,7 +1803,7 @@ func remove_building(b: PlacedBuilding) -> void:
 				if w.state != St.HOME and w.state != St.TO_HOME and not _held_up(w):
 					_next_cycle(w)
 			w.into = null
-	for d: Dictionary in [stopped, broken, _apprentice_wanted, digs, pit_loads, boat_orders, _farm_harvests]:
+	for d: Dictionary in [stopped, broken, _apprentice_wanted, digs, forages, pit_loads, boat_orders, _farm_harvests]:
 		d.erase(b)
 	if Buildings.craft_of(b.def_id) != "":
 		_refresh_crafts()
@@ -1815,6 +1853,7 @@ func _empty_beds(b: PlacedBuilding) -> void:
 ## about (`restart`).
 func _to_helping(w: Worker, restart := true) -> void:
 	_drop_task(w)
+	_drop_held(w) # (while it is still known what that is)
 	var j := _open_job_elsewhere(w.workplace)
 	w.job = Job.HELPER if j.is_empty() else int(j[0])
 	w.workplace = null if j.is_empty() else j[3]
@@ -2114,6 +2153,11 @@ func camp_yield(b: PlacedBuilding) -> Array:
 		"gatherers":
 			if not prop_finder.is_valid():
 				return []
+			var after := forage_of(b)
+			if after != "food":
+				var got := (prop_finder.call(FORAGE_KIND[after], at, cs * FORAGE_FAR) as Array).size()
+				var what := "herbs" if after == "herbs" else "loose stones"
+				return [3, "many " + what] if got >= 15 else [2, "some " + what] if got >= 5 else [1, "few " + what if got > 0 else "no " + what]
 			var n := (prop_finder.call("mushroom", at, cs * FORAGE_REACH) as Array).size()
 			return [3, "woods nearby"] if n >= FORAGE_WOODS else [2, "a few mushrooms"] if n >= FORAGE_SOME else [1, "open ground"]
 		"woodcamp":
@@ -2543,12 +2587,25 @@ func _next_cycle(w: Worker) -> void:
 		Job.GATHERER:
 			# A mushroom near the hut (farther out if there is none close by);
 			# none anywhere in reach: foraging the open ground.
+			# Herbs and stones likewise, if it is those they are after.
 			var cs := gen.settings.cell_size
-			if _claim_prop(w, "mushroom", w.work, cs * 0.9, 6) or _claim_prop(w, "mushroom", w.work, cs * 1.6, 6) \
-					or _claim_prop(w, "mushroom", w.work, cs * 2.5, 6):
+			w.finds = forage_of(w.workplace)
+			var found := _claim_find(w, cs)
+			if not found and w.finds != "food":
+				w.finds = "food"
+				found = _claim_find(w, cs)
+			if found:
 				_go(w, St.TO_SOURCE, _beside(w.prop, MUSHROOM_REACH, w.pos), true)
 			else:
 				_go(w, St.TO_SOURCE, _pick(w.spots, w.work))
+		Job.HEALER:
+			# By the hut while someone lies in it or there are herbs enough.
+			w.finds = "herbs"
+			if w.workplace == null or not patients(w.workplace).is_empty() or economy.amount("herbs") >= HERB_STORE \
+					or not _claim_find(w, gen.settings.cell_size):
+				_idle(w)
+			else:
+				_go(w, St.TO_SOURCE, _beside(w.prop, MUSHROOM_REACH, w.pos), true)
 		Job.FISHER, Job.REEDCUTTER:
 			# A free boat of theirs moored at a yard near: out on the water
 			# (_start_trip); else the bank by their hut.
@@ -2850,7 +2907,7 @@ func _start_work(w: Worker) -> void:
 	var side := _screen_side() * (1.0 if _rng.randf() < 0.5 else -1.0)
 	w.face = w.pos + side
 	match w.job:
-		Job.WOODCUTTER, Job.GATHERER:
+		Job.WOODCUTTER, Job.GATHERER, Job.HEALER:
 			if w.prop != Vector2.INF:
 				w.face = w.prop
 		Job.FISHER, Job.REEDCUTTER:
@@ -2902,8 +2959,10 @@ func _gather_more(w: Worker) -> bool:
 			or (STAFF.has(w.workplace.def_id) and _crew_of(w.workplace).size() > _crew_size(w.workplace)):
 		return false
 	match w.job:
-		Job.GATHERER:
-			if not _claim_prop(w, "mushroom", w.pos, gen.settings.cell_size * 0.9, 3):
+		Job.GATHERER, Job.HEALER:
+			if w.job == Job.HEALER and not patients(w.workplace).is_empty():
+				return false # (someone hurt came in)
+			if not _claim_prop(w, FORAGE_KIND[w.finds], w.pos, gen.settings.cell_size * 0.9, 3):
 				return false
 			_go(w, St.TO_SOURCE, _beside(w.prop, MUSHROOM_REACH, w.pos), true)
 			return true
@@ -3198,6 +3257,8 @@ static func _workplace_activity(w: Worker) -> String:
 func _yield(w: Worker) -> Array:
 	if w.job == Job.DIGGER and w.workplace != null:
 		return DIGS[Economy.PEAT if w.peat else w.dig]
+	if w.job == Job.GATHERER:
+		return FORAGES[w.finds]
 	return YIELD[w.job]
 
 
@@ -3220,6 +3281,8 @@ static func resource_producers(resource: String) -> PackedStringArray:
 		var name := Buildings.building_name("digpit")
 		if DIGS[d][1] == resource and not names.has(name):
 			names.append(name)
+	if FORAGES.has(resource) and resource != "food":
+		names.append(Buildings.building_name("gatherers"))
 	if FORGE_GOODS.has(resource):
 		names.append(Buildings.building_name("forge"))
 	if BENCH.has(resource):
@@ -5164,6 +5227,102 @@ func dig_reason(res: String, b: PlacedBuilding) -> String:
 	return ""
 
 
+## What gatherers' hut `b` gathers (a FORAGES key).
+func forage_of(b: PlacedBuilding) -> String:
+	return String(forages.get(b, "food"))
+
+
+## Gatherers' hut `b` gathers `res` from now on: its gatherers carry off what
+## they hold first.
+func set_forage(b: PlacedBuilding, res: String) -> void:
+	if b != null and b.def_id == "gatherers" and FORAGES.has(res) and forage_reason(res) == "":
+		forages[b] = res
+
+
+## Why `res` can't be gathered on this map ("" if it can).
+func forage_reason(res: String) -> String:
+	return "" if res == "food" or gen.settings.wild_finds and economy.in_play(res) else "Not found here"
+
+
+## None of what hut `b` is after lies in reach now (they pick mushrooms).
+func forage_gone(b: PlacedBuilding) -> bool:
+	if forage_of(b) == "food" or not prop_finder.is_valid():
+		return false
+	var at := Vector2(b.node.global_position.x, b.node.global_position.z)
+	return (prop_finder.call(FORAGE_KIND[forage_of(b)], at, gen.settings.cell_size * FORAGE_FAR) as Array).is_empty()
+
+
+## The healer of hut `b`, up and about - its master, or an apprentice standing in
+## (null: none).
+func healer_of(b: PlacedBuilding) -> Worker:
+	for w in _workers:
+		if w.workplace == b and w.job == Job.HEALER and w.state != St.DOWN and w.state != St.CARRIED \
+				and (w.rank != RANK_APPRENTICE or _stands_in(w)):
+			return w
+	return null
+
+
+## Whether the hurt are treated at healer's hut `b` now.
+func healer_on(b: PlacedBuilding) -> bool:
+	return economy != null and economy.amount("herbs") > 0 and is_instance_valid(b.node) \
+		and not broken.has(b) and not stopped.has(b) and healer_of(b) != null
+
+
+## Whether one is within HEALER_NEAR of `at`.
+func healer_near(at: Vector2) -> bool:
+	if economy == null or economy.amount("herbs") <= 0:
+		return false
+	for w in _workers:
+		if w.job == Job.HEALER and w.workplace != null and is_instance_valid(w.workplace.node) \
+				and Vector2(w.workplace.node.position.x, w.workplace.node.position.z).distance_to(at) <= HEALER_NEAR \
+				and healer_on(w.workplace):
+			return true
+	return false
+
+
+## Who lies in healer's hut `b`.
+func patients(b: PlacedBuilding) -> Array[Worker]:
+	var out: Array[Worker] = []
+	for w in _workers:
+		if w.resting and w.sickbed == b:
+			out.append(w)
+	return out
+
+
+## The healer's hut for the hurt `w`: theirs already, else the nearest at work
+## with a bed free (null: none).
+func _free_sickbed(w: Worker) -> PlacedBuilding:
+	if w.sickbed != null and is_instance_valid(w.sickbed.node) and not broken.has(w.sickbed):
+		return w.sickbed
+	var best: PlacedBuilding = null
+	for h in _workers:
+		var b := h.workplace
+		if h.job != Job.HEALER or b == null or not healer_on(b):
+			continue
+		var taken := 0
+		for o in _workers:
+			if o != w and o.sickbed == b:
+				taken += 1
+		if taken < SICKBEDS and (best == null or h.work.distance_to(w.pos) < _door(best).distance_to(w.pos)):
+			best = b
+	return best
+
+
+static func _sickbed_at(place: Array) -> PlacedBuilding:
+	var b: PlacedBuilding = place[1]
+	return b if b != null and b.def_id == "healer" else null
+
+
+## `step` of health coming back to someone hurt who is treated, with the store's
+## herbs on it: more, and they get used up.
+func with_herbs(step: float) -> float:
+	if economy == null or economy.amount("herbs") <= 0:
+		return step
+	var more := step * (HERB_PACE - 1.0)
+	_herbs_due = _consume("herbs", _herbs_due + more / HERB_HEALS)
+	return step + more
+
+
 ## Whether the village has a smith (master or apprentice) or a forge.
 func has_smiths() -> bool:
 	if _workers.any(func(w: Worker) -> bool: return w.craft == "smith"):
@@ -5210,6 +5369,8 @@ func leave_out(res: String) -> void:
 func in_play(building_id: String) -> bool:
 	if economy == null:
 		return true
+	if building_id == "healer" and not gen.settings.wild_finds:
+		return false # (no herbs grow here)
 	var staff: Array = STAFF.get(building_id, [])
 	if staff.is_empty() or not YIELD.has(staff[0]):
 		return true
@@ -5514,8 +5675,8 @@ func _done_working(w: Worker) -> void:
 			if w.job == Job.WOODCUTTER and (w.felled != null or w.prop != Vector2.INF):
 				_timber_done(w)
 				return
-			if w.job == Job.GATHERER and w.prop != Vector2.INF and mushroom_picker.is_valid():
-				mushroom_picker.call(w.prop)
+			if (w.job == Job.GATHERER or w.job == Job.HEALER) and w.prop != Vector2.INF and mushroom_picker.is_valid():
+				mushroom_picker.call(w.prop, FORAGE_KIND[w.finds])
 			if w.job == Job.FARMER and village.field_work.has(w.field):
 				_ploughed(w)
 				return
@@ -5686,7 +5847,8 @@ func _animate(w: Worker, delta: float, cam: Camera3D) -> void:
 		# (or just standing there).
 		_face(w, w.face, cam)
 		if not w.story_work:
-			w.sprite.frame = ROW_PUT * FRAMES + 1 if w.story_pose == 1 and _rows > ROW_PUT else 0
+			w.sprite.frame = ROW_PUT * FRAMES + 1 if w.story_pose == 1 and _rows > ROW_PUT \
+				else int(w.anim) % FRAMES if w.story_pose == 3 else 0 # (3: on a ladder, Lookouts)
 		elif _work_row0 >= 0:
 			w.sprite.frame = (_work_row0 + WORK_KINDS.find(STORY_TOOL)) * FRAMES + _work_frame(w, STORY_TOOL, delta)
 		else:
@@ -6041,6 +6203,14 @@ func _claim_prop(w: Worker, kind: String, center: Vector2, radius: float, among:
 	return true
 
 
+## The nearest rings first: what gatherer `w` is after (Worker.finds).
+func _claim_find(w: Worker, cs: float) -> bool:
+	for far: float in [0.9, 1.6, FORAGE_FAR]:
+		if _claim_prop(w, FORAGE_KIND[w.finds], w.work, cs * far, 6):
+			return true
+	return false
+
+
 ## A tree standing in the settlement's yards (SettledGround.yard_tree), if
 ## one is within `radius` of the woodcutter's camp: those go first, so the
 ## village opens up and every one of them is wood. False if there is none.
@@ -6201,7 +6371,9 @@ func flee_home(w: Worker) -> void:
 	_drop_load(w)
 	w.idle = false
 	w.crouch = false
-	_go(w, St.TO_HOME, _rest_place(w)[0])
+	var place := _rest_place(w)
+	w.sickbed = _sickbed_at(place)
+	_go(w, St.TO_HOME, place[0])
 	w.fleeing = true
 
 
@@ -6213,6 +6385,7 @@ func _fall(w: Worker) -> void:
 	_drop_load(w)
 	w.health = 0.0
 	w.resting = false
+	w.sickbed = null
 	w.idle = false
 	w.crouch = false
 	w.fleeing = false
@@ -6314,15 +6487,24 @@ func _leave(w: Worker, announce := true) -> void:
 ## it by the fire), until they are up again (_get_up). Lying down or carried
 ## nobody mends, nor anyone while the village goes hungry.
 func _heal(w: Worker, delta: float) -> void:
+	if w.sickbed != null and (not is_instance_valid(w.sickbed.node) or broken.has(w.sickbed)):
+		# (The healer's hut is gone: lying before where its door was.)
+		w.sickbed = null
+		if w.resting:
+			w.rest_in = false
+			w.sprite.visible = true
 	if w.health < MAX_HEALTH and w.state != St.DOWN and w.state != St.CARRIED and not hungry:
 		var rate := REGEN
 		if w.resting:
 			rate = REGEN_HOME if w.rest_in else REGEN_HOME * FIRE_REST
 		elif (w.state == St.HOME and w.house != null) or (w.state == St.STORY and not w.sprite.visible): # (hiding indoors)
 			rate = REGEN_HOME
-		w.health = minf(MAX_HEALTH, w.health + delta * rate)
+		w.health = minf(MAX_HEALTH, w.health + (with_herbs(delta * rate) if w.resting and w.sickbed != null and healer_on(w.sickbed) else delta * rate))
 	# (One who fled rests until whole; hungry nobody mends: up again then.)
-	if w.resting and (w.health >= MAX_HEALTH or w.fleeing and hungry or not w.fleeing and w.health >= MAX_HEALTH * RECOVER):
+	# (Treated by a healer: until whole too.)
+	var treated := w.sickbed != null and not hungry and healer_on(w.sickbed)
+	if w.resting and (w.health >= MAX_HEALTH or w.fleeing and hungry \
+			or not w.fleeing and not treated and w.health >= MAX_HEALTH * RECOVER):
 		_get_up(w)
 
 
@@ -6527,6 +6709,9 @@ func _dawn(days: float) -> void:
 func _rest_place(w: Worker) -> Array:
 	if w == null: # (a newcomer: no bed yet)
 		return [town.fire_pos if town.fire_pos.is_finite() else town.center, null]
+	var ill := _free_sickbed(w)
+	if ill != null:
+		return [_door(ill), ill]
 	if w.house != null and is_instance_valid(w.house.node):
 		return [_door(w.house), w.house]
 	var hall := _hall_building()
@@ -6554,6 +6739,7 @@ func _rest(w: Worker) -> void:
 	w.resting = true
 	w.rest_at = place[0]
 	w.rest_in = place[1] != null
+	w.sickbed = _sickbed_at(place)
 	w.path = PackedVector2Array()
 	w.path_i = 0
 	_place(w, w.rest_at)
@@ -6565,6 +6751,7 @@ func _rest(w: Worker) -> void:
 ## fire without one).
 func _get_up(w: Worker) -> void:
 	w.resting = false
+	w.sickbed = null
 	w.fleeing = false
 	if _working_hours(w):
 		w.sprite.visible = true
@@ -6628,6 +6815,7 @@ func _rescue_step(w: Worker, delta: float) -> void:
 			d.sprite.visible = false
 			w.carry = PERSON
 			var place := _rest_place(d)
+			d.sickbed = _sickbed_at(place) # (kept free for them)
 			var to: Vector2 = place[0]
 			if place[1] == null:
 				to = _paths.walkable_position(_beside(to, 0.5, w.pos)) # (beside their spot by the fire)
@@ -6849,9 +7037,13 @@ func _fallen_line(w: Worker, v: int) -> String:
 		St.PUT:
 			if w.ward != null:
 				return "Laying %s down to rest." % w.ward.name
+	if w.fleeing and w.state == St.TO_HOME and w.sickbed != null:
+		return "Hurt - running to the healer!"
 	if w.fleeing and w.state == St.TO_HOME:
 		return "Hurt - running for home!"
 	if w.resting:
+		if w.sickbed != null and healer_on(w.sickbed) and not hungry:
+			return _variant(["At the healer's, herbs on the wounds.", "At the healer's with a cup of bitter herbs."], v)
 		if not w.rest_in:
 			return "Lying by the fire, getting their strength back."
 		return _variant(["Resting after a bad night.", "Laid up, getting their strength back."], v)
@@ -7626,7 +7818,7 @@ func _job_spots(job: int, at: Vector2, b: PlacedBuilding) -> PackedVector2Array:
 		Job.WOODCUTTER:
 			return _spots_around(at, cs * 0.3, cs * 1.1, 14, func(p: Vector2) -> bool:
 				return _overlay.sample_biome(p).r > 0.45 and _dry(p))
-		Job.GATHERER:
+		Job.GATHERER, Job.HEALER:
 			return _spots_around(at, cs * 0.25, cs * 0.9, 12, _dry)
 		Job.FISHER, Job.REEDCUTTER:
 			var shore := _spots_around(at, 0.6, cs * 0.9, 12, _at_water)
@@ -8538,6 +8730,7 @@ const JOB_TITLES := {
 	Job.WATER: "Water Carrier", Job.GATHERER: "Gatherer", Job.FISHER: "Fisher",
 	Job.REEDCUTTER: "Reed Cutter", Job.DIGGER: "Digger", Job.HELPER: "Helper",
 	Job.TRAINEE: "Recruit", Job.BOATWRIGHT: "Boatwright", Job.MASON: "Mason", Job.SMITH: "Smith", Job.BURNER: "Charburner",
+	Job.HEALER: "Healer",
 	Job.CAPTAIN: "Captain", Job.DRIVER: "Ox Driver", Job.IDLER: "Child",
 }
 ## What a load of each good is called in the descriptions.
@@ -8546,7 +8739,7 @@ const LOADS := {
 	"food": "a basket of food", "mud": "a load of mud", "water": "a bucket of water",
 	"planks": "a stack of planks", "stone": "a load of stone", "turf": "a stack of peat",
 	"fish": "a string of fish", "mushrooms": "a basket of mushrooms",
-	"ore": "a lump of bog ore", "coal": "a basket of coal", "tools": "a new tool", "bows": "new bows", "shields": "new shields", "battle_axes": "new battle-axes",
+	"ore": "a lump of bog ore", "herbs": "a bunch of herbs", "coal": "a basket of coal", "tools": "a new tool", "bows": "new bows", "shields": "new shields", "battle_axes": "new battle-axes",
 }
 ## Heading out to work / at work, per job (a villager keeps one variant).
 const OUT_LINES := {
@@ -8561,6 +8754,7 @@ const OUT_LINES := {
 	Job.MASON: ["Off to the quarry face, pick on the shoulder.", "Heading to the rock for the next block."],
 	Job.SMITH: ["Off to the forge.", "Heading to the forge to light the coals."],
 	Job.BURNER: ["Off to the coal clamp."],
+	Job.HEALER: ["Out looking for herbs."],
 }
 const WORK_LINES := {
 	Job.WOODCUTTER: ["Felling a tree, chips flying.", "Chopping wood with steady swings."],
@@ -8573,6 +8767,7 @@ const WORK_LINES := {
 	Job.SAWYER: ["Sawing planks at the workshop."],
 	Job.MASON: ["Breaking stone at the quarry, grit flying.", "Working a block loose with the pick."],
 	Job.SMITH: ["Hammering out a tool at the anvil, sparks flying.", "Beating red iron into shape."],
+	Job.HEALER: ["Picking herbs, root and all.", "Sniffing at a herb before it goes in the basket."],
 	Job.BURNER: ["Shovelling earth over a smoking spot.", "Watching the smoke. White is good, blue is bad."],
 }
 
@@ -8856,6 +9051,9 @@ func _craft_line(w: Worker, v: int) -> String:
 		line = _smith_idle_line(w, v)
 	elif w.job == Job.BURNER and w.idle:
 		line = "Resting: the store holds enough coal." if economy.amount("coal") >= CLAMP_CAP else "Waiting at the coal clamp for wood."
+	elif w.job == Job.HEALER and w.idle and w.workplace != null:
+		var lying := patients(w.workplace)
+		line = "Tying herbs into bundles by the hut." if lying.is_empty() else "Boiling herbs for %s." % lying[0].name
 	elif w.state == St.WAIT:
 		line = "Waiting a moment at the %s." % place
 	return line
@@ -8977,6 +9175,8 @@ func _story(w: Worker, v: int) -> String:
 				line = "Off to drain the bog for a new field." if village.field_drained.has(w.field) else "Off to plough the new field."
 			elif w.job == Job.FARMER and w.field < 0:
 				line = "Off to tend the patch by the barn."
+			elif w.job == Job.GATHERER and w.finds != "food":
+				line = "Out looking for herbs." if w.finds == "herbs" else "Out looking for loose stones."
 			else:
 				line = _variant(OUT_LINES.get(w.job, ["Heading out to work."]), v)
 		St.GATHER, St.CRAFT:
@@ -8993,6 +9193,9 @@ func _story(w: Worker, v: int) -> String:
 				line = _variant(["Cutting peat out of the pit.", "Slicing dark peat into blocks."], v)
 			elif w.job == Job.DIGGER and _yield(w)[1] == "ore":
 				line = _variant(["Cutting bog ore out of the pit.", "Prising rust-red lumps from the bog."], v)
+			elif w.job == Job.GATHERER and w.finds != "food":
+				line = _variant(["Picking herbs, root and all.", "Sniffing at a herb before it goes in the basket."] if w.finds == "herbs" \
+					else ["Prising a stone out of the ground.", "Picking up loose stones."], v)
 			else:
 				line = _variant(WORK_LINES.get(w.job, ["Hard at work."]), v)
 		St.PICK:

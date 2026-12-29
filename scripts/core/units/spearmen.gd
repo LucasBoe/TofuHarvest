@@ -2521,7 +2521,7 @@ func _way_up(s: Spearman) -> PackedVector3Array:
 ## Arrived at the foot of his rock: up he goes (false: not there, no room).
 func _start_climb(s: Spearman) -> bool:
 	var up := _way_up(s)
-	if up.is_empty() or s.pos.distance_to(_ground(up[0])) > LEAVE:
+	if up.is_empty() or (s.charge as HUGE_ROCK).taken or s.pos.distance_to(_ground(up[0])) > LEAVE:
 		return false
 	s.way = PackedVector3Array([s.sprite.position])
 	s.way.append_array(up)
@@ -2540,7 +2540,7 @@ func _start_climb(s: Spearman) -> bool:
 ## anywhere; true while he climbs (he does nothing else then).
 func _climb(s: Spearman, delta: float, cam: Camera3D) -> bool:
 	var down := s.leaving or s.charge != s.perch
-	var hangs := s.perch.inside or ropes.hold(s, s.way)
+	var hangs := s.perch.inside or s.perch.ladder or ropes.hold(s, s.way)
 	if not down and s.way_at >= s.way_len:
 		s.sprite.visible = true
 		return false
@@ -2565,7 +2565,7 @@ func _climb(s: Spearman, delta: float, cam: Camera3D) -> bool:
 	if s.perch.inside:
 		_face(s, _ground(at - s.way_pos))
 	s.way_pos = at
-	var clear := CLIMB_CLEAR if s.way_at < s.way_len else TOP_CLEAR
+	var clear := CLIMB_CLEAR if s.way_at < s.way_len and not s.perch.ladder else TOP_CLEAR
 	s.sprite.position = at + Vector3.UP * 0.03 + (cam.global_basis.z * clear if cam else Vector3.ZERO)
 	s.moving = true
 	return true
@@ -3011,7 +3011,7 @@ func _lie(s: Spearman, delta: float) -> void:
 		s.tend_in = 0.4
 		_find_tenders(s)
 	if s.mending:
-		s.health += DOWN_REGEN * delta
+		s.health += s.folk.with_herbs(DOWN_REGEN * delta) if is_instance_valid(s.folk) and s.folk.healer_near(s.pos) else DOWN_REGEN * delta
 	elif not s.tenders.is_empty():
 		s.health += s.max_health * UP_AT / TEND_SECS * delta
 	if s.health >= s.max_health * UP_AT:
@@ -3208,7 +3208,11 @@ func _heal(s: Spearman, delta: float) -> void:
 		return
 	if s.health < s.max_health:
 		var warm := gen.cells[gen.cell_at(s.pos)].heat != FireHeat.Level.COLD
-		s.health = minf(s.max_health, s.health + delta * (REGEN_WARM if warm else REGEN))
+		var step := delta * (REGEN_WARM if warm else REGEN)
+		# (By a healer's hut: with herbs, a fire near or not.)
+		if is_instance_valid(s.folk) and s.folk.healer_near(s.pos):
+			step = s.folk.with_herbs(delta * REGEN_WARM)
+		s.health = minf(s.max_health, s.health + step)
 
 
 func _update_bar(s: Spearman, cam: Camera3D) -> void:

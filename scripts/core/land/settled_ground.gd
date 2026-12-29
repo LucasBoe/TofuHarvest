@@ -247,8 +247,8 @@ func _find_plants(blocks: Array) -> void:
 				continue
 			var span := GRASS
 			if not grass:
-				# Not the trees (wood), the mushrooms (food), the big boulders.
-				if mm.get_meta("kind", "") == "mushroom" or map._fader.watched.has(mm) \
+				# Not the trees (wood), the mushrooms (food), the herbs, the big boulders.
+				if String(mm.get_meta("kind", "")) in ["mushroom", "herb"] or map._fader.watched.has(mm) \
 						or InstanceFader.height_of(mm, i) > InstanceFader.TALL:
 					continue
 				span = BUSHES if _is_bush(mm) else LITTER

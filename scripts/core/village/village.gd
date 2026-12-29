@@ -2924,11 +2924,11 @@ func _yard_dims(sc: float) -> PackedFloat64Array:
 ## piers over open water, most of the slip wet, the back of its bank dry and
 ## in the build area, clear of everything placed; -1 if it does not fit.
 func _fits_yard(c: Cell, area: PackedVector2Array, p: Vector2, sc: float, yaw: float,
-		placed: Array, dims: PackedFloat64Array) -> float:
+		placed: Array, dims: PackedFloat64Array, dug := true) -> float:
 	var fwd := _turned(Vector2(0, 1), yaw)
 	var side := _turned(Vector2(1, 0), yaw)
-	if not _deep(p + fwd * (dims[3] + 0.15 * sc)):
-		return -1.0
+	if not _roomy(p + fwd * (dims[3] + 0.15 * sc), -fwd):
+		return _fits_dug_yard(c, area, p, sc, yaw, placed, dims) if dug else -1.0
 	# The bank's back on dry land, its middle in the build area (the yard is
 	# about a cell wide: its ends may reach past the area, like the fishers
 	# hut's pier).
@@ -2954,6 +2954,88 @@ func _fits_yard(c: Cell, area: PackedVector2Array, p: Vector2, sc: float, yaw: f
 		if not Geometry2D.intersect_polygons(rear, h).is_empty():
 			return -1.0
 	return (wet + deep) / 9.0
+
+
+## Open water from `p` on along `dir`, YARD_ROOM far: a lake or a wide river.
+func _roomy(p: Vector2, dir: Vector2) -> bool:
+	for i in 8:
+		if not _deep(p + dir * (YARD_ROOM * i / 7.0)):
+			return false
+	return true
+
+
+## Free water a yard standing out in it leaves before its piers (m); with
+## less, it stands back on the bank and has its slip dug (the user, 2026-12-29:
+## yards on small rivers reached across them).
+const YARD_ROOM := 7.0
+## Such a yard's front: this far (m) from the river at best - its channel is
+## where the boats turn - and at most; its floor over the water at most, and
+## how much higher the ground it is cut into may be.
+const YARD_BACK := 1.4
+const YARD_BACK_MAX := 2.8
+const YARD_OVER := 0.75
+const YARD_CUT := 2.2
+
+
+## The same for a yard on a small river's bank: all of it on dry, fairly level
+## land, the river close before its front.
+func _fits_dug_yard(c: Cell, area: PackedVector2Array, p: Vector2, sc: float, yaw: float,
+		placed: Array, dims: PackedFloat64Array) -> float:
+	var fwd := _turned(Vector2(0, 1), yaw)
+	var side := _turned(Vector2(1, 0), yaw)
+	var front := p + fwd * dims[3]
+	if _wet(front) or not _deep(front - fwd * (YARD_BACK_MAX + 0.9)) and not _deep(front - fwd * (YARD_BACK + 0.9)):
+		return -1.0
+	var back := 0.0
+	while back <= YARD_BACK_MAX and not _wet(front - fwd * back):
+		back += 0.4
+	if back > YARD_BACK_MAX:
+		return -1.0
+	var mid := _rect(p + fwd * (dims[1] + dims[2] * 0.25), Vector2(dims[0] * 0.35, dims[2] * 0.5), yaw, 0.0)
+	if not _inside(area, mid):
+		return -1.0
+	var level := river_level(front - fwd * (back + 0.8))
+	var rear := dims[1] + dims[2] * 0.5
+	var high := -INF
+	for i in 3:
+		for j in 4:
+			var q := p + side * (dims[0] * 0.48 * (i - 1)) + fwd * lerpf(dims[3], rear, j / 3.0)
+			if _wet(q):
+				return -1.0
+			var id := gen.cell_at(q)
+			if id < 0 or not gen.cells[id].playable or gen.cells[id].terrain == Cell.Terrain.FIELD \
+					or gen.is_terrace_wall(q):
+				return -1.0
+			high = maxf(high, gen.surface_at(q))
+	if high - level > YARD_CUT:
+		return -1.0
+	var shape := _shape(BOATYARD, p, sc, yaw, 0.35)
+	if not _free_poly(shape, placed):
+		return -1.0
+	for h in c.land_holes:
+		if not Geometry2D.intersect_polygons(shape, h).is_empty():
+			return -1.0
+	return 0.9 - absf(back - YARD_BACK) * 0.25 - maxf(high - level - YARD_OVER, 0.0) * 0.3
+
+
+## Height of the water at p, a river's or the lakes'.
+func river_level(p: Vector2) -> float:
+	return maxf(gen.settings.water_level, gen.water_at(p))
+
+
+## The water a yard at `p` has its slip dug down to (NAN: it stands out over
+## open water, nothing to dig).
+func slip_water(p: Vector2, yaw: float, sc: float) -> float:
+	var dims := _yard_dims(sc)
+	var fwd := _turned(Vector2(0, 1), yaw)
+	var front := p + fwd * dims[3]
+	if _wet(front):
+		return NAN
+	for i in 12:
+		var q := front - fwd * (i * 0.4)
+		if _deep(q):
+			return river_level(q)
+	return NAN
 
 
 ## A shore spot for the boatyard: [position, yaw, footprint with margin] or
@@ -3063,7 +3145,7 @@ func _yard_scan(s: YardScan, deadline: int) -> bool:
 			s.i += 1
 			for k in 24:
 				var yaw := TAU * k / 24.0
-				var score := _fits_yard(s.c, s.area, q, s.sc, yaw, s.near, s.dims)
+				var score := _fits_yard(s.c, s.area, q, s.sc, yaw, s.near, s.dims, s.i % 3 == 0)
 				if score < 0.0:
 					continue
 				score += 0.6 * cos(yaw)
@@ -3129,7 +3211,8 @@ func _yard_height(p: Vector2, yaw: float, sc: float) -> float:
 		for j in 2:
 			var q := p + side * (dims[0] * 0.4 * (i - 1)) + fwd * (dims[1] + dims[2] * (0.4 * j - 0.1))
 			y = maxf(y, gen.surface_at(q))
-	return y
+	var w := slip_water(p, yaw, sc)
+	return y if is_nan(w) else minf(y, w + YARD_OVER) # (cut into the bank)
 
 
 ## The building fits at p: inside the build area, on dry ground, clear of a
@@ -3763,6 +3846,10 @@ func add_site(cell_id: int, b: String, at := Vector3.INF) -> PlacedBuilding:
 	var def: Dictionary = Buildings.DEFS[b]
 	var node := _last_node
 	path = _last_path # e.g. the fishers hut's mirror image
+	if path == BOATYARD:
+		var w := slip_water(p, node.rotation.y, node.basis.get_scale().x)
+		if not is_nan(w):
+			node.set_meta("slip_water", w) # (dug as it is built: YardSlip)
 	var roof := Buildings.roof_material(b)
 	if roof and Buildings.ROOF_SURFACE.has(def.mesh):
 		node.set_surface_override_material(Buildings.ROOF_SURFACE[def.mesh], roof)

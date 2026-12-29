@@ -1042,6 +1042,29 @@ func _gone(s: Site) -> void:
 	sites_changed.emit(s.building.cell_id)
 
 
+## `b` is brought down by men (BuildingDamage): all work at it is off, what lay
+## there for it given back, the goods in it laid down as when it is taken down
+## - and it is gone, nothing of what it was built of left.
+func wreck(b: PlacedBuilding) -> void:
+	drop_upgrade(b)
+	for s: Site in _sites.duplicate():
+		if s.building != b:
+			continue
+		if s.strip:
+			_sites.erase(s) # (its piles are the building itself)
+		else:
+			drop_repair(s)
+	for s: Site in _easing.duplicate():
+		if s.building == b:
+			_easing.erase(s)
+	takedown_begun.emit(b)
+	var at := Vector2(b.node.global_position.x, b.node.global_position.z)
+	_dust_emitter(village, Vector3(at.x, village.gen.surface_at(at) + 0.1, at.y), 0.3, 1.6, 26, 0.75)
+	village.remove_building(b)
+	taken_down.emit(b)
+	sites_changed.emit(b.cell_id)
+
+
 # --- a fire's wood (ForwardFires) --------------------------------------
 
 ## Orders `n` units of `fuel` (wood or peat) carried to standing building `b` (a fire out in the

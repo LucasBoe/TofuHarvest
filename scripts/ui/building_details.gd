@@ -373,8 +373,14 @@ func _spec() -> Array:
 				out.append(["status", "Waiting for %s." % bi.waiting])
 	if _building.def_id == "ox_station" and map.ox_carts != null:
 		map.ox_carts.spec(out, _building)
+	if _building.def_id == "lookout" and map.watch != null:
+		_watch_spec(out)
 	if _building.def_id == "digpit":
 		_dig_spec(out)
+	if _building.def_id == "gatherers" and map.generator.settings.wild_finds:
+		_forage_spec(out)
+	if _building.def_id == "healer":
+		_healer_spec(out)
 	if _building.def_id == "carpenter" and v.archery:
 		_bow_spec(out)
 	if _building.def_id == "forge":
@@ -385,7 +391,7 @@ func _spec() -> Array:
 		out.append(["fold", "residents", "Residents", "%d / %d" % [info.residents, info.beds], info.people])
 	if construction != null and Buildings.UPGRADES.has(_building.def_id):
 		_upgrade_spec(out)
-	if info.job == "" and info.beds == 0 and seats.is_empty():
+	if info.job == "" and info.beds == 0 and seats.is_empty() and _building.def_id != "lookout":
 		out.append(["row", "No workers or beds", "", ""])
 	return out
 
@@ -688,6 +694,50 @@ func _dig_spec(out: Array) -> void:
 		out.append(["status", "The iron here is dug out."])
 	if v.economy.in_play(Economy.PEAT):
 		out.append(["note", "One load in %d is peat." % Villagers.PEAT_EVERY])
+
+
+## A gatherers' hut: what they gather.
+func _forage_spec(out: Array) -> void:
+	var v := map.folk_at(_building)
+	var after := v.forage_of(_building)
+	var opts: Array = []
+	for d: Array in [["food", "Mushrooms", "Food for the store"], ["herbs", "Herbs", "A healer treats the hurt with them"],
+			["stone", "Loose stones", "Without a quarry, till none are left"]]:
+		var why := v.forage_reason(d[0])
+		opts.append([d[0], "forage:" + String(d[0]), after == d[0], why == "", "{%s}%s\n%s." % [d[0], d[1], d[2] if why == "" else why]])
+	out.append(["pick", "Gather:", opts])
+	if v.forage_gone(_building):
+		out.append(["status", "%s: they pick mushrooms." % ("No herbs grown now" if after == "herbs" else "No loose stones left here")])
+
+
+## A healer's hut: who lies in it, and what keeps them from being treated.
+func _healer_spec(out: Array) -> void:
+	var v := map.folk_at(_building)
+	var lying := v.patients(_building).map(func(w: Villagers.Worker) -> Array: return [v.index_of_worker(w), w.name])
+	out.append(["fold", "patients", "Patients", "%d / %d" % [lying.size(), Villagers.SICKBEDS], lying])
+	if v.healer_of(_building) == null:
+		out.append(["status", "Nobody is treated without a healer."])
+	elif v.economy.amount("herbs") <= 0:
+		out.append(["warn", "No herbs in store: nobody is treated"])
+	else:
+		out.append(["note", "The hurt come here by themselves. Hurt soldiers heal faster standing near."])
+
+
+## A lookout: who keeps watch up there.
+func _watch_spec(out: Array) -> void:
+	var who: Object = map.watch.keeper(_building)
+	if who == null:
+		out.append(["note", "Sees farther with somebody up there: select anyone and right-click it."])
+		return
+	if who is Villagers.Worker:
+		var w := who as Villagers.Worker
+		out.append(["seat", [w.folk.index_of_worker(w), w.name], "On watch", "Keeps watch by day, sleeps at home."])
+	elif who is Spearmen.Spearman:
+		out.append(["seat", [who, (who as Spearmen.Spearman).name], "On watch", ""])
+	else:
+		out.append(["row", "On watch", "You", ""])
+	out.append(["status", "Sees farther now." if map.watch.manned(_building) else "Nobody up there right now."])
+	out.append(["action", "", "Call down", "", true, "watch_off"])
 
 
 ## A forge: what it makes and what the smith is at.
@@ -1545,6 +1595,16 @@ func _seat_action(what: String) -> void:
 	if what.begins_with("dig:"):
 		map.folk_at(_building).set_dig(_building, what.trim_prefix("dig:"))
 		_shown = [] # (the picked one shows at once)
+		_timer = 0.0
+		return
+	if what.begins_with("forage:"):
+		map.folk_at(_building).set_forage(_building, what.trim_prefix("forage:"))
+		_shown = []
+		_timer = 0.0
+		return
+	if what == "watch_off":
+		map.watch.clear(_building)
+		_shown = []
 		_timer = 0.0
 		return
 	if what == "ox:trips":

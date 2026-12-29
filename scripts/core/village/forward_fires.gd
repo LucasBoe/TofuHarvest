@@ -123,8 +123,9 @@ func _process(delta: float) -> void:
 	if hours > MAX_STEP:
 		hours = 0.0
 	var night := night_at(t)
-	for f in fires:
-		if not is_instance_valid(f.building.node):
+	for f: Fire in fires.duplicate():
+		if not is_instance_valid(f.building.node) or not map.village().buildings.has(f.building):
+			_gone(f)
 			continue
 		f.flame.night = dn.night
 		if night:
@@ -187,6 +188,15 @@ func _add(b: PlacedBuilding) -> void:
 	f.flame.build(Vector3(f.at.x, map.generator.surface_at(f.at), f.at.y), SIZE, hash(f.at), map.generator)
 	fires.append(f)
 	_known[b] = f
+
+
+## Its campfire was broken up: no flame, no light.
+func _gone(f: Fire) -> void:
+	_light(f, false)
+	fires.erase(f)
+	_known.erase(f.building)
+	if is_instance_valid(f.flame):
+		f.flame.queue_free()
 
 
 ## Its light on or off: its cell lit while any fire in it burns.

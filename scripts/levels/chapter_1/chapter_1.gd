@@ -502,12 +502,20 @@ func _level_ready() -> void:
 		story.name = "Story"
 		add_child(story)
 		story.setup(self)
+	defeat = DEFEAT.new()
+	defeat.name = "Defeat"
+	add_child(defeat)
+	defeat.setup(self)
 	_trainers()
 	_ox_carts()
 	var towers: Node = load("res://scripts/core/village/stone_towers.gd").new()
 	towers.name = "StoneTowers"
 	map.add_child(towers)
 	towers.setup(map)
+	map.watch = load("res://scripts/core/village/lookouts.gd").new()
+	map.watch.name = "Lookouts"
+	map.add_child(map.watch)
+	map.watch.setup(map, player, towers)
 	# Out of view, the lord's pin on the edge of the screen, with Space.
 	var marker := FocusMarker.new()
 	if story:
@@ -1748,7 +1756,7 @@ func _setup_fog_of_war(off: bool) -> void:
 			if is_instance_valid(b.node):
 				var bp := b.node.global_position
 				if b.def_id == "lookout" and not (map.damage != null and map.damage.broken(b)):
-					s[b] = Vector4(bp.x, bp.z, FogOfWar.SIGHT_LOOKOUT, 1.0)
+					s[b] = Vector4(bp.x, bp.z, FogOfWar.SIGHT_MANNED if map.watch and map.watch.manned(b) else FogOfWar.SIGHT_LOOKOUT, 1.0)
 				else:
 					s[b] = Vector3(bp.x, bp.z, FogOfWar.SIGHT_BUILDING)
 		return s
@@ -1970,6 +1978,16 @@ func _closest_town() -> void:
 ## A stand-in until the story says how: the lord rides up to one's middle,
 ## this close, and it is his. (Or the console's `join`, --join=all.)
 const JOIN_NEAR := 9.0
+
+const DEFEAT := preload("res://scripts/levels/chapter_1/defeat.gd")
+## The free game's end, once nobody is left.
+var defeat: Node
+
+
+## Nobody left is the end here: in free play, with no place still to join
+## (its people would be new ones).
+func can_lose() -> bool:
+	return story == null and map.village().places.all(func(p: Dictionary) -> bool: return p.joined)
 
 
 func _arrive() -> void:

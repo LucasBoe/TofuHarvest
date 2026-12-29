@@ -211,6 +211,9 @@ enum CliffTexture { CLASSIC, FISSURED, LAYERED, WEATHERED, LAYERED_WEATHERED, MO
 @export_range(0, 30) var stinger_raid: int = 0
 
 @export_group("Vegetation")
+## Gatherers can be sent for herbs and loose stones too (the user,
+## 2026-12-29): herbs grow in the meadows and at the forests' edges.
+@export var wild_finds: bool = false
 ## Share of the land covered by forest.
 @export_range(0.0, 1.0, 0.01) var forest_amount: float = 0.46
 ## Share of the meadows bordering dark forest that become lush forest.
