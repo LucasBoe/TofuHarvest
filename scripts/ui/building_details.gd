@@ -40,6 +40,9 @@ const FOLD_OPEN := ["#####", ".###.", "..#.."]
 const GO_TO := ["..#..", "...#.", "#####", "...#.", "..#.."]
 const LOCATE := ["....#....", "..#####..", ".#..#..#.", ".#.....#.", "###.#.###", ".#.....#.", ".#..#..#.", "..#####..", "....#...."]
 
+## The arrow on an upgrade's button.
+const UPGRADE := ["....#....", "...###...", "..#####..", ".#######.", "...###...", "...###...", "...###..."]
+
 ## The pickaxe that has a building taken down, and in the colours of its
 ## states: can be, asked "sure?", can't be.
 const PICK := [
@@ -399,7 +402,7 @@ func _site_spec(out: Array, site: Dictionary) -> void:
 		else site.get("upgrade", Buildings.PLACEABLE.get(_building.def_id, {})).get("cost", {})
 	if not need.is_empty() and int(site.delivered) < int(site.total):
 		out.append(["needs", "Needs", _have(need, site.todo), need])
-	out.append(["row", "Mended" if mends else (String(site.upgrade.name) if site.has("upgrade") else "Building"), "%d / %d" % [site.built, site.total], "", ""])
+	out.append(["row", "Mended" if mends else ("Building " + String(site.upgrade.name) if site.has("upgrade") else "Building"), "%d / %d" % [site.built, site.total], "", ""])
 	if int(site.get("trees", 0)) > 0:
 		var t := int(site.trees)
 		out.append(["status", "%d %s to fell before building starts." % [t, "tree" if t == 1 else "trees"]])
@@ -431,19 +434,20 @@ func _upgrade_spec(out: Array) -> void:
 	var id := _building.def_id
 	var up: Dictionary = Buildings.UPGRADES[id]
 	var by := Buildings.upgrader_of(id)
-	var who := Buildings.craft_name(by).to_lower()
-	var tip := "Makes battle-axes for axemen, but no more tools."
+	var tip := "{battle_axes}Makes battle-axes for axemen.\n{tools}Can still make tools."
 	if up.has("to"):
-		tip = "%d beds instead of %d.\nSpecialists move in first." % [Villagers.BEDS[up.to], Villagers.BEDS[id]]
+		tip = "{villagers}%d beds instead of %d.\nSpecialists move in first." % [Villagers.BEDS[up.to], Villagers.BEDS[id]]
 	var able := by == Buildings.ANYONE or v.has_master(by)
 	var whole := map.damage.hurt(_building) <= 0.0
-	out.append(["action", up.name, "Upgrade", "%s\nThe %s builds it where this stands." % [tip, who], able and whole, "upgrade"])
+	# (The name on the button: beside a plain "Upgrade" it read as a fact about
+	# the hut; the user, 2026-12-27.)
+	out.append(["action", "", "Upgrade to " + String(up.name), tip, able and whole, "upgrade"])
 	var have := {}
 	for r: String in up.cost:
 		have[r] = mini(storage.available(r) if storage else 0, int(up.cost[r]))
 	out.append(["needs", "Needs", have, up.cost])
 	if not able:
-		out.append(["warn", "Needs a " + who])
+		out.append(["warn", "Needs a " + Buildings.craft_name(by).to_lower()])
 	elif not whole:
 		out.append(["status", "Mended first."])
 
@@ -1066,6 +1070,8 @@ func _add_action(label: String, text: String, tip: String, enabled: bool, what: 
 		b.panel = self # (as wide as the panel: the tip beside it, not over it)
 		b.theme_type_variation = ""
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if what == "upgrade": # (the user, 2026-12-28)
+			b.icon = _pix(UPGRADE, UIPalette.GOLD)
 		row.add_child(b)
 	_rows.add_child(row)
 
