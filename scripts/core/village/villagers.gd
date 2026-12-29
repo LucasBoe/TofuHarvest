@@ -4093,8 +4093,8 @@ const TOOL_COST := {"ore": 1, Economy.PEAT: 1}
 const FORGE_WORK := 9.0
 const TOOL_CAP := 10
 ## What a forge makes: tools; upgraded to a weapon smithy (arm_forge, the
-## user, 2026-12-27; where there are axemen, `archery`) battle-axes and no more
-## tools. Tools take peat for the heat (a pit digging ore yields two of it to
+## user, 2026-12-27; where there are axemen, `archery`) battle-axes or, picked
+## in its panel (set_forge), still tools (the user, 2026-12-28). Tools take peat for the heat (a pit digging ore yields two of it to
 ## one peat), battle-axes coal - peat on a map without coal (forge_good). `cap`: the store
 ## holds that many, then the smith rests; 0: no end (the user, 2026-12-22).
 const FORGE_GOODS := {
@@ -4130,7 +4130,16 @@ func _forge(b: PlacedBuilding) -> Dictionary:
 
 ## The FORGE_GOODS good forge `b` is to make.
 func forge_of(b: PlacedBuilding) -> String:
-	return "battle_axes" if b != null and b.upgrade != "" else ToolWear.RES
+	if b == null or b.upgrade == "":
+		return ToolWear.RES
+	return String(_forge(b).get("makes", "battle_axes"))
+
+
+## Weapon smithy `b` makes `item` (a FORGE_GOODS good) from now on: what is
+## begun on the anvil is finished first, what lies there taken to the store.
+func set_forge(b: PlacedBuilding, item: String) -> void:
+	if b != null and b.def_id == "forge" and b.upgrade != "" and FORGE_GOODS.has(item):
+		_forge(b)["makes"] = item
 
 
 ## Forge `b` is a weapon smithy now: another model, its fire under the taller

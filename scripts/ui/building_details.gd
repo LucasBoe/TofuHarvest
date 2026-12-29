@@ -691,12 +691,15 @@ func _forge_spec(out: Array, seats: Dictionary) -> void:
 	var v := map.folk_at(_building)
 	var fi := v.forge_info(_building)
 	var good: Dictionary = v.forge_good(fi.makes)
-	var cost := PackedStringArray()
-	for r: String in good.cost:
-		cost.append("%d %s" % [int(good.cost[r]), "bog ore" if r == "ore" else Economy.good_name(r)])
-	out.append(["row", "Makes", String(good.many).capitalize(), String(fi.makes), "One takes %s." % " and ".join(cost)])
+	if _building.upgrade != "":
+		var opts: Array = []
+		for item: String in ["battle_axes", ToolWear.RES]:
+			opts.append([item, "forge:" + item, fi.makes == item, true, "{%s}%s\n" % [item, GoodTip.title(item)] + _takes(v.forge_good(item).cost)])
+		out.append(["pick", "Makes:", opts])
+	else:
+		out.append(["row", "Makes", GoodTip.title(fi.makes), String(fi.makes), _takes(good.cost)])
 	if bool(fi.making) or float(fi.progress) > 0.0:
-		out.append(["status", "Making %s." % Villagers.FORGE_GOODS[fi.item].one])
+		out.append(["status", ("Making %s." if fi.item == fi.makes else "Finishing %s first.") % Villagers.FORGE_GOODS[fi.item].one])
 	elif bool(fi.smith) or seats.is_empty() or not (seats.master as Array).is_empty():
 		match String(fi.waiting):
 			"full":
@@ -707,6 +710,14 @@ func _forge_spec(out: Array, seats: Dictionary) -> void:
 				out.append(["status", "Waiting for peat: every bog pit digs some."])
 			"coal":
 				out.append(["status", "Waiting for coal: a charburner makes it."])
+
+
+## What one of a good takes, for a tooltip: a line each, with its icon.
+static func _takes(cost: Dictionary) -> String:
+	var lines := PackedStringArray(["One takes"])
+	for r: String in cost:
+		lines.append("{%s}%d %s" % [r, int(cost[r]), GoodTip.title(r).to_lower()])
+	return "\n".join(lines)
 
 
 ## A coal clamp: how far its burn is, and what it waits for.
@@ -1514,7 +1525,7 @@ func train_rect(arm: String) -> Rect2:
 
 ## A row button pressed: take on an apprentice ("queue") or call off the
 ## one coming ("cancel"); what a bog pit digs ("dig:"), a
-## workshop makes ("bench:"); an upgrade ("upgrade", "upgrade_off"); put a site first ("first"); the ox
+## workshop or a weapon smithy makes ("bench:", "forge:"); an upgrade ("upgrade", "upgrade_off"); put a site first ("first"); the ox
 ## cart's trips ("ox:"); a level's own ("more:"). The rows show it next
 ## frame (rebuilding them now would pull the pressed button out from under
 ## its own click).
@@ -1543,6 +1554,11 @@ func _seat_action(what: String) -> void:
 		else:
 			construction.drop_upgrade(_building)
 		_shown = []
+		_timer = 0.0
+		return
+	if what.begins_with("forge:"):
+		map.folk_at(_building).set_forge(_building, what.trim_prefix("forge:"))
+		_shown = [] # (the picked one shows at once)
 		_timer = 0.0
 		return
 	if what.begins_with("bench:"):
