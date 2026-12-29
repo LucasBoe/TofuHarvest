@@ -17,7 +17,7 @@ extends Node3D
 ## stacks on the ground.
 
 ## Units a storage holds.
-const CAPACITY := 30
+const CAPACITY := 100
 ## Units one villager carries per haul from a loose pile into a storage.
 const HAUL_LOAD := 2
 const ICON := "res://sprites/icons/icon_%s.png"
@@ -25,6 +25,8 @@ const ICON_FILE := {"reed": "grain"}
 ## Units per icon, and the most icons one stack shows (loose piles grow more
 ## stacks instead).
 const PER_ICON := 4
+## The same on a storage's deck, which holds far more than a pile.
+const PER_DECK_ICON := 12
 const MAX_STACK := 4
 ## Pixels each icon sits above the one below it, and the sideways nudge of
 ## each layer (so a stack reads as a pile, not a column).
@@ -122,6 +124,20 @@ func building_added(b: PlacedBuilding) -> void:
 	if Buildings.is_storage(b.def_id):
 		_held[b] = {}
 		_dirty = true
+
+
+## Storage `b` is cleared out (it is taken down): what it holds lies loose
+## by its door, and it is no storage any more. Nothing else has any there.
+func clear_out(b: PlacedBuilding) -> void:
+	if not _held.has(b):
+		return
+	var held: Dictionary = _held[b]
+	_held.erase(b)
+	_incoming.erase(b)
+	for r: String in held:
+		if int(held[r]) > 0:
+			drop_loose(r, int(held[r]), door(b))
+	_dirty = true
 
 
 ## From the day / night cycle (0 day .. 1 night).
@@ -355,7 +371,7 @@ func lift_item(b: PlacedBuilding, res: String) -> Sprite3D:
 	var position_on_deck: Vector3 = (b.node as MeshInstance3D).mesh.get_meta("food_landing") if b.def_id == "food_storage" else _slots(held.size(), deck)[k]
 	s.position = _rest_transform(b) * position_on_deck
 	# Up the (billboard) stack to its top layer, nudged as it is.
-	var top := clampi(ceili(float(held[res]) / PER_ICON), 1, MAX_STACK) - 1
+	var top := clampi(ceili(float(held[res]) / PER_DECK_ICON), 1, MAX_STACK) - 1
 	var cam := get_viewport().get_camera_3d()
 	if cam:
 		var px := CameraController.SPRITE_PIXEL
@@ -669,7 +685,7 @@ func _refresh() -> void:
 			slots = PackedVector3Array([(b.node as MeshInstance3D).mesh.get_meta("food_landing", Vector3(0, deck.y, deck.z * 0.4))])
 		var k := 0
 		for r: String in held:
-			var n := clampi(ceili(float(held[r]) / PER_ICON), 1, MAX_STACK)
+			var n := clampi(ceili(float(held[r]) / PER_DECK_ICON), 1, MAX_STACK)
 			_place_stack(used, r, n, xf * slots[k])
 			used += 1
 			k += 1

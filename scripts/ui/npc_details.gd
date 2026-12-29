@@ -63,6 +63,11 @@ func _ready() -> void:
 	visible = false
 
 
+## A row more at the panel's foot (BuildBar.attach's Build button).
+func add_row(row: Control) -> void:
+	get_child(0).add_child(row)
+
+
 func show_worker(index: int) -> void:
 	_index = index
 	visible = index >= 0

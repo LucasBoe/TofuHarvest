@@ -24,8 +24,8 @@ extends Node
 ##   3. The forge (goal FORGE_KEY): the morning after they came Ulf asks for
 ##      one. A Bog Pit for mud (the forge takes 10, the village starts with
 ##      8; none while the store has the mud: then the pit comes after the
-##      forge, for the ore), the forge itself (the ring's buttons for both framed in gold:
-##      ZoneRing.highlight); then the pit switched to bog ore (its panel's
+##      forge, for the ore), the forge itself (the bar's buttons for both framed in gold:
+##      BuildBar.highlight); then the pit switched to bog ore (its panel's
 ##      choice: a click lesson the first time, ORE_LESSON) and the first tool
 ##      forged. Ulf shouts as the forge burns and again at the first tool:
 ##      the tool shortage is over.
@@ -35,7 +35,7 @@ extends Node
 ##      night. The view goes over to its smoke trail, labelled (CAMP_KEY,
 ##      until the camp falls quiet); camp_known: the attack (Assault) begins.
 ## The beats wait for one another through LevelTalk.take_floor; the quests'
-## goals, hints and the ring's gold frames are each their own (owner keys).
+## goals, hints and the bar's gold frames are each their own (owner keys).
 
 const EVERY := 0.25
 
@@ -96,8 +96,8 @@ const KIN_GOAL := "Bring %s home"
 const KIN_RIDE := "Ride to the reed folk"
 const KIN_BEDS := "Free beds %d/%d"
 const KIN_LEAD := "Lead them home"
-const KIN_HINT := "A hut has 6 beds: [LMB] a free peg"
-const KIN_REED_HINT := "The hut needs reed: [LMB] a Reedcamp by the water"
+const KIN_HINT := "A hut has 6 beds: [LMB] anyone [SEP] [KEY:B] Hut [SEP] [LMB] a free peg"
+const KIN_REED_HINT := "The hut needs reed: [LMB] the carpenter [SEP] [KEY:B] Reedcamp [SEP] [LMB] a peg by the water"
 const KIN_WAIT_HINT := "[RMB] Wait for them: they follow on foot"
 const KIN_OFF := 3.5
 const KIN_TURN := -1.2
@@ -120,9 +120,9 @@ const MUD_STEP := "Mud for the forge %d/%d"
 const FORGE_STEP := "The forge"
 const ORE_STEP := "The pit digs bog ore"
 const TOOL_STEP := "A tool forged"
-const PIT_HINT := "[LMB] A peg in the swamp: a Bog Pit"
-const PIT_ORE_HINT := "[LMB] A peg by the red water: a Bog Pit"
-const FORGE_HINT := "[LMB] A free peg: the forge"
+const PIT_HINT := "[LMB] The carpenter [SEP] [KEY:B] Bog Pit [SEP] [LMB] a peg in the swamp"
+const PIT_ORE_HINT := "[LMB] The carpenter [SEP] [KEY:B] Bog Pit [SEP] [LMB] a peg by the red water"
+const FORGE_HINT := "[LMB] The smith [SEP] [KEY:B] Forge [SEP] [LMB] a free peg"
 const MUD_HINT := "[LMB] The Bog Pit · then: Mud"
 const ORE_HINT := "[LMB] The Bog Pit · then: Bog ore"
 const ORE_LESSON := "bog_ore"
@@ -133,15 +133,21 @@ const FORGE_GAP := 45.0
 const TOOLS_PLENTY: int = Economy.START[ToolWear.RES]
 const PIT_LIFT := 1.5
 
-## The scout: SCOUT_DAYS days after they came at the latest. The view over
-## at the camp for LOOK s (its site LOOK_LOW below the middle: room for
-## the smoke), its label CAMP_LIFT m over the yard's fire.
+## The scout: SCOUT_DAYS days after they came at the latest. The view goes
+## over to the camp as its smoke is spoken of, and rests there LOOK s (real
+## time) past the line: its site LOOK_LOW below the middle - room for the
+## smoke - drawn back to LOOK_ZOOM m of view if it was closer. Its label
+## CAMP_LIFT m over the yard's fire.
 const SCOUT_DAYS := 2
 const CAMP_KEY := "outlaw_camp"
 const CAMP_LABEL := "Outlaws' camp"
 const CAMP_LIFT := 9.0
 const LOOK := 3.5
-const LOOK_LOW := 0.15
+const LOOK_LOW := 0.3
+const LOOK_ZOOM := 36.0
+## The land this far round the camp (m) is known from then on, dim
+## (FogOfWar.learn).
+const CAMP_KNOWN := 20.0
 
 var story: RoadHome
 ## The outlaws' camp is known (the scout told): the attack (Assault) begins.
@@ -176,6 +182,10 @@ var _wants := {}
 var _way := PackedVector3Array()
 var _way_from := Vector2.INF
 var _way_to := Vector2.INF
+## Before the look at the camp: the edge scroll, the zoom; the look's zoom.
+var _edge := true
+var _zoom_was := 0.0
+var _zoom_look := 0.0
 
 
 func setup(p_story: RoadHome) -> void:
@@ -190,9 +200,14 @@ func setup(p_story: RoadHome) -> void:
 
 
 ## The quest (a coroutine of its own: RoadHome starts it and goes on).
+## Dev, --beat=errand --scout: the scout's word at once (Harl and Odo say it).
 func run() -> void:
 	var sm := story.smiths
 	if sm == null or sm.group == null:
+		return
+	if story.level.args.has("scout"): # (dev)
+		forge_burns = true
+		await _scout()
 		return
 	while story.train_men == null or not story.train_men.first_men():
 		await _tick()
@@ -684,7 +699,7 @@ func _forge_word() -> void:
 ## How the forge stands: pit (a standing bog pit, one digging ore first),
 ## pit_site, forge, forge_site, mud (for it, counted to its need), ore (a
 ## pit digs it), ore_now (the forge stands: switch the pit), lines (the
-## goal's), wanted (the ring's gold frames), hint, done.
+## goal's), wanted (the bar's gold frames), hint, done.
 func _forge_state() -> Dictionary:
 	var vg := story.map.villagers()
 	var c := story.level.construction
@@ -854,6 +869,7 @@ func _scout() -> void:
 	var keeper := w != null and who == RoadHome.KEEPER.name
 	if keeper:
 		await talk.say(w, "My lord. Look.")
+		_look_over()
 		await talk.say(w, "Smoke over the bog.")
 		await talk.say(w, "Past the smiths' place.")
 	elif w:
@@ -862,13 +878,13 @@ func _scout() -> void:
 		await talk.say(w, "To an old fort in the bog.")
 		await talk.say(w, "Past our place.")
 		await talk.say(w, "Their fires burn all night.")
+		_look_over()
 		await talk.say(w, "Look. Their smoke.")
 	else:
+		_look_over()
 		await story._say(0, "Look, my lord. Smoke.")
 		await story._say(1, "Over the swamp. Past the smiths.")
-	talk.end()
 	await _look()
-	await talk.take_floor()
 	if keeper:
 		await talk.say(w, "That's where they hide.")
 		story._let_go(who)
@@ -894,21 +910,51 @@ func _scout_teller(tried: Array[String]) -> String:
 	return ""
 
 
-## The view goes over to the camp for LOOK s (its smoke and its label in
-## view; the controls stay on - a pan by hand ends it), and back.
-func _look() -> void:
+## The view goes over to the camp (its smoke and its label in view), and
+## stays there while the talk goes on, until _look ends. Panning by hand lets
+## go of it; a mouse resting at the screen's edge doesn't.
+func _look_over() -> void:
 	var c := story.camp
 	if c == null:
 		return
 	_show_camp()
+	var fog := story.map.fog_of_war()
+	if fog:
+		fog.learn(c.site, CAMP_KNOWN)
+	story.prompts.in_talk.append(CAMP_KEY)
 	var rig := story.level.rig
-	var secs := LOOK * (0.3 if story.talk.auto else 1.0)
-	var t := 0.0
-	while t < secs and not rig.panned_off():
-		rig.frame(c.site, LOOK_LOW)
-		await get_tree().process_frame
-		t += get_process_delta_time()
-	rig.unframe()
+	story.talk.look_at = c.site
+	story.talk.look_low = LOOK_LOW
+	_edge = rig.edge_scroll
+	rig.edge_scroll = false
+	_zoom_was = rig.target_zoom
+	if _zoom_was < LOOK_ZOOM:
+		rig.zoom_to(LOOK_ZOOM)
+	_zoom_look = rig.target_zoom
+
+
+## The view rests on the camp LOOK s more (the bubble closed), then goes
+## back. With nobody there to speak of it there is no talk: the view alone.
+func _look() -> void:
+	if story.camp == null:
+		return
+	var talk := story.talk
+	var rig := story.level.rig
+	if talk.active:
+		await talk.pause(LOOK)
+	else:
+		LevelTalk.hold_speed(self, true)
+		var until := PauseMenu.play_time() + LOOK * (0.3 if talk.auto else 1.0)
+		while PauseMenu.play_time() < until and not rig.panned_off():
+			rig.frame(story.camp.site, LOOK_LOW)
+			await get_tree().process_frame
+		rig.unframe()
+		LevelTalk.hold_speed(self, false)
+	talk.look_at = Vector2.INF
+	story.prompts.in_talk.erase(CAMP_KEY)
+	rig.edge_scroll = _edge
+	if is_equal_approx(rig.target_zoom, _zoom_look): # (not zoomed by hand meanwhile)
+		rig.zoom_to(_zoom_was)
 
 
 ## The camp's label over its yard fire (CAMP_KEY), until it falls quiet.
@@ -946,8 +992,8 @@ func _hint(owner: String, text: String) -> void:
 		story.hud.hint(text, owner)
 
 
-## The ring's buttons quest `owner` wants framed in gold now (all of this
-## story's quests together: ZoneRing.highlight).
+## The bar's buttons quest `owner` wants framed in gold now (all of this
+## story's quests together: BuildBar.highlight).
 func _want(owner: String, ids: Array) -> void:
 	var now := PackedStringArray(ids)
 	if _wants.get(owner, PackedStringArray()) == now:
@@ -958,9 +1004,9 @@ func _want(owner: String, ids: Array) -> void:
 		for id: String in _wants[o]:
 			if not all.has(id):
 				all.append(id)
-	var ring := (story.level.world_input as MapControls).zone_ring
-	if ring:
-		ring.highlight = all
+	var bar := (story.level.world_input as MapControls).build_bar
+	if bar:
+		bar.highlight = all
 
 
 ## The way's length (m).

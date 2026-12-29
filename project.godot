@@ -10,6 +10,7 @@ config_version=5
 
 [application]
 
+config/version="0.1.0"
 config/name="Tofu Harvest"
 run/main_scene="res://scenes/campaign.tscn"
 config/features=PackedStringArray("4.5", "GL Compatibility")
@@ -17,6 +18,8 @@ config/icon="uid://5a1wr0ve3fad"
 
 [autoload]
 
+DiagnosticsLog="*res://addons/kit/core/diagnostics_log.gd"
+CrashReporting="*res://addons/kit/crash/crash_reporting.gd"
 Console="*res://scripts/ui/dev_console.gd"
 Net="*res://scripts/net/net_session.gd"
 
@@ -32,9 +35,11 @@ window/stretch/aspect="expand"
 [gui]
 
 theme/custom="res://ui/default_theme.tres"
+timers/tooltip_delay_sec=0.2
 
 [rendering]
 
+textures/vram_compression/import_etc2_astc=true
 textures/canvas_textures/default_texture_filter=0
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
@@ -50,3 +55,21 @@ season={
 "type": "vec4",
 "value": Vector4(0, 0, 0, 0)
 }
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/kit/plugin.cfg")
+
+[kit]
+
+channel="dev"
+
+[sentry]
+
+schema_version=5
+options/auto_init=false
+options/attach_log=false
+
+[debug]
+
+settings/gdscript/always_track_call_stacks=true

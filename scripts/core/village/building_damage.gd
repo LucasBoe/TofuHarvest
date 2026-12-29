@@ -52,8 +52,8 @@ const MEND := {
 	"hut": "reed", "gatherers": "reed", "farm": "reed", "carpenter": "reed", "training_camp": "reed",
 	"storage": "reed", "quarry": "reed", "ox_station": "reed", "woodcamp": "reed", "reedcamp": "reed",
 	"digpit": "reed", "fishers": "reed", "boatyard": "reed",
-	"forge": "mud", "food_storage": "mud",
-	"stone_tower": "stone",
+	"forge": "mud", "food_storage": "mud", "charcoal": "mud",
+	"stone_tower": "stone", "town_house": "stone",
 }
 ## Looked at this often (s), by day (as WallWorks).
 const EVERY := 1.5
@@ -203,7 +203,13 @@ func _standing(b: PlacedBuilding) -> bool:
 ## Whether a blow would do anything to `b`.
 func can_strike(b: PlacedBuilding, by_men := false) -> bool:
 	return (on or by_men) and b != null and not b.unbreakable and b.def_id != "fire" and not broken(b) \
-		and is_instance_valid(b.node) and _standing(b) and (by_men or not theirs.has(b))
+		and is_instance_valid(b.node) and _standing(b) and not _coming_down(b) and (by_men or not theirs.has(b))
+
+
+## The lord has `b` taken down: nobody mends or strikes it meanwhile.
+func _coming_down(b: PlacedBuilding) -> bool:
+	var work := land.town_of(b).construction
+	return work != null and work.coming_down(b)
 
 
 ## The nearest building to p a beast can still strike, its walls within
@@ -283,8 +289,8 @@ func _process(delta: float) -> void:
 				work.drop_repair(h.site)
 			_drop_bar(h)
 			_hurt.erase(b)
-		elif theirs.has(b):
-			pass # (their people's to mend)
+		elif theirs.has(b) or _coming_down(b):
+			pass # (their people's to mend; or on its way down)
 		elif day and work and _clock - h.struck_at > HOLD_MENDING:
 			if h.site == null:
 				h.site = work.start_repair(b, units_for(b), _worked_in.bind(b), not h.broken, material_of(b.def_id))
@@ -294,6 +300,13 @@ func _process(delta: float) -> void:
 					work.more_repair(h.site, more)
 				if h.broken:
 					work.hurry(h.site) # (badly damaged since: ahead of the new sites)
+
+
+## `b` is to be taken down: its mending is off (Construction.take_down dropped
+## it) - ordered anew if it is to stay after all.
+func let_go(b: PlacedBuilding) -> void:
+	if _hurt.has(b):
+		(_hurt[b] as Harm).site = null
 
 
 ## A unit was worked into `b`, `left` more to come.
@@ -316,6 +329,20 @@ func _worked_in(left: int, b: PlacedBuilding) -> void:
 		land.folk_at(b).set_broken(b, false)
 	mended.emit(b)
 	changed.emit(b, Vector2.INF)
+
+
+## `b` is built anew (Construction.house_raised): whatever harm it had goes
+## with the old walls.
+func forget(b: PlacedBuilding) -> void:
+	var h: Harm = _hurt.get(b)
+	if h == null:
+		return
+	if h.shake and h.shake.is_valid():
+		h.shake.custom_step(10.0)
+	var work := land.town_of(b).construction
+	if h.site and work:
+		work.drop_repair(h.site)
+	_worked_in(0, b)
 
 
 ## The building as it looks at its share of harm.
@@ -350,6 +377,23 @@ func _show(b: PlacedBuilding, h: Harm) -> void:
 		node.get_parent().add_child(h.parts)
 		node.set_meta("attached_part", h.parts)
 	h.parts.mesh = land.village()._drape(made[1], node.transform)
+
+
+## Building `b` gets model `mesh` (an upgrade, its fixed parts `parts`): at
+## once, or - it looks damaged now - as what it is mended back to.
+func remodel(b: PlacedBuilding, mesh: Mesh, parts: Mesh) -> void:
+	var node := b.node as MeshInstance3D
+	var h: Harm = _hurt.get(b)
+	var part := node.get_meta("attached_part") as MeshInstance3D if node.has_meta("attached_part") else null
+	var draped: Mesh = land.village()._drape(parts, node.transform) if parts != null and part != null else null
+	if h != null and h.stage > 0:
+		h.whole = mesh
+		if draped:
+			h.whole_parts = draped
+		return
+	node.mesh = mesh
+	if draped:
+		part.mesh = draped
 
 
 ## Its bar shows what is left of it (made at the first blow).

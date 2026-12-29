@@ -4,15 +4,16 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://3o5pontml36x"
 path.s3tc="res://.godot/imported/mist_animation_simplified.png-1f7e03a45c6cac358c9fcad02be4c6a3.s3tc.ctex"
+path.etc2="res://.godot/imported/mist_animation_simplified.png-1f7e03a45c6cac358c9fcad02be4c6a3.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 
 [deps]
 
 source_file="res://sprites/fx/mist_animation_simplified.png"
-dest_files=["res://.godot/imported/mist_animation_simplified.png-1f7e03a45c6cac358c9fcad02be4c6a3.s3tc.ctex"]
+dest_files=["res://.godot/imported/mist_animation_simplified.png-1f7e03a45c6cac358c9fcad02be4c6a3.s3tc.ctex", "res://.godot/imported/mist_animation_simplified.png-1f7e03a45c6cac358c9fcad02be4c6a3.etc2.ctex"]
 
 [params]
 

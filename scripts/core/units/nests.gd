@@ -242,6 +242,13 @@ func add(pos: Vector2, cells := PackedInt32Array()) -> Nest:
 	return n
 
 
+## Sets `n` down at `pos` instead (a story wants it there): it feeds the same
+## swamp.
+func move(n: Nest, pos: Vector2) -> void:
+	n.pos = pos
+	n.node.position = Vector3(pos.x, _ground(pos), pos.y)
+
+
 ## Takes `n` off the map at once - no burst, no sound (a story wants no
 ## nest there): its swamp feeds no monsters from now on. Its monsters go
 ## with it (Monsters.nest_destroyed, the caller's: Land wires the signal

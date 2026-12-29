@@ -1,0 +1,59 @@
+# Installed by GodotKit; updating the kit replaces it. Tags and manual runs (`kit build`) export.
+# Tests run on every push, and before an export.
+name: Kit
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: Platforms to export (windows macos linux web, or all)
+        default: all
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.5.0
+          use-dotnet: false
+      - run: "addons/kit/pipeline/kit test"
+        env:
+          GODOT: godot
+
+  export:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the build number is the commit count
+      - uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.5.0
+          use-dotnet: false
+          include-templates: true
+      - uses: actions/cache@v4
+        with:
+          path: ~/.godot-kit
+          key: godot-kit-${{ hashFiles('**/addons/kit/core/engine_templates.gd') }}
+      - run: "addons/kit/pipeline/kit export $PLATFORMS"
+        env:
+          GODOT: godot
+          PLATFORMS: ${{ inputs.platforms || 'all' }}
+          KIT_SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: builds
+          path: "builds/*.zip"
+          compression-level: 0
+          retention-days: 3 # private repositories have little storage

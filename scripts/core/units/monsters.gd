@@ -284,6 +284,13 @@ var _rousing := {}
 var brood := {}
 ## Nests whose guards stay in the hive (nest -> true): a story's own fight.
 var unguarded := {}
+## Nests swarmed by day too (nest -> how many): so many guards, always out
+## round it - a nest to keep away from. They leave whoever stays
+## GUARD_LEASH off alone, as any guards.
+var swarms := {}
+## Where a nest's brood goes first (nest -> map position): the people it is
+## after may be too far off to be noticed from the nest.
+var brood_to := {}
 ## Nests keep guards at all (off: none come out anywhere).
 var guarded := true
 ## Nest -> seconds until it makes up a lost guard (set once its first guards
@@ -1418,6 +1425,8 @@ func _emerge(n: Nests.Nest) -> void:
 	m.nest = n
 	m.defends = n
 	m.cooldown = _rng.randf_range(0.6, 1.5)
+	if brood.has(n) and brood_to.has(n):
+		m.bound = brood_to[n]
 	_climb_out(m, n)
 
 
@@ -1479,11 +1488,12 @@ func _guard_nests(delta: float) -> void:
 		if not n.alive:
 			continue
 		var mine := guards_of(n)
-		if mine.size() >= GUARDS:
+		var many: int = swarms.get(n, GUARDS)
+		if mine.size() >= many:
 			if _regrow.has(n):
 				_regrow[n] = GUARD_REGROW
 		elif not _regrow.has(n):
-			for i in GUARDS - mine.size():
+			for i in many - mine.size():
 				mine.append(_new_guard(n))
 			_regrow[n] = GUARD_REGROW
 		else:
@@ -1494,7 +1504,7 @@ func _guard_nests(delta: float) -> void:
 		if not look or _held(n):
 			continue
 		var called := nests.angry(n) or _near_nest(n, people, GUARD_WAKE)
-		if not (called or _out()):
+		if not (called or swarms.has(n) or _out()):
 			continue
 		for m in mine:
 			if m.state == St.HIDDEN:
@@ -1526,7 +1536,7 @@ func _new_guard(n: Nests.Nest) -> Monster:
 
 ## Nest n keeps its guards in: guards off, or a story's fight there.
 func _held(n: Nests.Nest) -> bool:
-	return not guarded or unguarded.has(n) or brood.has(n)
+	return not guarded or unguarded.has(n) or (brood.has(n) and not swarms.has(n))
 
 
 ## Anyone about within r of nest n?
@@ -1547,7 +1557,7 @@ func _guard_watch(m: Monster, delta: float, people: Dictionary) -> void:
 		m.calm = 0.0
 	else:
 		m.calm += delta
-	if _held(n) or (not _out(m.dawn) and m.calm >= GUARD_CALM):
+	if _held(n) or (not _out(m.dawn) and m.calm >= GUARD_CALM and not swarms.has(n)):
 		_guard_home(m)
 
 
@@ -1583,6 +1593,12 @@ func _guard_target(m: Monster, people: Dictionary) -> Vector2:
 		p = n.pos + Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(GUARD_ORBIT.x, GUARD_ORBIT.y)
 	p = n.pos + (p - n.pos).limit_length(GUARD_LEASH)
 	return _unlit(p, false)
+
+
+## A nest was set down elsewhere (Nests.move): the guards inside go with it.
+func nest_moved(n: Nests.Nest) -> void:
+	for m in guards_of(n):
+		_place(m, n.pos)
 
 
 ## A nest was poked to pieces: its monsters burst - those hiding in its

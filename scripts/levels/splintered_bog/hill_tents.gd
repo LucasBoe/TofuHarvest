@@ -21,6 +21,8 @@ extends Node
 ##
 ## Made by ThreePlaces (set_tents) on Splintered Bog; the Watchtower's alone.
 
+const OLD_TOWER := preload("res://scripts/levels/splintered_bog/old_tower.gd")
+
 ## What a tent stands (a Badgehorn's butt: 0.4), and its shape for the
 ## beasts (half its width, m).
 const STANDS := 3.0
@@ -264,7 +266,7 @@ func _shut_tend(vg: Villagers) -> void:
 			continue
 		var t := tent_of(w)
 		if w.house == tower or (t == null and not _stones.has(w) and not _running.has(w) \
-				and in_tower < int(Villagers.BEDS.clan_hall)):
+				and in_tower < OLD_TOWER.TOWER_BEDS):
 			vg.story_send(i, door, door + Vector2(0, 1), true, false)
 			w.sprite.visible = false
 			w.story_line = "In the old tower."

@@ -40,6 +40,9 @@ const DEFS := {
 	# mesh "res://meshes/buildings/clan_house/clan_house.obj", scale 0.13.)
 	"clan_hall": {"name": "Clan Hall", "mesh": "gen://clan_hall", "roof": [], "props": []},
 	"hut": {"name": "Hut", "mesh": "gen://hut", "variants": 4, "roof": [], "props": []},
+	# What a hut is built up to (UPGRADES), never ordered by itself: its recipe
+	# is TownHouseGen, its size what its ground has room for (Village.house_plan).
+	"town_house": {"name": "Town House", "mesh": "gen://town_house", "roof": [], "props": []},
 	"gatherers": {"name": "Gatherers Hut", "mesh": "gen://gatherers", "roof": [], "props": []},
 	# Mud or bog ore, as the lord picks in its panel (Villagers.set_dig).
 	"digpit": {"name": "Bog Pit", "mesh": "gen://digpit", "roof": [], "props": []},
@@ -55,16 +58,18 @@ const DEFS := {
 	"boatyard": {"name": "Boatyard", "mesh": "gen://boatyard", "roof": [], "props": []},
 	# An ox and its cart bring goods to the player's other places (OxCarts).
 	"ox_station": {"name": "Ox Carriers", "mesh": "gen://ox_station", "roof": [], "props": []},
-	# A small watch tower archers shoot from (StoneTowers; Splintered Bog only).
+	# A small watch tower archers shoot from (StoneTowers).
 	"stone_tower": {"name": "Stone Tower", "mesh": "gen://stone_tower", "roof": [], "props": []},
+	# A platform on stilts: its village sees far from it (Chapter1's fog sources).
+	"lookout": {"name": "Lookout", "mesh": "gen://lookout", "roof": [], "props": []},
 	"campfire": {"name": "Campfire", "mesh": "gen://campfire", "roof": [], "props": []},
 	"bridge": {"name": "Bridge", "mesh": "gen://bridge", "roof": [], "props": []},
 	# The smith's (the smith craft): tools from bog ore and wood. Also the
 	# heart of Chapter I's bog-iron smiths' own place (Village.add_outpost).
 	"forge": {"name": "Forge", "mesh": "gen://forge", "roof": [], "props": []},
-	# Other folks' places only (Village.add_outpost: Chapter I's bog-iron
-	# smiths), not for the lord to order.
-	"charcoal": {"name": "Charcoal Clamp", "mesh": "gen://charcoal", "roof": [], "props": []},
+	# The charburner's: wood smoulders to coal in it (where there is coal,
+	# Villagers.in_play). Also by the smiths' place in Chapter I.
+	"charcoal": {"name": "Coal Clamp", "mesh": "gen://charcoal", "roof": [], "props": []},
 }
 ## Buildings the lord can order (zone ring, Zones), in ring order:
 ## id -> {type: the cell type the cell becomes, needs: terrain tags, any one
@@ -92,6 +97,7 @@ const PLACEABLE := {
 	"quarry": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 8, "reed": 2}},
 	"ox_station": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 10, "reed": 4}},
 	"stone_tower": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"stone": 8, "wood": 6}},
+	"lookout": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 10, "reed": 2}},
 	"storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6}},
 	# Mud-walled, reed-roofed: keeps food cool (the user, 2026-12-21: every map).
 	"food_storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"mud": 4, "reed": 4, "wood": 4}},
@@ -99,12 +105,57 @@ const PLACEABLE := {
 	"carpenter": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 6, "reed": 2}},
 	# A wattle shed over a clay hearth: mostly mud (the bog pit's).
 	"forge": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 6, "mud": 10}},
+	# Turf and earth over a pit, hardly any wood.
+	"charcoal": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"mud": 4, "wood": 4}},
 	"campfire": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6}, "wild": true},
 	# A burned bridge rebuilt (Chapter I: the smiths' road): its site the
 	# timber yard by the bank; once it stands, the bridge is laid over the
 	# river (Land.rebuild_bridge).
 	"bridge": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 8}, "wild": true},
 }
+
+## Who puts a building up (the user, 2026-12-27: "they build their own
+## workplace but masons also build stone buildings, helpers build basics,
+## carpenters the rest", "Boatyard should be carpenter as well"): ANYONE (the helpers, a carpenter too), or a craft
+## (CRAFTS); those not listed: the carpenter.
+const ANYONE := "anyone"
+const BUILT_BY := {
+	"hut": ANYONE, "farm": ANYONE, "gatherers": ANYONE, "woodcamp": ANYONE, "campfire": ANYONE,
+	"quarry": "mason", "stone_tower": "mason", "stone_wall": "mason", "forge": "smith",
+	"charcoal": "charburner",
+}
+## What a standing building can be made into, once, where it stands (the user,
+## 2026-12-27: "building upgrades ... to increase efficiency or to specialize"):
+## building -> {name, cost (as a PLACEABLE's; first guesses), and either
+##   to: another building, built anew in its place - by who builds that one;
+##   mesh: only its model then changes - its own builder does it}.
+## Ordered, brought and built the same way: Construction.start_upgrade; whether
+## `b` can be now: Villagers.can_upgrade.
+## The hut: "I wanna be able to upgrade the hut using stone into a proper
+## town-house similar to the ones in aremol", "you need a carpenter for a
+## townhouse". The forge: "forge only upgrade is weapon smith for now. Tools is
+## the base one".
+const UPGRADES := {
+	"hut": {"name": "Town House", "to": "town_house", "cost": {"stone": 8, "wood": 6, "mud": 2}},
+	"forge": {"name": "Weapon Smithy", "mesh": "forge/1", "cost": {"wood": 8, "mud": 8}},
+}
+## What soldiers ordered to build put up themselves (SoldierBuilders).
+const SOLDIERS_BUILD := ["campfire", "training_camp"]
+
+
+static func builder_of(id: String) -> String:
+	return BUILT_BY.get(id, "carpenter")
+
+
+## Who builds `id`'s upgrade (UPGRADES).
+static func upgrader_of(id: String) -> String:
+	return builder_of(UPGRADES[id].get("to", id))
+
+
+## A house people live in, of their own (not the clan hall's floor).
+static func is_home(id: String) -> bool:
+	return id in ["hut", "town_house"]
+
 
 ## A camp out in the wild (PLACEABLE `wild`).
 static func is_wild(id: String) -> bool:
@@ -114,8 +165,8 @@ static func is_wild(id: String) -> bool:
 ## Crafts (people & professions): trades only a specialist can work. A
 ## specialist unlocks their craft's building - without one it can't be
 ## ordered - and takes it by themselves once it stands; a master there can
-## teach one apprentice at a time. The carpenter is also the only builder:
-## without a carpenter nothing gets built.
+## teach one apprentice at a time. Each builds their own workplace, the
+## carpenter most of the rest (BUILT_BY).
 ## id -> {name: shown in the HUD and panels, building: the workplace it
 ## unlocks (a PLACEABLE id), teach_days: in-game days an apprentice learns
 ## for}. (They are drawn in the clan's tunic and their craft's hat:
@@ -125,6 +176,7 @@ const CRAFTS := {
 	"boatwright": {"name": "Boatwright", "building": "boatyard", "teach_days": 3.0},
 	"mason": {"name": "Mason", "building": "quarry", "teach_days": 3.0},
 	"smith": {"name": "Smith", "building": "forge", "teach_days": 3.0},
+	"charburner": {"name": "Charburner", "building": "charcoal", "teach_days": 2.0},
 }
 
 
@@ -145,7 +197,7 @@ static func craft_name(craft: String) -> String:
 ## that, loose piles hold stock near the clan hall. Water stays at the hall.
 ## Tools too (ToolWear: worn ones are replaced from the nearest), and the
 ## bog ore the smith makes them from. Display order on the storage deck.
-const STORED := ["wood", "planks", "reed", "stone", "turf", "mud", "ore", "tools", "bows", "shields", "battle_axes", "food"]
+const STORED := ["wood", "planks", "reed", "stone", "turf", "mud", "ore", "coal", "tools", "bows", "shields", "battle_axes", "food"]
 ## Storage categories share placement rules but keep their goods separate.
 static func is_storage(id: String) -> bool:
 	return id in ["storage", "food_storage"]
@@ -218,4 +270,4 @@ static func slots(t: int) -> int:
 
 
 static func building_name(id: String) -> String:
-	return DEFS[id].name if DEFS.has(id) else ("Palisade" if id == "palisade" else id)
+	return DEFS[id].name if DEFS.has(id) else String({"palisade": "Palisade", "stone_wall": "Stone Wall"}.get(id, id))

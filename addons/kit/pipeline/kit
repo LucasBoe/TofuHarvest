@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# The kit's pipeline: `addons/kit/pipeline/kit test` `... kit export windows macos` `... kit build windows` (on GitHub) or `... kit update`. GODOT names the editor executable.
+godot="${GODOT:-}"
+[ -n "$godot" ] || godot="$(command -v godot || true)"
+[ -n "$godot" ] || godot="/Applications/Godot.app/Contents/MacOS/Godot"
+command -v "$godot" >/dev/null || { echo "Godot not found: set GODOT to the editor executable." >&2; exit 2; }
+exec "$godot" --headless --no-header --path "$(dirname "$0")/runner" --script run.gd -- "$@"

@@ -4,7 +4,7 @@ extends VBoxContainer
 ## 2026-12-22, on the training camp's cards hidden by theirs), its lines wrapped
 ## at WIDTH. Costs are icons under the text, in red what is short (the user,
 ## 2026-12-23). A control returns SideTip.make(text, panel) from its
-## _make_custom_tooltip; a Label of SideTip.Name has such a tip.
+## _make_custom_tooltip (a line may start with an icon: GoodTip.row_of); a Label of SideTip.Name has such a tip.
 
 const WIDTH := 150.0
 const GAP := 4.0
@@ -20,16 +20,20 @@ class Name extends Label:
 		return SideTip.make(for_text, panel) if panel else null
 
 
+## A button with a tip beside `panel`.
+class Push extends Button:
+	var panel: Control
+
+	func _make_custom_tooltip(for_text: String) -> Object:
+		return SideTip.make(for_text, panel) if panel else null
+
+
 ## `costs`: [[icon, amount, short of it?], ...].
 static func make(for_text: String, panel: Control, costs: Array = []) -> SideTip:
 	var tip := SideTip.new()
 	tip.add_theme_constant_override("separation", 2)
-	var l := Label.new()
-	l.theme_type_variation = "TooltipLabel"
-	l.text = for_text
-	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	l.custom_minimum_size.x = WIDTH
-	tip.add_child(l)
+	for line in for_text.split("\n"):
+		tip.add_child(GoodTip.row_of(line, WIDTH))
 	if not costs.is_empty():
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 2)

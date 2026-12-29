@@ -277,6 +277,8 @@ func setup(p_level: Chapter1) -> void:
 	for n: String in MEN.map(func(m: Array) -> String: return m[0]) + FOLK.map(func(m: Array) -> String: return m[0]) + [CAPTAIN[0], KEEPER[0]]:
 		if not vg.kept_names.has(n):
 			vg.kept_names.append(n)
+	if not vg.spared.has(KEEPER[0]):
+		vg.spared.append(KEEPER[0]) # (the story's own: never dies)
 	level.world_input.settle = false
 	level.show_settlement(false)
 	level.day_night.paused = true
@@ -1280,7 +1282,7 @@ func _tell_next(t: Settlement) -> void:
 	if day < NEXT_DAY.x or day > NEXT_DAY.y or talk.busy() or level.in_cutscene:
 		return
 	var controls := level.world_input as MapControls
-	if controls and (controls.map == null or controls.map.road_tool or (controls.zone_ring and controls.zone_ring.is_open())):
+	if controls and (controls.map == null or controls.map.road_tool or controls.placing()):
 		return
 	var shelter := level.find_child("RaidShelter", true, false)
 	if shelter and shelter.get("alarm"):
@@ -1452,6 +1454,31 @@ func _count_stone(t: Settlement) -> void:
 	_stone_last = now
 
 
+## The running goal that needs building `b` ("": none): the last of a kind
+## the hill's open stage asks for (the camp while its men are trained), a bed
+## of those it or the Quarry's goal counts, the Quarry's ox carriers
+## (Chapter1.takedown_reason).
+func needs_building(b: PlacedBuilding) -> String:
+	var t := map.town_of(b)
+	var key := ""
+	var kinds: Array = []
+	if t == _town(TOWER):
+		key = "hill"
+		kinds = HILL_STAGES[_stage].map(func(n: Array) -> String: return n[0])
+		if _stage in [2, 3]:
+			kinds.append("training_camp")
+	elif t == _town("Quarry"):
+		key = QUARRY_STEPS.KEY
+		kinds = ["beds", "ox_station"]
+	if key == "" or hud.goal_text(key) == "":
+		return ""
+	var beds := int(Villagers.BEDS.get(b.def_id, 0))
+	if (kinds.has(b.def_id) and level.last_of_kind(b)) \
+			or (kinds.has("beds") and beds > 0 and t.villagers.housing() - beds < t.villagers.villager_count()):
+		return hud.goal_text(key)
+	return ""
+
+
 ## How much the hill's village `t` has of `what` (HILL_STAGES).
 func _have(t: Settlement, what: String) -> int:
 	match what:
@@ -1484,7 +1511,7 @@ func _have(t: Settlement, what: String) -> int:
 
 ## Palisades standing finished, anywhere, whatever they hold (the user,
 ## 2026-12-21: "put up some palisades (0/3) no matter where"): one for each
-## cell he ordered walled (Zones; one click in the ring), counted once its
+## cell he ordered walled (Zones; one click while placing), counted once its
 ## wall stands all round it. Not the walls a map lays itself (town -1).
 func _palisades_up() -> int:
 	var walls: Palisades = map.wall_works.walls if map.wall_works else null

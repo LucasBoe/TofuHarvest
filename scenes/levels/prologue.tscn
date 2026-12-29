@@ -3994,7 +3994,6 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 33.028, 13, 2.901)
 [node name="Stones" type="Node3D" parent="Flow"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 32.632, 13, 3.343)
 script = ExtResource("60_stones")
-direction = 129.0
 
 [node name="FriendEntry" type="Marker3D" parent="Flow"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 15.6, 13, -1.8)

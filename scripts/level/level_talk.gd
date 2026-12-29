@@ -11,13 +11,18 @@ extends Node
 ## bubble of his own under his feet; the picked one stays there a beat,
 ## then the next line comes. A line with nothing to answer (say) shows a
 ## little arrow at its end instead: a click anywhere, Enter or Space goes on
-## (a click or Space while it types shows it all). The camera frames the two
+## (a click or Space while it types shows it all; one right after the line is
+## complete doesn't count: SpeechBubble.GO_GUARD). The camera frames the two
 ## and the player's controls rest from the first line until end().
 ## The bubbles pop open and shrink away (SpeechBubble.close()); when someone
 ## else speaks, the bubble closes over the last speaker before it opens over
 ## the next. Each speaker's bubble has their own tint: a "bubble" metadata Color on
 ## the figure (tint()), as their mumble's pitch is their "voice" - and their
 ## own mumble, if they have one, their "voice_clip" (an AudioStream).
+## What a left click does, the same everywhere (the user, 2026-12-27): it
+## fills the line in, the next goes on. With the gold arrow the game waits
+## for that, a click anywhere; without it the line goes by itself (a shout:
+## bark), and only a click on its bubble closes it early.
 ## `speaker`: a node with sprite() -> Sprite3D (LevelFigure).
 
 ## A bubble's tail points this many art pixels over the speaker's head.
@@ -55,6 +60,14 @@ var level: Level
 var auto := false
 ## A talk is on (from the first line until end()).
 var active := false
+## The view rests here (map space) instead of on the speaker while the talk
+## goes on, `look_low` below the middle (CameraController.frame): what is
+## spoken of, far off - the bubble stays at the screen's edge on the
+## speaker's side, low (LOOK_BUBBLE of the height: clear of the quests).
+## INF: the speaker. end() clears it.
+var look_at := Vector2.INF
+var look_low := 0.0
+const LOOK_BUBBLE := 0.8
 
 var _bubble: SpeechBubble
 var _reply: SpeechBubble
@@ -70,10 +83,18 @@ var _floor := false
 ## Another talk that isn't ours is on (-> bool; unset: none) - Chapter I:
 ## the hamlet's talker. The floor waits for it too (take_floor, busy).
 var blocked: Callable
-## Shouts called during a talk, held until it ends ([speaker, text, secs,
-## when]); none older than HOLD_MAX s is shown then.
+## Shouts waiting ([speaker, text, secs, when]): for the one on screen to
+## have been up READ_BEAT + READ_PER_CHAR s (typed out), in turn - or for a
+## talk to end, then only the newest. None older than HOLD_MAX s is shown.
 var _held: Array = []
 const HOLD_MAX := 6.0
+const READ_BEAT := 1.0
+const READ_PER_CHAR := 0.03
+## How long the shout on screen still keeps its place (s, real).
+var _read_left := 0.0
+## No waiting shout before this runs out (s, real): a breath after a talk.
+var _held_wait := 0.0
+const AFTER_TALK := 0.3
 ## The clock at the last frame (the shout's hold counts real seconds).
 var _last_tick := 0
 
@@ -99,10 +120,21 @@ static func hold_speed(holder: Object, on: bool) -> void:
 		_speed_before = 0.0
 
 
-## A timer of `secs` real seconds (the game's speed, even paused, doesn't
-## stretch a talk's beats) - standing still behind the pause menu.
+## A conversation is on, of any talk system.
+static func talking() -> bool:
+	return not _speed_holders.is_empty()
+
+
+## A timer of `secs` real seconds (the game's speed doesn't stretch a talk's
+## beats) - standing still while the game is paused, and behind the menu.
 func _wait(secs: float) -> void:
-	await get_tree().create_timer(secs, false, false, true).timeout
+	var last := Time.get_ticks_usec()
+	while secs > 0.0:
+		await get_tree().process_frame
+		var now := Time.get_ticks_usec()
+		if Engine.time_scale > 0.0 and not get_tree().paused:
+			secs -= clampf((now - last) / 1e6, 0.0, 0.1)
+		last = now
 
 
 ## Places the bubbles once the pixel view has snapped its camera.
@@ -143,12 +175,15 @@ func _ready() -> void:
 	_shout = SpeechBubble.new()
 	_shout.name = "TalkShout"
 	_shout.visible = false
-	_shout.mouse_filter = Control.MOUSE_FILTER_IGNORE # (the fight goes on under it)
+	# (The fight goes on under it: only a left click is for it, see _input.)
+	_shout.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_shout.closes = true
 	level.ui.add_child(_shout)
 	# Interface, not world: in the UI's pixels, the text in Grape Soda.
 	for b: SpeechBubble in [_bubble, _reply, _shout]:
 		b.ui = true
 		b.max_width = LINE_W
+		b.stops_in_pause = true
 	var placer := Placer.new()
 	placer.name = "TalkPlacer"
 	placer.run = _place
@@ -361,10 +396,25 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if click_on_world(event, self) and _shout.visible and not _shout.closing():
+		var at := (_shout.make_input_local(event) as InputEventMouseButton).position
+		if Rect2(Vector2.ZERO, _shout.size).has_point(at) and _shout.press():
+			get_viewport().set_input_as_handled()
+			return
 	var k := event as InputEventKey
 	if k and k.pressed and not k.echo and k.physical_keycode == KEY_SPACE \
 			and not level.rig.panned_off() and _press():
 		get_viewport().set_input_as_handled()
+
+
+## `event` (as _input gets it, before the interface) is a left press on no
+## panel or button - or on `but`, a bubble that takes clicks itself.
+static func click_on_world(event: InputEvent, of: Node, but: Control = null) -> bool:
+	var mb := event as InputEventMouseButton
+	if mb == null or not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT or DevConsole.is_open():
+		return false
+	var over := of.get_viewport().gui_get_hovered_control()
+	return over == null or over == but or over.mouse_filter != Control.MOUSE_FILTER_STOP
 
 
 func _press() -> bool:
@@ -381,15 +431,36 @@ func _hand_over(speaker: Node3D) -> void:
 
 ## A line called out in passing (a shout in a fight): typed over the
 ## speaker in a bubble of its own that stops nothing - no framing, the
-## controls stay on, nothing to click - and closes `secs` after it is typed
-## out. A new shout replaces the last; a talk's line closes it. Called
-## during a talk, it waits until the talk ends (if not too old by then).
+## controls stay on - and closes `secs` after it is typed out, or by a click
+## on it. A new shout waits until the last could be read; a talk's line
+## closes it. Called during a talk, it waits until the talk ends (if not too
+## old by then).
 func bark(speaker: Node3D, text: String, secs := BARK_HOLD) -> void:
 	if speaker == null or not is_instance_valid(speaker):
 		return
-	if active:
-		_held.append([speaker, text, secs, PauseMenu.play_time()])
+	_held.append([speaker, text, secs, PauseMenu.play_time()])
+	_next_shout()
+
+
+## The next waiting shout, if it can come now: the one on screen has been up
+## long enough (it closes first), no talk is on.
+func _next_shout() -> void:
+	if active or _held_wait > 0.0:
 		return
+	var now := PauseMenu.play_time()
+	_held = _held.filter(func(h: Array) -> bool:
+		return is_instance_valid(h[0]) and now - float(h[3]) < HOLD_MAX)
+	if _held.is_empty():
+		return
+	if _shout.visible:
+		if not _shout.closing() and not _shout.typing() and _read_left <= 0.0:
+			_shout.close()
+		return
+	var h: Array = _held.pop_front()
+	_show_shout(h[0], h[1], h[2])
+
+
+func _show_shout(speaker: Node3D, text: String, secs: float) -> void:
 	_shouter = speaker
 	_shout.voice = speaker.get_meta("voice", 1.0)
 	_shout.voice_clip = speaker.get_meta("voice_clip") if speaker.has_meta("voice_clip") else null
@@ -398,6 +469,7 @@ func bark(speaker: Node3D, text: String, secs := BARK_HOLD) -> void:
 	_shout.say(text, PackedStringArray(), not auto)
 	_shout.visible = true
 	_shout_left = secs
+	_read_left = READ_BEAT + READ_PER_CHAR * text.length()
 	_place_shout()
 
 
@@ -419,14 +491,16 @@ func end() -> void:
 	if not active:
 		return
 	active = false
+	look_at = Vector2.INF
 	hold_speed(self, false)
 	_bubble.close()
 	_reply.close()
 	_speaker = null
 	level.rig.unframe()
 	level.controls.enabled = not level.in_cutscene
-	if not _held.is_empty():
-		_let_held()
+	# (Of the shouts held through it only the newest is still worth hearing.)
+	_held = _held.slice(-1)
+	_held_wait = AFTER_TALK
 
 
 ## One conversation at a time: a beat that runs beside others (a quest's)
@@ -449,9 +523,10 @@ func own_busy() -> bool:
 	return active or _floor
 
 
-## A shout (bark) is up: being typed or held, not closing yet.
+## A shout (bark) is up - being typed or held, not closing yet - or waits
+## its turn.
 func shouting() -> bool:
-	return _shout != null and _shout.visible and not _shout.closing()
+	return _shout != null and ((_shout.visible and not _shout.closing()) or not _held.is_empty())
 
 
 ## Who shouted last (bark; null: nobody yet).
@@ -461,19 +536,6 @@ func shouter() -> Node3D:
 
 func _other() -> bool:
 	return blocked.is_valid() and bool(blocked.call())
-
-
-## The shouts held through a talk: the newest not too old, once it ended.
-func _let_held() -> void:
-	await _wait(0.3)
-	var now := PauseMenu.play_time()
-	var last: Array = []
-	for h: Array in _held:
-		if now - float(h[3]) < HOLD_MAX and is_instance_valid(h[0]):
-			last = h
-	_held.clear()
-	if not last.is_empty() and not active:
-		bark(last[0], last[1], last[2])
 
 
 func _begin(speaker: Node3D) -> void:
@@ -497,15 +559,25 @@ func _exit_tree() -> void:
 
 
 func _process(_delta: float) -> void:
-	# The shout stays up for real seconds (readable at 8x too).
+	# The shout stays up for real seconds (readable at 8x too), not counting
+	# while the game is paused.
 	var now := Time.get_ticks_usec()
 	var real := clampf((now - _last_tick) / 1e6, 0.0, 0.1) if _last_tick > 0 else 0.0
 	_last_tick = now
+	if Engine.time_scale <= 0.0:
+		real = 0.0
 	if _shout.visible and not _shout.closing() and not _shout.typing():
 		_shout_left -= real
+		_read_left -= real
 		if _shout_left <= 0.0 or active:
 			_shout.close()
+	_held_wait -= real
+	if real > 0.0:
+		_next_shout()
 	if not active or _speaker == null or not is_instance_valid(_speaker):
+		return
+	if look_at.is_finite():
+		level.rig.frame(look_at, look_low)
 		return
 	var cam := level.rig.camera
 	var vh := cam.get_viewport().get_visible_rect().size.y
@@ -532,7 +604,10 @@ func _place() -> void:
 		return
 	var cam := level.rig.camera
 	var ref := spr.global_position
-	_bubble.anchor = cam.unproject_position(ref + cam.global_basis.y * head_height(spr)).round()
+	var head := cam.unproject_position(ref + cam.global_basis.y * head_height(spr))
+	if look_at.is_finite() and not cam.get_viewport().get_visible_rect().has_point(head):
+		head.y = cam.get_viewport().get_visible_rect().size.y * LOOK_BUBBLE
+	_bubble.anchor = head.round()
 	_reply.avoid = Rect2(_bubble.position, _bubble.size)
 	_reply.anchor = (cam.unproject_position(level.player.global_position) + Vector2(0.0, REPLY_GAP)).round()
 

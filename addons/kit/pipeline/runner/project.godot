@@ -1,0 +1,8 @@
+; A project of its own, so the pipeline starts none of the game's autoloads. The .gdignore must lie in the folder above:
+; on a fresh clone whose main scene is a uid, Godot 4.5 crashes on finding a project.godot in the game.
+config_version=5
+
+[application]
+
+config/name="Kit pipeline"
+config/features=PackedStringArray("4.5")

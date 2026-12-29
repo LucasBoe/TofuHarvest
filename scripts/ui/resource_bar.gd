@@ -68,6 +68,14 @@ const FIGURE_HATS := {
 		".kpSSSk..",
 		".kpkSkk..",
 	],
+	"charburner": [
+		"...kkk...",
+		"..kNMNk..",
+		".knnnnGGk",
+		".kHSSSk..",
+		".kHSSSk..",
+		"..kkSkk..",
+	],
 	"smith": [
 		"...kkk...",
 		"..kGJGk..",
@@ -95,6 +103,7 @@ const FIGURE_HAT_COLORS := {
 	"K": Color8(178, 128, 36), "q": Color8(124, 84, 24), "Y": Color8(212, 164, 64),
 	"P": Color8(120, 84, 52), "p": Color8(84, 58, 36), "Q": Color8(152, 110, 70),
 	"G": Color8(74, 70, 70), "J": Color8(104, 100, 98),
+	"N": Color8(150, 62, 38), "n": Color8(150, 62, 38), "M": Color8(190, 92, 52),
 }
 
 ## Native tooltips are plain text; the bar's entries supply a compact rich
@@ -104,8 +113,6 @@ class TooltipEntry extends HBoxContainer:
 	var bar: ResourceBar
 
 	func _make_custom_tooltip(for_text: String) -> Object:
-		var panel := PanelContainer.new()
-		panel.theme_type_variation = "TooltipPanel"
 		var label := RichTextLabel.new()
 		label.bbcode_enabled = true
 		label.fit_content = true
@@ -122,8 +129,7 @@ class TooltipEntry extends HBoxContainer:
 			label.append_text(" ")
 			at = m.get_end()
 		label.append_text(for_text.substr(at))
-		panel.add_child(label)
-		return panel
+		return label # (the engine frames it: TooltipPanel)
 
 
 	static func _icon_mark() -> RegEx:
@@ -150,6 +156,7 @@ const OUT := {
 	"tools": ["tools", "work at half speed"],
 	"ore": ["tools", "no new tools"],
 	"turf": ["tools", "the forge goes cold"],
+	"coal": ["battle_axes", "no new battle-axes"],
 	"bows": ["bows", "no new archers"],
 	"shields": ["shields", "no new shield-bearers"],
 	"battle_axes": ["battle_axes", "no new axemen"],
@@ -385,7 +392,9 @@ func _update_flows() -> void:
 		for a: String in by_most:
 			if float(worn[a]) >= WORN_MIN:
 				rows += "\n{%s}%s %s" % [_activity_icon(a), a, _colored(_rounded_down(-float(worn[a])), UIPalette.XP)]
-		var tip := "{%s}%s: %d" % [ICON_FILE.get(r, r), Economy.good_name(r).capitalize(), economy.amount(r)]
+		var tip := "{%s}%s: %d" % [ICON_FILE.get(r, r), GoodTip.title(r), economy.amount(r)]
+		if producers.is_empty() and GoodTip.source(r) != "": # (else the rows say it)
+			tip += "\n" + _colored(GoodTip.source(r), UIPalette.TEXT_DIM)
 		if rows != "":
 			var net_text := _rounded_down(net_f) if not worn.is_empty() else "%s%d" % ["+" if net > 0 else "", net]
 			var way := net_f if not worn.is_empty() else float(net)
@@ -622,6 +631,8 @@ func _update_crafts() -> void:
 		var plus: Label = labels[1]
 		plus.text = "+%d" % learning
 		plus.visible = learning > 0
+		# (No charburner on a map without coal.)
+		(labels[2] as Control).visible = c != "charburner" or bool(k.get("play", true)) or masters + learning > 0
 
 
 ## The people strip's controls, after the population (else at the end): a
@@ -668,7 +679,7 @@ func _build_strip() -> void:
 		plus.theme_type_variation = "DimLabel"
 		plus.visible = false
 		one.add_child(plus)
-		_strip[c] = [n, plus]
+		_strip[c] = [n, plus, one]
 
 
 ## The strip's figure of `craft`: in the clan's tunic and the craft's hat
@@ -755,6 +766,28 @@ func _add_flows(e: Dictionary) -> void:
 static func _text_width(label: Label, text: String) -> float:
 	return label.get_theme_font("font").get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1,
 		label.get_theme_font_size("font_size")).x
+
+
+## Goods missing for what the player looks at (the build bar): each blinks
+## red, icon and amount, MISSING_BLINKS times.
+const MISSING_BLINKS := 3
+const MISSING_TINT := Color(1.0, 0.3, 0.25)
+
+
+func flash_missing(goods: Array) -> void:
+	for r: String in goods:
+		var e: Dictionary = _entries.get(r, {})
+		if e.is_empty():
+			continue
+		var box: Control = e.box
+		if e.get("missing"):
+			(e.missing as Tween).kill()
+		box.modulate = Color.WHITE
+		var t := box.create_tween().set_loops(MISSING_BLINKS).set_ignore_time_scale(true)
+		t.tween_property(box, "modulate", MISSING_TINT, 0.12)
+		t.tween_interval(0.15)
+		t.tween_property(box, "modulate", Color.WHITE, 0.18)
+		e.missing = t
 
 
 func _flash(e: Dictionary, delta: int) -> void:

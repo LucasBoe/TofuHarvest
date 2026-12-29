@@ -108,14 +108,9 @@ func _trained_by(camp: PlacedBuilding, arm: String, folk: Villagers) -> float:
 	return rate * guests.deeds.drill_help() if guests != null else rate
 
 
-## Palisades round whole cells can be ordered here (not in Chapter I).
-func palisades_on() -> bool:
-	return true
-
-
-## Bows, archers and master archers: here only so far.
-func archery_on() -> bool:
-	return true
+## Every building from the start (BuildingLimits).
+func limits() -> Dictionary:
+	return {}
 
 
 ## Chapter II's beasts on foot: none on the map by itself, the console calls

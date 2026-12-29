@@ -4,15 +4,16 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://vuf0wsy7wxlr"
 path.s3tc="res://.godot/imported/mist_atlas.png-1bea9794002293cbab52fe76146a277b.s3tc.ctex"
+path.etc2="res://.godot/imported/mist_atlas.png-1bea9794002293cbab52fe76146a277b.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 
 [deps]
 
 source_file="res://sprites/fx/mist_atlas.png"
-dest_files=["res://.godot/imported/mist_atlas.png-1bea9794002293cbab52fe76146a277b.s3tc.ctex"]
+dest_files=["res://.godot/imported/mist_atlas.png-1bea9794002293cbab52fe76146a277b.s3tc.ctex", "res://.godot/imported/mist_atlas.png-1bea9794002293cbab52fe76146a277b.etc2.ctex"]
 
 [params]
 

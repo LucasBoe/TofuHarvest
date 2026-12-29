@@ -17,7 +17,6 @@ const OPENING := preload("res://scripts/levels/splintered_bog/opening.gd")
 const NIGHT_PACK := preload("res://scripts/levels/splintered_bog/night_pack.gd")
 const CIRCLE := preload("res://scripts/levels/splintered_bog/circle_refuge.gd")
 ## Campfires he has built out in the wild, kept burning by night.
-const FORWARD_FIRES := preload("res://scripts/core/village/forward_fires.gd")
 const STORY_ARGS := ["beat", "autotalk", "fast", "film", "nofow", "dream"]
 
 var opening: OPENING
@@ -33,16 +32,45 @@ func tells() -> bool:
 	return args.keys().all(func(k: Variant) -> bool: return STORY_ARGS.has(String(k)))
 
 
+## Chapter II's limits while its story plays (BuildingLimits).
+func limits() -> Dictionary:
+	return LIMITS.LIMITS[&"splintered_bog"] if tells() else {}
+
+
+func limit_reached(point: String) -> bool:
+	if opening == null:
+		return false
+	match point:
+		"home":
+			return opening.home
+		"refuge":
+			return opening._town("Swamp Village") != null
+		"quarry":
+			return opening._town("Quarry") != null
+	return false
+
+
+## In free play the Swamp Village has a charburner: its smith's battle-axes
+## take coal there (and no guests bring one: Sandbox.guests_on).
+func _enter_tree() -> void:
+	super()
+	var opts: Dictionary = Level.next_args if Level.next_args is Dictionary else Level.user_args()
+	if opts.has("beat") or opts.keys().all(func(k: Variant) -> bool: return STORY_ARGS.has(String(k))):
+		return
+	var land := get_node("Land") as Land
+	var places := land.settings.places.duplicate(true)
+	for pl in places:
+		if pl.title == "Swamp Village":
+			pl.crafts.append("charburner")
+	land.settings.places = places
+
+
 ## A Mireworm guards the mire between Neskon's village and the Refuge, in the
 ## story and in free play (mireworm.gd, guard; the user, 2026-12-20).
 func _add_beasts() -> void:
 	super()
 	map.get_node("Mireworms").guard()
 	map.damage.on = true # (beasts break buildings here, and nowhere else)
-	var towers: Node = load("res://scripts/core/village/stone_towers.gd").new()
-	towers.name = "StoneTowers"
-	map.add_child(towers)
-	towers.setup(map)
 	night_pack = NIGHT_PACK.new()
 	night_pack.name = "NightPack"
 	add_child(night_pack)
@@ -69,10 +97,6 @@ func _frame_start() -> void:
 
 func _level_ready() -> void:
 	super()
-	var fires := FORWARD_FIRES.new()
-	fires.name = "ForwardFires"
-	add_child(fires)
-	fires.setup.call_deferred(self) # (after the circle's rows in the panel)
 	_clear_tails()
 	map.generated.connect(func(_s: Dictionary) -> void: _clear_tails())
 	circle = CIRCLE.new()
@@ -126,6 +150,10 @@ func _night_goal() -> void:
 	var t := day_night.time_of_day
 	var out := t >= Monsters.RISE_AT or t < Monsters.HIDE_AT
 	opening.hud.urgent(NIGHT_GOAL if out and opening.home and not opening.night_shown() else "")
+
+
+func takedown_reason(b: PlacedBuilding) -> String:
+	return opening.needs_building(b) if opening != null else super(b)
 
 
 func leaving_loses() -> String:

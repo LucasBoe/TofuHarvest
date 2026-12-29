@@ -56,11 +56,17 @@ const SCALE_TREE_SLIM := 0.9
 const SCALE_BUSH := 2.6
 const SCALE_ROCK_LARGE := 0.55
 const SCALE_ROCK_SMALL := 0.6
+## Trees and bushes don't stand in front of a road: none within ROAD_VIEW (m)
+## of it on the camera's side, ROAD_SIDE (m) to either side of its middle.
+const ROAD_VIEW := 3.6
+const ROAD_SIDE := 0.5
 
 ## Cell ids that get no trees / rocks (only a few bushes).
 var blocked_cells: Dictionary = {}
 ## [[Vector2 center, radius], ...] kept free of props (e.g. around buildings).
 var clear_spots: Array = []
+## Ground kept open to the eye (Village.open_spots).
+var open_spots: Array[Vector4] = []
 ## Animates the props construction clears (set by Land).
 var fader: InstanceFader
 ## Where felled trees go on (set by Land).
@@ -1204,7 +1210,64 @@ func _scatter_row(zi: int) -> void:
 		elif b.g < 0.2 and slope < 0.8 and roll < 0.075:
 			# The odd cluster of field mushrooms in the meadow grass.
 			_add_mushrooms(out, pos, rng)
-	_rows[zi] = out
+	_rows[zi] = _in_view(out, _origin.y + zi * _step)
+
+
+## The row's props (path -> transforms; it starts at `z`) without the trees
+## and bushes that would hide a road or open ground from the camera.
+func _in_view(row: Dictionary, z: float) -> Dictionary:
+	var back := LandGenerator.HIGHLAND_CLIFFS.TO_CAMERA * -ROAD_VIEW
+	# (Bushes stand up to a couple of metres off their row.)
+	var strip := _gen.roads_by_strip(z - 3.0, z + _step + 3.0, ROAD_VIEW + ROAD_SIDE)
+	var boxes: Array[Rect2] = strip[0]
+	var lines: Array[PackedVector2Array] = strip[1]
+	for path: String in row:
+		if not _tall(path):
+			continue
+		var all: Array = row[path]
+		var kept := []
+		for i in all.size():
+			var xf: Transform3D = all[i]
+			var p := Vector2(xf.origin.x, xf.origin.z)
+			var hides := _on_open(p)
+			for k in boxes.size():
+				if hides:
+					break
+				if not boxes[k].has_point(p):
+					continue
+				var line := lines[k]
+				for j in line.size() - 1:
+					var near := Geometry2D.get_closest_points_between_segments(p, p + back, line[j], line[j + 1])
+					if near[0].distance_to(near[1]) < ROAD_SIDE:
+						hides = true
+						break
+			if not hides:
+				kept.append(xf)
+		row[path] = kept
+	return row
+
+
+## Trees, dead ones too, and bushes.
+static func _tall(path: String) -> bool:
+	return path == DEAD_GEN or TREES_LARGE.has(path) or TREES_SLIM.has(path) or TREES_DEAD.has(path) or BUSHES.has(path)
+
+
+## p lies on open ground (open_spots) - not in forest nobody walks through
+## (Land._forest_wall): that stays, or it would stop men and sight unseen.
+func _on_open(p: Vector2) -> bool:
+	for o: Vector4 in open_spots:
+		if p.distance_to(Vector2(o.x, o.y)) < o.z:
+			return _overlay.sample_biome(p).r <= 0.45 or _overlay.sample_biome2(p).r >= 0.3
+	return false
+
+
+## Trees and bushes on the open ground laid round `at` go.
+func clear_open(at: Vector2) -> void:
+	var area := Rect2(at, Vector2.ZERO)
+	for o: Vector4 in open_spots:
+		if at.distance_to(Vector2(o.x, o.y)) <= o.z:
+			area = area.merge(Rect2(o.x - o.z, o.y - o.z, o.z * 2.0, o.z * 2.0))
+	clear_where(area, _on_open, at)
 
 
 ## One to three mushrooms close together on the forest floor around `pos`.

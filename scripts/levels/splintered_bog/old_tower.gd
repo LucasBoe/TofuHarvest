@@ -14,6 +14,9 @@ const FREE := 5.2
 const SOLID := 4.2
 const OUTLINE := [[-4.0, -2.3], [4.7, -2.3], [4.7, 1.4], [1.3, 3.3], [-1.1, 3.3], [-4.0, 1.6]]
 
+## Beds in it: more than a clan hall's (the user, 2026-12-21: it takes 8).
+const TOWER_BEDS := 8
+
 ## What people call it, instead of a clan hall.
 class Hall extends PlacedBuilding:
 	func display_name() -> String:
@@ -58,6 +61,7 @@ func raise(gen: LandGenerator, at: Vector2, parent: Node3D, wood: Material) -> v
 	model.add_child(smoke)
 	hall = Hall.new("clan_hall", cell, model, AABB(Vector3(-4.1, 0, -2.5), Vector3(9.0, 12.5, 6.0)), footprint)
 	hall.unbreakable = true
+	hall.own_beds = TOWER_BEDS
 
 
 ## What a click meets: a plain block, not drawn.

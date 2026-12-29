@@ -3,7 +3,7 @@ extends Node
 ## stands, soldiers sent to it go in at its door and come out on top, two of
 ## them (Spearmen, HugeRock.inside), and archers up there shoot what they can
 ## reach (Spearmen._from_above). Beasts can't harm it (PlacedBuilding.unbreakable;
-## the user, 2026-12-21). Made by the maps that have them (Splintered Bog).
+## the user, 2026-12-21). On every map (Chapter1).
 
 const ROCK := preload("res://scripts/core/land/huge_rock.gd")
 const KIND := "stone_tower"
@@ -40,7 +40,9 @@ func _process(delta: float) -> void:
 		if not _climbs.has(b):
 			_add(b)
 		var c: ROCK = _climbs[b]
-		var broken := map.damage != null and map.damage.broken(b)
+		var work := map.town_of(b).construction
+		var broken := (map.damage != null and map.damage.broken(b)) \
+			or (work != null and work.coming_down(b)) # (nobody up there while it is taken down)
 		if broken and not c.ways.is_empty():
 			c.ways.clear()
 		elif not broken and c.ways.is_empty():

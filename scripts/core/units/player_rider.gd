@@ -24,6 +24,10 @@ extends Node3D
 ## fallen villager, Villagers.carry_home).
 ## On horseback he strikes with his torch (strike(): Chapter I sends him
 ## at monsters and nests, LordStrike) - `struck` as the blow lands.
+## Left standing on horseback he and the horse idle (IDLES, _idle_step): small
+## stirs now and then, after a while the horse grazes; by night they sleep -
+## in the saddle, or lying by a fire's warmth. Any order wakes them at once
+## (wake()).
 
 signal selection_changed(selected: bool)
 ## A mounted strike's blow lands (strike(), on its STRIKE_HIT frame).
@@ -100,6 +104,55 @@ const STRIKE_HOLD := 0.12
 ## The torch flares as the blow lands.
 const STRIKE_FLARE := 1.8
 
+## His idles, on horseback: drawn by tools/player_idle.py, a row each in
+## this order, cells of IDLE_CELL (the art's frame with more room at the
+## sides). Per idle the steps [frame, seconds] it begins with, those it goes
+## round in (none: it plays once), and how it ends when it is over by itself
+## (woken, he is up at once).
+const IDLE_SHEET := "res://sprites/characters/player_idle.png"
+const IDLE_CELL := Vector2i(40, 24)
+const IDLES := {
+	"shift": {"in": [[0, 0.5], [1, 1.6], [2, 0.25], [1, 1.4], [0, 0.4]]},
+	"tail": {"in": [[0, 0.12], [1, 0.16], [0, 0.12], [2, 0.16], [0, 0.12], [1, 0.16], [0, 0.12], [2, 0.2]]},
+	"look": {"in": [[0, 1.1], [1, 0.25], [0, 1.2]]},
+	"graze": {"in": [[0, 0.45]], "round": [[1, 0.5], [2, 0.35], [1, 0.35], [2, 0.35], [1, 0.9], [3, 0.6],
+		[2, 0.35], [3, 0.35], [2, 0.35], [1, 0.5], [4, 0.14], [5, 0.16], [4, 0.14], [1, 0.8]], "out": [[0, 0.45]]},
+	"saddle": {"in": [[0, 1.4]], "round": [[1, 1.3], [2, 1.5]], "out": [[0, 0.8]]},
+	"lain": {"in": [[0, 1.8]], "round": [[1, 1.3], [2, 1.5]], "out": [[0, 1.0]]},
+}
+const STIRS := ["shift", "tail", "look"]
+## Seconds standing until the first stir, and between them (from, to).
+const STIR_FIRST := 2.5
+const STIR_GAP := Vector2(3.0, 7.0)
+## By day the horse grazes once they stood this long, for so long at a time,
+## and again after so long (from, to).
+const GRAZE_AFTER := 20.0
+const GRAZE_FOR := Vector2(12.0, 25.0)
+const GRAZE_GAP := Vector2(15.0, 30.0)
+## By night (`night` above this) they fall asleep after so long
+## (Spearmen.REST_AFTER).
+const SLEEP_NIGHT := 0.5
+const SLEEP_AFTER := 30.0
+## Asleep: the torch flame (as TORCH_PX; by the fire it is stuck in the
+## ground, as drawn), his head for the "z" (pixels from his feet's middle),
+## the health bar's lift and where his pack is (as PACK_PX; by the fire on
+## the ground behind him).
+const ASLEEP := {
+	"saddle": {"torch": Vector2(7, 10), "head": Vector2(3, 12), "bar": 17.0, "pack": PACK_PX},
+	"lain": {"torch": Vector2(28.5, 5), "head": Vector2(-2, 9), "bar": 13.0, "pack": Vector2(1, 0)},
+}
+## The torch burns low meanwhile: the share of its light, reach and flame
+## left, and the seconds it takes to burn down.
+const LOW_LIGHT := 0.4
+const LOW_RANGE := 0.65
+const LOW_FLAME := 0.65
+const LOW_IN := 3.0
+## Grazing or asleep the grass about them goes down: how far around (m), the
+## seconds it takes, and to stand up again once they are off.
+const PRESS_RADIUS := 2.0
+const PRESS_IN := 1.5
+const PRESS_OUT := 4.0
+
 @export var speed: float = 2.9
 
 ## The level's ground (setup): height, paths, speed, warmth.
@@ -164,6 +217,24 @@ var _pose_fps := 8.0
 ## A mounted strike under way: seconds into it (-1: none), its blow landed.
 var _strike_t := -1.0
 var _strike_hit := false
+## His idles: seconds he has stood unasked, the one playing ("": none), its
+## step list ("in", "round", "out"), place in it and time on it, when the
+## next stir and the next grazing are due and the grazing ends (_stood).
+var _stood := 0.0
+var _idle := ""
+var _idle_part := "in"
+var _idle_i := 0
+var _idle_t := 0.0
+var _stir_at := STIR_FIRST
+var _graze_at := GRAZE_AFTER
+var _graze_end := 0.0
+var _awake_tex: Texture2D
+var _idle_tex: Texture2D
+var _torch_low := 0.0
+var _press_at := Vector2.ZERO
+var _press := 0.0
+var _fire_bits: CPUParticles3D
+var _zz: Sprite3D
 var _figure_px := FIGURE_PX
 var _bar_lift := BAR_LIFT_PX
 var _step_len := TROT_STEP
@@ -205,7 +276,9 @@ func _build() -> void:
 	var art := Villagers.rgba(load(SPRITE))
 	var w := art.get_width()
 	_art_w = w
-	_sprite.texture = ImageTexture.create_from_image(sheet(art))
+	_awake_tex = ImageTexture.create_from_image(sheet(art))
+	_idle_tex = ImageTexture.create_from_image(idle_sheet(Villagers.rgba(load(IDLE_SHEET))))
+	_sprite.texture = _awake_tex
 	_sprite.hframes = 1 + TROT.size() + STRIKE.size()
 	_sprite.pixel_size = texel
 	_sprite.centered = false
@@ -245,7 +318,8 @@ func _build() -> void:
 	_hand.name = "Torch"
 	_sprite.add_child(_hand)
 	_hand.position = Vector3((TORCH_PX.x - w * 0.5) * texel, TORCH_PX.y * texel, 0.02)
-	_hand.add_child(_flame())
+	_fire_bits = _flame()
+	_hand.add_child(_fire_bits)
 	_light = OmniLight3D.new()
 	_light.name = "TorchLight"
 	_light.light_color = Color(1.0, 0.62, 0.28)
@@ -261,9 +335,17 @@ func _build() -> void:
 	_horse.stream = load(HORSE)
 	_horse.volume_db = -8.0
 	add_child(_horse)
+	_zz = Villagers.sleep_mark()
+	add_child(_zz)
+	var con := get_node_or_null("/root/Console") as DevConsole
+	if con:
+		con.add_command("lordidle", _cmd_idle, "The lord idles that way now (no name: lists them).", "lordidle [name]",
+			func(i: int, _args: PackedStringArray) -> PackedStringArray:
+				return PackedStringArray(IDLES.keys()) if i == 0 else PackedStringArray(), self)
 
 
 func teleport(p: Vector2) -> void:
+	wake()
 	follow_target = null
 	_target = p
 	_moving = false
@@ -279,6 +361,7 @@ func teleport(p: Vector2) -> void:
 func go_on_foot(art: Texture2D, cell: Vector2i, rows := PackedStringArray(), p_speed := 2.5, step := 0.36) -> void:
 	if _sprite == null:
 		_build()
+	wake()
 	_foot = FigureSheet.build(art, cell)
 	_foot_rows = rows
 	_sprite.texture = ImageTexture.create_from_image(_foot.image)
@@ -338,6 +421,7 @@ func feet_player() -> AudioStreamPlayer3D:
 ## following.
 ## Aboard a boat: where he stands on it now (Boats, each frame).
 func ride_at(at: Vector3) -> void:
+	wake()
 	riding = true
 	position = at
 	halt()
@@ -359,6 +443,7 @@ func walk_to(p: Vector2) -> void:
 ## Follows `target` (a Node3D on the ground: a level figure) until he is sent
 ## elsewhere (walk_to) or it is gone (freed or hidden).
 func follow(target: Node3D) -> void:
+	wake()
 	follow_target = target if target != self else null
 	_follow_goal = Vector2.INF
 	_follow_step(true)
@@ -366,6 +451,7 @@ func follow(target: Node3D) -> void:
 
 ## Turns to face map point `p` (standing).
 func face_toward(p: Vector2) -> void:
+	wake()
 	_face(p - map_position())
 
 
@@ -375,6 +461,7 @@ func face_toward(p: Vector2) -> void:
 func strike() -> bool:
 	if _foot_frames > 0 or _strike_t >= 0.0 or _sprite == null:
 		return false
+	wake()
 	_moving = false
 	_path = PackedVector2Array()
 	_path_i = 0
@@ -425,6 +512,7 @@ func hold(tex: Texture2D, at := Vector2i.ZERO) -> void:
 ## if he has one; on foot over his shoulder. Null: nobody (set down -
 ## whoever gave it shows them again).
 func carry_person(sheet: Texture2D, columns := 1, rows := 1, frame := 0) -> void:
+	wake()
 	if sheet == null:
 		if _person:
 			_person.visible = false
@@ -458,6 +546,7 @@ func carries_person() -> bool:
 
 ## Walks to `p` (at height `y` on a stacked ground, if given).
 func _go(p: Vector2, y := NAN) -> void:
+	wake()
 	if ground == null:
 		return
 	if not is_nan(y) and ground is GridGround:
@@ -489,6 +578,7 @@ func set_home(p: Vector2) -> void:
 ## Takes `amount` damage (a monster's sting); at 0 he comes to again by the
 ## fire, healed.
 func hurt(amount: float) -> void:
+	wake()
 	health -= amount
 	if health <= 0.0:
 		health = MAX_HEALTH
@@ -570,6 +660,8 @@ func _process(delta: float) -> void:
 	var f := int(_walk_t) % TROT.size() if _moving else -1
 	var torch := Vector2(TORCH_PX.x, TORCH_PX.y + (TROT[f][4] as int if f >= 0 else 0))
 	var flare := 1.0
+	_idle_step(delta, here)
+	_press_step(delta, here)
 	if _foot_frames > 0:
 		# (The even frames put a foot down.)
 		var ff := int(_walk_t) % _foot_frames if _moving else 0
@@ -595,14 +687,25 @@ func _process(delta: float) -> void:
 		flare = STRIKE_FLARE if i == STRIKE_HIT else 1.0
 		if _strike_t >= STRIKE.size() / STRIKE_FPS + STRIKE_HOLD:
 			_strike_t = -1.0
+	elif _idle != "":
+		_sprite.frame = IDLES.keys().find(_idle) * _sprite.hframes + int(IDLES[_idle][_idle_part][_idle_i][0])
+		if is_asleep():
+			torch = ASLEEP[_idle].torch
 	else:
 		_sprite.frame = f + 1
 	# The torch hand, mirrored with him (the art faces right).
 	var px := CameraController.SPRITE_PIXEL
+	_hand.position.z = 0.02
 	_hand.position.x = (torch.x - _art_w * 0.5) * px * (-1.0 if _sprite.flip_h else 1.0)
 	_hand.position.y = torch.y * px
-	_light.light_energy = (lerpf(1.4, 3.4, night) + 0.35 * _flicker.get_noise_1d(_t * 12.0)) * flare
-	_light.omni_range = lerpf(12.0, 16.0, night)
+	if is_asleep(): # (as drawn, on the sprite's own plane: right on its stick)
+		var view := get_viewport().get_camera_3d()
+		if view:
+			_hand.position = view.global_basis.x * _hand.position.x + view.global_basis.y * _hand.position.y + view.global_basis.z * 0.05
+	_light.light_energy = (lerpf(1.4, 3.4, night) + 0.35 * _flicker.get_noise_1d(_t * 12.0)) * flare \
+		* lerpf(1.0, LOW_LIGHT, _torch_low)
+	_light.omni_range = lerpf(12.0, 16.0, night) * lerpf(1.0, LOW_RANGE, _torch_low)
+	_fire_bits.scale = Vector3.ONE * lerpf(1.0, LOW_FLAME, _torch_low)
 	# Horse sound while riding.
 	if _moving and not _horse.playing and _foot_frames == 0:
 		_horse.play()
@@ -623,6 +726,131 @@ func _process(delta: float) -> void:
 		var up := 1.0 if _foot_frames > 0 and _sprite.frame < _foot_frames and _sprite.frame % 2 == 1 else 0.0
 		_held.position = _sprite.position + (cam.global_basis.z * 0.05 if cam else Vector3.ZERO) \
 			+ (cam.global_basis.y if cam else Vector3.UP) * up * CameraController.SPRITE_PIXEL
+
+
+## Awake at once and up as ever (every order to him, and a blow, does this);
+## standing on, he is some time falling asleep again.
+func wake() -> void:
+	_stood = 0.0
+	_stir_at = STIR_FIRST
+	_graze_at = GRAZE_AFTER
+	_torch_low = 0.0
+	_idle_end()
+
+
+## Asleep, in the saddle or by a fire.
+func is_asleep() -> bool:
+	return ASLEEP.has(_idle)
+
+
+## On horseback, left standing: starts and plays his idles. In a talk or a
+## cutscene he only stirs, and does not look away.
+func _idle_step(delta: float, here: Vector2) -> void:
+	if _foot_frames > 0:
+		return
+	if _moving or riding or stagger > 0.0 or _strike_t >= 0.0:
+		wake()
+		return
+	var busy := health_hidden or LevelTalk.talking()
+	if busy and not (_idle in ["", "shift", "tail"]):
+		wake()
+	_stood = 0.0 if busy else _stood + delta
+	var dark := night > SLEEP_NIGHT
+	if _idle == "":
+		if busy:
+			_stir_at -= delta # (_stood rests)
+		if dark and _stood >= SLEEP_AFTER and not carries_person():
+			_idle_start("lain" if ground.is_warm(here) and not ground.is_built(here) else "saddle")
+		elif not dark and _stood >= _graze_at and not ground.is_built(here):
+			_graze_end = _stood + randf_range(GRAZE_FOR.x, GRAZE_FOR.y)
+			_idle_start("graze")
+		elif _stood >= _stir_at:
+			_idle_start(STIRS[randi() % (2 if busy else STIRS.size())])
+	else:
+		_idle_play(delta, dark)
+	_torch_low = move_toward(_torch_low, 1.0, delta / LOW_IN) if is_asleep() else 0.0
+	Villagers.place_sleep_mark(_zz, is_asleep() and _idle_part == "round",
+		ASLEEP[_idle].head if is_asleep() else Vector2.ZERO, _sprite.flip_h, 0.3, get_viewport().get_camera_3d())
+
+
+## The grass laid down about them: map x, z, radius, how far (0..1) - for the
+## grass (grass.gdshader).
+func rested() -> Vector4:
+	return Vector4(_press_at.x, _press_at.y, PRESS_RADIUS, _press) if _press > 0.0 else Vector4.ZERO
+
+
+func _press_step(delta: float, here: Vector2) -> void:
+	if (_idle == "graze" or is_asleep()) and (_press <= 0.0 or here.distance_to(_press_at) < 0.5):
+		_press_at = here
+		_press = minf(_press + delta / PRESS_IN, 1.0)
+	else:
+		_press = maxf(_press - delta / PRESS_OUT, 0.0)
+
+
+func _idle_start(idle: String) -> void:
+	_idle = idle
+	_idle_part = "in"
+	_idle_i = 0
+	_idle_t = 0.0
+	_sprite.frame = 0
+	_sprite.texture = _idle_tex
+	_sprite.hframes = _idle_tex.get_width() / (IDLE_CELL.x + 2)
+	_sprite.vframes = IDLES.size()
+	_sprite.offset = Vector2(-IDLE_CELL.x * 0.5 - 1, -1)
+
+
+## Goes on in the idle's steps: round and round till its time is over (the
+## grazing's, or the night's), then out of it.
+func _idle_play(delta: float, dark: bool) -> void:
+	var it: Dictionary = IDLES[_idle]
+	_idle_t += delta
+	while _idle_t >= float(it[_idle_part][_idle_i][1]):
+		_idle_t -= float(it[_idle_part][_idle_i][1])
+		_idle_i += 1
+		var over := not dark if is_asleep() else dark or _stood >= _graze_end
+		if _idle_part == "round" and over:
+			_idle_part = "out"
+			_idle_i = 0
+		elif _idle_i >= (it[_idle_part] as Array).size():
+			_idle_i = 0
+			if _idle_part == "out" or not it.has("round"):
+				if is_asleep():
+					_stood = 0.0 # (a new day)
+					_graze_at = GRAZE_AFTER
+				elif _idle == "graze":
+					_graze_at = _stood + randf_range(GRAZE_GAP.x, GRAZE_GAP.y)
+				_stir_at = _stood + randf_range(STIR_GAP.x, STIR_GAP.y)
+				_idle_end()
+				return
+			_idle_part = "round"
+
+
+## Back to the sheet he rides and strikes from.
+func _idle_end() -> void:
+	if _idle == "":
+		return
+	_idle = ""
+	_zz.visible = false
+	_sprite.frame = 0
+	_sprite.texture = _awake_tex
+	_sprite.hframes = 1 + TROT.size() + STRIKE.size()
+	_sprite.vframes = 1
+	_sprite.offset = Vector2(-_art_w * 0.5 - 1, -1)
+
+
+## Dev: `lordidle <name>` - that idle at once (asleep: only by night).
+func _cmd_idle(args: PackedStringArray) -> String:
+	if args.is_empty() or not IDLES.has(args[0]):
+		return "lordidle " + " | ".join(PackedStringArray(IDLES.keys()))
+	if _foot_frames > 0:
+		return "He is on foot here."
+	if ASLEEP.has(args[0]) and night <= SLEEP_NIGHT:
+		return "Only by night."
+	halt()
+	wake()
+	_graze_end = _stood + GRAZE_FOR.y
+	_idle_start(args[0])
+	return args[0]
 
 
 ## Riding into land he had not seen, he learns it as he goes: where his way
@@ -674,6 +902,7 @@ func carried() -> int:
 
 ## Packs `n` units of `res` onto the horse's back (taken out of a storage).
 func carry(res: String, n: int) -> void:
+	wake()
 	cargo[res] = int(cargo.get(res, 0)) + n
 	_pack.texture = Storage.pack_texture(cargo)
 	_pack.offset = Vector2(-floorf(_pack.texture.get_width() * 0.5), 0)
@@ -687,6 +916,7 @@ func carry(res: String, n: int) -> void:
 func unpack(res: String) -> bool:
 	if int(cargo.get(res, 0)) <= 0:
 		return false
+	wake()
 	cargo[res] = int(cargo[res]) - 1
 	if int(cargo[res]) <= 0:
 		cargo.erase(res)
@@ -711,9 +941,10 @@ func _pack_offset() -> Vector3:
 	if cam == null:
 		return _sprite.position
 	var texel := CameraController.SPRITE_PIXEL
-	var x := (PACK_PX.x - _art_w * 0.5) * (-1.0 if _sprite.flip_h else 1.0)
+	var at: Vector2 = ASLEEP[_idle].pack if is_asleep() else PACK_PX
+	var x := (at.x - _art_w * 0.5) * (-1.0 if _sprite.flip_h else 1.0)
 	var f := int(_walk_t) % TROT.size() if _moving else -1
-	var y := PACK_PX.y + (TROT[f][4] as int if f >= 0 else 0)
+	var y := at.y + (TROT[f][4] as int if f >= 0 else 0)
 	var b := cam.global_basis
 	return _sprite.position + (b.x * x + b.y * y) * texel - b.z * PACK_BEHIND
 
@@ -740,7 +971,13 @@ func _update_bar() -> void:
 	if not _bar.visible:
 		return
 	_bar.texture = Villagers.health_bar_texture(health, MAX_HEALTH)
-	_bar.position = _sprite.position + cam.global_basis.y * _bar_lift * CameraController.SPRITE_PIXEL
+	_bar.position = _sprite.position + cam.global_basis.y * _lift() * CameraController.SPRITE_PIXEL
+
+
+## How high over his feet the bar and the arrow go (pixels): lower over him
+## asleep.
+func _lift() -> float:
+	return ASLEEP[_idle].bar if is_asleep() else _bar_lift
 
 
 ## The gold arrow over his head while selected (over the health bar while it
@@ -751,7 +988,7 @@ func _update_marker() -> void:
 	if not _marker.visible:
 		return
 	var bob := roundf(sin(Time.get_ticks_msec() * 0.006))
-	var lift := _bar_lift + Villagers.BAR_H + 2.0 if _bar.visible else _bar_lift + 2.0
+	var lift := _lift() + (Villagers.BAR_H + 2.0 if _bar.visible else 2.0)
 	_marker.position = _sprite.position + cam.global_basis.y * (lift + bob) * CameraController.SPRITE_PIXEL
 
 
@@ -804,6 +1041,18 @@ static func sheet(art: Image) -> Image:
 			pose.set_pixel(d[0], d[1], STRIKE_COLORS[d[2]])
 		out.blit_rect(pose, Rect2i(0, 0, w, h), Vector2i(fw * (1 + TROT.size() + i) + 1, 1))
 	return Villagers.outlined(out, fw, h + 2)
+
+
+## The idle sheet from its art: every cell (IDLE_CELL) with a pixel of room
+## around it for the outline, as sheet().
+static func idle_sheet(art: Image) -> Image:
+	var c := IDLE_CELL
+	var n := art.get_size() / c
+	var out := Image.create_empty(n.x * (c.x + 2), n.y * (c.y + 2), false, Image.FORMAT_RGBA8)
+	for y in n.y:
+		for x in n.x:
+			out.blit_rect(art, Rect2i(Vector2i(x, y) * c, c), Vector2i(x, y) * (c + Vector2i(2, 2)) + Vector2i.ONE)
+	return Villagers.outlined(out, c.x + 2, c.y + 2)
 
 
 ## One leg into the frame at `o`: hanging from the belly (ridden up `lift`

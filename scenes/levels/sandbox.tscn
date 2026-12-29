@@ -6,6 +6,8 @@
 
 [sub_resource type="Resource" id="Resource_sandbox_settings"]
 script = ExtResource("3_settings")
+town_people = 6
+town_crowded = true
 
 [node name="Sandbox" instance=ExtResource("1_chapter")]
 script = ExtResource("2_sandbox")

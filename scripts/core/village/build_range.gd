@@ -3,7 +3,9 @@ extends RefCounted
 ## Where the village can build: within CELLS cells of a carpenter's
 ## workshop, standing or still a site (the user, 2026-12-15: the carpenters
 ## define the range - a second workshop widens it). A workshop may also go
-## within it of the village's fire (where the first one goes). Not bound
+## within it of the village's fire (where the first one goes), and so may
+## what others than the carpenter build (Buildings.BUILT_BY, 2026-12-27:
+## they need no carpenter). Not bound
 ## by it: a story's own pegs (Zones.story_spots, extra_spots) and wild
 ## buildings (the road's campfire). A palisade (round a whole cell): the
 ## cell's middle lies in it (Zones.options).
@@ -15,8 +17,9 @@ extends RefCounted
 ## The range: this many cells (LandSettings.cell_size) round each workshop.
 const CELLS := 3.0
 ## A place high up builds only up there.
-## Why a building can't go on a peg out of it (the ring's locked reason).
+## Why a building can't go on a peg out of it (the bar's word).
 const REASON := "Too far from a carpenter's workshop"
+const REASON_FIRE := "Too far from the village"
 ## The edge on the ground (mesh): a circle of SEGMENTS round each anchor,
 ## the circles merged; bands stepping inward [inset, alpha factor], each
 ## BAND_HALF wide either side, in COLOR at ALPHA.
@@ -41,6 +44,17 @@ static func allows(zones: Zones, building: String, p: Vector2) -> bool:
 		if a.distance_to(p) <= r:
 			return true
 	return false
+
+
+## Why `building` can't go out of its range.
+static func reason(building: String) -> String:
+	return REASON_FIRE if by_fire(building) else REASON
+
+
+## Whether `building` may go round the village's fire too.
+static func by_fire(building: String) -> bool:
+	return building == "carpenter" or (building != "" and not Zones.is_palisade(building) \
+		and (Buildings.builder_of(building) != "carpenter" or Buildings.SOLDIERS_BUILD.has(building)))
 
 
 ## Whether the range binds `building` at all (not a wild one, not a
@@ -70,10 +84,19 @@ static func anchors(zones: Zones, building := "", town: Settlement = null) -> Pa
 	for b in shops:
 		if is_instance_valid(b.node):
 			out.append(Vector2(b.node.global_position.x, b.node.global_position.z))
-	if building == "carpenter":
+	if by_fire(building):
 		out.append(fire(zones, town))
 		if town == null or town.id == 0:
 			out.append_array(zones.village.first_shop_from)
+	return out
+
+
+## Every settlement's workshops: any building may go within range of them.
+static func shops(zones: Zones) -> PackedVector2Array:
+	var towns: Array = zones.towns() if zones.towns().size() > 0 else [null]
+	var out := PackedVector2Array()
+	for t: Settlement in towns:
+		out.append_array(anchors(zones, "", t))
 	return out
 
 

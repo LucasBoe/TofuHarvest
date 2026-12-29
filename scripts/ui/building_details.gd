@@ -3,7 +3,8 @@ extends PanelContainer
 ## Details of the selected building (bottom left), the basics only (the
 ## user, 2026-12-22: "show only the basics within the ui"): its name - click
 ## it and the camera centres on the building - with a torch at the right
-## that stops a workplace and starts it again (lit while they work), then
+## that stops a workplace and starts it again (lit while they work) and a
+## pickaxe that has it taken down (two clicks: the user, 2026-12-27), then
 ## rows made of a few shared pieces: a crew or its residents in a foldout
 ## (names to click: selects them; hovered, they are outlined in the world),
 ## a craft's master and apprentice ("Nils (Master)"), what a camp gathers
@@ -39,9 +40,34 @@ const FOLD_OPEN := ["#####", ".###.", "..#.."]
 const GO_TO := ["..#..", "...#.", "#####", "...#.", "..#.."]
 const LOCATE := ["....#....", "..#####..", ".#..#..#.", ".#.....#.", "###.#.###", ".#.....#.", ".#..#..#.", "..#####..", "....#...."]
 
+## The arrow on an upgrade's button.
+const UPGRADE := ["....#....", "...###...", "..#####..", ".#######.", "...###...", "...###...", "...###..."]
+
+## The pickaxe that has a building taken down, and in the colours of its
+## states: can be, asked "sure?", can't be.
+const PICK := [
+	"..mmmmm.....",
+	".mllllmmm...",
+	"......hmmm..",
+	".....hhdmmm.",
+	"....hhd..mm.",
+	"...hhd...mm.",
+	"..hhd....mm.",
+	".hhd.....m..",
+	"hhd.........",
+	"hd..........",
+]
+const PICK_COLORS := {"m": Color("9aa0a8"), "l": Color("d8dce0"), "h": Color("a8703c"), "d": Color("6e4626")}
+const PICK_SURE := {"m": Color("d24a40"), "l": Color("f08a74"), "h": Color("f0e2c2"), "d": Color("b8a486")}
+const PICK_OFF := {"m": Color("6a5c56"), "l": Color("7c6e66"), "h": Color("5a4a42"), "d": Color("483a34")}
+## The second click has to come within this long (s, real time).
+const SURE_FOR := 4.0
+
 var map: Land
 var construction: Construction
 var storage: Storage
+## Calls a site off (Zones.cancel_site).
+var zones: Zones
 ## The camera (the title clicked: it centres on the building) and the view
 ## (what a hovered row stands for is outlined in the world); unset: neither.
 var rig: CameraController
@@ -61,6 +87,12 @@ var _building: PlacedBuilding
 var _title: Label
 var _locate: TextureRect
 var _torch: Button
+var _pick: Button
+## "Sure?" over the panel after the first click on the pickaxe, up until
+## _sure_till (ms of the engine's clock; 0: not asked).
+var _sure: PanelContainer
+var _sure_rows: VBoxContainer
+var _sure_till := 0
 var _rows: VBoxContainer
 ## The queue rows (kept across row rebuilds so the queues animate): key
 ## ("boat:small", "arm:spear") -> {row, queue, name, costs (resource ->
@@ -125,6 +157,25 @@ func _ready() -> void:
 	_torch.pressed.connect(_on_torch)
 	_torch.visible = false
 	head.add_child(_torch)
+	_pick = Button.new()
+	_pick.theme_type_variation = "SlotButton"
+	_pick.custom_minimum_size = Vector2(20, 20)
+	_pick.focus_mode = Control.FOCUS_NONE
+	_pick.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pick.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_pick.pressed.connect(_on_pick)
+	_pick.visible = false
+	head.add_child(_pick)
+	# (Over the panel, not a row in it: the panel grows upward, a row would
+	# move the pickaxe from under the cursor.)
+	_sure = PanelContainer.new()
+	_sure.top_level = true
+	_sure.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sure.visible = false
+	add_child(_sure)
+	_sure_rows = VBoxContainer.new()
+	_sure_rows.add_theme_constant_override("separation", 1)
+	_sure.add_child(_sure_rows)
 	box.add_child(HSeparator.new())
 	_rows = VBoxContainer.new()
 	_rows.add_theme_constant_override("separation", 1)
@@ -140,8 +191,8 @@ func _ready() -> void:
 			String(spec.tip),
 			_boat_state.bind(kind), _queue_boat.bind(kind))
 	for a: Array in ARMS:
-		var icon: Texture2D = {"spear": ZoneRing.spears_icon(), "shield": ZoneRing.shield_icon(),
-			"axe": ZoneRing.axe_icon(), "bow": ZoneRing.bow_icon()}[a[0]]
+		var icon: Texture2D = {"spear": BuildBar.spears_icon(), "shield": BuildBar.shield_icon(),
+			"axe": BuildBar.axe_icon(), "bow": BuildBar.bow_icon()}[a[0]]
 		_qrows["arm:" + a[0]] = _queue_row(icon, a[1], _arm_cost(a[0]), a[3],
 			_training_state.bind(a[0]), _queue_training.bind(a[0]))
 	_ghost = StandardMaterial3D.new()
@@ -157,11 +208,13 @@ func show_building(b: PlacedBuilding) -> void:
 	if b: # (its own settlement's builders and goods)
 		construction = map.town_of(b).construction
 		storage = map.town_of(b).storage
+	_show_rows([]) # (one with no rows of its own kept the last one's)
 	_shown = []
 	_tall = 0.0
 	_settle = 3
 	custom_minimum_size.y = 0.0
 	_unlink()
+	_ask_sure(false)
 	visible = b != null
 	_refresh()
 
@@ -172,9 +225,24 @@ func _process(delta: float) -> void:
 	# Steady: grown, it keeps its height while the building stays selected.
 	if _settle > 0:
 		_settle -= 1
+		# (New wrapped lines are as tall as the screen until laid out; when the
+		# panel's least height is then the last building's, the engine takes it
+		# for no change, and the panel stayed that tall.)
+		var least := get_combined_minimum_size().y
+		if size.y > least + 0.5:
+			var bottom := position.y + size.y
+			size.y = least
+			position.y = bottom - least
 	elif size.y > _tall + 0.5:
 		_tall = size.y
 		custom_minimum_size.y = _tall
+	if _sure.visible:
+		if Time.get_ticks_msec() > _sure_till:
+			_ask_sure(false)
+			_update_pick()
+		else:
+			_sure.size = Vector2(size.x, 0.0)
+			_sure.global_position = global_position - Vector2(0.0, _sure.size.y + 2.0)
 	_timer -= delta
 	if _timer <= 0.0:
 		_refresh()
@@ -189,7 +257,10 @@ func _refresh() -> void:
 		return
 	_title.text = _building.display_name()
 	var built := (construction == null or construction.site_info(_building).is_empty()) and not map.damage.broken(_building)
+	if construction != null and construction.coming_down(_building):
+		built = false # (closed)
 	_update_torch(built)
+	_update_pick()
 	var v := map.folk_at(_building)
 	var yard := built and _building.def_id == "boatyard"
 	for kind: StringName in Boats.KINDS:
@@ -254,6 +325,10 @@ func _spec() -> Array:
 	if not site.is_empty():
 		_site_spec(out, site)
 		return out
+	var down := construction.takedown_info(_building) if construction else {}
+	if not down.is_empty():
+		_down_spec(out, down)
+		return out
 	if _building.def_id == "fire":
 		out.append(["row", "Keeps the village warm", "", ""])
 		var hearth := map.town_of(_building).hearth
@@ -304,34 +379,89 @@ func _spec() -> Array:
 		_bow_spec(out)
 	if _building.def_id == "forge":
 		_forge_spec(out, seats)
+	if _building.def_id == "charcoal":
+		_clamp_spec(out, seats)
 	if info.beds > 0:
 		out.append(["fold", "residents", "Residents", "%d / %d" % [info.residents, info.beds], info.people])
+	if construction != null and Buildings.UPGRADES.has(_building.def_id):
+		_upgrade_spec(out)
 	if info.job == "" and info.beds == 0 and seats.is_empty():
 		out.append(["row", "No workers or beds", "", ""])
 	return out
 
 
-## A building site (or a palisade's breach mended): built of the cost, the
-## button putting it first, the goods come of those it needs, what keeps
-## it from going on.
+## A building site (or a palisade's breach mended): its two phases - the
+## materials that have come, the button putting it first, how far it is built
+## (the user, 2026-12-27: "Show both counts always") - the goods come of
+## those it needs until all are there, and what keeps it from going on.
 func _site_spec(out: Array, site: Dictionary) -> void:
 	var v := map.folk_at(_building)
 	var mends: bool = site.get("mends", false)
-	out.append(["row", "Being mended" if mends else "Building", "%d / %d" % [site.built, site.total], "", "", "", _first_button(mends)])
+	out.append(["row", "Materials", "%d / %d" % [site.delivered, site.total], "", "", "", _first_button(mends)])
 	var need: Dictionary = {String(site.stuff): int(site.total)} if mends and site.get("stuff", "") != "" \
-		else Buildings.PLACEABLE.get(_building.def_id, {}).get("cost", {})
-	if not need.is_empty():
+		else site.get("upgrade", Buildings.PLACEABLE.get(_building.def_id, {})).get("cost", {})
+	if not need.is_empty() and int(site.delivered) < int(site.total):
 		out.append(["needs", "Needs", _have(need, site.todo), need])
-	var lying := int(site.delivered) - int(site.built)
+	out.append(["row", "Mended" if mends else ("Building " + String(site.upgrade.name) if site.has("upgrade") else "Building"), "%d / %d" % [site.built, site.total], "", ""])
 	if int(site.get("trees", 0)) > 0:
 		var t := int(site.trees)
 		out.append(["status", "%d %s to fell before building starts." % [t, "tree" if t == 1 else "trees"]])
 	elif site.get("kept", false) or mends:
 		pass # (a story's own crew builds it, or the helpers mend a breach: no carpenter is waited for)
-	elif v.carpenter_count() == 0:
+	elif site.trade == "carpenter" and v.carpenter_count() == 0:
 		out.append(["warn", "No carpenter left: nobody builds"])
-	elif lying > 0:
-		out.append(["status", "%d brought, waiting for a carpenter." % lying])
+	elif not site.trade in ["carpenter", Buildings.ANYONE] and not v.has_master(site.trade):
+		out.append(["warn", "Needs a %s to build it" % Buildings.craft_name(site.trade).to_lower()])
+	else:
+		out.append(["status", SiteLabels.status(site, map.town_of(_building)) + "."])
+	if site.has("upgrade"):
+		if site.droppable:
+			out.append(["action", "Upgrade", "Call off", "What lies here goes back into the store.", true, "upgrade_off"])
+	elif zones != null and not mends and not Zones.is_palisade(_building.def_id) and not _building.has_meta(Zones.NO_CANCEL):
+		out.append(["action", "Building site", "Call off", "What lies here goes back into the store.", true, "call_off"])
+
+
+## A building that can be upgraded (Buildings.UPGRADES): the button, what it
+## takes and of that what the store has; under way, how far it is.
+func _upgrade_spec(out: Array) -> void:
+	var info := construction.upgrade_info(_building)
+	if not info.is_empty():
+		_site_spec(out, info)
+		return
+	var v := map.folk_at(_building)
+	if not v.can_upgrade(_building):
+		return
+	var id := _building.def_id
+	var up: Dictionary = Buildings.UPGRADES[id]
+	var by := Buildings.upgrader_of(id)
+	var tip := "{battle_axes}Makes battle-axes for axemen.\n{tools}Can still make tools."
+	if up.has("to"):
+		tip = "{villagers}%d beds instead of %d.\nSpecialists move in first." % [Villagers.BEDS[up.to], Villagers.BEDS[id]]
+	var able := by == Buildings.ANYONE or v.has_master(by)
+	var whole := map.damage.hurt(_building) <= 0.0
+	# (The name on the button: beside a plain "Upgrade" it read as a fact about
+	# the hut; the user, 2026-12-27.)
+	out.append(["action", "", "Upgrade to " + String(up.name), tip, able and whole, "upgrade"])
+	var have := {}
+	for r: String in up.cost:
+		have[r] = mini(storage.available(r) if storage else 0, int(up.cost[r]))
+	out.append(["needs", "Needs", have, up.cost])
+	if not able:
+		out.append(["warn", "Needs a " + Buildings.craft_name(by).to_lower()])
+	elif not whole:
+		out.append(["status", "Mended first."])
+
+
+## Being taken down (Construction.take_down): the units off it, what still
+## comes back, what keeps it from going on.
+func _down_spec(out: Array, down: Dictionary) -> void:
+	out.append(["row", "Taking down", "%d / %d" % [down.built, down.total], "", "", "", _first_button(false)])
+	if not (down.back as Dictionary).is_empty():
+		out.append(["cost", "Still to come", down.back])
+	if map.folk_at(_building).carpenter_count() == 0:
+		out.append(["warn", "No carpenter left: nobody takes it down"])
+	elif not down.busy:
+		out.append(["status", "Waiting for a carpenter."])
 
 
 ## Of each good `need` lists, those come already (not in `todo`, the units
@@ -349,6 +479,9 @@ static func _have(need: Dictionary, todo: Array) -> Dictionary:
 func _first_button(mends: bool) -> Array:
 	if construction == null or not construction.can_put_first(_building):
 		return []
+	if construction.coming_down(_building):
+		var is_it := construction.is_first(_building)
+		return ["Prioritize", "The carpenters take it down before any other work.", not is_it, "first", is_it]
 	if construction.is_first(_building):
 		return ["Prioritize", "Mended before any other repair." if mends else "Its builders work here before any other new building.", false, "first", true]
 	return ["Prioritize", "The helpers mend it before any other repair, until it is whole." if mends \
@@ -381,6 +514,7 @@ func _harm_spec(out: Array) -> bool:
 	else:
 		var need := {stuff: int(info.total)}
 		out.append(["needs", "Needs", _have(need, info.todo), need, _first_button(true)])
+		out.append(["row", "Mended", "%d / %d" % [info.built, info.total], "", ""])
 		out.append(["status", SiteLabels.status(info, map.town_of(_building)) + "."])
 	return bad and not store
 
@@ -421,7 +555,7 @@ func _training_spec(out: Array) -> void:
 		match String(ti.waiting):
 			"wood": why = "Waiting for wood for a spear."
 			"shields": why = "Waiting for a shield."
-			"battle_axes": why = "Waiting for a battle-axe: a smith can make them."
+			"battle_axes": why = "Waiting for a battle-axe: a weapon smithy makes them."
 			"bows": why = "Waiting for a bow."
 			"villager": why = "Waiting for a free villager - everyone has a job."
 		if why != "" and not waits.has(why):
@@ -517,8 +651,8 @@ func _bow_spec(out: Array) -> void:
 		var single: bool = Villagers.BENCH[item].get("single", false)
 		if single and not v.ram_out.is_valid():
 			continue
-		opts.append([item, "bench:" + item, bi.makes == item, true, ("One battering ram - %d wood, six men carry it" if single \
-			else item.capitalize() + " - %d wood each") % int(Villagers.BENCH[item].wood)])
+		opts.append([item, "bench:" + item, bi.makes == item, true, "{%s}%s\nOne takes\n{wood}%d wood%s" % [item, \
+			"Battering ram" if single else GoodTip.title(item), int(Villagers.BENCH[item].wood), "\nSix men carry it." if single else ""]])
 	out.append(["pick", "Makes:", opts])
 	# (The warning's line is kept while he builds: switching him over
 	# doesn't move the icons under the mouse.)
@@ -546,7 +680,7 @@ func _dig_spec(out: Array) -> void:
 	var opts: Array = []
 	for d: Array in [["mud", "mud", "Mud"], ["ore", "bog_ore", "Bog ore"]]:
 		var why := v.dig_reason(d[0], _building)
-		opts.append([d[1], "dig:" + String(d[0]), dig == d[0], why == "", d[2] if why == "" else "%s - %s." % [d[2], why]])
+		opts.append([d[1], "dig:" + String(d[0]), dig == d[0], why == "", "{%s}%s" % [d[1], d[2]] + ("" if why == "" else "\n%s." % why)])
 	out.append(["pick", "Dig for:", opts])
 	if dig == "ore" and v.iron_left(_building) <= IRON_LOW:
 		out.append(["status", "The iron here is nearly dug out."])
@@ -556,23 +690,20 @@ func _dig_spec(out: Array) -> void:
 		out.append(["note", "One load in %d is peat." % Villagers.PEAT_EVERY])
 
 
-## A forge: what it makes (tools or battle-axes, where there are axemen) as
-## icons, and what the smith is at.
+## A forge: what it makes and what the smith is at.
 func _forge_spec(out: Array, seats: Dictionary) -> void:
 	var v := map.folk_at(_building)
 	var fi := v.forge_info(_building)
-	var good: Dictionary = Villagers.FORGE_GOODS[fi.makes]
-	if v.archery:
+	var good: Dictionary = v.forge_good(fi.makes)
+	if _building.upgrade != "":
 		var opts: Array = []
-		for g: String in ["tools", "battle_axes"]:
-			var gd: Dictionary = Villagers.FORGE_GOODS[g]
-			var cost := PackedStringArray()
-			for r: String in gd.cost:
-				cost.append("%d %s" % [int(gd.cost[r]), "bog ore" if r == "ore" else Economy.good_name(r)])
-			opts.append([g, "forge:" + g, fi.makes == g, true, "%s - one takes %s" % [String(gd.many).capitalize(), ", ".join(cost)]])
+		for item: String in ["battle_axes", ToolWear.RES]:
+			opts.append([item, "forge:" + item, fi.makes == item, true, "{%s}%s\n" % [item, GoodTip.title(item)] + _takes(v.forge_good(item).cost)])
 		out.append(["pick", "Makes:", opts])
+	else:
+		out.append(["row", "Makes", GoodTip.title(fi.makes), String(fi.makes), _takes(good.cost)])
 	if bool(fi.making) or float(fi.progress) > 0.0:
-		out.append(["status", "Making %s." % Villagers.FORGE_GOODS[fi.item].one])
+		out.append(["status", ("Making %s." if fi.item == fi.makes else "Finishing %s first.") % Villagers.FORGE_GOODS[fi.item].one])
 	elif bool(fi.smith) or seats.is_empty() or not (seats.master as Array).is_empty():
 		match String(fi.waiting):
 			"full":
@@ -581,6 +712,32 @@ func _forge_spec(out: Array, seats: Dictionary) -> void:
 				out.append(["status", "Waiting for bog ore: dig where the water is red."])
 			Economy.PEAT:
 				out.append(["status", "Waiting for peat: every bog pit digs some."])
+			"coal":
+				out.append(["status", "Waiting for coal: a charburner makes it."])
+
+
+## What one of a good takes, for a tooltip: a line each, with its icon.
+static func _takes(cost: Dictionary) -> String:
+	var lines := PackedStringArray(["One takes"])
+	for r: String in cost:
+		lines.append("{%s}%d %s" % [r, int(cost[r]), GoodTip.title(r).to_lower()])
+	return "\n".join(lines)
+
+
+## A coal clamp: how far its burn is, and what it waits for.
+func _clamp_spec(out: Array, seats: Dictionary) -> void:
+	var ci := map.folk_at(_building).clamp_info(_building)
+	out.append(["row", "Makes", "Coal", "coal", "{wood}%d wood smoulder to\n{coal}%d coal" % [Villagers.CLAMP_WOOD, Villagers.CLAMP_COAL]])
+	if float(ci.left) > 0.0:
+		out.append(["row", "Smouldering", "%d%%" % (roundi((1.0 - float(ci.left) / Villagers.CLAMP_BURN) * 20.0) * 5), ""])
+	elif int(ci.ready) > 0:
+		out.append(["status", "Coal ready to rake out."])
+	elif not (seats.get("master", []) as Array).is_empty():
+		match String(ci.waiting):
+			"full":
+				out.append(["status", "Enough coal in store: the charburner rests."])
+			"wood":
+				out.append(["status", "Waiting for wood: some is left for the fires."])
 
 
 ## "Ox Driver" -> "Ox drivers": a crew's name as a row's label.
@@ -634,6 +791,76 @@ func _on_torch() -> void:
 	_refresh()
 
 
+# --- the pickaxe --------------------------------------------------------
+
+## The pickaxe at the title: takes the building down (the first click asks,
+## the second does it), greyed with the reason while it can't be; while it
+## waits for its carpenter it calls that off.
+func _update_pick() -> void:
+	if _building == null:
+		return
+	_pick.visible = construction != null and Construction.can_come_down(_building) and map.town_of(_building).owns(_building) \
+		and construction.site_info(_building).is_empty()
+	if not _pick.visible:
+		_ask_sure(false)
+		return
+	var down := construction.coming_down(_building)
+	var why := "" if down else construction.why_stays(_building)
+	if why != "":
+		_ask_sure(false)
+	_pick.disabled = why != "" or (down and not construction.can_keep_up(_building))
+	_pick.icon = _pick_icon("off" if _pick.disabled else "sure" if down or _sure.visible else "on")
+	if why != "":
+		_pick.tooltip_text = why
+	elif down:
+		_pick.tooltip_text = "Being taken down" if _pick.disabled else "Keep it after all"
+	else:
+		_pick.tooltip_text = "" if _sure.visible else "Take down"
+
+
+static var _picks := {}
+
+static func _pick_icon(state: String) -> Texture2D:
+	if not _picks.has(state):
+		_picks[state] = _pix_map(PICK, {"on": PICK_COLORS, "sure": PICK_SURE, "off": PICK_OFF}[state])
+	return _picks[state]
+
+
+func _on_pick() -> void:
+	if _building == null or construction == null:
+		return
+	if construction.coming_down(_building):
+		construction.keep_up(_building)
+	elif _sure.visible:
+		_ask_sure(false)
+		construction.take_down(_building, map.damage.hurt(_building))
+	else:
+		_ask_sure(true)
+	_shown = []
+	_refresh()
+
+
+## "Sure?" over the panel, with what would come back (`on`), or gone.
+func _ask_sure(on: bool) -> void:
+	_sure.visible = on
+	_sure_till = Time.get_ticks_msec() + roundi(SURE_FOR * 1000.0) if on else 0
+	if not on:
+		return
+	for c in _sure_rows.get_children():
+		_sure_rows.remove_child(c)
+		c.queue_free()
+	var l := Label.new()
+	l.text = "Take it down? Click again."
+	l.add_theme_color_override("font_color", UIPalette.XP)
+	_sure_rows.add_child(l)
+	var back := Construction.goods_back(_building, map.damage.hurt(_building))
+	if not back.is_empty():
+		_add_cost("Comes back", back, _sure_rows)
+	_sure.reset_size()
+	_sure.size = Vector2(size.x, 0.0)
+	_sure.global_position = global_position - Vector2(0.0, _sure.size.y + 2.0)
+
+
 # --- the title ----------------------------------------------------------
 
 ## Clicked: the camera eases over to the building.
@@ -674,13 +901,16 @@ func _add_row(r: Array) -> void:
 	if icon != "":
 		var t := _icon_rect(icon)
 		if t:
+			if Economy.START.has(icon): # (not "fields")
+				t.tooltip_text = GoodTip.text(icon)
+				t.mouse_filter = Control.MOUSE_FILTER_PASS
 			row.add_child(t)
 	var l := Label.new()
 	l.text = label
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(l)
 	if value != "":
-		var v := Label.new()
+		var v := GoodTip.Words.new()
 		v.text = value
 		v.theme_type_variation = "GoldLabel"
 		if alert:
@@ -836,15 +1066,18 @@ func _add_action(label: String, text: String, tip: String, enabled: bool, what: 
 		row.add_child(l)
 		row.add_child(_small_button(text, tip, enabled, what, false))
 	else:
-		var b := _small_button(text, tip, enabled, what, false)
+		var b := _small_button(text, tip, enabled, what, false) as SideTip.Push
+		b.panel = self # (as wide as the panel: the tip beside it, not over it)
 		b.theme_type_variation = ""
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if what == "upgrade": # (the user, 2026-12-28)
+			b.icon = _pix(UPGRADE, UIPalette.GOLD)
 		row.add_child(b)
 	_rows.add_child(row)
 
 
 func _small_button(text: String, tip: String, enabled: bool, what: String, pressed: bool) -> Button:
-	var b := Button.new()
+	var b := SideTip.Push.new()
 	b.text = text
 	b.tooltip_text = tip
 	b.disabled = not enabled
@@ -886,7 +1119,8 @@ func _add_pick(label: String, opts: Array) -> void:
 	l.text = label
 	row.add_child(l)
 	for o: Array in opts:
-		var b := Button.new()
+		var b := SideTip.Push.new()
+		b.panel = self
 		b.theme_type_variation = "SlotButton"
 		b.icon = _icon(o[0])
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -942,17 +1176,17 @@ func _add_needs(label: String, have: Dictionary, need: Dictionary, btn: Array) -
 	for r: String in need:
 		var h := int(have.get(r, 0))
 		var n := int(need[r])
+		var pair := GoodTip.pair(r)
+		row.add_child(pair)
 		var v := Label.new()
 		v.text = "%d/%d" % [h, n]
 		v.theme_type_variation = "GoldLabel" if h > 0 else "DimLabel"
 		if h >= n:
 			v.add_theme_color_override("font_color", UIPalette.HP)
-		row.add_child(v)
+		pair.add_child(v)
 		var t := _icon_rect(r)
 		if t:
-			t.tooltip_text = Economy.good_name(r).capitalize()
-			t.mouse_filter = Control.MOUSE_FILTER_PASS
-			row.add_child(t)
+			pair.add_child(t)
 		var g := Control.new()
 		g.custom_minimum_size.x = 3
 		row.add_child(g)
@@ -962,7 +1196,7 @@ func _add_needs(label: String, have: Dictionary, need: Dictionary, btn: Array) -
 
 
 ## "On the cart  8 [wood] 4 [food]".
-func _add_cost(label: String, goods: Dictionary) -> void:
+func _add_cost(label: String, goods: Dictionary, into: Container = _rows) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 1)
 	var l := Label.new()
@@ -970,17 +1204,19 @@ func _add_cost(label: String, goods: Dictionary) -> void:
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(l)
 	for r: String in goods:
+		var pair := GoodTip.pair(r)
+		row.add_child(pair)
 		var v := Label.new()
 		v.text = str(goods[r])
 		v.theme_type_variation = "GoldLabel"
-		row.add_child(v)
+		pair.add_child(v)
 		var t := _icon_rect(r)
 		if t:
-			row.add_child(t)
+			pair.add_child(t)
 		var g := Control.new()
 		g.custom_minimum_size.x = 3
 		row.add_child(g)
-	_rows.add_child(row)
+	into.add_child(row)
 
 
 ## A storage's goods: icon and count, evenly spaced in four columns.
@@ -990,8 +1226,7 @@ func _add_grid(goods: Array) -> void:
 	g.add_theme_constant_override("h_separation", 4)
 	g.add_theme_constant_override("v_separation", 4)
 	for it: Array in goods:
-		var cell := HBoxContainer.new()
-		cell.add_theme_constant_override("separation", 3)
+		var cell := GoodTip.pair(it[0], 3)
 		cell.custom_minimum_size = Vector2(40, 14)
 		var t := _icon_rect(it[0])
 		if t:
@@ -1019,6 +1254,8 @@ func _add_trip(place: String, goods: Array) -> void:
 	for r: String in goods:
 		var t := _icon_rect(r)
 		if t:
+			t.tooltip_text = GoodTip.text(r)
+			t.mouse_filter = Control.MOUSE_FILTER_PASS
 			row.add_child(t)
 	_rows.add_child(row)
 
@@ -1070,11 +1307,13 @@ func _queue_row(icon: Texture2D, title: String, cost: Dictionary, tip: String, s
 		var v := Label.new()
 		v.text = str(cost[r])
 		v.theme_type_variation = "GoldLabel"
-		costs.add_child(v)
+		var pair := GoodTip.pair(r)
+		costs.add_child(pair)
+		pair.add_child(v)
 		labels[r] = v
 		var t := _icon_rect(r)
 		if t:
-			costs.add_child(t)
+			pair.add_child(t)
 	_queues.add_child(row)
 	row.visible = false
 	return {"row": row, "queue": q, "name": title_l, "costs": labels, "cost": cost, "tip": tip}
@@ -1237,10 +1476,11 @@ func _icon_rect(id: String) -> TextureRect:
 	var tex := _icon(id)
 	if tex == null:
 		return null
-	var t := TextureRect.new()
+	var t := GoodTip.Icon.new()
 	t.texture = tex
 	t.stretch_mode = TextureRect.STRETCH_KEEP
 	t.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE # (its amount's tooltip: GoodTip.pair)
 	return t
 
 
@@ -1290,8 +1530,8 @@ func train_rect(arm: String) -> Rect2:
 
 
 ## A row button pressed: take on an apprentice ("queue") or call off the
-## one coming ("cancel"); what a bog pit digs ("dig:"), a forge or a
-## workshop makes ("forge:", "bench:"); put a site first ("first"); the ox
+## one coming ("cancel"); what a bog pit digs ("dig:"), a
+## workshop or a weapon smithy makes ("bench:", "forge:"); an upgrade ("upgrade", "upgrade_off"); put a site first ("first"); the ox
 ## cart's trips ("ox:"); a level's own ("more:"). The rows show it next
 ## frame (rebuilding them now would pull the pressed button out from under
 ## its own click).
@@ -1314,6 +1554,14 @@ func _seat_action(what: String) -> void:
 		map.ox_carts.buy_ox(map.ox_carts.cart_at(_building))
 		_timer = 0.0
 		return
+	if what.begins_with("upgrade"):
+		if what == "upgrade":
+			construction.start_upgrade(_building)
+		else:
+			construction.drop_upgrade(_building)
+		_shown = []
+		_timer = 0.0
+		return
 	if what.begins_with("forge:"):
 		map.folk_at(_building).set_forge(_building, what.trim_prefix("forge:"))
 		_shown = [] # (the picked one shows at once)
@@ -1332,6 +1580,11 @@ func _seat_action(what: String) -> void:
 			map.folk_at(_building).queue_apprentice(_building)
 		"stop", "resume":
 			map.folk_at(_building).set_stopped(_building, what == "stop")
+		"call_off":
+			var b := _building
+			map.set_selected_building(null)
+			zones.cancel_site(b)
+			return
 		"first":
 			construction.put_first(_building)
 		_:

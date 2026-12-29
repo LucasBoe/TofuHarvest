@@ -127,7 +127,7 @@ func _add_captain(index: int, who: String) -> void:
 
 
 func _add_row(label: String, value: String, icon: String) -> void:
-	var row := HBoxContainer.new()
+	var row := HBoxContainer.new() if icon == "" else GoodTip.pair(icon)
 	row.add_theme_constant_override("separation", 3)
 	if icon != "":
 		var path := ICON_DIR % ICON_FILE.get(icon, icon)

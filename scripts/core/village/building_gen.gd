@@ -219,10 +219,12 @@ static func _drawn(key: String) -> _B:
 		"digpit": _digpit(b, PackedFloat32Array())
 		"campfire": _campfire(b)
 		"bridge": _bridge_yard(b)
-		"forge": _forge(b)
+		"forge": _forge(b, variant == 1)
 		"charcoal": _charcoal(b)
 		"ox_station": load("res://scripts/core/village/ox_station_gen.gd").build(b)
 		"stone_tower": load("res://scripts/core/village/stone_tower_gen.gd").build(b)
+		"lookout": load("res://scripts/core/village/lookout_gen.gd").build(b)
+		"town_house": load("res://scripts/core/village/town_house_gen.gd").build(b, variant)
 		"fort_ruin": _fort_ruin(b)
 		"hay": _hay(b)
 		"bench": _bench(b)
@@ -472,8 +474,9 @@ static func _reedcamp(b: _B) -> void:
 ## Farm: a big barn with dry-stone walls under a huge thatched hip roof whose
 ## ridge is cut open (the dark barn and its rafters show through), a wide
 ## dark barn door. Attached: a cart wheel and a pitchfork against the wall.
-## `small`: the barn about a hut's size, where the big one has no room
-## (Village.SMALL_FARM) - a narrower door, no window, no wheel.
+## `small`: the barn about a hut's size - a narrower door, no window, no
+## wheel. Not built any more (the user, 2026-12-27: farms stay big); saves
+## may still hold one.
 static func _farm(b: _B, small := false) -> void:
 	var st: Resource = style("farm")
 	var w: float = 0.95 if small else st.width
@@ -1574,7 +1577,12 @@ static func _bridge_yard(b: _B) -> void:
 ## (where the bellows are worked from), "coal" (the charcoal heap),
 ## "coaler" (where it is shovelled from), "stoker" (where the coals are
 ## fed from, in front of the hearth).
-static func _forge(b: _B) -> void:
+## `arms`: upgraded to the weapon smithy (the user, 2026-12-27) - the same forge,
+## its chimney taller and wider, its shed grown higher, of stone under slate, and
+## in the yard a rack of axes, a grindstone and a red banner on a pole.
+static func _forge(b: _B, arms := false) -> void:
+	if arms:
+		b.rng.seed = hash("forge") # (as it stood: the same stones and posts)
 	var st: Resource = style("forge")
 	var w: float = st.width
 	var d: float = st.depth
@@ -1609,9 +1617,9 @@ static func _forge(b: _B) -> void:
 	# The chimney off its back, from the ground up: clay daubed thick,
 	# lumpy, narrowing and leaning, black with soot at the top; the dark
 	# flue mouth over the coals.
-	var top: float = st.chimney_height
+	var top: float = float(st.chimney_height) * (1.28 if arms else 1.0)
 	var cd := 0.17
-	var cw: float = st.chimney_width
+	var cw: float = float(st.chimney_width) * (1.2 if arms else 1.0)
 	var cz := hz - hd * 0.5 + cd * 0.5 - 0.03
 	var bed_z0 := cz + cd * 0.5
 	var lean := Vector2(b.rng.randf_range(0.6, 1.0), -b.rng.randf_range(0.0, 0.5)) * float(st.chimney_lean)
@@ -1675,22 +1683,28 @@ static func _forge(b: _B) -> void:
 	b.beam(post + Vector3(0.06, -0.03, 0.02), grip, 0.013, 4, Mat.TIMBER)
 	# The shed, back right: wattle at the back and sides, open to the front.
 	var sx0 := hx + hw * 0.5 + 0.12
-	var sx1 := xs - 0.06
+	var sx1 := xs - 0.06 + (0.12 if arms else 0.0)
 	var scx := (sx0 + sx1) * 0.5
 	var sw := sx1 - sx0
 	var sd: float = d * st.shed_depth
-	var wh: float = st.wall_height
+	var wh: float = float(st.wall_height) + (0.16 if arms else 0.0)
 	var z0 := zb + 0.05
 	var z1 := z0 + sd
 	var zc := (z0 + z1) * 0.5
-	_sheet(b, Vector3(scx, g, z0), Vector3.RIGHT, Vector3.BACK, sw, wh, Mat.WATTLE)
-	for s: float in [-1.0, 1.0]:
-		_sheet(b, Vector3(scx + sw * 0.5 * s, g, zc), Vector3.BACK, Vector3.RIGHT * s, sd, wh, Mat.WATTLE)
-	_rect_on(b, Vector3(scx, g, z0 + 0.012), Vector3.RIGHT, Vector3.BACK, sw - 0.04, wh - 0.02, Mat.DARK)
+	if arms:
+		# Walls of stone, thick as an arm is long.
+		b.box(Vector3(scx, 0, z0), Vector3(sw + 0.09, g + wh, 0.1), Mat.ASHLAR)
+		for s: float in [-1.0, 1.0]:
+			b.box(Vector3(scx + sw * 0.5 * s, 0, zc), Vector3(0.1, g + wh, sd), Mat.ASHLAR)
+	else:
+		_sheet(b, Vector3(scx, g, z0), Vector3.RIGHT, Vector3.BACK, sw, wh, Mat.WATTLE)
+		for s: float in [-1.0, 1.0]:
+			_sheet(b, Vector3(scx + sw * 0.5 * s, g, zc), Vector3.BACK, Vector3.RIGHT * s, sd, wh, Mat.WATTLE)
+	_rect_on(b, Vector3(scx, g, z0 + (0.056 if arms else 0.012)), Vector3.RIGHT, Vector3.BACK, sw - 0.04, wh - 0.02, Mat.DARK)
 	# Daub smeared on the sides, half of it fallen off.
 	b.tint = Color(0.86, 0.8, 0.72)
 	for s: float in [-1.0, 1.0]:
-		for i in 2:
+		for i in (0 if arms else 2):
 			var z := zc + b.rng.randf_range(-sd * 0.25, sd * 0.25)
 			_rect_on(b, Vector3(scx + (sw * 0.5 + 0.008) * s, g + b.rng.randf_range(0.02, wh * 0.4), z), Vector3.BACK * s,
 				Vector3.RIGHT * s, b.rng.randf_range(0.08, 0.16), b.rng.randf_range(0.07, 0.14), Mat.DAUB)
@@ -1704,8 +1718,9 @@ static func _forge(b: _B) -> void:
 	var save := b.xf
 	b.xf = save * Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(scx, 0, zc)) # local -x: the front
 	_gable_fill(b, Vector3.ZERO, sd, sw, g, g + wh, pitch, Mat.WATTLE)
-	b.tint = st.roof_tint
-	_gable(b, Vector3(0, g + wh, 0), -sd * 0.5 - 0.12, sd * 0.5 + 0.06, sw, pitch, 0.1, Mat.THATCH, Mat.THATCH, 0.055)
+	b.tint = SLATE if arms else st.roof_tint
+	var roof := Mat.SHINGLES if arms else Mat.THATCH
+	_gable(b, Vector3(0, g + wh, 0), -sd * 0.5 - (0.18 if arms else 0.12), sd * 0.5 + 0.06, sw, pitch, 0.1, roof, roof, 0.055)
 	b.tint = Color.WHITE
 	for x: float in [-sd * 0.5 - 0.13, sd * 0.5 + 0.07]:
 		_horns(b, Vector3(0, g + wh, 0), x, sw, pitch, 0.2, 0.32, 0.02)
@@ -1743,6 +1758,8 @@ static func _forge(b: _B) -> void:
 	b.box(tub + Vector3(0.02, 0.0, 0.13), Vector3(0.08, 0.014, 0.045), Mat.METAL)
 	b.box(tub + Vector3(0.1, 0.0, 0.08), Vector3(0.055, 0.018, 0.034), Mat.METAL)
 	b.attached = false
+	if arms:
+		_arms_yard(b, Vector3(scx, 0, z1 + 0.09), sw, Vector3(xs - 0.1, 0, 0.14), Vector3(xs + 0.02, 0, zf - 0.02))
 	b.footprint = Vector2(w + 0.1, d + 0.1)
 	b.meta["anvil"] = Vector3(ax, 0.237, az)
 	b.meta["smith"] = Vector3(ax - 0.19, 0, az + 0.03)
@@ -1753,6 +1770,51 @@ static func _forge(b: _B) -> void:
 	b.meta["coal"] = coal
 	b.meta["coaler"] = coal + Vector3(0.26, 0, 0.02)
 	b.meta["stoker"] = Vector3(hx + 0.08, 0, bed_z1 + 0.13)
+
+
+## The weapon smithy's yard: axes standing in a rack at `rack` (`wide`), a
+## grindstone at `wheel`, a pole at `sign` with the banner.
+static func _arms_yard(b: _B, rack: Vector3, wide: float, wheel: Vector3, sign: Vector3) -> void:
+	for s: float in [-1.0, 1.0]:
+		b.beam(rack + Vector3(wide * 0.5 * s, -0.03, 0), rack + Vector3(wide * 0.5 * s, 0.36, -0.02), 0.02, 5, Mat.TIMBER)
+	for y: float in [0.1, 0.31]:
+		b.beam(rack + Vector3(-wide * 0.55, y, 0), rack + Vector3(wide * 0.55, y, 0), 0.015, 4, Mat.TIMBER)
+	for k in 4:
+		var x := lerpf(-wide * 0.38, wide * 0.38, k / 3.0)
+		var head := rack + Vector3(x + b.rng.randf_range(-0.015, 0.015), 0.5 + b.rng.randf_range(-0.02, 0.03), 0.03)
+		b.beam(rack + Vector3(x, 0.0, 0.07), head, 0.013, 4, Mat.TIMBER)
+		_axe_head(b, head - Vector3(0, 0.09, 0), 0.075, 0.11)
+	# The grindstone in its trestle, its crank.
+	for s: float in [-1.0, 1.0]:
+		for t: float in [-1.0, 1.0]:
+			b.beam(wheel + Vector3(0.05 * s, 0, 0.11 * t), wheel + Vector3(0.05 * s, 0.19, 0), 0.013, 4, Mat.TIMBER)
+	b.beam(wheel + Vector3(-0.028, 0.19, 0), wheel + Vector3(0.028, 0.19, 0), 0.13, 10, Mat.STONE)
+	b.beam(wheel + Vector3(-0.1, 0.19, 0), wheel + Vector3(0.1, 0.19, 0), 0.01, 4, Mat.METAL)
+	b.beam(wheel + Vector3(-0.1, 0.19, 0), wheel + Vector3(-0.1, 0.11, 0.03), 0.01, 4, Mat.METAL)
+	# A tall pole with a red banner, across the yard's corner (never edge-on to
+	# the usual view), an axe's head on its tip.
+	var top := _post(b, sign, 1.5, 0.026, 0.02)
+	_axe_head(b, top - Vector3(0, 0.03, 0), 0.1, 0.15)
+	var way := Vector3(-0.8, 0, -0.6)
+	var arm := top + Vector3(0, -0.14, 0)
+	b.beam(arm - way * 0.04, arm + way * 0.36, 0.015, 4, Mat.TIMBER)
+	b.tint = Color(0.78, 0.2, 0.16)
+	for s: float in [-1.0, 1.0]:
+		var off := Vector3(0.6, 0, -0.8) * 0.006 * s
+		var p0 := arm + way * 0.03 + off
+		var p1 := arm + way * 0.33 + off
+		b.poly([p0, p1, p1 - Vector3(0, 0.56, 0), p0.lerp(p1, 0.5) - Vector3(0, 0.44, 0), p0 - Vector3(0, 0.6, 0)],
+			[Vector2(0, 0), Vector2(0.3, 0), Vector2(0.3, 0.56), Vector2(0.15, 0.44), Vector2(0, 0.6)],
+			Vector3(0.6, 0, -0.8) * s, Vector2(0.3, 0.6), Mat.CLOTH)
+	b.tint = Color.WHITE
+
+
+## A double-bitted axe's head on its haft at `at` (its foot): `wide` each way,
+## `high` at the edges.
+static func _axe_head(b: _B, at: Vector3, wide: float, high: float) -> void:
+	b.box(at + Vector3(0, high * 0.25, 0), Vector3(wide * 0.8, high * 0.5, 0.03), Mat.METAL)
+	for s: float in [-1.0, 1.0]:
+		b.box(at + Vector3(wide * 0.62 * s, 0, 0), Vector3(wide * 0.5, high, 0.022), Mat.METAL)
 
 
 ## Charcoal clamp: a low dome of sooty turf over the smouldering wood, dark
@@ -2498,8 +2560,9 @@ static func _i_grave(b: _B) -> void:
 
 ## A spike at a village's edge (Chapter I, the judgment): a crooked pole
 ## cut green and sharpened, driven into a heap of dug earth wedged with
-## stones, a rag of rope round it, a head on top - for all to see. Rough,
-## by hand: nothing on it straight.
+## stones, a rag of rope round it. Rough, by hand: nothing on it straight.
+## Meta "tip" (Vector3): its point, where the head goes (Assault: a pixel
+## sprite, as the figures).
 static func _i_spike(b: _B) -> void:
 	var r := b.rng
 	b.tint = Color(0.85, 0.78, 0.7)
@@ -2528,20 +2591,8 @@ static func _i_spike(b: _B) -> void:
 			b.beam(prev, p, 0.008, 3, Mat.CLOTH)
 		prev = p
 	b.beam(prev, prev + Vector3(0.02, -0.12, 0.04), 0.007, 3, Mat.CLOTH)
-	# The head on the point: a lump turned a little aside, the hair lank
-	# and dark over it, hanging down at the back.
-	var save := b.xf
-	b.xf = save * Transform3D(Basis(Vector3.UP, r.randf_range(-0.5, 0.5)).rotated(Vector3.RIGHT, 0.18), top + Vector3(0, 0.04, 0))
-	b.tint = Color(0.62, 0.5, 0.44)
-	b.box(Vector3(0, 0.0, 0), Vector3(0.1, 0.12, 0.11), Mat.HIDE)
-	b.box(Vector3(0, -0.03, 0.015), Vector3(0.07, 0.04, 0.07), Mat.HIDE)
-	b.tint = Color(0.22, 0.18, 0.16)
-	b.box(Vector3(0, 0.11, -0.01), Vector3(0.115, 0.03, 0.125), Mat.HIDE)
-	b.box(Vector3(0, 0.0, -0.05), Vector3(0.11, 0.12, 0.035), Mat.HIDE)
-	b.box(Vector3(0.05, -0.01, -0.01), Vector3(0.02, 0.1, 0.08), Mat.HIDE)
-	b.box(Vector3(-0.05, -0.01, -0.01), Vector3(0.02, 0.1, 0.08), Mat.HIDE)
-	b.xf = save
 	b.tint = Color.WHITE
+	b.meta["tip"] = top
 	b.footprint = Vector2(0.36, 0.36)
 
 

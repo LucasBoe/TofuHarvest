@@ -20,13 +20,13 @@ const TRAINER_STEP := "A veteran spearman at the camp, to teach"
 const MEN_STEP := "Spearmen trained %d/%d"
 ## Spearmen trained before the goal is met.
 const FIRST := 3
-const CAMP_HINT := "A training camp: [LMB] a free peg"
+const CAMP_HINT := "[LMB] A soldier [SEP] [KEY:B] Training camp [SEP] [LMB] a free peg"
 const TRAINER_HINT := "[LMB] Odo, a veteran [SEP] [RMB] The training camp: he teaches there"
 const QUEUE_HINT := "[LMB] The training camp: queue spearmen"
 ## Queued, but training waits (Villagers.training_info waiting).
 const NOBODY_HINT := "Nobody is free to train: build huts for newcomers, or stop a workplace"
 ## ...while a hut laid out waits on reed, none in store and no Reedcamp.
-const REED_HINT := "The hut needs reed: [LMB] a Reedcamp by the water"
+const REED_HINT := "The hut needs reed: [LMB] the carpenter [SEP] [KEY:B] Reedcamp [SEP] [LMB] a peg by the water"
 const WOOD_HINT := "A spear takes %d wood: the store is empty"
 const DONE_NOTE := "The first spearmen stand"
 ## A trainer this near the camp counts (until the war band's trainers set
@@ -72,7 +72,7 @@ func _word() -> void:
 	var smiths := story.smiths
 	await smiths.guard_line(0, "Ulf was right, my lord.")
 	await smiths.guard_line(1, "They'll come for us too.")
-	await smiths.guard_line(0, "We need a training camp.")
+	await smiths.guard_line(0, "Our training camp needs men." if _has_camp() else "We need a training camp.")
 	await smiths.guard_line(1, "I'll teach there.")
 	await smiths.guard_line(0, "Each man cuts his own spear.")
 	await smiths.guard_line(1, "And word spreads. Folk will come.")
@@ -81,6 +81,11 @@ func _word() -> void:
 		sp.send_back(i)
 	# Grim times: people group up - newcomers take free beds again.
 	story.map.villagers().arrivals = true
+
+
+## A training camp stands already, or is being built.
+func _has_camp() -> bool:
+	return story.map.village().buildings.any(func(b: PlacedBuilding) -> bool: return b.def_id == "training_camp")
 
 
 ## The goal and its steps, and the hint.

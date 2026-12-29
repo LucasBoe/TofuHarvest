@@ -557,6 +557,8 @@ func _face(t: Traveller, dir: Vector2) -> void:
 
 
 func _place(t: Traveller) -> void:
+	if t.gone:
+		return # (just joined the village: a hurt one's bar stayed on the ground)
 	t.sprite.position = Vector3(t.pos.x, map.generator.walk_at(t.pos) + 0.03, t.pos.y)
 	var cam := level.rig.camera
 	t.bar.visible = cam != null and (bars or t.health < HEALTH)

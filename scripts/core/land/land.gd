@@ -109,6 +109,9 @@ var _spearmen: Spearmen
 const WORN_GROUND := preload("res://scripts/core/land/worn_ground.gd")
 ## The ways people wear into the ground by walking them a lot.
 var worn: WORN_GROUND
+const SETTLED_GROUND := preload("res://scripts/core/land/settled_ground.gd")
+## The land giving way round the player's buildings.
+var settled: SETTLED_GROUND
 ## Prints and trodden trails in the snow (SnowTracks).
 const SNOW_TRACKS := preload("res://scripts/core/land/snow_tracks.gd")
 var snow_tracks: SNOW_TRACKS
@@ -236,6 +239,7 @@ func regenerate() -> void:
 		_village.buildings.append(_fire_building(_fire, _village.hearth_cell, _village.fire_pos))
 	_props.blocked_cells = _village.cells
 	_props.clear_spots = _village.clear_spots
+	_props.open_spots = _village.open_spots
 	_props.build(generator, overlay)
 	# (The villagers' ways were laid before the boulders lay there.)
 	for f in folks():
@@ -254,6 +258,7 @@ func regenerate() -> void:
 		_palisades.add_cells(Array(_village.hamlet_walled))
 		_palisades.finish_now()
 	worn.setup(self, player_paths.bounds(), [_terrain_mat, _grass.material])
+	settled.setup(self)
 	snow_tracks.setup(self, player_paths.bounds(), [_terrain_mat, _grass.material])
 	_fog.build(generator, overlay, settings, _own_cells())
 	_build_shafts()
@@ -379,6 +384,7 @@ func join_place(i: int, spots := PackedVector2Array()) -> Settlement:
 	t.villagers = Villagers.new()
 	t.villagers.name = "Villagers%d" % t.id
 	t.villagers.dev_commands = false
+	t.villagers.remade.connect(damage.remodel)
 	t.villagers.start_crafts.assign(pl.get("crafts", ["carpenter"]))
 	t.villagers.start_people = int(pl.get("people", Villagers.STARTING_VILLAGERS))
 	t.villagers.start_spots = spots
@@ -681,6 +687,28 @@ func building_added(b: PlacedBuilding) -> void:
 	_refresh_paths(area)
 
 
+## A building the lord had taken down is gone (Construction.taken_down): a
+## pit's hole closes, the way over its ground is free. (What was cleared
+## for it stays cleared.)
+func building_removed(b: PlacedBuilding) -> void:
+	_terrain_mat.set_shader_parameter("holes", _village.terrain_holes())
+	if _palisades.touches(b.cell_id):
+		_palisades.relayout()
+	_refresh_paths(cell_rect(generator, b.cell_id))
+
+
+## Field `id` is open ground again (Village.field_ended): its ground and
+## its neighbours' borders painted anew, its footpath with them.
+func _on_field_ended(id: int) -> void:
+	_fields_seen.erase(id)
+	_field_ease.erase(id)
+	var rect := cell_rect(generator, id)
+	for nb in generator.cells[id].neighbors:
+		rect = rect.merge(cell_rect(generator, nb))
+	overlay.repaint(rect, true)
+	_refresh_paths(rect)
+
+
 ## A farm raised a field or ploughed it further (Village.field_changed):
 ## a new one gets its footpath, joins the fields next to it and (drained out
 ## of the swamp) leaves its neighbours' bog a dry margin at once; then
@@ -728,13 +756,17 @@ func _process(delta: float) -> void:
 	_field_tick = FIELD_REPAINT
 	for id: int in _field_ease.keys():
 		var c := generator.cells[id]
-		var goal := _village.field_shown(id) if _village.field_farm.has(id) else 1.0
+		var gone: bool = _village.fallow.has(id) # (its farm taken down: the crop goes back)
+		var goal := 0.0 if gone else _village.field_shown(id) if _village.field_farm.has(id) else 1.0
 		c.field_grow = move_toward(c.field_grow, goal, step)
 		overlay.repaint(cell_rect(generator, id))
 		if is_equal_approx(c.field_grow, goal):
 			c.field_grow = goal
 			_field_ease.erase(id)
-			_clear_field(id)
+			if gone:
+				_village.end_fallow(id)
+			else:
+				_clear_field(id)
 
 
 ## A forest cell felled to its last tree becomes meadow, its old dark floor
@@ -1150,11 +1182,15 @@ func _ensure_nodes() -> void:
 	worn = WORN_GROUND.new()
 	worn.name = "WornGround"
 	add_child(worn)
+	settled = SETTLED_GROUND.new()
+	settled.name = "SettledGround"
+	add_child(settled)
 	snow_tracks = SNOW_TRACKS.new()
 	snow_tracks.name = "SnowTracks"
 	add_child(snow_tracks)
 	worn.tracks = snow_tracks
 	_props.built.connect(worn._index_bushes)
+	_props.built.connect(settled.replant)
 	_vision = FogOfWar.new()
 	_vision.name = "FogOfWar"
 	_vision.walls = _forest_wall
@@ -1170,6 +1206,7 @@ func _ensure_nodes() -> void:
 	_village.boulders = _props.boulders
 	add_child(_village)
 	_village.field_changed.connect(_on_field_changed)
+	_village.field_ended.connect(_on_field_ended)
 	_village.fence_moved.connect(_refresh_paths)
 
 	_fences = FieldFences.new()
@@ -1193,6 +1230,7 @@ func _ensure_nodes() -> void:
 
 	_villagers = Villagers.new()
 	_villagers.name = "Villagers"
+	_villagers.remade.connect(damage.remodel)
 	add_child(_villagers)
 
 	_nests = Nests.new()
@@ -1449,6 +1487,8 @@ func add_camp(at: Vector2, view_yaw := 0.0, sleepers := Village.CAMP_SLEEP) -> D
 	_props.blocked_cells = _village.cells
 	_props.clear_spots = _village.clear_spots
 	_props.clear_cell(cp.cell, area)
+	_props.clear_open(at)
+	_grass.show_low()
 	var walls: Array = cp.walls
 	var spots: Array = _village.clear_spots.filter(func(s: Array) -> bool: return area.has_point(s[0]))
 	_grass.clear_where(area, func(p: Vector2) -> bool:
@@ -1513,6 +1553,18 @@ func unseen_near(mask: PackedByteArray, p: Vector2, r: float) -> bool:
 ## ground kept clear of trees, bushes and grass as the swamps' nests' is.
 func add_nest(at: Vector2) -> Nests.Nest:
 	var n := _nests.add(at)
+	_clear_nest_ground(at)
+	return n
+
+
+## Nest `n` set down at `at` instead (Nests.move), its guards with it.
+func move_nest(n: Nests.Nest, at: Vector2) -> void:
+	_nests.move(n, at)
+	_monsters.nest_moved(n)
+	_clear_nest_ground(at)
+
+
+func _clear_nest_ground(at: Vector2) -> void:
 	_village.clear_spots.append([at, Nests.CLEAR])
 	var r := Nests.CLEAR + 1.0
 	var area := Rect2(at - Vector2.ONE * r, Vector2.ONE * r * 2.0)
@@ -1520,7 +1572,6 @@ func add_nest(at: Vector2) -> Nests.Nest:
 	_props.clear_where(area, func(p: Vector2) -> bool: return p.distance_to(at) < Nests.CLEAR, at)
 	_grass.clear_where(area, func(p: Vector2) -> bool: return p.distance_to(at) < Nests.CLEAR * 0.6, at)
 	_refresh_paths(area)
-	return n
 
 
 ## The burned bridge at `at` (LandGenerator.burned_bridges) is rebuilt: a
@@ -1539,6 +1590,24 @@ func rebuild_bridge(at: Vector2) -> void:
 	_villagers.rebuild_paths()
 
 
+## The boards' two ends on the banks (their undersides) of the burned bridge
+## at `at`, [] if none stands there.
+func burned_span(at: Vector2) -> PackedVector3Array:
+	for s in _boards.burned_spans if _boards else []:
+		var m: Vector3 = (s[0] + s[1]) * 0.5
+		if Vector2(m.x, m.z).distance_to(at) < LandGenerator.BURNED_R:
+			return s
+	return PackedVector3Array()
+
+
+## The burned bridges' charred remains shown, or cleared away (BridgeSite: a
+## new one is going up there).
+func burned_down(shown: bool) -> void:
+	if _boards and _boards.burned_gone == shown:
+		_boards.burned_gone = not shown
+		_boards.rebuild(generator)
+
+
 ## Built roads are painted into the ground (a slim worn track, see
 ## terrain_color.gdshaderinc) from a distance mask; the grass base matches.
 ## The same mask makes walking on them faster (VegetationMasks.walk_factor).
@@ -1555,6 +1624,10 @@ func _rebuild_roads() -> void:
 		overlay.biome_origin, overlay.biome_size)
 	overlay.set_roads(img.get_data(), img.get_width(), TerrainBuilder.ROAD_RANGE,
 		settings.road_width * 0.5)
+	var lines: Array[PackedVector2Array] = []
+	for e: int in generator.roads:
+		lines.append(generator.road_edge_line[e])
+	_vision.set_roads(lines)
 	var mask := ImageTexture.create_from_image(img)
 	for m: ShaderMaterial in [_terrain_mat, _grass.material]:
 		m.set_shader_parameter("road_mask", mask)

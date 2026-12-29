@@ -159,6 +159,11 @@ func build(gen: LandGenerator, cell_id: int, at: Vector2, size := 1.0, bare := f
 	_add_light(s, size, k)
 
 
+## A burning building's roof frame still over it, or null.
+func roof_frame() -> RoofFrame:
+	return _frame if is_instance_valid(_frame) else null
+
+
 func _add_light(s: LandSettings, size: float, k: float) -> void:
 	_light = OmniLight3D.new()
 	_light.name = "FireLight"

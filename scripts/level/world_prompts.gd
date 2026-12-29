@@ -14,6 +14,9 @@ extends CanvasLayer
 ##   prompts.beside("row", "[LMB] Onto your horse", func() -> Rect2: ...)  # a UI thing (screen rect)
 ##   prompts.remove("walk")
 
+## Prompts (their keys) that show during a talk too: what is spoken of.
+var in_talk: Array[String] = []
+
 ## A target meaning: beside the mouse cursor.
 const CURSOR := &"cursor"
 ## The band: height, its fade at the ends, the room from its ends to the
@@ -134,10 +137,11 @@ func remove_all(prefix := "") -> void:
 func _process(delta: float) -> void:
 	var view := get_viewport().get_visible_rect().size
 	var b: Rect2 = band.call() if band.is_valid() else Rect2(Vector2.ZERO, view)
-	var live := is_instance_valid(level) and level.controls.enabled and b.size.y > 0.0
+	var here := is_instance_valid(level) and b.size.y > 0.0
 	var mouse := get_viewport().get_mouse_position()
 	for key: String in _prompts.keys():
 		var p: Prompt = _prompts[key]
+		var live := here and (level.controls.enabled or in_talk.has(key))
 		var at: Variant = _screen_point(p, mouse) if live else null
 		var on: bool = live and not p.leaving and at != null and b.has_point(at)
 		if on and p.hover:

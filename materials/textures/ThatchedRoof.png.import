@@ -4,15 +4,16 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://qafu0obujair"
 path.s3tc="res://.godot/imported/ThatchedRoof.png-9047128b747e341d2a646f886361e7e3.s3tc.ctex"
+path.etc2="res://.godot/imported/ThatchedRoof.png-9047128b747e341d2a646f886361e7e3.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 
 [deps]
 
 source_file="res://materials/textures/ThatchedRoof.png"
-dest_files=["res://.godot/imported/ThatchedRoof.png-9047128b747e341d2a646f886361e7e3.s3tc.ctex"]
+dest_files=["res://.godot/imported/ThatchedRoof.png-9047128b747e341d2a646f886361e7e3.s3tc.ctex", "res://.godot/imported/ThatchedRoof.png-9047128b747e341d2a646f886361e7e3.etc2.ctex"]
 
 [params]
 

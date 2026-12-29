@@ -412,6 +412,40 @@ I kept thinking of that rock.
 I'll find another door.
 
 
+// 8b. The charburner (new, 27 December). Wants a roof, and quiet nights.
+[charburner]
+names = Merle
+
+:hello
+Don't mind the soot.
+I look at your trees tomorrow.
+
+:misses hut
+Good wood.
+But where would I sleep?
+
+:misses peace
+Good wood.
+Too many graves.
+
+:offer
+Good wood here. I make coal of it.
+> Stay with us. = yes
+> We need the wood. = no
+
+:yes
+Smiths love me. Nobody else does.
+
+:no
+So do I.
+
+:back
+Still got all those trees?
+
+:leaves
+I go where it's quieter.
+
+
 // 9. The boatwright. Wants open water, and more than one kind of food.
 [boatwright]
 names = Yorrick
