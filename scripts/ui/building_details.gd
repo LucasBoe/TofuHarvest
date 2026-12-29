@@ -222,6 +222,14 @@ func _process(delta: float) -> void:
 	# Steady: grown, it keeps its height while the building stays selected.
 	if _settle > 0:
 		_settle -= 1
+		# (New wrapped lines are as tall as the screen until laid out; when the
+		# panel's least height is then the last building's, the engine takes it
+		# for no change, and the panel stayed that tall.)
+		var least := get_combined_minimum_size().y
+		if size.y > least + 0.5:
+			var bottom := position.y + size.y
+			size.y = least
+			position.y = bottom - least
 	elif size.y > _tall + 0.5:
 		_tall = size.y
 		custom_minimum_size.y = _tall
