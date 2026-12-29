@@ -103,6 +103,7 @@ func _show_entry() -> void:
 	var by := _row(_pages)
 	var address := LineEdit.new()
 	address.placeholder_text = "Or the host's address"
+	address.text = Net.last_address
 	address.size_flags_horizontal = SIZE_EXPAND_FILL
 	address.text_submitted.connect(_join)
 	by.add_child(address)
@@ -191,6 +192,15 @@ func _show_room() -> void:
 		var at := Net.my_addresses()
 		if not at.is_empty():
 			_pages.add_child(_dim("Others find your game by themselves, or join at " + at[0]))
+		var far := Net.tailscale_address()
+		if far != "":
+			var row := _row(_pages)
+			var l := _text("Over Tailscale: " + far)
+			l.size_flags_horizontal = SIZE_EXPAND_FILL
+			row.add_child(l)
+			row.add_child(_button("Copy", func() -> void:
+				DisplayServer.clipboard_set(far)
+				_say("Address copied.")))
 		var go := _button("Start", Net.start)
 		go.disabled = Net.players.size() < 2
 		_pages.add_child(go)

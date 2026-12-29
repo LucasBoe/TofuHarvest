@@ -93,6 +93,11 @@ var _teller: PacketPeerUDP # answers those who look (the host)
 var _call_at := 0
 var _join_by := 0
 var _seen := {} # address -> true (found, this search)
+## The host's address last joined, kept: over a VPN such as Tailscale a call to
+## everyone reaches nobody, so that address is called by itself (look).
+var last_address := ""
+var _asked := PackedStringArray()
+var _going_to := ""
 
 
 func _ready() -> void:
@@ -103,6 +108,7 @@ func _ready() -> void:
 	my_name = clean_name(str(cfg.get_value("player", "name", "")))
 	if my_name == "":
 		my_name = "Player"
+	last_address = str(cfg.get_value("player", "address", "")).left(64)
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--port="):
 			port = clampi(int(a.trim_prefix("--port=")), 1024, 65000)
@@ -112,6 +118,7 @@ func _ready() -> void:
 	multiplayer.peer_disconnected.connect(_on_peer_gone)
 	multiplayer.connected_to_server.connect(func() -> void:
 		_join_by = Time.get_ticks_msec() + PATIENCE
+		_keep_address()
 		_hello.rpc_id(1, VERSION, my_name))
 	multiplayer.connection_failed.connect(func() -> void: _end("No answer from that address."))
 	multiplayer.server_disconnected.connect(func() -> void: _end("The host has left the game."))
@@ -119,6 +126,25 @@ func _ready() -> void:
 
 func _find_port() -> int:
 	return FIND_PORT if port == PORT else port + 1
+
+
+## This computer's address on Tailscale (100.64.0.0/10), "" if it isn't on it.
+static func tailscale_address() -> String:
+	for a in my_addresses():
+		var n := a.split(".")
+		if n.size() == 4 and n[0] == "100" and int(n[1]) >= 64 and int(n[1]) < 128:
+			return a
+	return ""
+
+
+func _keep_address() -> void:
+	if _going_to == "" or _going_to == "127.0.0.1" or _going_to == last_address:
+		return
+	last_address = _going_to
+	var cfg := ConfigFile.new()
+	cfg.load(SAVE_PATH)
+	cfg.set_value("player", "address", last_address)
+	cfg.save(SAVE_PATH)
 
 
 func active() -> bool:
@@ -195,6 +221,7 @@ func join(address: String) -> String:
 		return "That is no address."
 	multiplayer.multiplayer_peer = peer
 	_join_by = Time.get_ticks_msec() + int(JOIN_TIMEOUT * 1000.0)
+	_going_to = address
 	return ""
 
 
@@ -492,6 +519,9 @@ func look() -> void:
 		_finder = null
 		return
 	_finder.set_broadcast_enabled(true)
+	_asked.clear()
+	if last_address.is_valid_ip_address() and not last_address.contains(":"):
+		_asked.append(last_address)
 	_call_at = 0
 
 
@@ -516,7 +546,7 @@ func _process(_delta: float) -> void:
 	if _finder:
 		if now >= _call_at:
 			_call_at = now + int(CALL_EVERY * 1000.0)
-			for a in _everyone():
+			for a in _everyone() + _asked:
 				_finder.set_dest_address(a, _find_port())
 				_finder.put_packet(CALL.to_utf8_buffer())
 		while _finder and _finder.get_available_packet_count() > 0:
