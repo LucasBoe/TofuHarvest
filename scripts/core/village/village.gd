@@ -491,6 +491,25 @@ func drop_mirror(wb: PlacedBuilding, last_in_cell: bool) -> void:
 		wb.node.queue_free()
 
 
+## The model `path` in the place of another player's building (their hut is a
+## town house now).
+func raise_mirror(wb: PlacedBuilding, path: String) -> void:
+	var node := wb.node
+	set_ground(wb, _shape(path, Vector2(node.position.x, node.position.z), node.basis.get_scale().x, node.rotation.y, 0.0))
+	swap_model(wb, path)
+
+
+## Another player took their building down.
+func remove_mirror(wb: PlacedBuilding, last_in_cell: bool) -> void:
+	others_buildings.erase(wb)
+	if wb.def_id == "farm":
+		for id: int in fields_of(wb):
+			closed_ids.erase(id)
+		_drop_fields(wb)
+	_clear_off(wb)
+	drop_mirror(wb, last_in_cell)
+
+
 ## A field of another player's `farm` on cell `id`, as it is there now.
 func mirror_field(farm: PlacedBuilding, id: int, part: PackedVector2Array, slots: int, work: float,
 		drained: bool, new: bool) -> void:
@@ -5013,9 +5032,21 @@ func remove_building(wb: PlacedBuilding) -> void:
 	if not buildings.has(wb):
 		return
 	buildings.erase(wb)
-	_solid.erase(wb.footprint)
 	if wb.def_id == "farm":
 		_drop_fields(wb)
+	_clear_off(wb)
+	var c := gen.cells[wb.cell_id]
+	c.buildings.erase(wb.def_id)
+	if c.buildings.is_empty() and not buildings.any(func(o: PlacedBuilding) -> bool: return o.cell_id == wb.cell_id):
+		c.cell_type = Buildings.CellType.NONE
+		settlement_cells.erase(wb.cell_id)
+	if is_instance_valid(wb.node):
+		wb.node.queue_free()
+
+
+## What belongs to `wb` goes: its ground, parts, deco, a pit's hole.
+func _clear_off(wb: PlacedBuilding) -> void:
+	_solid.erase(wb.footprint)
 	if is_instance_valid(wb.node):
 		if wb.node.has_meta("attached_part") and is_instance_valid(wb.node.get_meta("attached_part")):
 			(wb.node.get_meta("attached_part") as Node).queue_free()
@@ -5029,13 +5060,6 @@ func remove_building(wb: PlacedBuilding) -> void:
 			for i in range(holes.size() - 1, -1, -1):
 				if Vector2(holes[i].x, holes[i].y).distance_to(Vector2(at.x, at.z)) < 0.05:
 					holes.remove_at(i)
-	var c := gen.cells[wb.cell_id]
-	c.buildings.erase(wb.def_id)
-	if c.buildings.is_empty() and not buildings.any(func(o: PlacedBuilding) -> bool: return o.cell_id == wb.cell_id):
-		c.cell_type = Buildings.CellType.NONE
-		settlement_cells.erase(wb.cell_id)
-	if is_instance_valid(wb.node):
-		wb.node.queue_free()
 
 
 ## Removes an unfinished site (its plan was cancelled).

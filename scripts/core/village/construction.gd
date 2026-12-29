@@ -610,6 +610,12 @@ func drop_upgrade(b: PlacedBuilding) -> void:
 	sites_changed.emit(s.cell)
 
 
+## The model `b` is being built up to ("": none, it stays as it is).
+func upgrade_model(b: PlacedBuilding) -> String:
+	var s := _upgrade_of(b)
+	return s.model if s else ""
+
+
 ## The buildings being upgraded, oldest first.
 func upgrades() -> Array[PlacedBuilding]:
 	var out: Array[PlacedBuilding] = []

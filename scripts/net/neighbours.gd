@@ -8,8 +8,9 @@ extends Node3D
 ##     sheet goes over once, the first time it is worn, and is put into the
 ##     sender's colours here (Net.colours_of).
 ##   - its boats, likewise.
-##   - its building sites as they are laid, grow, finish or are given up; its
-##     fields, roads, palisades, the trees it fells.
+##   - its building sites as they are laid, grow, finish or are given up, what
+##     is upgraded or taken down; its fields, roads, palisades and stone walls,
+##     the trees it fells.
 ## Here those are Puppets (sprites that follow along) and Mirrors (buildings
 ## that stand there, solid, but are nobody's to click).
 ##
@@ -109,7 +110,8 @@ var _site_keys := {} # PlacedBuilding -> number
 var _next_id := 1
 var _next_key := 1
 var _their_walls := {} # cell -> whose palisade it is
-var _walls := {} # cells of our palisades as last told
+var _their_stone := {} # those of them that are of stone
+var _walls := {} # cells of our palisades as last told -> of stone
 var _fields := {} # our field cells told of
 var _boat_ids := {}
 ## Where the lord takes a gift: {slot, wb}; empty: nowhere.
@@ -186,6 +188,12 @@ func setup(p_level: Chapter1) -> void:
 		_site_told(&"cancel", b)
 		_site_keys.erase(b))
 	con.site_finished.connect(func(b: PlacedBuilding) -> void: _site_told(&"done", b))
+	con.house_raised.connect(func(b: PlacedBuilding) -> void:
+		_tell_of(&"raise", b, [con.upgrade_model(b)]))
+	con.upgraded.connect(func(b: PlacedBuilding, _was: String) -> void: _tell_of(&"upgraded", b))
+	con.taken_down.connect(func(b: PlacedBuilding) -> void:
+		_tell_of(&"gone", b)
+		_site_keys.erase(b))
 	map.roads_changed.connect(func(edges: PackedInt32Array, built: bool) -> void:
 		Net.tell(&"roads", [edges, built]))
 	map.vegetation().felled.connect(func(pos: Vector2, from: Vector2) -> void:
@@ -729,6 +737,13 @@ func _site_told(kind: StringName, b: PlacedBuilding, more: Array = []) -> void:
 		Net.tell(kind, [_site_keys[b]] + more)
 
 
+## Of any building of ours, those from the start too.
+func _tell_of(kind: StringName, b: PlacedBuilding, more: Array = []) -> void:
+	var key := _own_key(b)
+	if key != 0:
+		Net.tell(kind, [key] + more)
+
+
 func _field_changed(id: int) -> void:
 	var v := map.village()
 	var farm: PlacedBuilding = v.field_farm.get(id)
@@ -756,11 +771,15 @@ func _walls_changed() -> void:
 	for id: int in walls.cells():
 		# (One only ordered yet stands nowhere: it goes up at once over there.)
 		if int(walls._cells[id]) >= 0 and (_walls.has(id) or walls.stands_round(id)):
-			now[id] = true
+			# (Stone in a palisade's place: told once it stands.)
+			now[id] = walls.is_stone(id) and (_walls.get(id, false) or not walls.being_built(id))
 	var more := PackedInt32Array()
+	var stone := PackedInt32Array()
 	var less := PackedInt32Array()
 	for id: int in now:
-		if not _walls.has(id):
+		if now[id] and not _walls.get(id, false):
+			stone.append(id)
+		elif not _walls.has(id):
 			more.append(id)
 	for id: int in _walls:
 		if not now.has(id):
@@ -768,9 +787,9 @@ func _walls_changed() -> void:
 	_walls = now
 	for id: int in _their_walls:
 		if not walls.has_cell(id): # (ours, or our order, was all to be seen there: theirs still stands)
-			walls.add_cell.call_deferred(id, -1)
-	if not more.is_empty() or not less.is_empty():
-		Net.tell(&"walls", [more, less])
+			walls.add_cell.call_deferred(id, -1, _their_stone.has(id))
+	if not more.is_empty() or not less.is_empty() or not stone.is_empty():
+		Net.tell(&"walls", [more, less, stone])
 
 
 # ---------------------------------------------------------------------------
@@ -925,6 +944,15 @@ func _on_told(slot: int, kind: StringName, d: Array) -> void:
 				map.village().drop_mirror(m.wb, not a.mirrors.values().any(func(o: Mirror) -> bool:
 					return o.wb.cell_id == m.wb.cell_id))
 				_ground_changed(m.wb.cell_id)
+		&"raise":
+			if _is(d, [TYPE_INT, TYPE_STRING]):
+				_raise_in(a, d[0], d[1])
+		&"upgraded":
+			if _is(d, [TYPE_INT]):
+				_upgraded_in(a, d[0])
+		&"gone":
+			if _is(d, [TYPE_INT]):
+				_gone_in(a, d[0])
 		&"field":
 			if _is(d, [TYPE_INT, TYPE_INT, TYPE_PACKED_VECTOR2_ARRAY, TYPE_INT, TYPE_FLOAT, TYPE_BOOL]) \
 					and a.mirrors.has(d[0]) and _cell_ok(d[1]):
@@ -933,13 +961,19 @@ func _on_told(slot: int, kind: StringName, d: Array) -> void:
 					not map.village().fields_of(farm).has(d[1]))
 				_ground_changed(d[1])
 		&"walls":
-			if _is(d, [TYPE_PACKED_INT32_ARRAY, TYPE_PACKED_INT32_ARRAY]):
+			if _is(d, [TYPE_PACKED_INT32_ARRAY, TYPE_PACKED_INT32_ARRAY, TYPE_PACKED_INT32_ARRAY]):
 				var more := Array(d[0]).filter(_cell_ok)
-				for id: int in more:
+				var stone := Array(d[2]).filter(_cell_ok)
+				for id: int in more + stone:
 					_their_walls[id] = slot
+				for id: int in stone:
+					_their_stone[id] = true
 				map.palisades().add_cells(more, -1)
+				# (Where ours is too, ours stays as it is.)
+				map.palisades().add_cells(stone.filter(func(id: int) -> bool: return not _own_wall(id)), -1, true)
 				for id: int in d[1]:
 					_their_walls.erase(id)
+					_their_stone.erase(id)
 					if not _own_wall(id): # (both of us walled it in: ours stays, or stays ordered)
 						map.palisades().remove_cell(id)
 		&"roads":
@@ -1126,6 +1160,59 @@ func _done_in(m: Mirror) -> void:
 	map.building_added(m.wb)
 	map.damage.theirs[m.wb] = true
 	_ground_changed(m.wb.cell_id)
+
+
+## Their hut comes down, a town house goes up in its place.
+func _raise_in(a: Apart, key: int, path: String) -> void:
+	var b := _building(a.slot, key)
+	var n := path.trim_prefix("gen://town_house/")
+	var house := Village.HOUSE
+	if b == null or b.def_id != "hut" or not map.damage.theirs.has(b) or not is_instance_valid(b.node) \
+			or not path.begins_with("gen://town_house/") or not n.is_valid_int() \
+			or int(n) < 0 or int(n) >= house.SIZES.size() * house.LOOKS:
+		return
+	map.damage.mirror(b, 0.0, Vector2.INF)
+	map.village().raise_mirror(b, path)
+	b.def_id = "town_house"
+	map.building_added(b)
+	_ground_changed(b.cell_id)
+	var m: Mirror = a.mirrors.get(key)
+	if m:
+		m.shown = 0.0
+		m.goal = 0.0
+		var node := b.node as MeshInstance3D
+		node.material_override = BuildingGen.site_material()
+		node.set_instance_shader_parameter("build_progress", 0.0)
+
+
+## Their upgrade is done: the town house stands, the forge is a weapon smithy.
+func _upgraded_in(a: Apart, key: int) -> void:
+	var b := _building(a.slot, key)
+	if b == null or not map.damage.theirs.has(b) or not is_instance_valid(b.node):
+		return
+	if a.mirrors.has(key):
+		a.mirrors[key].goal = 1.0
+	if b.def_id == "forge" and b.upgrade == "":
+		b.upgrade = "arms"
+		var mesh: String = Buildings.UPGRADES.forge.mesh
+		map.damage.remodel(b, BuildingGen.mesh(mesh), BuildingGen.attached(mesh))
+
+
+## They took a building down.
+func _gone_in(a: Apart, key: int) -> void:
+	var b := _building(a.slot, key)
+	if b == null or not map.damage.theirs.has(b):
+		return
+	map.damage.mirror(b, 0.0, Vector2.INF)
+	map.damage.theirs.erase(b)
+	a.mirrors.erase(key)
+	var fields := map.village().fields_of(b).duplicate()
+	map.village().remove_mirror(b, not a.mirrors.values().any(func(o: Mirror) -> bool:
+		return o.wb.cell_id == b.cell_id))
+	map.building_removed(b)
+	for id: int in fields:
+		_ground_changed(id)
+	_ground_changed(b.cell_id)
 
 
 ## Cell `id` is another's now, or free again: our spots there, our people's
