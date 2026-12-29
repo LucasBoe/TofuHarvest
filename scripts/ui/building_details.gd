@@ -647,8 +647,8 @@ func _bow_spec(out: Array) -> void:
 		var single: bool = Villagers.BENCH[item].get("single", false)
 		if single and not v.ram_out.is_valid():
 			continue
-		opts.append([item, "bench:" + item, bi.makes == item, true, ("One battering ram - %d wood, six men carry it" if single \
-			else item.capitalize() + " - %d wood each") % int(Villagers.BENCH[item].wood)])
+		opts.append([item, "bench:" + item, bi.makes == item, true, "{%s}%s\nOne takes\n{wood}%d wood%s" % [item, \
+			"Battering ram" if single else GoodTip.title(item), int(Villagers.BENCH[item].wood), "\nSix men carry it." if single else ""]])
 	out.append(["pick", "Makes:", opts])
 	# (The warning's line is kept while he builds: switching him over
 	# doesn't move the icons under the mouse.)
@@ -676,7 +676,7 @@ func _dig_spec(out: Array) -> void:
 	var opts: Array = []
 	for d: Array in [["mud", "mud", "Mud"], ["ore", "bog_ore", "Bog ore"]]:
 		var why := v.dig_reason(d[0], _building)
-		opts.append([d[1], "dig:" + String(d[0]), dig == d[0], why == "", d[2] if why == "" else "%s - %s." % [d[2], why]])
+		opts.append([d[1], "dig:" + String(d[0]), dig == d[0], why == "", "{%s}%s" % [d[1], d[2]] + ("" if why == "" else "\n%s." % why)])
 	out.append(["pick", "Dig for:", opts])
 	if dig == "ore" and v.iron_left(_building) <= IRON_LOW:
 		out.append(["status", "The iron here is nearly dug out."])
@@ -712,7 +712,7 @@ func _forge_spec(out: Array, seats: Dictionary) -> void:
 ## A coal clamp: how far its burn is, and what it waits for.
 func _clamp_spec(out: Array, seats: Dictionary) -> void:
 	var ci := map.folk_at(_building).clamp_info(_building)
-	out.append(["row", "Makes", "Coal", "coal", "%d wood smoulder to %d coal." % [Villagers.CLAMP_WOOD, Villagers.CLAMP_COAL]])
+	out.append(["row", "Makes", "Coal", "coal", "{wood}%d wood smoulder to\n{coal}%d coal" % [Villagers.CLAMP_WOOD, Villagers.CLAMP_COAL]])
 	if float(ci.left) > 0.0:
 		out.append(["row", "Smouldering", "%d%%" % (roundi((1.0 - float(ci.left) / Villagers.CLAMP_BURN) * 20.0) * 5), ""])
 	elif int(ci.ready) > 0:
@@ -895,7 +895,7 @@ func _add_row(r: Array) -> void:
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(l)
 	if value != "":
-		var v := Label.new()
+		var v := GoodTip.Words.new()
 		v.text = value
 		v.theme_type_variation = "GoldLabel"
 		if alert:
@@ -1051,7 +1051,8 @@ func _add_action(label: String, text: String, tip: String, enabled: bool, what: 
 		row.add_child(l)
 		row.add_child(_small_button(text, tip, enabled, what, false))
 	else:
-		var b := _small_button(text, tip, enabled, what, false)
+		var b := _small_button(text, tip, enabled, what, false) as SideTip.Push
+		b.panel = self # (as wide as the panel: the tip beside it, not over it)
 		b.theme_type_variation = ""
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(b)
@@ -1059,7 +1060,7 @@ func _add_action(label: String, text: String, tip: String, enabled: bool, what: 
 
 
 func _small_button(text: String, tip: String, enabled: bool, what: String, pressed: bool) -> Button:
-	var b := Button.new()
+	var b := SideTip.Push.new()
 	b.text = text
 	b.tooltip_text = tip
 	b.disabled = not enabled
@@ -1101,7 +1102,8 @@ func _add_pick(label: String, opts: Array) -> void:
 	l.text = label
 	row.add_child(l)
 	for o: Array in opts:
-		var b := Button.new()
+		var b := SideTip.Push.new()
+		b.panel = self
 		b.theme_type_variation = "SlotButton"
 		b.icon = _icon(o[0])
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
