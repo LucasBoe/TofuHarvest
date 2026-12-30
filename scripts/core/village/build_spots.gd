@@ -1,12 +1,14 @@
 class_name BuildSpots
 extends Node3D
-## Free building spots as ghost pegs: a pale, see-through wooden peg on each
-## spot, standing EXACTLY where a building ordered on it will stand. They
+## Free building spots as fireflies: a small swarm over a soft pool of light
+## on each spot, right where a building ordered on it will stand (a "peg" in
+## the code's names, from the wooden pegs they were until the user's pick,
+## 2026-12-30: "This should feel more organic!!" - "Fireflies!"). They
 ## show only while a building is being placed (Zones.placing, picked in the
-## bar; the user, 2026-12-27) - every peg on explored ground that takes it
-## rises out of the ground, the others stay down. The one a left click would
-## take (the nearest in the cell under the cursor, `focus`) carries the
-## hover outline (Main draws it); the building ordered there is built on it,
+## bar; the user, 2026-12-27) - on explored ground that takes it they rise
+## out of the grass, elsewhere they stay down. The swarm a left click would
+## take (the nearest in the cell under the cursor, `focus`) draws together
+## and glows brighter; the building ordered there is built on it,
 ## and the site's flag grows out of it (Construction).
 ##
 ## While a story places its own building (Zones.story_building), only its
@@ -20,7 +22,7 @@ extends Node3D
 ## frame (Village.slots_ready): a cell's pegs show once it is done, and what
 ## fits on each is asked of Zones.option_for (_offered) - one that doesn't fit
 ## exactly shifts a little (Village.fit_near). A spot with room for nothing
-## but the shore's own buildings has a blue peg (SHORE_COLOR). Storage has no
+## but the shore's own buildings has blue ones (the shader's shore colors). Storage has no
 ## slot of its own: it goes on a peg
 ## too, or (cells without pegs, e.g. the hall) wherever it fits.
 
@@ -28,19 +30,20 @@ signal focus_changed
 
 ## A usual peg this near a story's own (Zones.story_anywhere) gives way to it.
 const STORY_NEAR := 1.2
-## Peg: a short post standing on the ground. Chunkier than a real peg, so it
-## still reads at the low-res pixel scale from the steep camera.
-const PEG_SIZE := Vector3(0.26, 0.55, 0.26)
-const PEG_COLOR := Color(0.95, 0.92, 0.84, 0.7)
-## Where only the shore's own buildings fit (the user's pick, 2026-12-27).
-const SHORE_COLOR := Color(0.45, 0.78, 0.92, 0.8)
+const SHADER := preload("res://shaders/spot_fireflies.gdshader")
+## Flies over a spot, and how far its light reaches: the building's own size
+## (_radius: half its footprint's side, times REACH), within RADIUS (m).
+const FLIES := 10
+const REACH := 0.62
+const RADIUS := Vector2(1.3, 3.4)
+## The site's flag starts this high as it grows out of the spot (m).
+const FLAG_FROM := 0.55
 ## A story's extra peg (Zones.extra_spots: the bridge's, in the river) is
 ## this much bigger.
 const EXTRA_SCALE := 1.6
-## A faint glow, so the ghosts still read at night.
-const PEG_GLOW := 0.35
-## How fast pegs move to their height (1/s, real time: also while paused).
-const RISE_SPEED := 9.0
+## How fast they rise, sink and draw together (1/s, real time: also while
+## paused).
+const RISE_SPEED := 6.0
 ## Peg heights are worked out again once the cursor moved this far.
 const MOVE_STEP := 0.4
 ## Time per frame for working out spots (ms).
@@ -72,8 +75,7 @@ var suppressed := false:
 		if v != suppressed:
 			suppressed = v
 			_dirty = true
-## The peg a left click would take, drawn on its own
-## so it can carry the outline (focus_node). NONE: none.
+## The peg a left click would take. NONE: none.
 var focus := NONE
 
 ## Cursor on the ground (map position), or null.
@@ -100,15 +102,14 @@ var _yards_for := ""
 ## Longest _process so far in µs (dev check: chapter_1.gd --spots).
 var worst_us := 0
 ## Pegs up or on their way: spot (map position) -> [ground point (Vector3),
-## height 0..1, target height 0..1]. Gone once sunk.
+## height 0..1, target height 0..1, focus 0..1]. Gone once sunk.
 var _pegs := {}
 var _multi: MultiMeshInstance3D
-## The shore's own pegs, and which spots they are (map position -> true).
-var _shore_multi: MultiMeshInstance3D
+var _mat: ShaderMaterial
+## The shore's own spots (map position -> true).
 var _shore := {}
-var _peg_mesh: Mesh
-var _bank_mesh: Mesh
-var _focus_node: MeshInstance3D
+## Building -> how far its spots' light reaches (_radius).
+var _radii := {}
 ## The carpenters' range (BuildRange): its edge on the ground, the points
 ## it was drawn round (as text), and the points as worked out this frame.
 var _range_node: MeshInstance3D
@@ -124,16 +125,19 @@ func setup(p_zones: Zones) -> void:
 	zones = p_zones
 	_add_slots_command()
 	if _multi == null:
-		_peg_mesh = _peg_box(PEG_COLOR)
-		_bank_mesh = _peg_box(SHORE_COLOR)
-		_multi = _peg_multi("SpotPegs", _peg_mesh)
-		_shore_multi = _peg_multi("ShorePegs", _bank_mesh)
-		_focus_node = MeshInstance3D.new()
-		_focus_node.name = "FocusPeg"
-		_focus_node.mesh = _peg_mesh
-		_focus_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_focus_node.visible = false
-		add_child(_focus_node)
+		_mat = ShaderMaterial.new()
+		_mat.shader = SHADER
+		_mat.render_priority = 2 # (over the range's edge)
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
+		mm.mesh = _swarm_mesh()
+		_multi = MultiMeshInstance3D.new()
+		_multi.name = "SpotFireflies"
+		_multi.multimesh = mm
+		_multi.material_override = _mat
+		_multi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(_multi)
 		var range_mat := GridOverlay._flat_mat(Color.WHITE)
 		range_mat.render_priority = 1
 		_range_node = MeshInstance3D.new()
@@ -150,29 +154,32 @@ func setup(p_zones: Zones) -> void:
 	invalidate()
 
 
-func _peg_multi(p_name: String, mesh: Mesh) -> MultiMeshInstance3D:
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = mesh
-	var mi := MultiMeshInstance3D.new()
-	mi.name = p_name
-	mi.multimesh = mm
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
-	return mi
+## One spot's swarm: the pool of light (a unit square on the ground, grown a
+## little past the radius for its ragged edge), then FLIES squares the shader
+## puts in the air (UV: the corner, UV2.x: which fly, -1 the light).
+static func _swarm_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for fly in range(-1, FLIES):
+		for k: int in [0, 1, 2, 0, 2, 3]:
+			var c: Vector2 = [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)][k]
+			st.set_uv(c)
+			st.set_uv2(Vector2(fly, 0.0))
+			st.add_vertex(Vector3(c.x, 0.0, c.y) * 1.45 if fly < 0 else Vector3.ZERO)
+	var mesh := st.commit()
+	mesh.custom_aabb = AABB(Vector3(-1.6, -1.0, -1.6), Vector3(3.2, 4.0, 3.2))
+	return mesh
 
 
-static func _peg_box(col: Color) -> Mesh:
-	var mat := StandardMaterial3D.new()
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = col
-	mat.emission_enabled = true
-	mat.emission = Color(col, 1.0)
-	mat.emission_energy_multiplier = PEG_GLOW
-	var box := BoxMesh.new()
-	box.size = PEG_SIZE
-	box.material = mat
-	return box
+## How far the light of a spot for the building being placed reaches (m).
+func _radius() -> float:
+	var b := zones.placing if zones else ""
+	if b == "" or not Buildings.DEFS.has(b):
+		return RADIUS.x
+	if not _radii.has(b):
+		var side := sqrt(Village._footprint_area(b)) * zones.gen.settings.cell_size / 6.0 * Village.SCALE
+		_radii[b] = clampf(side * REACH, RADIUS.x, RADIUS.y)
+	return _radii[b]
 
 
 ## The map changed: work every cell's spots out again (cheap after the first
@@ -269,11 +276,6 @@ func spot_near(p: Vector2, deadline := 0) -> Vector3:
 			best_d = d
 			best = s
 	return best
-
-
-## The peg node to outline (null: no focus peg).
-func focus_node() -> Node3D:
-	return _focus_node if focus != NONE else null
 
 
 ## Whether the peg `s` (in cell `id`) is offered now: it takes the building
@@ -461,6 +463,8 @@ func _ready_in_time(id: int, deadline: int) -> bool:
 
 
 func _process(_delta: float) -> void:
+	if _mat and not _pegs.is_empty():
+		_mat.set_shader_parameter("clock", fmod(Time.get_ticks_msec() / 1000.0, 3600.0))
 	var deadline := Time.get_ticks_usec() + int(BUDGET_MS * 1000.0)
 	if _dirty:
 		_retarget(deadline)
@@ -577,7 +581,7 @@ func _story_in(id: int) -> bool:
 
 func _raise(p: Vector2, target: float) -> void:
 	if not _pegs.has(p):
-		_pegs[p] = [Vector3(p.x, _base(p), p.y), 0.0, 0.0]
+		_pegs[p] = [Vector3(p.x, _base(p), p.y), 0.0, 0.0, 0.0]
 	_pegs[p][2] = target
 
 
@@ -594,20 +598,13 @@ func _scale(p: Vector2) -> float:
 	return EXTRA_SCALE if zones.extra_at(Vector3(p.x, p.y, 0.0)) != "" else 1.0
 
 
-## The focus peg stands fully up, drawn by its own node (outlined).
+## The focus peg's flies draw together and glow brighter (_animate).
 func _set_focus(s: Vector3) -> void:
 	if s == focus:
 		return
 	focus = s
-	if _focus_node:
-		_focus_node.visible = s != NONE
-		if s != NONE:
-			var p := Vector2(s.x, s.y)
-			_raise(p, 1.0)
-			var k := _scale(p)
-			_focus_node.mesh = _bank_mesh if _shore.has(p) else _peg_mesh
-			_focus_node.scale = Vector3.ONE * k
-			_focus_node.position = Vector3(p.x, _base(p) + PEG_SIZE.y * 0.5 * k, p.y)
+	if s != NONE:
+		_raise(Vector2(s.x, s.y), 1.0)
 	_moving = true
 	focus_changed.emit()
 
@@ -622,6 +619,7 @@ func _animate() -> void:
 	var k := 1.0 - exp(-RISE_SPEED * dt)
 	var still := true
 	var gone: Array[Vector2] = []
+	var at := Vector2(focus.x, focus.y) if focus != NONE else Vector2.INF
 	for p: Vector2 in _pegs:
 		var peg: Array = _pegs[p]
 		var h: float = peg[1]
@@ -632,6 +630,12 @@ func _animate() -> void:
 			h = lerpf(h, t, k)
 			still = false
 		peg[1] = h
+		var near := 1.0 if p == at else 0.0
+		if absf(near - float(peg[3])) < 0.005:
+			peg[3] = near
+		else:
+			peg[3] = lerpf(peg[3], near, k)
+			still = false
 		if h <= 0.0 and t <= 0.0:
 			gone.append(p)
 	for p in gone:
@@ -640,23 +644,23 @@ func _animate() -> void:
 	_moving = not still
 
 
-## Puts the pegs into the multimeshes (the focus peg has its own node): each
-## slides out of the ground (buried at height 0, standing on it at 1).
+## Puts the pegs into the multimesh, each one's light laid along the ground
+## there; the shader does the rest (custom data: out, seed, focus, shore).
 func _write() -> void:
-	var skip := Vector2(focus.x, focus.y) if focus != NONE else Vector2.INF
+	if _multi == null:
+		return
+	var mm := _multi.multimesh
 	var n := _pegs.size()
-	for mi in [_multi, _shore_multi]:
-		var mm: MultiMesh = mi.multimesh
-		if mm.instance_count < n:
-			mm.instance_count = maxi(maxi(n, mm.instance_count * 2), 64)
-		var i := 0
-		for p: Vector2 in _pegs:
-			if p == skip or _shore.has(p) != (mi == _shore_multi):
-				continue
-			var peg: Array = _pegs[p]
-			var base: Vector3 = peg[0]
-			var k := _scale(p)
-			var y := base.y + PEG_SIZE.y * k * (float(peg[1]) - 0.5)
-			mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * k), Vector3(base.x, y, base.z)))
-			i += 1
-		mm.visible_instance_count = i
+	if mm.instance_count < n:
+		mm.instance_count = maxi(maxi(n, mm.instance_count * 2), 64)
+	var r := _radius()
+	var i := 0
+	for p: Vector2 in _pegs:
+		var peg: Array = _pegs[p]
+		var k := r * _scale(p)
+		var dx := (_base(p + Vector2(k, 0.0)) - _base(p - Vector2(k, 0.0))) * 0.5
+		var dz := (_base(p + Vector2(0.0, k)) - _base(p - Vector2(0.0, k))) * 0.5
+		mm.set_instance_transform(i, Transform3D(Basis(Vector3(k, dx, 0.0), Vector3(0.0, k, 0.0), Vector3(0.0, dz, k)), peg[0]))
+		mm.set_instance_custom_data(i, Color(peg[1], fposmod(sin(p.x * 12.9 + p.y * 78.2) * 437.5, 1.0), peg[3], 1.0 if _shore.has(p) else 0.0))
+		i += 1
+	mm.visible_instance_count = n

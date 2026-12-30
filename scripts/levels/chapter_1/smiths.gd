@@ -89,7 +89,7 @@ const PATH_STEP := "Find a new path to the smiths"
 ## By the burned bridge (within HINT_NEAR, not ordered): the hint - both
 ## ways while the trade is wanted, the rebuild after.
 const BRIDGE_HINT := "[LMB] The carpenter [SEP] [KEY:B] Rebuild the bridge [SEP] [RMB] The far bank: ride round"
-const PEG_HINT := "[LMB] The carpenter [SEP] [KEY:B] The bridge [SEP] [LMB] the peg in the river"
+const PEG_HINT := "[LMB] The carpenter [SEP] [KEY:B] The bridge [SEP] [LMB] the fireflies on the river"
 const HINT_NEAR := 25.0
 ## Their name tag shows this near them (the edge arrow points the way).
 const LABEL_NEAR := 40.0

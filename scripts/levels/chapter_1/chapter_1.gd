@@ -198,10 +198,6 @@ func _level_ready() -> void:
 			for bt: Boats.Boat in [boats.selected, boats.hovered]:
 				if bt and is_instance_valid(bt.node) and not t.any(func(e: Array) -> bool: return e[0] == bt.node):
 					t.append([bt.node, bt == boats.selected])
-		# The spot peg a left click would take .
-		var peg: Node3D = spots.focus_node() if spots else null
-		if peg:
-			t.append([peg, false, true]) # (no line at its foot)
 		pixel_view.set_outlines(t)
 	_outline = outline
 	map.hovered_building_changed.connect(outline)
@@ -346,8 +342,7 @@ func _level_ready() -> void:
 	map.worn.hamlet = hamlet_folk
 	_build_zones()
 	spots.focus_changed.connect(func() -> void:
-		outline.call(null)
-		# A building peg comes up under the cursor: a soft pop.
+		# The fireflies under the cursor draw together: a soft pop.
 		if spots.focus != BuildSpots.NONE:
 			audio.play("plop_high", -9.0))
 	# Looking into a storage: its bubble on the HUD.
