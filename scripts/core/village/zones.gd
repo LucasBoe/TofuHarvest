@@ -57,12 +57,15 @@ const COLORS := {
 	"carpenter": Color("b07a3c"),
 	"campfire": Color("e0783a"),
 	"boatyard": Color("3f9a94"),
+	"sawmill": Color("5f8f6a"),
 	"quarry": Color("a8a59c"),
 	"forge": Color("b4583c"),
 	"charcoal": Color("6f6a78"),
 	"ox_station": Color("a8703f"),
 	"stone_tower": Color("a8a59c"),
 	"lookout": Color("c9b27a"),
+	"healer": Color("a98bd0"),
+	"ropewalk": Color("d0b070"),
 	"palisade": Color("d8b47a"),
 	"stone_wall": Color("a8a59c"),
 	"palisade_off": Color("c8584a"),
@@ -391,6 +394,8 @@ func options(id: int) -> Array:
 			reason = "Needs open water at the bank"
 		if reason == "" and b == "boatyard" and free > 0 and not village.fits_yard_on_shore(c):
 			reason = "No room on the shore for a slip"
+		if reason == "" and b == "sawmill" and not _at_peg and not village.fits_mill_on_shore(c):
+			reason = "Needs a river bank people can walk to"
 		# Full or no room, the ground would take it.
 		var full := reason == "" and free == 0
 		if full:
@@ -472,6 +477,12 @@ func _terrain_tags(c: Cell) -> Array:
 	var wet := village.wet_share(c)
 	if wet >= 0.03 and wet <= 0.55:
 		tags.append("shore")
+		if BogIron.on_shore(gen, c):
+			tags.append("iron shore")
+	if c.stone_at != Vector3.INF:
+		tags.append("bare rock")
+	if village != null and village.on_river(c):
+		tags.append("river")
 	return tags
 
 
@@ -521,6 +532,11 @@ func options_at(id: int, at: Vector3) -> Array:
 			o.far = not BuildRange.allows(self, o.id, spot)
 			o.ok = not o.far
 			o.reason = BuildRange.reason(o.id) if o.far else ""
+		# A quarry: only on the peg where the rock comes up.
+		if o.id == "quarry" and (o.ok or o.get("needs_people", false)) and not on_rock(id, spot):
+			o.ok = false
+			o.needs_people = false
+			o.reason = "Needs " + Buildings.NEED_NAMES["bare rock"]
 		if (o.ok or o.get("needs_people", false)) and o.id != "" and not is_palisade(o.id) \
 				and village.fit_near(id, o.id, at) == Vector3.INF:
 			o.ok = false
@@ -528,6 +544,14 @@ func options_at(id: int, at: Vector3) -> Array:
 			o.full = true # (shown greyed, with why: not hidden)
 			o.reason = "Does not fit on this spot"
 	return out
+
+
+## Whether the peg at `p` in cell `id` is the one by its bare rock
+## (Cell.stone_at; ROCK_NEAR: a building may shift a little off its slot).
+const ROCK_NEAR := 2.2
+func on_rock(id: int, p: Vector2) -> bool:
+	var r := gen.cells[id].stone_at
+	return r != Vector3.INF and Vector2(r.x, r.y).distance_to(p) < ROCK_NEAR
 
 
 ## Whether `at` (Vector3(x, z, yaw)) is one of the story's own pegs.
@@ -594,6 +618,8 @@ func _story_options(id: int, at: Vector3) -> Array:
 ## Each order puts one construction site right away: exactly on `at` (the
 ## spot peg it was ordered on), else in the next free slot.
 func plan(id: int, building: String, at := Vector3.INF) -> void:
+	if building == "quarry" and at == Vector3.INF:
+		at = gen.cells[id].stone_at
 	if village != null and (building == "farm" or (at != Vector3.INF and extra_at(at) == "" and Village.shifts(building))):
 		# (Bigger than the slots: about where the slot is, Village.fit_near.)
 		if at == Vector3.INF:
@@ -675,8 +701,12 @@ func preview(id: int, building: String, at := Vector3.INF) -> void:
 		if palisades != null:
 			var ids: Array = []
 			var lines := {}
-			for w in palisades.preview_lines(id, building != PALISADE_OFF):
-				lines[ids.size()] = _drape(w)
+			for w in palisades.preview_lines(id, building != PALISADE_OFF,
+					building == STONE_WALL or (building == PALISADE_OFF and palisades.is_stone(id))):
+				var line := PackedVector3Array()
+				for p in w:
+					line.append(Vector3(p.x, GridOverlay._Ribbons._ground(gen, p) + GridOverlay.LIFT, p.y))
+				lines[ids.size()] = line
 				ids.append(ids.size())
 			_preview_line.mesh = GridLines._lines_mesh(ids, lines)
 			_preview_line.material_override = _line_mat(col, 6)

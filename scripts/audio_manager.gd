@@ -138,8 +138,10 @@ func setup_world(p_map: Land, p_day_night: DayNightCycle) -> void:
 func _hear_folk(folk: Villagers) -> void:
 	folk.chop.connect(_on_chop)
 	folk.hammered.connect(_on_hammer)
+	folk.knocked.connect(_on_hammer)
 	folk.dug.connect(_on_dug)
 	folk.forged.connect(clang) # (the smith's strokes at the anvil)
+	folk.sawed.connect(_on_sawed)
 	folk.damaged.connect(func(pos: Vector2) -> void: _on_damage("npc_hit", pos))
 
 
@@ -306,7 +308,11 @@ func _on_struck(kind: String, pos: Vector2) -> void:
 
 ## A smith's hammer on the anvil at map position pos (Chapter I's smithy,
 ## Smithy): the swords' clash cut to CLANG_LEN and pitched up - a short,
-## bright clang. Its own small pool, made on the first.
+## bright clang. Its own small pool, made on the first. Recordings of a real
+## one take its place as they are: audio/anvil1.wav, anvil2.wav, ... (CLANG_OWN
+## of them at most, played by turns, whole).
+const CLANG_OWN := 6
+var _clang_own := 0
 const CLANG_POOL := 3
 const CLANG_LEN := 0.2
 const CLANG_DB := -13.0
@@ -318,25 +324,67 @@ func clang(pos: Vector2) -> void:
 	if map == null:
 		return
 	if _clangs.is_empty():
-		for i in CLANG_POOL:
+		while _clang_own < CLANG_OWN and ResourceLoader.exists(DIR + "anvil%d.wav" % (_clang_own + 1)):
+			_clang_own += 1
+		for i in maxi(CLANG_POOL, _clang_own):
 			var p := AudioStreamPlayer3D.new()
 			p.name = "Clang%d" % i
-			p.stream = load(DIR + "swords_clash%d.wav" % (1 + i % 2))
+			p.stream = load(DIR + ("anvil%d.wav" % (1 + i % _clang_own) if _clang_own > 0 else "swords_clash%d.wav" % (1 + i % 2)))
 			map.add_child(p)
 			register_3d(p)
 			_clangs.append(p)
 	_clang_n += 1
 	var p := _clangs[_clang_n % _clangs.size()]
 	p.global_position = Vector3(pos.x, map.generator.surface_at(pos) + 0.5, pos.y)
-	p.pitch_scale = randf_range(1.5, 1.75)
+	p.pitch_scale = randf_range(0.9, 1.1) if _clang_own > 0 else randf_range(1.5, 1.75)
 	p.volume_db = CLANG_DB + randf_range(-1.5, 1.0)
 	p.play()
+	if _clang_own > 0:
+		return
 	var n := _clang_n
 	p.set_meta("clang", n)
 	get_tree().create_timer(CLANG_LEN, false).timeout.connect(func() -> void:
 		# (unless it rang again since, or the level is gone meanwhile)
 		if is_instance_valid(p) and int(p.get_meta("clang", -1)) == n:
 			p.stop())
+
+
+## A saw's stroke at map position pos: the woodcutter's at the trestle
+## (audio/saw_camp1.wav ...) or the river mill's (saw_mill1.wav ...), any but
+## the last one again. They are single strokes cut from the user's two
+## recordings, each a little shorter than the saw takes for one. Too many at
+## once (several saws, the game sped up): left out.
+const SAW_SOUNDS := 8
+const SAW_POOL := 4
+const SAW_DB := {"saw_camp": -10.0, "saw_mill": -8.0}
+var _saws: Dictionary = {} # (name -> its players)
+var _saw_last: Dictionary = {}
+
+
+func _on_sawed(pos: Vector2, mill: bool) -> void:
+	if map == null:
+		return
+	var sound := "saw_mill" if mill else "saw_camp"
+	if not _saws.has(sound):
+		var made: Array[AudioStreamPlayer3D] = []
+		for i in SAW_POOL:
+			var p := AudioStreamPlayer3D.new()
+			p.name = "%s%d" % [sound, i]
+			map.add_child(p)
+			register_3d(p)
+			made.append(p)
+		_saws[sound] = made
+	for p: AudioStreamPlayer3D in _saws[sound]:
+		if p.playing:
+			continue
+		var k: int = (int(_saw_last.get(sound, 0)) + randi_range(1, SAW_SOUNDS - 1)) % SAW_SOUNDS
+		_saw_last[sound] = k
+		p.stream = load(DIR + "%s%d.wav" % [sound, k + 1])
+		p.global_position = Vector3(pos.x, map.generator.surface_at(pos) + 0.5, pos.y)
+		p.pitch_scale = randf_range(0.96, 1.04)
+		p.volume_db = float(SAW_DB[sound]) + randf_range(-1.0, 1.0)
+		p.play()
+		return
 
 
 ## One short knock (the chop cut to HAMMER_LEN) at map position pos.

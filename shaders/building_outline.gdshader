@@ -52,7 +52,7 @@ void fragment() {
 		discard;
 	}
 	// No dark hull around water or nets.
-	if (mat == 18 || mat == 19 || (bare_boards && (mat == 21 || mat == 7 || mat == 14))) {
+	if (mat == 18 || mat == 19 || mat == 24 || (bare_boards && (mat == 21 || mat == 7 || mat == 14))) {
 		discard;
 	}
 	if (bare_ends && (mat == 3 || mat == 4) && UV2.y * scale < 0.31) {

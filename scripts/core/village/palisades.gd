@@ -48,6 +48,15 @@ extends Node3D
 ## a dry stone wall piece by piece where the stakes would be, laid by the mason
 ## and paid in stone. It stands far more (STONE_HEALTH). Ordered round a cell
 ## with a palisade, that one stays up till the stone stands.
+## It is a ring of its own (the user, 2026-12-29: "they should NOT merge with
+## them but separate from the other cells"): cells with stone side by side make
+## one, all round them, toward the palisaded cells by them too. The palisade
+## keeps its ring and leaves out what the stone stands on (_mask): inside it a
+## stone ring stands free, at its edge the stakes end against the stone.
+## It is twice as high as it first was (the user, 2026-12-30:
+## "make them 2x as high"), but the player's own is cut down to half that where
+## it runs along the front of its cells, so that one sees in (_cut_front): the
+## pieces sink, their caps stay on top; as the camera turns, the front moves.
 
 ## Stakes started going up here (map positions): Land clears the plants.
 signal stakes_started(points: PackedVector2Array)
@@ -174,11 +183,27 @@ const BUTT_REACH := 1.5
 const STONE_HEALTH := 90.0
 ## A piece of it: how high (m, range), how much wider or thinner (range) and
 ## how far turned out of the line (radians) - never quite flush with the next.
-const STONE_H := Vector2(1.0, 1.14)
+const STONE_H := Vector2(2.0, 2.28)
 const STONE_WIDE := Vector2(0.92, 1.08)
 const STONE_TURN := 0.09
 ## Each piece a shade lighter or darker (range).
 const STONE_SHADE := Vector2(0.56, 0.78)
+## Cut down at the front (_cut_front): to this share of its height. It is the
+## front where its outer side looks this much toward the camera (cosine; CUT_KEEP
+## less for a piece already down, so that it doesn't waver). A piece's side is
+## that of the wall CUT_EVEN pieces to either hand; a stretch shorter than
+## CUT_RUN pieces goes with its neighbours, and from high to low it steps down
+## over CUT_STEPS to either hand. Sinking or rising takes CUT_TIME (s, real).
+const CUT := 0.5
+const CUT_FRONT := 0.32
+const CUT_KEEP := 0.06
+const CUT_EVEN := 8
+const CUT_RUN := 12
+const CUT_STEPS := 3
+const CUT_TIME := 0.35
+## Looked at anew once the view has turned this far (radians), else this often (s).
+const CUT_TURN := 0.03
+const CUT_EVERY := 1.0
 
 ## A stone wall's gates (the user, 2026-12-27: "stonewalls need gates"): stone
 ## piers, a stone arch from one to the other and wooden doors standing open
@@ -189,6 +214,8 @@ const ARCH_ROAD := {"w": GATE_W, "pier": 2.42, "wide": 1.4, "spring": 1.4, "crow
 const ARCH_SMALL := {"w": WICKET_W, "pier": 2.0, "wide": 0.95, "spring": 1.32, "crown": 1.56, "top": 1.8, "deep": 0.32, "door": Vector2(0.72, 1.34)}
 ## How far the doors stand open (radians, range).
 const DOOR_OPEN := Vector2(1.25, 1.6)
+## They are so much higher in a wall at its full height (cut down: as above).
+const GATE_TALL := 1.3
 
 enum Kind { POINT, BROKEN, POST, BEAM, STONES, STONES_2, PIER, ARCH, ARCH_S, DOOR }
 
@@ -216,8 +243,17 @@ class Stake:
 	var small := false
 	## A piece of a stone wall (a gate post: a pier).
 	var stone := false
+	## The stakes end here, against a stone wall: the next in the loop stands
+	## beyond it.
+	var cut := false
 	## Into the enclosure (the battens' side).
 	var inward := Vector2.ZERO
+	## A stone wall's piece: the cell it is there for, the way the wall about it
+	## looks out, how far it is cut down (0..1) and is to be.
+	var cell := -1
+	var out := Vector2.ZERO
+	var low := 0.0
+	var low_to := 0.0
 	var kind := Kind.POINT
 	var slot := -1
 	## Battered (0..1: butt) and the way it gives.
@@ -274,6 +310,19 @@ var _standing_ok := false
 ## Whether the land is open (no water, thick forest, rock wall) at a step of
 ## _gate_ground: worked out once.
 var _open_at := {}
+## While lines are laid (_wall_lines, _lay): it is a stone wall's turn; the
+## stone walls' lines walked and their lookup grid ([points, grid] each); and
+## which points of the palisade's line now laid one of those stands on.
+var _laying_stone := false
+var _stone_lines: Array = []
+var _off := PackedByteArray()
+## Pieces of stone sinking or rising to their Stake.low_to; the view (toward the
+## camera) they were last looked at from, and when next.
+var _cutting: Array[Stake] = []
+var _cut_view := Vector2.ZERO
+var _cut_in := 0.0
+## This near a stone wall's line (m) the palisade has no stakes.
+const BY_STONE := 0.2
 
 
 func setup(gen: LandGenerator, village: Village) -> void:
@@ -406,19 +455,40 @@ func finish_now() -> void:
 
 
 ## The wall lines it would run along with cell `id` added (`add`) or taken
-## out: closed polylines (the ring's preview).
-func preview_lines(id: int, add: bool) -> Array[PackedVector2Array]:
+## out: polylines, a closed one's first point again at its end (the ring's
+## preview). Of the wall it is about only: the stone's (`stone`) or the stakes.
+func preview_lines(id: int, add: bool, stone := false) -> Array[PackedVector2Array]:
 	var was := _cells.duplicate()
+	var was_stone := _stone.duplicate()
 	if add:
 		_cells[id] = -1
+		if stone:
+			_stone[id] = true
 	else:
 		_cells.erase(id)
+		_stone.erase(id)
 	var out: Array[PackedVector2Array] = []
 	var near := _box(_gen.cells[id].outline).grow(INSET + 1.0)
 	for w: Array in _wall_lines():
-		if near.intersects(_box(w[0])): # (not another wall elsewhere)
-			out.append(w[0])
+		if w[4] != stone or not near.intersects(_box(w[0])): # (not another wall elsewhere)
+			continue
+		var pts := _walk(w[0])
+		_mask(pts, stone)
+		var m := pts.size()
+		var from := maxi(_off.find(1), 0)
+		var line := PackedVector2Array()
+		for k in range(0, m + 10, 10):
+			var i := (from + mini(k, m)) % m
+			if _off.is_empty() or _off[i] == 0:
+				line.append(pts[i])
+			elif not line.is_empty():
+				out.append(line)
+				line = PackedVector2Array()
+		if line.size() > 1:
+			out.append(line)
+	_off = PackedByteArray()
 	_cells = was
+	_stone = was_stone
 	return out
 
 
@@ -445,7 +515,7 @@ func preview_work(id: int, add: bool, stone := false) -> Array[Vector2i]:
 		if s.plan:
 			planned[s] = true
 	for w: Array in _wall_lines():
-		for s: Stake in _lay(w[0], w[1], w[2], w[3], old, claimed)[1]:
+		for s: Stake in _lay(w, old, claimed)[1]:
 			if not planned.has(s):
 				out[int(s.stone)].x += 1
 	_cells = was
@@ -540,7 +610,7 @@ func crosses(a: Vector2, b: Vector2) -> bool:
 		for i in (n if k < _loops.size() else n - 1): # (a run left over: open)
 			var s: Stake = loop[i]
 			var t: Stake = loop[(i + 1) % n]
-			if s.h < BLOCK or t.h < BLOCK:
+			if s.h < BLOCK or t.h < BLOCK or s.cut:
 				continue
 			if not box.intersects(Rect2(s.p, Vector2.ZERO).expand(t.p).grow(0.01)):
 				continue
@@ -790,6 +860,9 @@ static func _runs(line: Array, yes: Callable) -> Array:
 	for s: Stake in line:
 		if yes.call(s):
 			run.append(s)
+			if s.cut:
+				out.append(run)
+				run = []
 		elif not run.is_empty():
 			out.append(run)
 			run = []
@@ -827,10 +900,10 @@ func relayout() -> void:
 	var claimed := {}
 	var loops: Array = []
 	for w: Array in _wall_lines():
-		var got := _lay(w[0], w[1], w[2], w[3], old, claimed)
+		var got := _lay(w, old, claimed)
 		if not (got[0] as Array).is_empty():
 			loops.append(got[0])
-			_start(got[0], got[1], w[0], w[1])
+			_start(got, w)
 	_to_set.clear()
 	for loop: Array in loops:
 		for s: Stake in loop:
@@ -896,18 +969,29 @@ func _old_stakes() -> Array[Stake]:
 ## A loop laid: each stake's side and enclosure; the new ones (`fresh`, in
 ## order from the gate) are for the carpenter of whose wall it is, or go up
 ## by themselves.
-func _start(loop: Array, fresh: Array, region: PackedVector2Array, outer: bool) -> void:
+func _start(got: Array, w: Array) -> void:
+	var loop: Array = got[0]
+	var fresh: Array = got[1]
+	var region: PackedVector2Array = w[0]
+	var outer: bool = w[1]
 	var n := loop.size()
+	for s: Stake in loop:
+		s.cut = (got[2] as Dictionary).has(s)
 	for i in n:
 		var s: Stake = loop[i]
-		var d := ((loop[(i + 1) % n] as Stake).p - (loop[(i - 1 + n) % n] as Stake).p).normalized()
+		var on: Stake = s if s.cut else loop[(i + 1) % n]
+		var back: Stake = loop[(i - 1 + n) % n]
+		var d := (on.p - (s if back.cut else back).p).normalized()
 		var side := Vector2(-d.y, d.x)
 		var inside := Geometry2D.is_point_in_polygon(s.p + side * 0.3, region) == outer
 		s.inward = side if inside else -side
-		s.comp = _comp_at(s.p)
+		s.cell = _cell_of(s)
+		s.comp = _comp.get(s.cell, -1)
+	if w[4]:
+		_look_out(loop)
 	for r in fresh.size():
 		var s: Stake = fresh[r]
-		s.town = _town_at(s.p)
+		s.town = town_of(s)
 		s.plan = s.town >= 0
 		s.at = INF if s.plan else _clock + float(r) * SPACING / (2.0 * PACE)
 		if not s.plan and not _moving.has(s):
@@ -916,37 +1000,52 @@ func _start(loop: Array, fresh: Array, region: PackedVector2Array, outer: bool) 
 
 ## Whose the wall at `p` is: its cell's settlement (_cells), else owner_of's.
 func town_of(s: Stake) -> int:
-	return _town_at(s.p)
-
-
-func _town_at(p: Vector2) -> int:
-	var id := _cell_by(p)
+	var p := s.p
+	var id := _cell_of(s)
 	if id < 0:
 		return -1
 	var t: int = _cells[id]
 	return t if t >= 0 else (int(owner_of.call(id, p)) if owner_of.is_valid() else -1)
 
 
-## The fortified cell the wall at `p` belongs to (-1: none by it).
-func _cell_by(p: Vector2) -> int:
+## The cell stake `s` is there for: one with a wall of its kind (the stakes
+## that end against a stone wall may stand on that one's ground).
+func _cell_of(s: Stake) -> int:
+	var id := _cell_by(s.p, s.stone)
+	if s.stone or not _stone.has(id):
+		return id
+	var best := id
+	var best_d := INF
+	for nb in _gen.cells[id].neighbors:
+		var d := _gen.cells[nb].centroid.distance_to(s.p)
+		if _cells.has(nb) and not _stone.has(nb) and d < best_d:
+			best = nb
+			best_d = d
+	return best
+
+
+## The fortified cell the wall at `p` belongs to (-1: none by it); a `stone`
+## one: of those with a stone wall.
+func _cell_by(p: Vector2, stone := false) -> int:
 	var c := _gen.cell_at(p)
-	if _cells.has(c):
+	var of := _stone if stone else _cells
+	if of.has(c):
 		return c
 	var best := -1
 	var best_d := INF
 	for nb in (_gen.cells[c].neighbors if c >= 0 else PackedInt32Array()):
-		if _cells.has(nb) and _gen.cells[nb].centroid.distance_to(p) < best_d:
+		if of.has(nb) and _gen.cells[nb].centroid.distance_to(p) < best_d:
 			best = nb
 			best_d = _gen.cells[nb].centroid.distance_to(p)
 	return best
 
 
-func _comp_at(p: Vector2) -> int:
-	return _comp.get(_cell_by(p), -1)
+func _comp_at(p: Vector2, stone := false) -> int:
+	return _comp.get(_cell_by(p, stone), -1)
 
 
-## Which fortified cells make one enclosure (side by side): _comp, by the
-## lowest cell of each.
+## Which fortified cells make one enclosure (side by side, both of stone or
+## neither): _comp, by the lowest cell of each.
 func _find_comps() -> void:
 	_comp.clear()
 	var ids := _cells.keys()
@@ -959,7 +1058,7 @@ func _find_comps() -> void:
 		while not todo.is_empty():
 			var id: int = todo.pop_back()
 			for nb in _gen.cells[id].neighbors:
-				if _cells.has(nb) and not _comp.has(nb):
+				if _cells.has(nb) and not _comp.has(nb) and _stone.has(nb) == _stone.has(id):
 					_comp[nb] = first
 					todo.append(nb)
 
@@ -982,10 +1081,40 @@ func _building_shapes() -> Array[PackedVector2Array]:
 ## the polygon whose edge it follows, the enclosure inside it (`outer`) or
 ## outside it (round a cell left out); for its gates, where roads inside the
 ## wall end at it and those roads (road graph edge -> true).
+## And [4]: a stone wall, round the cells with one alone (else the palisade,
+## round them all).
 ## The line: BORDER_OUT past the fortified cells' border, the hollows where
 ## cells meet rounded (HOLLOW); INSET off every built road but those inside
 ## (between two fortified cells); the corners rounded (ROUND).
 func _wall_lines() -> Array:
+	var out := _lines_round()
+	for w: Array in out:
+		w.append(false)
+	_stone_lines.clear()
+	if _stone.is_empty():
+		return out
+	var all := _stone_only()
+	for w: Array in _lines_round():
+		w.append(true)
+		out.append(w)
+		var pts := _walk(w[0])
+		_stone_lines.append([pts, _look_grid(pts)])
+	_cells = all
+	return out
+
+
+## _cells: only those with a stone wall from now, till they are set back to
+## what this returns.
+func _stone_only() -> Dictionary:
+	var all := _cells
+	_cells = {}
+	for id: int in all:
+		if _stone.has(id):
+			_cells[id] = all[id]
+	return all
+
+
+func _lines_round() -> Array:
 	var out: Array = []
 	if _cells.is_empty():
 		return out
@@ -1258,25 +1387,92 @@ static func _box(poly: PackedVector2Array) -> Rect2:
 # Stakes along a line
 # ---------------------------------------------------------------------------
 
-## One loop of the wall round `region` (the enclosure inside it if
-## `outer`, else outside it): the old stakes on its line kept
-## (claimed), gates where roads inside it (`inner`) cross it or end at it
-## (`ends`), new stakes between: [the loop in order round the line, the
-## stakes not up yet in order from the first gate both ways round]. Changes
-## none of the old ones (preview_work).
-func _lay(region: PackedVector2Array, outer: bool, ends: PackedVector2Array, inner: Dictionary,
-		old: Array[Stake], claimed: Dictionary) -> Array:
-	var pts := _walk(region)
-	var m := pts.size()
-	if m * DS < SPACING * 8.0:
-		return [[], []]
-	var total := m * DS
+## The points of a line (_walk) by 0.5 m cells, every STRIDE-th (_nearest).
+static func _look_grid(pts: PackedVector2Array) -> Dictionary:
 	var grid := {}
-	for i in range(0, m, STRIDE):
+	for i in range(0, pts.size(), STRIDE):
 		var k := Vector2i((pts[i] / 0.5).floor())
 		if not grid.has(k):
 			grid[k] = PackedInt32Array()
 		grid[k].append(i) # (not through `as`: that appends to a copy)
+	return grid
+
+
+## _off for the line `pts`: where a stone wall stands there instead of the
+## stakes; a stretch left between, not by any palisaded cell, goes with it.
+func _mask(pts: PackedVector2Array, stone: bool) -> void:
+	_off = PackedByteArray()
+	if stone or _stone_lines.is_empty():
+		return
+	var m := pts.size()
+	_off.resize(m)
+	for i in m:
+		for l: Array in _stone_lines:
+			if _nearest(pts[i], l[0], l[1]).y < BY_STONE:
+				_off[i] = 1
+				break
+	var from := _off.find(1)
+	if from < 0:
+		_off = PackedByteArray()
+		return
+	var run := PackedInt32Array()
+	var ours := false
+	for k in m + 1:
+		var i := (from + k) % m
+		if _off[i] == 0:
+			run.append(i)
+			ours = ours or not _stone.has(_cell_by(pts[i]))
+			continue
+		if not ours:
+			for j in run:
+				_off[j] = 1
+		run = PackedInt32Array()
+		ours = false
+
+
+## No gate at point i of the line: a stone wall stands there, or within a
+## gate's half width of it.
+func _barred(i: int) -> bool:
+	var m := _off.size()
+	if m == 0:
+		return false
+	var w := int(GATE_W * 0.5 / DS)
+	return _off[posmod(i, m)] == 1 or _off[posmod(i - w, m)] == 1 or _off[posmod(i + w, m)] == 1
+
+
+## One line of _wall_lines laid (_lay_line): a stone one as if only the cells
+## with a stone wall were fortified.
+func _lay(w: Array, old: Array[Stake], claimed: Dictionary) -> Array:
+	var all := _cells
+	_laying_stone = w[4]
+	if _laying_stone:
+		_stone_only()
+	var got := _lay_line(w[0], w[1], w[2], w[3], old, claimed)
+	_cells = all
+	_laying_stone = false
+	_off = PackedByteArray()
+	return got
+
+
+## One loop of the wall round `region` (the enclosure inside it if
+## `outer`, else outside it): the old stakes on its line kept
+## (claimed), gates where roads inside it (`inner`) cross it or end at it
+## (`ends`), new stakes between: [the loop in order round the line, the
+## stakes not up yet in order from the first gate both ways round, those that
+## end against a stone wall (Stake.cut)]. Changes
+## none of the old ones (preview_work).
+func _lay_line(region: PackedVector2Array, outer: bool, ends: PackedVector2Array, inner: Dictionary,
+		old: Array[Stake], claimed: Dictionary) -> Array:
+	var pts := _walk(region)
+	var m := pts.size()
+	if m * DS < SPACING * 8.0:
+		return [[], [], {}]
+	_mask(pts, _laying_stone)
+	if not _off.is_empty() and not _off.has(0):
+		return [[], [], {}] # (stone all along)
+	var cut := {}
+	var total := m * DS
+	var grid := _look_grid(pts)
 	var gates := _gates(pts, region, outer, grid, ends, inner, old)
 	var wickets := _wickets(pts, region, outer, gates)
 	var items: Array = [] # [t, Stake, gate side: 0 none, 1 first post, 2 second]
@@ -1294,10 +1490,10 @@ func _lay(region: PackedVector2Array, outer: bool, ends: PackedVector2Array, inn
 				items.append([t, s, side + 1])
 	# Old stakes on the line, but in a gate or the water.
 	for s in old:
-		if claimed.has(s) or s.gate or s.stone != _stone_at(s.p):
+		if claimed.has(s) or s.gate or s.stone != _laying_stone:
 			continue
 		var hit := _nearest(s.p, pts, grid)
-		if hit.y > KEEP or _in_gate(hit.x * DS, gates, total) or _in_gate(hit.x * DS, wickets, total, WICKET_W) or _wet(s.p):
+		if hit.y > KEEP or (not _off.is_empty() and _off[int(hit.x)] == 1) or _in_gate(hit.x * DS, gates, total) or _in_gate(hit.x * DS, wickets, total, WICKET_W) or _wet(s.p):
 			continue
 		claimed[s] = true
 		items.append([hit.x * DS, s, 0])
@@ -1320,21 +1516,27 @@ func _lay(region: PackedVector2Array, outer: bool, ends: PackedVector2Array, inn
 			t1 += total
 		var gap := t1 - t0
 		var count := roundi(gap / SPACING) - 1
+		var last := s # (the last one set)
 		for j in count:
 			var t := t0 + gap * (j + 1) / (count + 1)
 			var p0 := pts[int(fposmod(t, total) / DS) % m]
 			t += (_rand(p0, 21.0) - 0.5) * 2.0 * JITTER * SPACING
-			var p := pts[int(fposmod(t, total) / DS) % m]
+			var k := int(fposmod(t, total) / DS) % m
+			var p := pts[k]
+			if not _off.is_empty() and _off[k] == 1:
+				cut[last] = true
+				continue
 			if _wet(p):
 				continue
 			var ns := _new_stake(p, false)
+			last = ns
 			loop.append(ns)
 			fresh.append([fposmod(t, total), ns])
 	# Going up: from the first gate both ways round, in order.
 	var from: float = gates[0] if not gates.is_empty() else 0.0
 	fresh.sort_custom(func(a: Array, b: Array) -> bool:
 		return _arc(a[0], from, total) < _arc(b[0], from, total))
-	return [loop, fresh.map(func(f: Array) -> Stake: return f[1])]
+	return [loop, fresh.map(func(f: Array) -> Stake: return f[1]), cut]
 
 
 ## The line walked at DS steps (closed: the last point's next is the first).
@@ -1409,7 +1611,7 @@ func _gates(pts: PackedVector2Array, region: PackedVector2Array, outer: bool, gr
 			if d < best_d:
 				best_d = d
 				best = i
-		if best >= 0:
+		if best >= 0 and not _barred(best):
 			var t := best * DS
 			if not found.any(func(g: float) -> bool: return _arc(g, t, total) < GATE_APART):
 				found.append(t)
@@ -1431,7 +1633,7 @@ func _gates(pts: PackedVector2Array, region: PackedVector2Array, outer: bool, gr
 		var i := _clear_by(pts, int(t / DS), ground, region, outer)
 		if i == int(t / DS):
 			out.append(t)
-		elif i >= 0 and not out.any(func(g: float) -> bool: return _arc(g, i * DS, total) < GATE_APART):
+		elif i >= 0 and not _barred(i) and not out.any(func(g: float) -> bool: return _arc(g, i * DS, total) < GATE_APART):
 			out.append(i * DS)
 	if out.is_empty():
 		# Toward the home fire, else the camera; where the ground is open on
@@ -1448,13 +1650,13 @@ func _gates(pts: PackedVector2Array, region: PackedVector2Array, outer: bool, gr
 			ground = _gate_ground(region)
 		var was := _old_gates(old, pts, grid)
 		for i in was:
-			if _through(pts, i, ground, region, outer) and pts[i].distance_squared_to(to) < best_d:
+			if not _barred(i) and _through(pts, i, ground, region, outer) and pts[i].distance_squared_to(to) < best_d:
 				best = i
 				best_d = pts[i].distance_squared_to(to)
 		if best < 0:
 			for i in range(0, m, 5):
 				var d := pts[i].distance_squared_to(to)
-				if d < best_d and _open(pts[i]) and _through(pts, i, ground, region, outer):
+				if d < best_d and not _barred(i) and _open(pts[i]) and _through(pts, i, ground, region, outer):
 					best = i
 					best_d = d
 		if best >= 0:
@@ -1462,7 +1664,7 @@ func _gates(pts: PackedVector2Array, region: PackedVector2Array, outer: bool, gr
 		for pass_ in 2:
 			for i in range(0, m, 10):
 				var d := pts[i].distance_squared_to(to)
-				if d >= best_d:
+				if d >= best_d or _barred(i):
 					continue
 				if pass_ == 0:
 					var along := (pts[(i + 1) % m] - pts[(i - 1 + m) % m]).normalized()
@@ -1473,6 +1675,8 @@ func _gates(pts: PackedVector2Array, region: PackedVector2Array, outer: bool, gr
 				best = i
 			if best >= 0:
 				break
+		if best < 0 and not _off.is_empty():
+			return out # (too little of it left by the stone)
 		out.append(maxi(best, 0) * DS)
 	return out
 
@@ -1494,7 +1698,7 @@ func _cross_gate(a: Vector2, b: Vector2, region: PackedVector2Array, pts: Packed
 	if hit.y < 0.5:
 		var t := hit.x * DS
 		var total := pts.size() * DS
-		if not out.any(func(g: float) -> bool: return _arc(g, t, total) < GATE_APART):
+		if (_off.is_empty() or _off[int(hit.x)] == 0) and not out.any(func(g: float) -> bool: return _arc(g, t, total) < GATE_APART):
 			out.append(t)
 
 
@@ -1519,7 +1723,7 @@ func _wickets(pts: PackedVector2Array, region: PackedVector2Array, outer: bool, 
 		var a := _gen.cell_at(pts[i] + n)
 		var b := _gen.cell_at(pts[i] - n)
 		var wa := _cells.has(a)
-		if wa == _cells.has(b):
+		if wa == _cells.has(b) or (not _off.is_empty() and _off[i] == 1):
 			keys.append(null)
 		else:
 			keys.append(Vector2i(a, b) if wa else Vector2i(b, a))
@@ -1568,7 +1772,7 @@ func _wickets(pts: PackedVector2Array, region: PackedVector2Array, outer: bool, 
 			for sgn: float in ([1.0] if off == 0.0 else [1.0, -1.0]):
 				var t := fposmod(t0 + half + off * sgn, total)
 				var i := int(t / DS) % m
-				if _open(pts[i]) and not _wet(pts[(i + int(room / DS)) % m]) and not _wet(pts[(i - int(room / DS) + m) % m]) \
+				if not _barred(i) and _open(pts[i]) and not _wet(pts[(i + int(room / DS)) % m]) and not _wet(pts[(i - int(room / DS) + m) % m]) \
 						and not taken.any(func(g: float) -> bool: return _arc(g, t, total) < WICKET_APART) \
 						and _way_clear(pts, i) and _through(pts, i, ground, region, outer):
 					found = t
@@ -1798,7 +2002,7 @@ func _wet(p: Vector2) -> bool:
 
 func _old_near(p: Vector2, old: Array[Stake], claimed: Dictionary, gate: bool) -> Stake:
 	for s in old:
-		if s.gate == gate and not claimed.has(s) and s.p.distance_to(p) < KEEP and s.stone == _stone_at(p):
+		if s.gate == gate and not claimed.has(s) and s.p.distance_to(p) < KEEP and s.stone == _laying_stone:
 			claimed[s] = true
 			return s
 	return null
@@ -1808,17 +2012,12 @@ func _new_stake(p: Vector2, gate: bool) -> Stake:
 	var s := Stake.new()
 	s.p = p
 	s.gate = gate
-	s.stone = _stone_at(p)
+	s.stone = _laying_stone
 	if s.stone:
 		s.kind = Kind.PIER if gate else (Kind.STONES if _rand(p, 5.0) < 0.5 else Kind.STONES_2)
 	else:
 		s.kind = Kind.POST if gate else (Kind.BROKEN if _rand(p, 5.0) < BROKEN else Kind.POINT)
 	return s
-
-
-## Whether the wall at `p` is to be of stone: its cell's is.
-func _stone_at(p: Vector2) -> bool:
-	return not _stone.is_empty() and _stone.has(_cell_by(p))
 
 
 # ---------------------------------------------------------------------------
@@ -1827,6 +2026,7 @@ func _stone_at(p: Vector2) -> bool:
 
 func _process(delta: float) -> void:
 	_clock += delta
+	_cut_front(delta / maxf(Engine.time_scale, 0.01))
 	if _jar_at.is_finite():
 		_jar_t += delta
 		_shiver()
@@ -1875,6 +2075,98 @@ func _process(delta: float) -> void:
 			_village.fence_moved.emit(_dirty.grow(1.0))
 
 
+## Which way the stone wall `loop` looks out at each piece: evened out over its
+## neighbours, as far as they stand side by side.
+func _look_out(loop: Array) -> void:
+	var n := loop.size()
+	for i in n:
+		var s: Stake = loop[i]
+		var sum := -s.inward
+		for way: int in [1, -1]:
+			var last := s
+			for k in range(1, mini(CUT_EVEN, n - 1) + 1):
+				var t: Stake = loop[posmod(i + way * k, n)]
+				if t.p.distance_to(last.p) > GATE_W * 1.5:
+					break
+				sum -= t.inward
+				last = t
+		s.out = sum.normalized()
+
+
+## The player's stone walls are cut down along the front of their cells, as the
+## camera looks now; the rest, and other folk's, stand at their full height.
+func _cut_front(delta: float) -> void:
+	if _stone.is_empty() and _cutting.is_empty():
+		return
+	_cut_in -= delta
+	var cam := get_viewport().get_camera_3d()
+	if cam != null:
+		var view := Vector2(cam.global_basis.z.x, cam.global_basis.z.z).normalized()
+		if _cut_in <= 0.0 or absf(view.angle_to(_cut_view)) > CUT_TURN:
+			_cut_in = CUT_EVERY
+			_cut_view = view
+			for loop: Array in _lines():
+				if not loop.is_empty() and (loop[0] as Stake).stone:
+					_find_front(loop, view)
+	if _cutting.is_empty():
+		return
+	for i in range(_cutting.size() - 1, -1, -1):
+		var s := _cutting[i]
+		s.low = move_toward(s.low, s.low_to, delta / CUT_TIME)
+		if s.h > 0.0:
+			_place(s)
+		if s.low == s.low_to:
+			_cutting.remove_at(i)
+	for k in _arches.size():
+		_place_arch(k)
+
+
+func _find_front(loop: Array, view: Vector2) -> void:
+	var n := loop.size()
+	var front := PackedByteArray()
+	front.resize(n)
+	for i in n:
+		var s: Stake = loop[i]
+		if s.cell >= 0 and (_village == null or not _village.foreign(s.cell)):
+			front[i] = int(s.out.dot(view) > CUT_FRONT - (CUT_KEEP if s.low_to > 0.5 else 0.0))
+	# Short stretches go with their neighbours: high ones first.
+	for v in 2:
+		var from := front.find(1 - v)
+		if from < 0:
+			continue
+		var run := 0
+		for k in range(1, n + 1):
+			var i := (from + k) % n
+			if front[i] == v:
+				run += 1
+				continue
+			if run < CUT_RUN:
+				for j in run:
+					front[posmod(i - 1 - j, n)] = 1 - v
+			run = 0
+	for i in n:
+		var s: Stake = loop[i]
+		var to := 0.0
+		if s.gate:
+			# (Both piers alike, for the arch on them.)
+			var a: Stake = loop[(i + 1) % n]
+			var b: Stake = loop[posmod(i - 1, n)]
+			var with := (i + 1) % n if a.gate and (not b.gate or a.p.distance_to(s.p) < b.p.distance_to(s.p)) else posmod(i - 1, n)
+			to = float(maxi(front[i], front[with]))
+		else:
+			for k in range(-CUT_STEPS, CUT_STEPS + 1):
+				to += front[posmod(i + k, n)]
+			to /= CUT_STEPS * 2 + 1
+		if to == s.low_to and s.low == to:
+			continue
+		s.low_to = to
+		if s.h <= 0.0:
+			s.low = to # (not up yet: it goes up as high as it is to be)
+			continue
+		if not _cutting.has(s):
+			_cutting.append(s)
+
+
 ## Walk grids are to hear of this area (stakes up or down there).
 func _tell(r: Rect2) -> void:
 	_standing_ok = false
@@ -1910,6 +2202,12 @@ func _rebuild_instances() -> void:
 		for s: Stake in loop:
 			all.append(s)
 	all.append_array(_falling)
+	if not _cutting.is_empty(): # (none that is off the wall by now)
+		var here := {}
+		for s in all:
+			here[s] = true
+		_cutting = _cutting.filter(func(s: Stake) -> bool: return here.has(s))
+	_cut_in = 0.0
 	for s in all:
 		s.slot = counts[s.kind]
 		counts[s.kind] += 1
@@ -1990,10 +2288,11 @@ func _place_arch(k: int) -> void:
 	way /= maxf(long, 0.01)
 	var yard := Vector3(a.inward.x + b.inward.x, 0.0, a.inward.y + b.inward.y)
 	yard = (yard - way * yard.dot(way)).normalized()
-	var low := Vector3(0, (up - 1.0) * (float(spec.top) + STAKE_DEEP), 0)
+	var tall := lerpf(GATE_TALL, 1.0, (a.low + b.low) * 0.5)
+	var low := Vector3(0, (up - 1.0) * (float(spec.top) * tall + STAKE_DEEP), 0)
 	var gone := Transform3D(Basis.from_scale(Vector3.ZERO), pa)
 	mm.set_instance_transform(slot, gone if up <= 0.0 else
-		Transform3D(Basis(way * (long / float(spec.w)), Vector3.UP, way.cross(Vector3.UP)), (pa + pb) * 0.5 + low))
+		Transform3D(Basis(way * (long / float(spec.w)), Vector3.UP * tall, way.cross(Vector3.UP)), (pa + pb) * 0.5 + low))
 	mm.set_instance_color(slot, _stone_shade(a.p))
 	var size: Vector2 = spec.door
 	for i in (1 if small else 2):
@@ -2003,7 +2302,7 @@ func _place_arch(k: int) -> void:
 		var to := along * cos(open) + yard * sin(open)
 		var hinge := (pa if i == 0 else pb) + along * (0.17 * float(spec.wide) + 0.03) + yard * 0.1 + low
 		doors.set_instance_transform(first + i, gone if up <= 0.0 else
-			Transform3D(Basis(to * size.x, Vector3.UP * size.y, to.cross(Vector3.UP)), hinge))
+			Transform3D(Basis(to * size.x, Vector3.UP * size.y * tall, to.cross(Vector3.UP)), hinge))
 		doors.set_instance_color(first + i, _shade(by.p, 5.0))
 
 
@@ -2060,14 +2359,16 @@ func _place_stone(s: Stake, at: Vector3, hgt: float) -> void:
 	var way := s.give if s.hurt > 0.0 else _jar_dir
 	if over != 0.0 and way.length_squared() > 0.0:
 		bs = Basis(Vector3(way.y, 0.0, -way.x).normalized(), over) * bs
-	at.y -= (1.0 - smoothstep(0.0, 1.0, s.h)) * (hgt + STAKE_DEEP)
+	# Cut down: so far of it in the ground (a pier, under its arch: lower).
+	var sunk := 0.0 if s.gate else hgt * (1.0 - CUT) * s.low
+	at.y -= (1.0 - smoothstep(0.0, 1.0, s.h)) * (hgt - sunk + STAKE_DEEP)
 	_layers[s.kind].multimesh.set_instance_transform(s.slot,
-		Transform3D(bs * Basis.from_scale(Vector3(wide, hgt / MESH_H, wide)), at))
+		Transform3D(bs * Basis.from_scale(Vector3(wide, hgt / (MESH_H if s.gate else MESH_H * 2.0), wide)), at - bs.y * sunk))
 
 
 func _height(s: Stake) -> float:
 	if s.gate and s.stone:
-		return float((ARCH_SMALL if s.small else ARCH_ROAD).pier)
+		return float((ARCH_SMALL if s.small else ARCH_ROAD).pier) * lerpf(GATE_TALL, 1.0, s.low)
 	if s.gate:
 		return WICKET_H + (_rand(s.p, 1.0) - 0.5) * 0.06 if s.small else GATE_H
 	if s.stone:
@@ -2181,19 +2482,20 @@ static func _arch(b: BuildingGen._B, spec: Dictionary) -> void:
 		b.box(Vector3(cap * (k - 1), float(spec.top) - 0.01, 0), Vector3(cap - 0.015, 0.1, float(spec.deep) + 0.1), BuildingGen.Mat.ASHLAR)
 
 
-## A piece of dry stone wall, a bit longer than SPACING so that it runs into
-## the next: courses of rough stones, wider at the foot, capped with one set
-## on edge. `other`: laid the other way.
+## A piece of dry stone wall, 2 MESH_H high, a bit longer than SPACING so that it
+## runs into the next: courses of rough stones, wider at the foot, capped with one
+## set on edge. `other`: laid the other way. (Its upper half alone is a wall too,
+## the one that shows where it is cut down.)
 static func _stones(b: BuildingGen._B, other: bool) -> void:
 	var y := -STAKE_DEEP
-	var rows := [0.4, 0.3, 0.27, 0.24]
+	var rows := [0.36, 0.34, 0.32, 0.28, 0.4, 0.3, 0.27, 0.24]
+	var deeps := [0.52, 0.5, 0.475, 0.445, 0.42, 0.375, 0.33, 0.285]
 	for k in rows.size():
 		var h: float = rows[k]
-		var deep := 0.42 - 0.045 * k
 		var side := (0.02 if (k % 2 == 0) != other else -0.02)
-		b.box(Vector3(side * 0.6, y, side), Vector3(0.27 + 0.02 * ((k + int(other)) % 2), h + 0.004, deep), BuildingGen.Mat.ASHLAR)
+		b.box(Vector3(side * 0.6, y, side), Vector3(0.27 + 0.02 * ((k + int(other)) % 2), h + 0.004, deeps[k]), BuildingGen.Mat.ASHLAR)
 		y += h
-	b.box(Vector3(0.01 if other else -0.01, y, 0), Vector3(0.17 if other else 0.21, MESH_H - y + (0.05 if other else 0.0), 0.33), BuildingGen.Mat.ASHLAR)
+	b.box(Vector3(0.01 if other else -0.01, y, 0), Vector3(0.17 if other else 0.21, MESH_H * 2.0 - y + (0.05 if other else 0.0), 0.33), BuildingGen.Mat.ASHLAR)
 
 
 ## The road wood's material (world units, no outline, light wrapped round)

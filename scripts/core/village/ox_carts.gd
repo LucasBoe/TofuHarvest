@@ -96,6 +96,8 @@ class Cart extends Node3D:
 	## On the cart / still to be loaded: good -> units.
 	var goods := {}
 	var want := {}
+	## The kind of each unit of food on it (Storage.FOOD).
+	var food: Array[String] = []
 	var ox := true
 	var health := OX_HEALTH
 	## On the map: the ox, the front of the shafts (hitched: the same), the axle.
@@ -687,7 +689,7 @@ func _load(c: Cart, w: Villagers.Worker, delta: float) -> void:
 			var n := mini(HANDFUL, mini(int(c.want.get(j.res, 0)), CAP - c.total()))
 			n = mini(n, _in_place(st, j.place, j.res))
 			if n > 0 and st.withdraw(j.place, j.res, n, false, ACTIVITY):
-				_hold(c, w, j.res, n)
+				_hold(c, w, j.res, n, st.taken)
 				_next(c, w, "cart", _by_cart(c, w))
 			else:
 				c.job = {}
@@ -716,7 +718,7 @@ func _unload(c: Cart, w: Villagers.Worker, delta: float) -> void:
 			var into := st.storage_for(w.pos, j.res)
 			if into != null and Storage.door(into).distance_to(j.at) > 1.0:
 				into = null
-			st.deposit(j.res, c.hand, j.at, into, false, ACTIVITY)
+			st.deposit(j.res, c.hand, j.at, into, false, ACTIVITY, w.kinds)
 			w.carry = ""
 			c.hand = 0
 			c.job = {}
@@ -739,7 +741,7 @@ func _collect(c: Cart, w: Villagers.Worker, delta: float) -> void:
 		"reach":
 			var n := mini(mini(HANDFUL, CAP - c.total()), _in_place(loose, j.place, j.res))
 			if n > 0 and loose.withdraw(j.place, j.res, n):
-				_hold(c, w, j.res, n)
+				_hold(c, w, j.res, n, loose.taken)
 				_next(c, w, "cart", _by_cart(c, w))
 			else:
 				c.job = {}
@@ -806,13 +808,16 @@ func _handle(c: Cart, w: Villagers.Worker, delta: float) -> bool:
 	return j.t <= 0.0
 
 
-func _hold(c: Cart, w: Villagers.Worker, res: String, n: int) -> void:
+func _hold(c: Cart, w: Villagers.Worker, res: String, n: int, kinds: Array[String] = []) -> void:
 	w.carry = res
+	w.kinds = kinds
 	c.hand = n
 
 
 func _put_on(c: Cart, w: Villagers.Worker) -> void:
 	c.goods[w.carry] = int(c.goods.get(w.carry, 0)) + c.hand
+	if w.carry == "food":
+		c.food.append_array(w.kinds)
 	w.carry = ""
 	c.hand = 0
 	c.job = {}
@@ -825,7 +830,11 @@ func _take_off(c: Cart, w: Villagers.Worker, res: String) -> void:
 	c.goods[res] = int(c.goods.get(res, 0)) - n
 	if c.goods[res] <= 0:
 		c.goods.erase(res)
-	_hold(c, w, res, n)
+	var kinds: Array[String] = []
+	if res == "food":
+		kinds = c.food.slice(0, n)
+		c.food = c.food.slice(n)
+	_hold(c, w, res, n, kinds)
 	_show_load(c)
 	changed.emit(c)
 
@@ -833,7 +842,7 @@ func _take_off(c: Cart, w: Villagers.Worker, res: String) -> void:
 ## What he has in hand falls where he stands.
 func _drop_hand(c: Cart, w: Villagers.Worker) -> void:
 	if c.hand > 0 and w.carry != "":
-		_spill(w.carry, c.hand, w.pos)
+		_spill(w.carry, c.hand, w.pos, w.kinds)
 	c.hand = 0
 	w.carry = ""
 
@@ -886,6 +895,7 @@ func _park(c: Cart) -> void:
 	c.step = Step.HOME
 	c.aim = -1
 	c.goods = {}
+	c.food = []
 	c.want = {}
 	c.job = {}
 	_show_load(c)
@@ -990,8 +1000,9 @@ func _guarded(c: Cart) -> bool:
 func _ox_dies(c: Cart) -> void:
 	c.ox = false
 	for r: String in c.goods:
-		_spill(r, c.goods[r], c.tail)
+		_spill(r, c.goods[r], c.tail, c.food)
 	c.goods = {}
+	c.food = []
 	_show_load(c)
 	var wreck := Node3D.new()
 	var body := MeshInstance3D.new()
@@ -1020,13 +1031,13 @@ func _ox_dies(c: Cart) -> void:
 
 
 ## Goods on the ground at `p`: a settlement's own near its fire, else nobody's.
-func _spill(res: String, n: int, p: Vector2) -> void:
+func _spill(res: String, n: int, p: Vector2, kinds: Array[String] = []) -> void:
 	var at := _walkable(p)
 	var t := map.town_near(at)
 	if at.distance_to(t.fire_pos) < OWN_REACH:
-		t.storage.deposit(res, n, at)
+		t.storage.deposit(res, n, at, null, false, "", kinds)
 	else:
-		loose.deposit(res, n, at)
+		loose.deposit(res, n, at, null, false, "", kinds)
 
 
 # ---------------------------------------------------------------------------
@@ -1271,8 +1282,9 @@ func _look_round() -> void:
 		if not is_instance_valid(c.station.node) or not map.village().buildings.has(c.station):
 			var w := _driver_of(c)
 			for r: String in c.goods:
-				_spill(r, c.goods[r], c.tail)
+				_spill(r, c.goods[r], c.tail, c.food)
 			c.goods = {}
+			c.food = []
 			if w != null:
 				w.folk._to_helping(w)
 			_carts.erase(c)
@@ -1398,7 +1410,7 @@ func _show_load(c: Cart) -> void:
 	for i in kinds.size():
 		var r: String = kinds[i]
 		var sp := Sprite3D.new()
-		sp.texture = Storage._stack_texture(r, clampi(ceili(int(c.goods[r]) / float(Storage.PER_ICON)), 1, Storage.MAX_STACK))
+		sp.texture = Storage._stack_texture(r, clampi(ceili(int(c.goods[r]) / float(Storage.PER_ICON)), 1, Storage.MAX_STACK), c.food if r == "food" else [])
 		sp.pixel_size = CameraController.SPRITE_PIXEL
 		sp.centered = false
 		sp.offset = Vector2(-floorf(sp.texture.get_width() * 0.5), 0)

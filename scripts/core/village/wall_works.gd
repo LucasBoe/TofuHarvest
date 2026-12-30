@@ -300,7 +300,7 @@ func _mark(list: Array, town: int) -> PlacedBuilding:
 	node.position = Vector3(p.x, land.generator.surface_at(p), p.y)
 	var d := b.p - a.p
 	node.rotation.y = -d.angle()
-	var mark := PlacedBuilding.new(Zones.STONE_WALL if a.stone else Zones.PALISADE, walls._cell_by(p), node,
+	var mark := PlacedBuilding.new(Zones.STONE_WALL if a.stone else Zones.PALISADE, walls._cell_by(p, a.stone), node,
 		AABB(Vector3(-1.0, 0.0, -0.3), Vector3(2.0, 1.8, 0.6)), PackedVector2Array())
 	mark.town = town
 	return mark

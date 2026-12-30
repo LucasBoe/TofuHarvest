@@ -4,7 +4,7 @@ extends Node3D
 ## coals' warm light over the yard (faint by day, the yard's light at
 ## night: set `night` as the village's fires are), a few embers lifting off
 ## the coals and a thin haze of smoke out of its chimney. blow(): the bellows
-## worked - the coals flare up a moment. strike(at): the smith's hammer on
+## worked - the coals flare up a moment, thick smoke comes out of the chimney. strike(at): the smith's hammer on
 ## the anvil - a spray of sparks there. Positions are world space.
 
 ## The light's reach (m) and strength by day / at night; a blow lifts it by
@@ -23,6 +23,10 @@ var _light: OmniLight3D
 var _embers: CPUParticles3D
 var _sparks: CPUParticles3D
 var _smoke: CPUParticles3D
+## The thick smoke the bellows drive out of the chimney, while they are worked.
+var _billow: CPUParticles3D
+var _pumped := 0.0
+const PUMP_SMOKE := 1.3 ## s it still comes after a push
 var _flicker := FastNoiseLite.new()
 var _t := 0.0
 var _blow := 0.0
@@ -48,6 +52,14 @@ func build(hearth: Vector3, chimney: Vector3, seed_of: int) -> void:
 	_smoke = smoke_column(0.8, 16)
 	_smoke.position = chimney - hearth
 	add_child(_smoke)
+	_billow = smoke_column(1.5, 22)
+	_billow.name = "Billow"
+	_billow.position = chimney - hearth
+	_billow.preprocess = 0.0
+	_billow.emitting = false
+	_billow.initial_velocity_min *= 1.5
+	_billow.initial_velocity_max *= 1.5
+	add_child(_billow)
 	_sparks = _make_sparks()
 	add_child(_sparks)
 
@@ -55,6 +67,7 @@ func build(hearth: Vector3, chimney: Vector3, seed_of: int) -> void:
 ## The bellows worked: the coals flare up (light, embers) a moment.
 func blow() -> void:
 	_blow = 1.0
+	_pumped = PUMP_SMOKE
 
 
 ## The hammer on the anvil at `at`: sparks fly off it.
@@ -75,6 +88,10 @@ func _process(delta: float) -> void:
 	_light.light_energy = lerpf(LIGHT_DAY, LIGHT_NIGHT, night) * f * (1.0 + BLOW_LIFT * _blow)
 	_embers.speed_scale = 1.0 + _blow * 1.5
 	_smoke.color = smoke_tint(night)
+	_pumped = maxf(_pumped - delta, 0.0)
+	if _billow.emitting != (_pumped > 0.0):
+		_billow.emitting = _pumped > 0.0
+	_billow.color = smoke_tint(night).darkened(0.25)
 
 
 ## Smoke's tint by `night` (0 day .. 1 deep night): grey by day, dim and

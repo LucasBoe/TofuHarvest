@@ -87,6 +87,8 @@ func _level_ready() -> void:
 		guests.name = "Guests"
 		map.add_child(guests)
 		guests.setup(self)
+	if args.has("mills"):
+		preload("res://scripts/levels/sandbox/mill_show.gd").lay.call_deferred(self)
 
 
 ## Guests come to the fire (Guests) - in the free game only, on none of the

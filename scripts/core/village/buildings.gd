@@ -62,6 +62,13 @@ const DEFS := {
 	"stone_tower": {"name": "Stone Tower", "mesh": "gen://stone_tower", "roof": [], "props": []},
 	# A platform on stilts: its village sees far from it (Chapter1's fog sources).
 	"lookout": {"name": "Lookout", "mesh": "gen://lookout", "roof": [], "props": []},
+	# The hurt rest and are treated with herbs in it (Villagers.healer_on);
+	# only where herbs grow (LandSettings.wild_finds).
+	"healer": {"name": "Healer's Hut", "mesh": "gen://healer", "roof": [], "props": []},
+	# The ropemaker's: reed becomes rope for the big boats (Villagers' ROPEMAKER).
+	"ropewalk": {"name": "Ropewalk", "mesh": "gen://ropewalk", "roof": [], "props": []},
+	# By a river: trunks drift or are hauled to it and give the most planks (LogDrive).
+	"sawmill": {"name": "Sawmill", "mesh": "gen://sawmill", "roof": [], "props": []},
 	"campfire": {"name": "Campfire", "mesh": "gen://campfire", "roof": [], "props": []},
 	"bridge": {"name": "Bridge", "mesh": "gen://bridge", "roof": [], "props": []},
 	# The smith's (the smith craft): tools from bog ore and wood. Also the
@@ -74,7 +81,9 @@ const DEFS := {
 ## Buildings the lord can order (zone ring, Zones), in ring order:
 ## id -> {type: the cell type the cell becomes, needs: terrain tags, any one
 ## of which must hold}. Tags: "meadow" (meadow, wildflowers, golden field),
-## "swamp", "forest" (dark or lush), "shore" (cell at a water's edge), "any".
+## "swamp", "forest" (dark or lush), "shore" (cell at a water's edge), "iron
+## shore" (one whose water shows iron: the user, 2026-12-29), "bare rock"
+## (where rock comes up, Cell.stone_at - and only on the peg there), "any".
 ## `avoid` (optional): tags none of which may hold (e.g. no swamp).
 ## The folk build as many of it as fit the cell's slots. `cost`: what helpers
 ## carry from the stock to the site, one unit per trip, per building.
@@ -93,11 +102,14 @@ const PLACEABLE := {
 	"fishers": {"type": CellType.SHORE, "needs": ["shore"], "cost": {"wood": 8, "reed": 2}},
 	"boatyard": {"type": CellType.SHORE, "needs": ["shore"], "cost": {"wood": 10, "reed": 2}},
 	"woodcamp": {"type": CellType.WOODLAND, "needs": ["forest"], "cost": {"wood": 6}},
-	"digpit": {"type": CellType.SETTLEMENT, "needs": ["swamp"], "cost": {"wood": 4}},
-	"quarry": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 8, "reed": 2}},
+	"sawmill": {"type": CellType.SHORE, "needs": ["river"], "cost": {"wood": 14, "mud": 4}},
+	"digpit": {"type": CellType.SETTLEMENT, "needs": ["swamp", "iron shore"], "cost": {"wood": 4}},
+	"quarry": {"type": CellType.SETTLEMENT, "needs": ["bare rock"], "cost": {"wood": 8, "reed": 2}},
 	"ox_station": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 10, "reed": 4}},
 	"stone_tower": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"stone": 8, "wood": 6}},
 	"lookout": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 10, "reed": 2}},
+	"healer": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6, "mud": 4, "reed": 4}},
+	"ropewalk": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 8, "reed": 4}},
 	"storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6}},
 	# Mud-walled, reed-roofed: keeps food cool (the user, 2026-12-21: every map).
 	"food_storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"mud": 4, "reed": 4, "wood": 4}},
@@ -122,13 +134,13 @@ const ANYONE := "anyone"
 const BUILT_BY := {
 	"hut": ANYONE, "farm": ANYONE, "gatherers": ANYONE, "woodcamp": ANYONE, "campfire": ANYONE,
 	"quarry": "mason", "stone_tower": "mason", "stone_wall": "mason", "forge": "smith",
-	"charcoal": "charburner",
+	"charcoal": "charburner", "healer": "healer", "ropewalk": "ropemaker",
 }
 ## What a standing building can be made into, once, where it stands (the user,
 ## 2026-12-27: "building upgrades ... to increase efficiency or to specialize"):
 ## building -> {name, cost (as a PLACEABLE's; first guesses), and either
-##   to: another building, built anew in its place - by who builds that one;
-##   mesh: only its model then changes - its own builder does it}.
+##   to: another building, built anew in its place;
+##   mesh: only its model then changes}. A carpenter does it (upgrader_of).
 ## Ordered, brought and built the same way: Construction.start_upgrade; whether
 ## `b` can be now: Villagers.can_upgrade.
 ## The hut: "I wanna be able to upgrade the hut using stone into a proper
@@ -138,6 +150,8 @@ const BUILT_BY := {
 const UPGRADES := {
 	"hut": {"name": "Town House", "to": "town_house", "cost": {"stone": 8, "wood": 6, "mud": 2}},
 	"forge": {"name": "Weapon Smithy", "mesh": "forge/1", "cost": {"wood": 8, "mud": 8}},
+	# Plain wood, so it never comes too late (the user, 2026-12-29).
+	"woodcamp": {"name": "Sawing Woodcamp", "mesh": "woodcamp/1", "cost": {"wood": 8}},
 }
 ## What soldiers ordered to build put up themselves (SoldierBuilders).
 const SOLDIERS_BUILD := ["campfire", "training_camp"]
@@ -147,9 +161,48 @@ static func builder_of(id: String) -> String:
 	return BUILT_BY.get(id, "carpenter")
 
 
-## Who builds `id`'s upgrade (UPGRADES).
-static func upgrader_of(id: String) -> String:
-	return builder_of(UPGRADES[id].get("to", id))
+## Trunks are sawn into planks, a good of their own (the user, 2026-12-30: "let's
+## keep sawmill for planks as well as the saw upgrade"), and all but PLAIN_WOOD
+## is built of them in place of wood - on maps where the saw can be had (set by
+## the level, Chapter1._level_ready).
+static var planks := false
+## Built of plain wood even so (the user's list, 2026-12-29), with what makes
+## the planks and the fires. Not the reed camp and bog pit (the user, 2026-12-30):
+## till then helpers fetch reed and mud (Villagers.HAND_GATHER).
+## Gatherers and the charcoal clamp are (the user, 2026-12-30: "make gatherer
+## plain wood. He should be the default inefficient food source").
+const PLAIN_WOOD := ["hut", "farm", "woodcamp", "carpenter", "storage", "sawmill", "campfire",
+	"gatherers", "charcoal"]
+
+
+## What building `id` costs: PLACEABLE's, its wood in planks where they are used.
+static func cost(id: String) -> Dictionary:
+	return _in_planks(PLACEABLE.get(id, {}).get("cost", {}), not PLAIN_WOOD.has(id))
+
+
+## `id`'s UPGRADES entry, its cost likewise (a woodcamp's saw: plain wood).
+static func upgrade_of(id: String) -> Dictionary:
+	var up: Dictionary = UPGRADES.get(id, {})
+	if not planks or up.is_empty() or id == "woodcamp":
+		return up
+	up = up.duplicate()
+	up["cost"] = _in_planks(up.cost, true)
+	return up
+
+
+static func _in_planks(cost: Dictionary, sawn: bool) -> Dictionary:
+	if not planks or not sawn:
+		return cost
+	var out := {}
+	for res: String in cost:
+		out["planks" if res == "wood" else res] = cost[res]
+	return out
+
+
+## Who upgrades a building: always a carpenter, whoever built it (the user,
+## 2026-12-30: "all upgrades should require carpenter").
+static func upgrader_of(_id: String) -> String:
+	return "carpenter"
 
 
 ## A house people live in, of their own (not the clan hall's floor).
@@ -177,6 +230,10 @@ const CRAFTS := {
 	"mason": {"name": "Mason", "building": "quarry", "teach_days": 3.0},
 	"smith": {"name": "Smith", "building": "forge", "teach_days": 3.0},
 	"charburner": {"name": "Charburner", "building": "charcoal", "teach_days": 2.0},
+	# (The user, 2026-12-29: "Make it a craft like smith or mason, with apprentices".)
+	"healer": {"name": "Healer", "building": "healer", "teach_days": 3.0},
+	# (The user, 2026-12-30: "create a ropemaker", "reed -> rope -> ships".)
+	"ropemaker": {"name": "Ropemaker", "building": "ropewalk", "teach_days": 3.0},
 }
 
 
@@ -197,7 +254,7 @@ static func craft_name(craft: String) -> String:
 ## that, loose piles hold stock near the clan hall. Water stays at the hall.
 ## Tools too (ToolWear: worn ones are replaced from the nearest), and the
 ## bog ore the smith makes them from. Display order on the storage deck.
-const STORED := ["wood", "planks", "reed", "stone", "turf", "mud", "ore", "coal", "tools", "bows", "shields", "battle_axes", "food"]
+const STORED := ["wood", "planks", "reed", "rope", "stone", "turf", "mud", "ore", "coal", "herbs", "tools", "bows", "shields", "battle_axes", "food"]
 ## Storage categories share placement rules but keep their goods separate.
 static func is_storage(id: String) -> bool:
 	return id in ["storage", "food_storage"]
@@ -213,7 +270,8 @@ static func storage_accepts(id: String, res: String) -> bool:
 
 ## Display names of the terrain tags (for "Needs meadow or swamp").
 const NEED_NAMES := {
-	"meadow": "meadow", "swamp": "swamp", "forest": "forest", "shore": "a water's edge",
+	"meadow": "meadow", "swamp": "swamp", "forest": "forest", "river": "a river", "shore": "a water's edge", "iron shore": "a shore with iron",
+	"bare rock": "a spot with bare rock",
 }
 
 ## Which surface of each building model is its roof.

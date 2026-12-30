@@ -261,13 +261,18 @@ func _process(delta: float) -> void:
 	if map == null or level.day_night == null:
 		return
 	_clock()
+	var lost: bool = level.defeat != null and level.defeat.lost
 	for p: Party in parties.duplicate():
+		if lost and not (_talking and _meeting == p):
+			leave(p) # (nobody lives here any more)
 		_party(p, delta)
 	_ride_over(delta)
 	_tick += delta
 	if _tick < EVERY:
 		return
 	_tick = 0.0
+	if lost: # (none sets out for an empty village)
+		return
 	_calendar()
 	deeds.tick()
 	_raid_tick()

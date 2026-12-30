@@ -93,6 +93,10 @@ var revision := 0
 ## was revealed blocked at.
 var _hidden := PackedByteArray()
 var _learned := PackedInt32Array()
+## Per grid point: which stretch of connected ground it is part of (0: not
+## asked for yet) - filled in by reaches(), empty after any change.
+var _region := PackedInt32Array()
+var _regions := 0
 
 
 ## `bounds`: the area (map space) to cover. `overlay`: slow ground (lush
@@ -188,6 +192,7 @@ func _stamp(r: Rect2i) -> void:
 	r = r.intersection(_grid.region)
 	if r.size.x <= 0 or r.size.y <= 0:
 		return
+	_region.clear()
 	var gen := _gen
 	var village := _village
 	var highland := gen.settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS
@@ -392,6 +397,46 @@ func walkable_position(p: Vector2) -> Vector2:
 	return _world(free) if free.x >= 0 and free != cell else p
 
 
+## Whether there is a way on foot from a to b, no straight line through what is
+## in between, of at most `most` metres - also with `shut` (a building to be)
+## standing there.
+func reaches_by(a: Vector2, b: Vector2, shut := PackedVector2Array(), most := INF) -> bool:
+	if _gen == null or _size == Vector2i.ZERO:
+		return true
+	if not bounds().has_point(a) or not bounds().has_point(b):
+		return false
+	var was: Array[Vector2i] = []
+	if not shut.is_empty():
+		var lo := shut[0]
+		var hi := shut[0]
+		for v in shut:
+			lo = lo.min(v)
+			hi = hi.max(v)
+		var from := _cell(lo)
+		var to := _cell(hi)
+		for y in range(from.y, to.y + 1):
+			for x in range(from.x, to.x + 1):
+				var c := Vector2i(x, y)
+				if _grid.is_in_boundsv(c) and not _grid.is_point_solid(c) \
+						and Geometry2D.is_point_in_polygon(_world(c), shut):
+					_grid.set_point_solid(c, true)
+					was.append(c)
+	var ia := _free_near(_cell(a))
+	var ib := _free_near(_cell(b), 2)
+	var ok := ia.x >= 0 and ib.x >= 0
+	if ok and ia != ib:
+		var ids := _grid.get_id_path(ia, ib)
+		ok = not ids.is_empty()
+		if ok and most < INF:
+			var long := 0.0
+			for i in range(1, ids.size()):
+				long += Vector2(ids[i] - ids[i - 1]).length() * _step
+			ok = long <= most
+	for c in was:
+		_grid.set_point_solid(c, false)
+	return ok
+
+
 ## Waypoints from a to b (excluding a, ending exactly at b). Falls back to a
 ## straight line when no path exists.
 func path(a: Vector2, b: Vector2) -> PackedVector2Array:
@@ -402,6 +447,7 @@ func path(a: Vector2, b: Vector2) -> PackedVector2Array:
 	var ids := _grid.get_id_path(ia, ib, true)
 	if ids.size() < 2:
 		return PackedVector2Array() if strict else PackedVector2Array([b])
+	var past := not strict and not bounds().has_point(b)
 	# The route's cost up to each of its points (as _clear weighs a line).
 	var acc := PackedFloat32Array()
 	acc.resize(ids.size())
@@ -419,9 +465,75 @@ func path(a: Vector2, b: Vector2) -> PackedVector2Array:
 		i = j
 	# End exactly on the clicked spot - unless that is blocked (strict), or
 	# only part of the way was reachable: then stop at the reachable cell.
-	if ids[ids.size() - 1] == ib and not (strict and _grid.is_point_solid(_cell(b))):
+	# (A spot past the grid: straight on from its edge, as reaches() has it.)
+	if past and ids[ids.size() - 1] == ib:
+		out.append(b)
+	elif ids[ids.size() - 1] == ib and not (strict and _grid.is_point_solid(_cell(b))):
 		out[out.size() - 1] = b
 	return out
+
+
+## Whether path(a, b) is a way on foot, not the straight line it falls back
+## to where none leads there: both ends on connected ground, and no open
+## water between the grid and a `b` off it (past its edge, or on blocked
+## ground). Cheap to ask for many spots: the connected ground is filled in
+## once per change of the grid. (Not for a knowing grid, mirror().)
+func reaches(a: Vector2, b: Vector2) -> bool:
+	if _gen == null:
+		return true
+	var ia := _free_near(_cell(a))
+	var ib := _free_near(_cell(b))
+	if ia.x < 0 or ib.x < 0:
+		return false
+	if _region_at(ia) != _region_at(ib):
+		return false
+	# (On the grid's own free ground nothing is left to check: a deck is
+	# walked on though there is water under it.)
+	return (ib == _cell(b) and bounds().has_point(b)) or _dry_between(_world(ib), b)
+
+
+## No open water on the straight line from p to q.
+func _dry_between(p: Vector2, q: Vector2) -> bool:
+	var n := ceili(p.distance_to(q) / (_step * 0.5))
+	for i in range(1, n + 1):
+		if _gen.is_water(p.lerp(q, float(i) / n), -0.08):
+			return false
+	return true
+
+
+## The stretch of connected ground walkable point c is part of, filled in
+## when first asked for. (Side by side only: a diagonal step needs both
+## points beside it free, so it never leads anywhere else.)
+func _region_at(c: Vector2i) -> int:
+	var w := _size.x
+	if _region.is_empty():
+		_region.resize(w * _size.y)
+		_regions = 0
+	var at := c.y * w + c.x
+	if _region[at] != 0:
+		return _region[at]
+	_regions += 1
+	var id := _regions
+	_region[at] = id
+	var todo := PackedInt32Array([at])
+	while not todo.is_empty():
+		var i := todo[todo.size() - 1]
+		todo.remove_at(todo.size() - 1)
+		var x := i % w
+		var y := i / w
+		if x > 0 and _region[i - 1] == 0 and not _grid.is_point_solid(Vector2i(x - 1, y)):
+			_region[i - 1] = id
+			todo.append(i - 1)
+		if x < w - 1 and _region[i + 1] == 0 and not _grid.is_point_solid(Vector2i(x + 1, y)):
+			_region[i + 1] = id
+			todo.append(i + 1)
+		if y > 0 and _region[i - w] == 0 and not _grid.is_point_solid(Vector2i(x, y - 1)):
+			_region[i - w] = id
+			todo.append(i - w)
+		if y < _size.y - 1 and _region[i + w] == 0 and not _grid.is_point_solid(Vector2i(x, y + 1)):
+			_region[i + w] = id
+			todo.append(i + w)
+	return id
 
 
 ## How far follower `who` (at `pos`, `left` from `leader` along its way)

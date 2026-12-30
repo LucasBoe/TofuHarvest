@@ -66,6 +66,7 @@ signal damaged(pos: Vector2)
 ## The selected one changed (NpcDetails): its index, -1 none.
 signal selected_changed(index: int)
 
+const HUGE_ROCK := preload("res://scripts/core/land/huge_rock.gd")
 ## Their cloth [tunic, hair]: RoadHome.OUTLAWS' dark colours; the leader in
 ## darker cloth, his hair grey.
 const LOOKS := [[Color("3b3a30"), Color("221e1a")], [Color("4a3a2c"), Color("1e1a16")],
@@ -1246,6 +1247,8 @@ func _body_at(p: Vector2) -> Vector3:
 ## Where o has to stand at to strike his man: one up on a huge rock he strikes
 ## at from its foot (an archer shoots him where he is).
 func _in_reach(o: Outlaw, at: Vector2) -> Vector2:
+	if not o.archer and at.is_finite() and HUGE_ROCK.aloft.has(o.target): # (up on a lookout)
+		return HUGE_ROCK.aloft[o.target]
 	if o.archer or not at.is_finite() or not (o.target is Spearmen.Spearman) or (o.target as Spearmen.Spearman).perch == null:
 		return at
 	return spearmen.foot_of(o.target)
@@ -1255,6 +1258,9 @@ func _in_reach(o: Outlaw, at: Vector2) -> Vector2:
 func _body_of(t: Object, p: Vector2) -> Vector3:
 	if t is Spearmen.Spearman and (t as Spearmen.Spearman).perch != null:
 		return (t as Spearmen.Spearman).way_pos + Vector3.UP * 6.0 * CameraController.SPRITE_PIXEL
+	if HUGE_ROCK.aloft.has(t):
+		var feet: Vector3 = (t as Node3D).global_position if t is Node3D else (t as Villagers.Worker).sprite.position
+		return feet + Vector3.UP * 6.0 * CameraController.SPRITE_PIXEL
 	return _body_at(p)
 
 

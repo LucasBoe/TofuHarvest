@@ -37,6 +37,17 @@ static func seen(c: Cell) -> bool:
 	return c.iron > 0 and (WET.has(c.terrain) or c.has_river)
 
 
+## Whether shore cell `c` has iron one can see: in its own river, or in the
+## lake it borders.
+static func on_shore(gen: LandGenerator, c: Cell) -> bool:
+	if seen(c):
+		return true
+	for nb in c.neighbors:
+		if gen.cells[nb].terrain == Cell.Terrain.LAKE and gen.cells[nb].iron > 0:
+			return true
+	return false
+
+
 ## How red cell `c` is, 0 .. 1.
 static func redness(c: Cell) -> float:
 	return lerpf(0.35, 1.0, float(c.iron) / maxi(c.iron_full, 1)) if seen(c) else 0.0

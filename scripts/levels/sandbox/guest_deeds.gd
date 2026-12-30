@@ -35,8 +35,12 @@ const BOOK := {
 		"looks": [["8a8478", "4a3426"]], "carry": "stone"},
 	"charburner": {"way": "look", "often": 1.1, "once": true, "crafts": ["charburner"], "wants": ["hut", "peace"],
 		"looks": [["5a5048", "2a221c"]], "carry": "coal"},
+	"healer": {"way": "look", "often": 1.2, "once": true, "crafts": ["healer"], "wants": ["hut", "herbs"],
+		"looks": [["7a8a6a", "d6cab4"]], "carry": "herbs"},
 	"boatwright": {"way": "look", "often": 1.0, "once": true, "crafts": ["boatwright"], "wants": ["foods", "water"],
 		"looks": [["3f6f86", "c9a35a"]], "carry": "planks"},
+	"ropemaker": {"way": "look", "often": 1.0, "once": true, "crafts": ["ropemaker"], "wants": ["hut", "water"],
+		"looks": [["3f7f86", "5a3b26"]], "carry": "rope"},
 	"carpenter": {"way": "look", "often": 0.35, "once": true, "crafts": ["carpenter"], "wants": ["hut", "fire"],
 		"looks": [["8a6a3a", "8a8478"]], "carry": "planks"},
 	"couple": {"way": "look", "often": 0.7, "once": true, "crafts": ["any", "any"], "wants": ["hut", "peace"],
@@ -109,7 +113,7 @@ const LEARN_DAYS := Vector2i(5, 7)
 const LATE_DAYS := Vector2i(9, 11)
 const WIVES := ["Liv", "Sanna", "Edda", "Ronja", "Tove"]
 ## What the pedlar's goods are worth.
-const WORTH := {"wood": 1.0, "reed": 1.0, "mud": 1.0, "turf": 1.0, "food": 1.5, "stone": 2.0, "ore": 2.0, "coal": 2.0, "planks": 2.0, "tools": 6.0}
+const WORTH := {"wood": 1.0, "reed": 1.0, "mud": 1.0, "turf": 1.0, "food": 1.5, "herbs": 1.5, "stone": 2.0, "ore": 2.0, "coal": 2.0, "rope": 2.5, "planks": 2.0, "tools": 6.0}
 const WORDS := {"turf": "peat"}
 
 var g: Guests
@@ -442,8 +446,11 @@ func _crafts() -> Array:
 	var out := Buildings.CRAFTS.keys()
 	if not bool(_want("water")[0]):
 		out.erase("boatwright")
+		out.erase("ropemaker")
 	if not bool(_want("stone")[0]):
 		out.erase("mason")
+	if not g.map.generator.settings.wild_finds:
+		out.erase("healer")
 	return out
 
 
@@ -488,7 +495,7 @@ func arrived(p: Guests.Party) -> void:
 		_:
 			p.leave_at = g.morning()
 	match p.id:
-		"smith", "mason", "charburner", "boatwright", "carpenter", "couple", "master", "fighter":
+		"smith", "mason", "charburner", "healer", "boatwright", "ropemaker", "carpenter", "couple", "master", "fighter":
 			if p.data.get("back", false):
 				p.word = "back"
 			p.flags["verdict_at"] = g.evening(1 if g.tod() > 0.4 else 0) + 0.02
@@ -1057,6 +1064,13 @@ func _see(what: String) -> Array:
 		"stone":
 			var at := _nearest(func(x: Cell) -> bool: return x.rock or x.terrain == Cell.Terrain.ROCKY)
 			return [at.is_finite(), at if at.is_finite() else c]
+		"herbs":
+			var near: Array = g.map.find_props("herb", c, ABOUT)
+			var at := c
+			for p: Vector2 in near:
+				if at == c or p.distance_to(c) < at.distance_to(c):
+					at = p
+			return [not near.is_empty() or g.has("herbs", 6), at]
 		"water":
 			var at := _nearest(func(x: Cell) -> bool: return x.terrain == Cell.Terrain.LAKE)
 			return [at.is_finite(), at if at.is_finite() else c]

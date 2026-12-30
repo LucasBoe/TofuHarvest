@@ -1138,10 +1138,13 @@ func _unload(b: Boats.Boat) -> String:
 func _load_boat(f: Folk) -> void:
 	var b := f.boat
 	b.cargo.clear()
+	b.food.clear()
 	if f.trader:
 		b.cargo[TRADE_GOODS[_rng.randi() % TRADE_GOODS.size()]] = _rng.randi_range(TRADE_LOAD.x, TRADE_LOAD.y)
 	else:
 		b.cargo["food"] = _rng.randi_range(CATCH.x, CATCH.y)
+		b.food.resize(int(b.cargo["food"]))
+		b.food.fill("fish")
 	_boats.refresh_deck(b)
 
 

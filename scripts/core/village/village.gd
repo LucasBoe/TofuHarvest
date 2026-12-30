@@ -46,8 +46,9 @@ var open_spots: Array[Vector4] = []
 var settlement_cells := PackedInt32Array()
 ## Every placed building as its own selectable object.
 var buildings: Array[PlacedBuilding] = []
-## Round holes cut into the terrain (dig pits): x, z, radius in world units.
-var holes := PackedVector3Array()
+## Holes cut into the terrain (dig pits): x, z, radius in world units, and 0
+## for a round one or the phase of an uneven one (BuildingGen.pit_uneven).
+var holes := PackedVector4Array()
 ## Footprints of the placed deco items (grass and paths keep clear of them).
 var deco_footprints: Array[PackedVector2Array] = []
 ## The boulders walkers go round too (Vegetation's; building clears them).
@@ -233,6 +234,8 @@ const AREMOL := [
 	[],
 ]
 const AREMOL_RIM := ["fishers", "boatyard"]
+## The boats' size against the buildings' (Boats.size_scale).
+const HULL_SIZE := 0.7
 ## Open water past a hut's pier (world units): its boats lie out there.
 const PIER_WATER := 5.0
 ## How much of a hut's shed stands on the deck (the rest and the pier out
@@ -1269,6 +1272,11 @@ func slots_ready(c: Cell, type: int, deadline: int) -> bool:
 	return done
 
 
+## Whether cell c's slots of `type` were worked out already.
+func knows_slots(c: Cell, type: int) -> bool:
+	return _slot_cache.has(c.id * 16 + type)
+
+
 ## The cell's ground changed (a huge rock): its slots are searched anew.
 func forget_slots(c: Cell) -> void:
 	for type: int in Buildings.SLOTS:
@@ -1329,7 +1337,7 @@ const FIT_NEAR_REACH := [0.6, 1.2, 1.8]
 ## Building b may stand a little off its slot: all but those that search the
 ## shoreline by themselves, and a story's own (a camp in the wild, a bridge).
 static func shifts(b: String) -> bool:
-	return not (b in ["fishers", "boatyard"] or Buildings.is_wild(b))
+	return not (b in ["fishers", "boatyard", "sawmill"] or Buildings.is_wild(b))
 
 
 ## Where building b ordered on slot `at` stands: on it, else (shifts) the
@@ -1733,6 +1741,8 @@ func _place_rim_buildings(sc: float, placed: Array) -> Dictionary:
 				_last_node.set_surface_override_material(Buildings.ROOF_SURFACE[def.mesh], roof)
 			_add_attached(path, _last_node, b == "fishers")
 			_solid.append(shape)
+			if b == "boatyard":
+				_hull_on_stocks(_last_node, bsc / sc)
 			hamlet_buildings.append(PlacedBuilding.new(b, id, _last_node, _last_node.mesh.get_aabb(), shape))
 			spot["w"] = fp.x + 0.6
 			if b == "fishers":
@@ -1746,6 +1756,25 @@ func _place_rim_buildings(sc: float, placed: Array) -> Dictionary:
 			if b == "fishers":
 				town_piers.append({"hut": hamlet_buildings.back(), "spot": spot, "y": float(deck.y)})
 	return out
+
+
+## A boat half built on a neighbour's yard: nobody of the player's works
+## there (CraftSteps shows the hulls of those who do). `size`: the yard's
+## model against the other buildings'.
+func _hull_on_stocks(yard: MeshInstance3D, size: float) -> void:
+	if not yard.mesh.has_meta("stocks"):
+		return
+	var stocks: Dictionary = yard.mesh.get_meta("stocks")
+	var full := BoatGen.build(&"fisher", 0)
+	var k := HULL_SIZE / size
+	var out := ((stocks.mouth as Vector3) - (stocks.inner as Vector3)).normalized()
+	var mi := MeshInstance3D.new()
+	mi.name = "Hull"
+	mi.mesh = BoatGen.build_stage(&"fisher", 5)
+	mi.transform = Transform3D(Basis(Vector3.UP, atan2(out.x, out.z)).scaled(Vector3.ONE * k),
+		(stocks.inner as Vector3) + Vector3(out.x, 0, out.z) * float(full.get_meta("length")) * 0.5 * k
+		+ Vector3.UP * float(full.get_meta("draft")) * k)
+	yard.add_child(mi)
 
 
 # ---------------------------------------------------------------------------
@@ -1923,7 +1952,7 @@ func _place_beside(c: Cell, area: PackedVector2Array, b: String, at: Vector2, to
 		# Ground huts on dry ground (the stilted ones are 2 and up).
 		if b == "hut" and not _platform_hut(c, b) and int(vp.get_slice("/", vp.get_slice_count("/") - 1)) >= 2:
 			continue
-		paths.append(vp)
+		paths.append(vp + "/1" if b == "charcoal" else vp) # (with stacks of its own: nobody of ours builds them there)
 	if paths.size() > 1:
 		# The rolled one first, then the smaller ones.
 		var roll := rng.randi_range(0, paths.size() - 1)
@@ -2521,8 +2550,10 @@ func _build_cell(id: int, rng: RandomNumberGenerator, placed: Array, sc: float,
 		var roof := Buildings.roof_material(b)
 		if roof and Buildings.ROOF_SURFACE.has(def.mesh):
 			_last_node.set_surface_override_material(Buildings.ROOF_SURFACE[def.mesh], roof)
-		if b == "digpit":
-			_fit_pit(_last_node)
+		if PITS.has(b):
+			_fit_pit(_last_node, b)
+			if b == "quarry": # (no bush over its edge)
+				clear_spots.append([p, float(BuildingGen.style(b).width) * 0.5 * _last_node.basis.get_scale().x + 0.6])
 		_solid.append(_shape(mesh_path, p as Vector2, _last_node.basis.get_scale().x, _last_node.rotation.y, 0.0))
 		_add_attached(mesh_path, _last_node)
 		decorate.append([b, p, mesh_path, _last_node])
@@ -2571,6 +2602,8 @@ func _find_spot(c: Cell, area: PackedVector2Array, path: String, sc: float,
 		return _find_shore_spot(c, area, path, sc, placed, at, search)
 	if path == BOATYARD:
 		return _yard_spot(c, area, sc, placed, at, search)
+	if path == SAWMILL:
+		return _mill_spot(c, sc, placed, Vector3.INF if search else at)
 	if at != Vector3.INF:
 		# First exactly as tested, then this building's own turns (both
 		# three-quarter sides).
@@ -2924,11 +2957,11 @@ func _yard_dims(sc: float) -> PackedFloat64Array:
 ## piers over open water, most of the slip wet, the back of its bank dry and
 ## in the build area, clear of everything placed; -1 if it does not fit.
 func _fits_yard(c: Cell, area: PackedVector2Array, p: Vector2, sc: float, yaw: float,
-		placed: Array, dims: PackedFloat64Array) -> float:
+		placed: Array, dims: PackedFloat64Array, dug := true) -> float:
 	var fwd := _turned(Vector2(0, 1), yaw)
 	var side := _turned(Vector2(1, 0), yaw)
-	if not _deep(p + fwd * (dims[3] + 0.15 * sc)):
-		return -1.0
+	if not _roomy(p + fwd * (dims[3] + 0.15 * sc), -fwd):
+		return _fits_dug_yard(c, area, p, sc, yaw, placed, dims) if dug else -1.0
 	# The bank's back on dry land, its middle in the build area (the yard is
 	# about a cell wide: its ends may reach past the area, like the fishers
 	# hut's pier).
@@ -2954,6 +2987,88 @@ func _fits_yard(c: Cell, area: PackedVector2Array, p: Vector2, sc: float, yaw: f
 		if not Geometry2D.intersect_polygons(rear, h).is_empty():
 			return -1.0
 	return (wet + deep) / 9.0
+
+
+## Open water from `p` on along `dir`, YARD_ROOM far: a lake or a wide river.
+func _roomy(p: Vector2, dir: Vector2) -> bool:
+	for i in 8:
+		if not _deep(p + dir * (YARD_ROOM * i / 7.0)):
+			return false
+	return true
+
+
+## Free water a yard standing out in it leaves before its piers (m); with
+## less, it stands back on the bank and has its slip dug (the user, 2026-12-29:
+## yards on small rivers reached across them).
+const YARD_ROOM := 7.0
+## Such a yard's front: this far (m) from the river at best - its channel is
+## where the boats turn - and at most; its floor over the water at most, and
+## how much higher the ground it is cut into may be.
+const YARD_BACK := 1.4
+const YARD_BACK_MAX := 2.8
+const YARD_OVER := 0.75
+const YARD_CUT := 2.2
+
+
+## The same for a yard on a small river's bank: all of it on dry, fairly level
+## land, the river close before its front.
+func _fits_dug_yard(c: Cell, area: PackedVector2Array, p: Vector2, sc: float, yaw: float,
+		placed: Array, dims: PackedFloat64Array) -> float:
+	var fwd := _turned(Vector2(0, 1), yaw)
+	var side := _turned(Vector2(1, 0), yaw)
+	var front := p + fwd * dims[3]
+	if _wet(front) or not _deep(front - fwd * (YARD_BACK_MAX + 0.9)) and not _deep(front - fwd * (YARD_BACK + 0.9)):
+		return -1.0
+	var back := 0.0
+	while back <= YARD_BACK_MAX and not _wet(front - fwd * back):
+		back += 0.4
+	if back > YARD_BACK_MAX:
+		return -1.0
+	var mid := _rect(p + fwd * (dims[1] + dims[2] * 0.25), Vector2(dims[0] * 0.35, dims[2] * 0.5), yaw, 0.0)
+	if not _inside(area, mid):
+		return -1.0
+	var level := river_level(front - fwd * (back + 0.8))
+	var rear := dims[1] + dims[2] * 0.5
+	var high := -INF
+	for i in 3:
+		for j in 4:
+			var q := p + side * (dims[0] * 0.48 * (i - 1)) + fwd * lerpf(dims[3], rear, j / 3.0)
+			if _wet(q):
+				return -1.0
+			var id := gen.cell_at(q)
+			if id < 0 or not gen.cells[id].playable or gen.cells[id].terrain == Cell.Terrain.FIELD \
+					or gen.is_terrace_wall(q):
+				return -1.0
+			high = maxf(high, gen.surface_at(q))
+	if high - level > YARD_CUT:
+		return -1.0
+	var shape := _shape(BOATYARD, p, sc, yaw, 0.35)
+	if not _free_poly(shape, placed):
+		return -1.0
+	for h in c.land_holes:
+		if not Geometry2D.intersect_polygons(shape, h).is_empty():
+			return -1.0
+	return 0.9 - absf(back - YARD_BACK) * 0.25 - maxf(high - level - YARD_OVER, 0.0) * 0.3
+
+
+## Height of the water at p, a river's or the lakes'.
+func river_level(p: Vector2) -> float:
+	return maxf(gen.settings.water_level, gen.water_at(p))
+
+
+## The water a yard at `p` has its slip dug down to (NAN: it stands out over
+## open water, nothing to dig).
+func slip_water(p: Vector2, yaw: float, sc: float) -> float:
+	var dims := _yard_dims(sc)
+	var fwd := _turned(Vector2(0, 1), yaw)
+	var front := p + fwd * dims[3]
+	if _wet(front):
+		return NAN
+	for i in 12:
+		var q := front - fwd * (i * 0.4)
+		if _deep(q):
+			return river_level(q)
+	return NAN
 
 
 ## A shore spot for the boatyard: [position, yaw, footprint with margin] or
@@ -3063,7 +3178,7 @@ func _yard_scan(s: YardScan, deadline: int) -> bool:
 			s.i += 1
 			for k in 24:
 				var yaw := TAU * k / 24.0
-				var score := _fits_yard(s.c, s.area, q, s.sc, yaw, s.near, s.dims)
+				var score := _fits_yard(s.c, s.area, q, s.sc, yaw, s.near, s.dims, s.i % 3 == 0)
 				if score < 0.0:
 					continue
 				score += 0.6 * cos(yaw)
@@ -3129,7 +3244,135 @@ func _yard_height(p: Vector2, yaw: float, sc: float) -> float:
 		for j in 2:
 			var q := p + side * (dims[0] * 0.4 * (i - 1)) + fwd * (dims[1] + dims[2] * (0.4 * j - 0.1))
 			y = maxf(y, gen.surface_at(q))
-	return y
+	var w := slip_water(p, yaw, sc)
+	return y if is_nan(w) else minf(y, w + YARD_OVER) # (cut into the bank)
+
+
+## The sawmill stands on a river's bank, its back (local -z) and its wheel out
+## over the water; no lake, nothing turns the wheel there.
+const LOG_DRIVE := preload("res://scripts/core/village/log_drive.gd")
+const SAWMILL := "gen://sawmill"
+const SAWMILL_GEN := preload("res://scripts/core/village/sawmill_gen.gd")
+## How far (m) from its peg it may stand, how much of it hangs over the water,
+## and the most its bank may rise over the river.
+const MILL_NEAR := 6.0
+const MILL_OVER := 0.45
+const MILL_RISE := 1.7
+## Its floor over the water (m), at least and at most.
+const MILL_FLOOR := Vector2(0.3, 1.0)
+
+
+## [position, yaw, footprint with margin] on the river nearest `at` (INF:
+## anywhere in the cell), [] if it fits nowhere. Best with the wheel toward the
+## camera.
+func _mill_spot(c: Cell, sc: float, placed: Array, at := Vector3.INF) -> Array:
+	var found := []
+	var peg := Vector2(at.x, at.y)
+	var half := SAWMILL_GEN.DEEP * 0.5 * sc
+	for r in gen.river_paths.size():
+		var path := gen.river_paths[r]
+		for k in range(6, path.size() - 8):
+			var q := path[k]
+			if q.distance_to(peg if at != Vector3.INF else c.centroid) > (MILL_NEAR + 4.0 if at != Vector3.INF else gen.settings.cell_size):
+				continue
+			var t := (path[k + 3] - path[k - 3]).normalized()
+			for n: Vector2 in [Vector2(-t.y, t.x), Vector2(t.y, -t.x)]:
+				var e := 0.0
+				while e < 5.0 and _wet(q + n * e):
+					e += 0.15
+				var p := q + n * (e + half - MILL_OVER)
+				if e < 0.6 or e >= 5.0 or gen.cell_at(p) != c.id:
+					continue
+				var s := -n.dot(Vector2(0.5, 0.866)) * 0.8
+				if at != Vector3.INF:
+					if p.distance_to(peg) > MILL_NEAR:
+						continue
+					s -= p.distance_to(peg) / MILL_NEAR
+				found.append([s, p, n, q - n * (e + 1.2)])
+	found.sort_custom(func(x: Array, y: Array) -> bool: return x[0] > y[0])
+	# (Where nobody gets to: spots by one that failed are not tried again.)
+	var cut_off: Array[Array] = []
+	for f: Array in found:
+		var p: Vector2 = f[1]
+		var n: Vector2 = f[2]
+		if cut_off.any(func(o: Array) -> bool: return p.distance_to(o[0]) < 1.6 and n.dot(o[1]) > 0.0) \
+				or not _fits_mill(c, p, sc, n, placed):
+			continue
+		var yaw := atan2(n.x, n.y)
+		var shape := _shape(SAWMILL, p, sc, yaw, 0.35)
+		if on_foot.is_valid() and not on_foot.call(p + n * (half + 1.3), f[3], shape):
+			cut_off.append([p, n])
+			continue
+		return [p, yaw, shape]
+	return []
+
+
+## (land side, other bank, shape) -> whether people still get to a mill's land
+## side with it standing there, and it shuts no crossing (LogDrive).
+var on_foot: Callable
+## () -> WalkPaths of the whole land for villagers (Land.foot_paths).
+var foot_paths: Callable
+
+
+## (Any dry strip of the bank will do, not only the cell's build area: that is
+## its largest piece of land, and a river often leaves the near one smaller.)
+func _fits_mill(c: Cell, p: Vector2, sc: float, out: Vector2, placed: Array) -> bool:
+	var yaw := atan2(out.x, out.y)
+	if not _wet(p + out * SAWMILL_GEN.WHEEL_Z * sc):
+		return false
+	var size := _footprint(SAWMILL) * sc
+	var rear := _rect(p + out * size.y * 0.27, Vector2(size.x, size.y * 0.42), yaw, 0.0)
+	if not _dry(rear) or not _free_poly(_shape(SAWMILL, p, sc, yaw, 0.35), placed):
+		return false
+	var level := river_level(p + out * SAWMILL_GEN.WHEEL_Z * sc)
+	for v in rear:
+		var id := gen.cell_at(v)
+		if id < 0 or not gen.cells[id].playable or gen.cells[id].terrain == Cell.Terrain.FIELD or gen.surface_at(v) - level > MILL_RISE:
+			return false
+	for h in c.land_holes:
+		if not Geometry2D.intersect_polygons(rear, h).is_empty():
+			return false
+	return true
+
+
+func _mill_height(p: Vector2, yaw: float, sc: float) -> float:
+	var out := _turned(Vector2(0, 1), yaw)
+	var level := river_level(p + out * SAWMILL_GEN.WHEEL_Z * sc)
+	return clampf(gen.surface_at(p + out * SAWMILL_GEN.DEEP * 0.4 * sc) + 0.05, level + MILL_FLOOR.x, level + MILL_FLOOR.y)
+
+
+## Cells with ground on a river's bank, whether or not it runs through them.
+func on_river(c: Cell) -> bool:
+	if _on_river.is_empty():
+		_on_river[-1] = true
+		for path in gen.river_paths:
+			for k in range(3, path.size() - 3, 2):
+				var t := (path[k + 3] - path[k - 3]).normalized()
+				for n: Vector2 in [Vector2(-t.y, t.x), Vector2(t.y, -t.x)]:
+					_on_river[gen.cell_at(path[k] + n * 3.6)] = true
+	return _on_river.has(c.id)
+
+
+var _on_river := {}
+
+
+func fits_mill_on_shore(c: Cell) -> bool:
+	return _mill_peg(c) != Vector3.INF
+
+
+## Where in cell `c` a sawmill would stand (x, y, yaw), INF: nowhere. Asked
+## again now and then: a bridge opens the other bank.
+func _mill_peg(c: Cell) -> Vector3:
+	var key := Vector2i(c.id, c.buildings.size())
+	if not _mill_fits.has(key) or Time.get_ticks_msec() > int(_mill_fits[key][1]):
+		var f := _site_frame(c.id, "sawmill")
+		var spot := [] if f.is_empty() or not on_river(c) else _mill_spot(c, f[2], f[3])
+		_mill_fits[key] = [Vector3.INF if spot.is_empty() else Vector3(spot[0].x, spot[0].y, spot[1]),
+			Time.get_ticks_msec() + 10000 + c.id * 37]
+	return _mill_fits[key][0]
+
+
+var _mill_fits := {}
 
 
 ## The building fits at p: inside the build area, on dry ground, clear of a
@@ -3355,27 +3598,43 @@ static func _inside(area: PackedVector2Array, poly: PackedVector2Array) -> bool:
 	return true
 
 
-## The digpit is a real hole: its walls follow the ground around the rim, and
+## Buildings that are a real hole in the ground.
+const PITS := ["digpit", "quarry"]
+## The terrain shader's array of holes (terrain.gdshader, outline_occluder).
+const MAX_HOLES := 24
+
+
+## A pit (`id`, PITS) is a real hole: its walls follow the ground around the rim, and
 ## the terrain is cut away above it (`holes`, passed to the terrain shader).
-func _fit_pit(node: MeshInstance3D) -> void:
+func _fit_pit(node: MeshInstance3D, id: String) -> void:
 	var t := node.transform
 	var sc := t.basis.get_scale().x
-	var st: Resource = BuildingGen.style("digpit")
+	var st: Resource = BuildingGen.style(id)
 	var n: int = st.sides
 	var r: float = st.radius
 	var rim := PackedFloat32Array()
+	# (The quarry's: no two alike.)
+	var phase := 0.0 if id == "digpit" else 0.1 + fposmod(t.origin.x * 1.7 + t.origin.z * 2.9, 6.0)
+	var outline := PackedFloat32Array()
 	for i in n:
 		var a := TAU * i / n
 		var w := t * (Vector3(cos(a), 0, sin(a)) * r)
+		var f := 1.0
+		if phase > 0.0:
+			f = BuildingGen.pit_uneven(atan2(w.z - t.origin.z, w.x - t.origin.x), phase)
+			outline.append(f)
+			w = t * (Vector3(cos(a), 0, sin(a)) * r * f)
 		rim.append((gen.surface_at(Vector2(w.x, w.z)) - t.origin.y) / sc)
-	node.mesh = BuildingGen.pit_mesh(rim)
-	holes.append(Vector3(t.origin.x, t.origin.z, r * sc - 0.03))
+	rim.append_array(outline)
+	node.mesh = BuildingGen.pit_mesh(rim, id)
+	# (Inside the walls all the way between their corners.)
+	holes.append(Vector4(t.origin.x, t.origin.z, r * sc * cos(PI / n) - (0.02 if id == "digpit" else 0.09), phase))
 
 
 ## Holes for the terrain shader's fixed array (unused ones zero).
-func terrain_holes() -> PackedVector3Array:
+func terrain_holes() -> PackedVector4Array:
 	var out := holes.duplicate()
-	out.resize(12)
+	out.resize(MAX_HOLES)
 	return out
 
 
@@ -3386,7 +3645,7 @@ func terrain_holes() -> PackedVector3Array:
 func _add_attached(path: String, node: MeshInstance3D, afloat := false) -> void:
 	if not path.begins_with("gen://"):
 		return
-	var am := BuildingGen.attached(path.trim_prefix("gen://"))
+	var am: ArrayMesh = node.mesh.get_meta("parts", null) if node.mesh.has_meta("parts") else BuildingGen.attached(path.trim_prefix("gen://"))
 	if am == null:
 		return
 	var mi := MeshInstance3D.new()
@@ -3438,6 +3697,51 @@ func _place_pool(area: PackedVector2Array, id: String, path: String, node: MeshI
 			own.append([get_child(get_child_count() - 1), rect])
 			node.set_meta("deco", own)
 			break
+
+
+## The work place `key` (BuildingGen.item "yard_...") by building `b`: near
+## `by` on dry, even ground clear of everything placed, with room to stand
+## round it (`ok`: map point -> bool). It goes with the building. Null: no
+## room there.
+func lay_yard(b: PlacedBuilding, key: String, by: Vector2, ok: Callable, loose := false) -> MeshInstance3D:
+	var node := b.node as MeshInstance3D
+	var mesh := BuildingGen.item(key)
+	var size: Vector2 = mesh.get_meta("footprint")
+	var sc := gen.settings.cell_size / 6.0 * SCALE
+	# (First where no building stands before it as the camera looks now; off
+	# the door itself, where loads are set down.)
+	var cam := get_viewport().get_camera_3d()
+	var front := Vector2(cam.global_basis.z.x, cam.global_basis.z.z).normalized() if cam else Vector2.ZERO
+	for n in 320 if loose else 128:
+		var k := n % 16
+		var ring: float = [2.1, 1.5, 2.8, 3.6, 4.6][(n >> 4) % 5] if loose else [2.1, 1.5, 2.8, 3.6][(n >> 4) % 4]
+		var yaw := node.rotation.y + (PI * 0.5 if loose and n >= 160 else 0.0)
+		var p := by + Vector2.from_angle(node.rotation.y + PI * 0.5 + (ceilf(k * 0.5) * (1.0 if k % 2 == 0 else -1.0)) * TAU / 16.0) * ring
+		var rect := _rect(p, size * sc, yaw, 0.0)
+		if Geometry2D.is_point_in_polygon(by, _rect(p, size * sc, yaw, 0.7)) \
+				or not _dry(rect) or not _free_poly(_rect(p, size * sc, yaw, 0.15), _solid):
+			continue
+		if not loose and n < 64 and buildings.any(func(o: PlacedBuilding) -> bool:
+				return o.footprint.size() > 2 and (Geometry2D.is_point_in_polygon(p + front * 1.0, o.footprint) \
+					or Geometry2D.is_point_in_polygon(p + front * 2.2, o.footprint))):
+			continue
+		var h := gen.walk_at(p)
+		var even := true
+		for q in _rect(p, size * sc, yaw, 0.15 if loose else 0.5):
+			even = even and absf(gen.walk_at(q) - h) < (0.45 if loose else 0.3) and ok.call(q)
+		if not even or not ok.call(p):
+			continue
+		_place_item(key, mesh, p, yaw, sc)
+		var mi := get_child(get_child_count() - 1) as MeshInstance3D
+		mi.mesh.set_meta("yard", mesh.get_meta("yard"))
+		mi.set_meta("deco_rect", rect)
+		_solid.append(rect)
+		deco_footprints.append(rect)
+		var own: Array = node.get_meta("deco", [])
+		own.append([mi, rect])
+		node.set_meta("deco", own)
+		return mi
+	return null
 
 
 ## A deco item (BuildingGen.item `key`) set down by a story at `p`, turned
@@ -3577,6 +3881,8 @@ static func _random_point(poly: PackedVector2Array, rng: RandomNumberGenerator) 
 
 func _place(path: String, p: Vector2, yaw: float, sc: float, placed: Array, radius := -1.0,
 		footprint := PackedVector2Array()) -> void:
+	if path == SAWMILL and _runs_left(p, yaw):
+		path += "/1"
 	_last_path = path
 	var mesh := Vegetation.model_mesh(path)
 	var bb := mesh.get_aabb()
@@ -3592,6 +3898,8 @@ func _place(path: String, p: Vector2, yaw: float, sc: float, placed: Array, radi
 		y = _shore_height(p, yaw, sc)
 	elif path == BOATYARD:
 		y = _yard_height(p, yaw, sc)
+	elif path.begins_with(SAWMILL):
+		y = _mill_height(p, yaw, sc)
 	elif path.begins_with("gen://storage") or path.begins_with("gen://food_storage"):
 		y = _deck_ground(p, yaw, _footprint(path) * sc)
 	var mi := MeshInstance3D.new()
@@ -3603,6 +3911,17 @@ func _place(path: String, p: Vector2, yaw: float, sc: float, placed: Array, radi
 	if footprint.is_empty():
 		footprint = _circle(p, radius) if radius > 0.0 else _rect(p, Vector2(bb.size.x, bb.size.z) * sc, yaw, 0.1)
 	placed.append(footprint)
+
+
+## Whether the river by a sawmill at `p` runs toward its left (local -x): then it
+## stands the other way round, its log end up the river.
+func _runs_left(p: Vector2, yaw: float) -> bool:
+	var at: Array = LOG_DRIVE.nearest(gen, p)
+	if int(at[0]) < 0:
+		return false
+	var path := gen.river_paths[at[0]]
+	var k: int = at[1]
+	return (path[mini(k + 3, path.size() - 1)] - path[maxi(k - 3, 0)]).dot(Vector2(cos(yaw), -sin(yaw))) < 0.0
 
 
 ## The highest ground under a raised deck `size` big: a storage or pantry on
@@ -3763,6 +4082,10 @@ func add_site(cell_id: int, b: String, at := Vector3.INF) -> PlacedBuilding:
 	var def: Dictionary = Buildings.DEFS[b]
 	var node := _last_node
 	path = _last_path # e.g. the fishers hut's mirror image
+	if path == BOATYARD:
+		var w := slip_water(p, node.rotation.y, node.basis.get_scale().x)
+		if not is_nan(w):
+			node.set_meta("slip_water", w) # (dug as it is built: YardSlip)
 	var roof := Buildings.roof_material(b)
 	if roof and Buildings.ROOF_SURFACE.has(def.mesh):
 		node.set_surface_override_material(Buildings.ROOF_SURFACE[def.mesh], roof)
@@ -3783,6 +4106,14 @@ func add_site(cell_id: int, b: String, at := Vector3.INF) -> PlacedBuilding:
 	var wb := PlacedBuilding.new(b, cell_id, node, node.mesh.get_aabb(), shape)
 	wb.node.set_meta("site_path", path)
 	return wb
+
+
+## What a building `b` put at `at` in the cell would clear of trees and
+## plants (add_site): Callable(p) -> bool.
+func site_clears(cell_id: int, b: String, at: Vector2) -> Callable:
+	if (Buildings.PLACEABLE.get(b, {}) as Dictionary).get("type", -1) == Buildings.CellType.WOODLAND:
+		return func(p: Vector2) -> bool: return p.distance_to(at) < gen.settings.cell_size * 0.3
+	return func(p: Vector2) -> bool: return gen.cell_at(p) == cell_id
 
 
 # ---------------------------------------------------------------------------
@@ -4696,8 +5027,8 @@ func finish_site(wb: PlacedBuilding) -> void:
 	var node := wb.node as MeshInstance3D
 	var path: String = node.get_meta("site_path", "")
 	_site_shapes.erase(wb.footprint)
-	if wb.def_id == "digpit":
-		_fit_pit(node)
+	if PITS.has(wb.def_id):
+		_fit_pit(node, wb.def_id)
 	_solid.append(wb.footprint)
 	_add_attached(path, node)
 	_contact_shadow(node)
@@ -4817,7 +5148,7 @@ func remove_building(wb: PlacedBuilding) -> void:
 				(d[0] as Node).queue_free()
 			_solid.erase(d[1])
 			deco_footprints.erase(d[1])
-		if wb.def_id == "digpit":
+		if PITS.has(wb.def_id):
 			var at := wb.node.position
 			for i in range(holes.size() - 1, -1, -1):
 				if Vector2(holes[i].x, holes[i].y).distance_to(Vector2(at.x, at.z)) < 0.05:

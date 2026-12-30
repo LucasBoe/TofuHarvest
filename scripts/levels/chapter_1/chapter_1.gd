@@ -178,6 +178,10 @@ func _frame_start() -> void:
 
 
 func _level_ready() -> void:
+	# Planks are for the maps where they can be sawn (BuildingLimits "sawing").
+	Buildings.planks = limits().get("sawing", "yes") != LIMITS.NEVER
+	if not Buildings.planks:
+		map.economy.leave_out("planks")
 	# Pixel outline around the hovered / selected building (with its attached
 	# parts: winch, awning, boat ...) - only what the ground leaves visible.
 	pixel_view.outline_occluders.append(map.terrain())
@@ -497,12 +501,20 @@ func _level_ready() -> void:
 		story.name = "Story"
 		add_child(story)
 		story.setup(self)
+	defeat = DEFEAT.new()
+	defeat.name = "Defeat"
+	add_child(defeat)
+	defeat.setup(self)
 	_trainers()
 	_ox_carts()
 	var towers: Node = load("res://scripts/core/village/stone_towers.gd").new()
 	towers.name = "StoneTowers"
 	map.add_child(towers)
 	towers.setup(map)
+	map.watch = load("res://scripts/core/village/lookouts.gd").new()
+	map.watch.name = "Lookouts"
+	map.add_child(map.watch)
+	map.watch.setup(map, player, towers)
 	# Out of view, the lord's pin on the edge of the screen, with Space.
 	var marker := FocusMarker.new()
 	if story:
@@ -526,6 +538,7 @@ func _trainers() -> void:
 		t.villagers.drill_rate = func(camp: PlacedBuilding) -> float:
 			return _trained_by(camp, "spear", t.villagers)
 		t.villagers.ram_out = lay_ram
+		t.villagers.ram_room = _ram_spot
 		t.villagers.arm_rate = func(camp: PlacedBuilding, arm: String) -> float:
 			return _trained_by(camp, arm, t.villagers))
 	RecruitComplaints.add_to(self)
@@ -625,28 +638,80 @@ var night_fight: NightFight
 var rams: Rams
 
 
-## A ram the carpenter has made, on open ground by the workshop at `by`.
-func lay_ram(by: Vector2) -> void:
+## A ram the carpenter has made: where it was made (`at`, its head to
+## `along`), else on open ground by the workshop at `by`.
+func lay_ram(by: Vector2, at := Vector2.INF, along := Vector2.ZERO) -> void:
+	if at.is_finite():
+		rams.add(at, along)
+	else:
+		var spot := _ram_spot(by)
+		rams.add(spot[0], spot[1])
+	audio.play("plop_high")
+
+
+## Open ground for a ram by the workshop at `by`, [place, way]: nothing standing
+## or lying where the trunk goes, nor beside it, where the carpenter works.
+func _ram_spot(by: Vector2) -> Array[Vector2]:
 	var right := rig.camera.global_basis.x
 	var dir := Vector2(right.x, right.z).normalized()
+	var fire := Vector2(map.fire_position().x, map.fire_position().z)
 	var best := map.player_paths.walkable_position(by)
-	var most := -1
-	for ring: float in [2.5, 4.0, 5.5]:
-		for k in 12:
-			var at := by + Vector2.from_angle(k * TAU / 12.0) * ring
-			var free := 0
-			for q in range(-3, 4): # (both ends clear, and off other rams)
-				var p := at + dir * q * 0.8
-				if map.player_paths.walkable_position(p).distance_to(p) < 0.4 \
-						and rams.all.all(func(r: Rams.Ram) -> bool: return r.pos.distance_to(p) > 2.0):
-					free += 1
-			if free > most:
-				most = free
-				best = at
-		if most == 7:
-			break
-	rams.add(best, dir)
-	audio.play("plop_high")
+	var least := INF
+	var best_dir := dir
+	var far := RAM_RINGS[-1] + Rams.LENGTH
+	var solid: Array[PackedVector2Array] = []
+	for b in map.village().buildings:
+		solid.append(b.footprint)
+	for f: PackedVector2Array in map.village().deco_footprints:
+		solid.append(f)
+	solid = solid.filter(func(f: PackedVector2Array) -> bool: return not f.is_empty() and f[0].distance_to(by) < far + 4.0)
+	for ring in RAM_RINGS: # (near first)
+		for turn: float in [0.0, 0.5, -0.5, PI * 0.5]: # (across the view, else turned)
+			var along := dir.rotated(turn)
+			for n in 16:
+				var at := by + Vector2.from_angle(n * TAU / 16.0) * ring
+				var cost := _ram_cost(at, along, fire, solid)
+				if cost < least:
+					least = cost
+					best = at
+					best_dir = along
+				if cost == 0.0:
+					return [best, best_dir]
+	return [best, best_dir]
+
+
+const RAM_RINGS: Array[float] = [2.5, 4.0, 5.5, 7.0, 9.0]
+## Room kept beside the trunk, and past its ends (someone works there too).
+const RAM_BESIDE := 0.9
+const RAM_ENDS := 1.4
+
+
+## What stands in a ram's way at `at` (0: nothing).
+func _ram_cost(at: Vector2, along: Vector2, fire: Vector2, solid: Array[PackedVector2Array]) -> float:
+	var half := along * (Rams.LENGTH * 0.5 + RAM_ENDS)
+	var side := along.orthogonal() * (Rams.RADIUS + RAM_BESIDE)
+	var strip := PackedVector2Array([at - half - side, at + half - side, at + half + side, at - half + side])
+	var cost := 0.0
+	for f in solid:
+		if not Geometry2D.intersect_polygons(strip, f).is_empty():
+			cost += 10.0
+	for pile: Storage.Pile in storage._piles:
+		cost += 5.0 * float(Geometry2D.is_point_in_polygon(pile.pos, strip))
+	if Geometry2D.get_closest_point_to_segment(fire, at - half, at + half).distance_to(fire) < 2.0:
+		cost += 10.0
+	for r in rams.all:
+		if Geometry2D.get_closest_point_to_segment(r.pos, at - half, at + half).distance_to(r.pos) < 2.0:
+			cost += 10.0
+	var ends := [map.generator.walk_at(at - along * 1.6), map.generator.walk_at(at + along * 1.6)]
+	for q in range(-3, 4): # (dry, open, even ground)
+		var p := at + along * q * 0.8
+		if absf(map.generator.walk_at(p) - lerpf(ends[0], ends[1], (q * 0.8 + 1.6) / 3.2)) > 0.12:
+			cost += 1.0
+		for e: float in [-0.8, 0.0, 0.8]:
+			var o := p + along.orthogonal() * e
+			if map.player_paths.walkable_position(o).distance_to(o) > 0.3:
+				cost += 1.0
+	return cost
 
 
 ## Dev: a ram at map point `at` - ours, lying there, six spearmen by it; or
@@ -1743,7 +1808,7 @@ func _setup_fog_of_war(off: bool) -> void:
 			if is_instance_valid(b.node):
 				var bp := b.node.global_position
 				if b.def_id == "lookout" and not (map.damage != null and map.damage.broken(b)):
-					s[b] = Vector4(bp.x, bp.z, FogOfWar.SIGHT_LOOKOUT, 1.0)
+					s[b] = Vector4(bp.x, bp.z, FogOfWar.SIGHT_MANNED if map.watch and map.watch.manned(b) else FogOfWar.SIGHT_LOOKOUT, 1.0)
 				else:
 					s[b] = Vector3(bp.x, bp.z, FogOfWar.SIGHT_BUILDING)
 		return s
@@ -1818,6 +1883,7 @@ func held_back(id: String) -> bool:
 func _limit_town(t: Settlement) -> void:
 	t.villagers.archery = not held_back(LIMITS.ARMS)
 	t.villagers.town_houses = not held_back("town_house")
+	t.villagers.sawing = not held_back("sawing")
 	for b: String in LIMITS.GOODS:
 		if held_back(b):
 			t.villagers.leave_out(LIMITS.GOODS[b])
@@ -1966,6 +2032,16 @@ func _closest_town() -> void:
 ## this close, and it is his. (Or the console's `join`, --join=all.)
 const JOIN_NEAR := 9.0
 
+const DEFEAT := preload("res://scripts/levels/chapter_1/defeat.gd")
+## The free game's end, once nobody is left.
+var defeat: Node
+
+
+## Nobody left is the end here: in free play, with no place still to join
+## (its people would be new ones).
+func can_lose() -> bool:
+	return story == null and map.village().places.all(func(p: Dictionary) -> bool: return p.joined)
+
 
 func _arrive() -> void:
 	if map.settlements.size() > map.village().places.size():
@@ -2097,6 +2173,9 @@ func wire_town(t: Settlement) -> void:
 		storage.deposit(res, 1, at, null, true)
 	# Woodcutters fell the trees around their camp, gatherers pick mushrooms.
 	folk.prop_finder = map.find_props
+	folk.by_nest = func(p: Vector2) -> bool: # (its beasts dive at who comes near)
+		return map.monsters().nests != null and map.monsters().nests.list().any(func(n: Nests.Nest) -> bool:
+			return n.alive and n.pos.distance_to(p) < Villagers.YARD_FROM_NEST)
 	folk.tree_feller = map.fell_tree_at
 	folk.mushroom_picker = map.pick_mushroom_at
 	# Trees where a site goes are felled first - only felled: they stay
@@ -2132,6 +2211,8 @@ func wire_town(t: Settlement) -> void:
 	construction.upgraded.connect(func(b: PlacedBuilding, was: String) -> void:
 		if was == "forge":
 			folk.arm_forge(b)
+		elif was == "woodcamp":
+			folk.saw_camp(b)
 		else:
 			map.building_added(b)
 			folk.house_upgraded(b, was)

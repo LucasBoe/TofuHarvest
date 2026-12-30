@@ -6,6 +6,8 @@ extends Node3D
 ##             down by InstanceFader (LIE) - and a stump stands at its foot;
 ##   2 cut     chopped into logs lying along where the trunk was (the tree
 ##             itself shrinks away);
+##             - its lower half kept as one trunk where a saw wants it (LogDrive),
+##             only what is cut off above it then being plain wood;
 ##   3 carried off, a load at a time (LOADS a log), until only the stump is
 ##     left.
 ## Builders clearing a site only fell (phase 1): their trees stay lying for
@@ -43,6 +45,8 @@ class Felled:
 	var lying: Array = []
 	## After the cut: the logs still lying.
 	var logs: Array[Transform3D] = []
+	## The trunk kept whole for a saw (cut_trunk), as a log's; null: none.
+	var trunk: Variant = null
 	## Loads left in each of them.
 	var loads: Array[int] = []
 
@@ -142,7 +146,7 @@ func cut_spot(f: Felled, from: Vector2) -> Vector2:
 
 ## Phase 2: cut into logs (the lying tree shrinks away into its trunk). False
 ## if it is gone (cleared away meanwhile).
-func cut(f: Felled) -> bool:
+func cut(f: Felled, whole := false) -> bool:
 	if not alive(f):
 		return false
 	if f.cut:
@@ -153,6 +157,10 @@ func cut(f: Felled) -> bool:
 	f.lying.clear()
 	f.cut = true
 	var from := LOGS_FROM
+	if whole:
+		_cut_trunk(f)
+		_refill()
+		return true
 	var to := maxf(LOGS_TO * f.length, from + MIN_LOGS * 0.5)
 	var n := clampi(roundi((to - from) / LOG_LEN), MIN_LOGS, MAX_LOGS)
 	var seg := (to - from) / n
@@ -177,6 +185,65 @@ func cut(f: Felled) -> bool:
 		f.loads.append(roundi(LOADS * n * (k + 1) / n) - roundi(LOADS * n * k / n))
 	_refill()
 	return true
+
+
+## A trunk kept whole is this long (m), as far as the tree goes; this share of
+## the tree's wood is cut off above it (the user, 2026-12-30: "only the cut-off
+## wood (50%) is being used as normal wood").
+const TRUNK_LEN := Vector2(1.2, 1.75)
+const CUT_OFF := 0.5
+
+
+## The lower part stays one trunk, the rest above it lies in one or two pieces.
+func _cut_trunk(f: Felled) -> void:
+	var to := maxf(LOGS_TO * f.length, LOGS_FROM + MIN_LOGS * 0.5)
+	var n := clampi(roundi((to - LOGS_FROM) / LOG_LEN), MIN_LOGS, MAX_LOGS)
+	var long := clampf((to - LOGS_FROM) * 0.6, TRUNK_LEN.x, TRUNK_LEN.y)
+	f.trunk = _lying_log(f, LOGS_FROM, LOGS_FROM + long, f.radius, f.base)
+	var rest := LOGS_FROM + long + CUT_GAP * 2.0
+	var tip := maxf(f.length * 0.92, rest + 0.5)
+	var pieces := clampi(roundi((tip - rest) / LOG_LEN), 1, 2)
+	var loads := maxi(roundi(LOADS * n * CUT_OFF), pieces)
+	for k in pieces:
+		var seg := (tip - rest) / pieces
+		f.logs.append(_lying_log(f, rest + seg * k, rest + seg * (k + 1) - CUT_GAP, f.radius * (0.72 - 0.16 * k), f.base + Vector2(k * 1.7 + 0.6, k * 0.9)))
+		f.loads.append(loads * (k + 1) / pieces - loads * k / pieces)
+
+
+## A piece of the fallen trunk from `d0` to `d1` along it, on the ground.
+func _lying_log(f: Felled, d0: float, d1: float, r: float, key: Vector2) -> Transform3D:
+	var dir := f.dir.rotated(_jitter(key, 2.0, 0.12))
+	var c := f.base + f.dir * (d0 + d1) * 0.5
+	var half := dir * (d1 - d0) * 0.5
+	var a := _ground3(c - half) + Vector3(0, r * 0.85, 0)
+	var e := _ground3(c + half) + Vector3(0, r * 0.85, 0)
+	var x := e - a
+	var z := x.cross(Vector3.UP).normalized()
+	return Transform3D(Basis(x, z.cross(x).normalized() * r, z * r), (a + e) * 0.5)
+
+
+## The trunk is dragged off: {xf, bark}, {} if there is none.
+func take_trunk(f: Felled) -> Dictionary:
+	if not alive(f) or f.trunk == null:
+		return {}
+	var out := {"xf": f.trunk, "bark": f.bark}
+	f.trunk = null
+	if f.logs.is_empty():
+		_felled.erase(f)
+	_refill()
+	return out
+
+
+## No saw wants the trunk any more: it is cut in two for plain wood.
+func chop_trunk(f: Felled) -> void:
+	if not alive(f) or f.trunk == null:
+		return
+	var xf: Transform3D = f.trunk
+	f.trunk = null
+	for s: float in [-0.25, 0.25]:
+		f.logs.append(Transform3D(xf.basis * Basis.from_scale(Vector3(0.46, 1, 1)), xf.origin + xf.basis.x * s))
+		f.loads.append(2)
+	_refill()
 
 
 ## The log of `f` nearest to `from` (map space), INF if there is none.
@@ -207,7 +274,7 @@ func take_log(f: Felled, p: Vector2) -> bool:
 				return true
 			f.logs.remove_at(i)
 			f.loads.remove_at(i)
-			if f.logs.is_empty():
+			if f.logs.is_empty() and f.trunk == null:
 				_felled.erase(f)
 			_refill()
 			return true
@@ -252,6 +319,8 @@ func _refill() -> void:
 	for f in _felled:
 		for xf in f.logs:
 			logs.append([xf, f.bark])
+		if f.trunk != null:
+			logs.append([f.trunk, f.bark])
 	_fill(_logs_mmi.multimesh, logs)
 	_fill(_stumps_mmi.multimesh, _stumps)
 

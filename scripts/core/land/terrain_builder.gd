@@ -50,6 +50,36 @@ func build_terrain() -> ArrayMesh:
 	return mesh
 
 
+## The points of terrain mesh `mesh` within `area` at the raster's heights as
+## they are now, without building it all anew.
+func refresh_terrain(mesh: ArrayMesh, area: Rect2) -> void:
+	var side := gen.terrain_side
+	var step := gen.terrain_step
+	var c0 := Vector2i(((area.position - gen.terrain_origin) / step).floor()).clampi(1, side - 2)
+	var c1 := Vector2i(((area.end - gen.terrain_origin) / step).ceil()).clampi(1, side - 2)
+	var n := side * side
+	var format := mesh.surface_get_format(0)
+	var stride := RenderingServer.mesh_surface_get_format_vertex_stride(format, n)
+	var n_stride := RenderingServer.mesh_surface_get_format_normal_tangent_stride(format, n)
+	var n_at := RenderingServer.mesh_surface_get_format_offset(format, n, RenderingServer.ARRAY_NORMAL)
+	var wide := c1.x - c0.x + 1
+	for z in range(c0.y, c1.y + 1):
+		var rows := []
+		rows.resize(z + 1)
+		_terrain_row(z, rows)
+		var points := (rows[z][0] as PackedVector3Array).slice(c0.x, c1.x + 1)
+		var normals := (rows[z][1] as PackedVector3Array).slice(c0.x, c1.x + 1)
+		var packed := PackedByteArray()
+		packed.resize(wide * n_stride)
+		for i in wide:
+			var o := normals[i].octahedron_encode()
+			packed.encode_u16(i * n_stride, clampi(int(o.x * 65535.0), 0, 65535))
+			packed.encode_u16(i * n_stride + 2, clampi(int(o.y * 65535.0), 0, 65535))
+		var first := z * side + c0.x
+		mesh.surface_update_vertex_region(0, first * stride, points.to_byte_array())
+		mesh.surface_update_vertex_region(0, n_at + first * n_stride, packed)
+
+
 ## Row zi of the terrain mesh: rows[zi] = [points, normals].
 func _terrain_row(zi: int, rows: Array) -> void:
 	var side := gen.terrain_side
@@ -151,11 +181,41 @@ func build_water() -> ArrayMesh:
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = norms
 	arrays[Mesh.ARRAY_COLOR] = cols
+	arrays[Mesh.ARRAY_TEX_UV2] = _river_flow(verts.size(), index)
 	arrays[Mesh.ARRAY_INDEX] = idx
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
 
 
+## Per water vertex the way its river runs (map space, length = how surely),
+## for the current drawn on it (water.gdshader); 0 on lakes and ponds.
+func _river_flow(count: int, index: Dictionary) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	out.resize(count)
+	var near := PackedFloat32Array()
+	near.resize(count)
+	near.fill(FLOW_REACH)
+	var n := ceili(FLOW_REACH / _w_step)
+	for path in gen.river_paths:
+		var last := path.size() - 1
+		for k in range(0, last, 2):
+			var p := path[k]
+			var t := (path[mini(k + 3, last)] - path[maxi(k - 3, 0)]).normalized()
+			t *= clampf((last - k) / 16.0, 0.0, 1.0) # (it dies away in the pond or lake)
+			var g := Vector2i((p / _w_step).round()) + Vector2i(_w_cnt, _w_cnt)
+			for z in range(-n, n + 1):
+				for x in range(-n, n + 1):
+					var i: int = index.get(g + Vector2i(x, z), -1)
+					if i < 0:
+						continue
+					var d := (Vector2(g.x + x - _w_cnt, g.y + z - _w_cnt) * _w_step).distance_to(p)
+					if d < near[i]:
+						near[i] = d
+						out[i] = t * smoothstep(FLOW_REACH, FLOW_REACH * 0.6, d)
+	return out
+
+
+const FLOW_REACH := 4.0
 var _w_step := 1.0
 var _w_cnt := 0
 var _w_rows: Array = []

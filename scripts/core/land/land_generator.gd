@@ -948,6 +948,35 @@ func walk_at(p: Vector2) -> float:
 	return g
 
 
+## The river's surface over `pool` (a slip dug beside it) and just round it,
+## at height `w`: what the raster held there before (restore_water).
+func raise_water(pool: PackedVector2Array, w: float) -> Dictionary:
+	var was := {}
+	if _rv_side < 2:
+		return was
+	var area := pool
+	var grown := Geometry2D.offset_polygon(pool, _rv_step * 1.5)
+	if not grown.is_empty():
+		area = grown[0]
+	var box := Rect2(area[0], Vector2.ZERO)
+	for q in area:
+		box = box.expand(q)
+	var c0 := ((box.position - _rv_origin) / _rv_step).floor()
+	var c1 := ((box.end - _rv_origin) / _rv_step).ceil()
+	for z in range(maxi(int(c0.y), 0), mini(int(c1.y), _rv_side - 1) + 1):
+		for x in range(maxi(int(c0.x), 0), mini(int(c1.x), _rv_side - 1) + 1):
+			var i := z * _rv_side + x
+			if _rv_water[i] < w and Geometry2D.is_point_in_polygon(_rv_origin + Vector2(x, z) * _rv_step, area):
+				was[i] = _rv_water[i]
+				_rv_water[i] = w
+	return was
+
+
+func restore_water(was: Dictionary) -> void:
+	for i: int in was:
+		_rv_water[i] = was[i]
+
+
 ## Water at p: a lake (ground below the water level) or a river over the
 ## ground. `margin` widens it a little (keeps walkers off the very edge).
 ## The one water test for walking, building and the wet share.

@@ -54,7 +54,8 @@ const NEWS_AT := 0.28
 const NEWS_BELOW := 24.0
 ## The groups, in order: who builds (Buildings.builder_of) -> title.
 const GROUPS := [[Buildings.ANYONE, "Anyone"], ["carpenter", "Carpenter"], ["mason", "Mason"],
-	["smith", "Smith"], ["charburner", "Charburner"]]
+	["smith", "Smith"], ["charburner", "Charburner"],
+	["healer", "Healer"], ["ropemaker", "Ropemaker"]]
 ## B with nobody to build it selected.
 const NOBODY := "Select who should build first"
 ## The group of what a missing craft would build.
@@ -73,9 +74,12 @@ const ICONS := {
 	"food_storage": "food",
 	"fishers": "water",
 	"woodcamp": "wood",
+	"sawmill": "planks",
 	"digpit": "mud",
 	"forge": "tools",
 	"charcoal": "coal",
+	"healer": "herbs",
+	"ropewalk": "rope",
 }
 const HUT := [
 	"............",
@@ -588,7 +592,10 @@ func _make_button(id: String, reason: String) -> Button:
 	b.mouse_exited.connect(func() -> void:
 		if _hovered == id:
 			_hovered = ""
-			_line())
+			# (Not at once: it takes the cost row's pieces away, and the
+			# pointer may be landing on one of them this very moment - Godot
+			# then keeps a freed one as hovered and crashes on the next move.)
+			_line.call_deferred())
 	b.pressed.connect(func() -> void: picked.emit("" if id == chosen else id))
 	_buttons[id] = b
 	_reasons[id] = reason
@@ -681,7 +688,7 @@ func _stock_key(building: String, economy: Economy) -> String:
 
 
 static func _cost_of(building: String) -> Dictionary:
-	return Buildings.PLACEABLE.get(building, {}).get("cost",
+	return Buildings.cost(building) if Buildings.PLACEABLE.has(building) else (
 		{Zones.PALISADE: {"wood": 0}, Zones.STONE_WALL: {"stone": 0}}.get(building, {}))
 
 

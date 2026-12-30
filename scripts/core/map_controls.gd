@@ -204,6 +204,8 @@ func _cursor_at(pos: Vector2) -> StringName:
 		return &"talk"
 	if _carry_index(hover_unit) >= 0 or _down_man(hover_unit) >= 0:
 		return &"hand" # (carry home: no cursor of its own yet)
+	if _ladder_at(pos) != null:
+		return &"guard"
 	var target := _charge_at(pos)
 	if target != null:
 		return &"attack" if target is Nests.Nest else &"guard"
@@ -508,7 +510,7 @@ func _left_click(pos: Vector2, shift: bool) -> void:
 ## player rides there (ride_click). Spearmen selected with him, given
 ## nothing to guard, escort him; without him, they go there (_send_click).
 func _right_click(pos: Vector2, shift: bool) -> void:
-	if _boat_click(pos) or _trip_click(pos):
+	if _boat_click(pos) or _trip_click(pos) or _watch_click(pos):
 		return
 	if not _fallen_at(pos).is_empty(): # (before the beasts round them)
 		_carry_click(pos, shift)
@@ -779,6 +781,43 @@ func _talks_at(pos: Vector2, do: bool) -> bool:
 	return talk_to.is_valid() and player.selected and map != null and bool(talk_to.call(pos, do))
 
 
+## The villager selected, with neither soldiers nor the lord (null: none).
+func _picked_villager() -> Villagers.Worker:
+	if map == null or player.selected or not map.spearmen().selection().is_empty():
+		return null
+	return map.picked_folk().worker(map.picked_folk().selected_worker())
+
+
+## The lookout under the cursor that the villager or the lord selected (no
+## soldiers with him: they go) can be sent up (null: none).
+func _ladder_at(pos: Vector2) -> Spearmen.HUGE_ROCK:
+	if map == null or map.watch == null or not map.spearmen().selection().is_empty() or map.generator.rocks.is_empty():
+		return null
+	var who: Object = player if player.selected else _picked_villager()
+	if who == null or not map.watch._can(who):
+		return null
+	var rock := _rock_at(pos)
+	return rock if rock != null and rock.ladder else null
+
+
+## A right click with a villager selected: up the lookout there - one who
+## keeps watch already, anywhere else: down from it (Lookouts).
+func _watch_click(pos: Vector2) -> bool:
+	var w := _picked_villager()
+	if w == null or map.watch == null:
+		return false
+	var rock := _ladder_at(pos)
+	if rock != null:
+		if not map.watch.send(w, rock):
+			return false
+	elif map.watch.keeps(w):
+		map.watch.call_off(w)
+	else:
+		return false
+	sound.emit("plop_high")
+	return true
+
+
 ## The fallen one (villager, or his own man) right under `pos` while the lord
 ## is selected, as pick_unit; else empty. They come before whatever stands
 ## about them (the user, 2026-12-23: "I could not carry the fallen mason",
@@ -851,6 +890,12 @@ func ride_click(screen_pos: Vector2) -> void:
 		return
 	var hit: Variant = ground_at(screen_pos)
 	var rock := _rock_at(screen_pos)
+	if _ladder_at(screen_pos) != null:
+		storage_visit.end()
+		_let_go_lord_attack()
+		if map.watch.send(player, rock):
+			show_walk(rock.ways[0][0])
+		return
 	if rock != null:
 		hit = rock.ways[0][0] # (no horse climbs: he waits at its foot)
 	if hit == null:
@@ -1190,9 +1235,13 @@ func _attack_click(screen_pos: Vector2, all := false) -> bool:
 	var sp := map.spearmen()
 	for i: int in (range(sp.count()) if all else sp.selection()):
 		if enemy is Nests.Nest:
-			sp.assign(i, enemy)
+			if sp.man(i).haul == null:
+				sp.assign(i, enemy)
 		else:
 			sp.attack(i, enemy)
+	if enemy is Nests.Nest and rams != null: # (its bearers don't let go of a ram: they strike with it)
+		for r in rams.of(Array(sp.selection())):
+			rams.ram_nest(r, enemy)
 	if player.selected and not player.carries_person(): # (his hands are full)
 		storage_visit.end()
 		# (One attack at a time: the other's let go first, his pace with it.)
@@ -1363,7 +1412,11 @@ func _ram_click(pos: Vector2) -> bool:
 
 
 func _ram_prompt() -> void:
-	var does := _ram_does(_mouse_pos) if enabled and not _mouse_over_ui and _enemy_at(_mouse_pos) == null else ""
+	var foe := _enemy_at(_mouse_pos) if enabled and not _mouse_over_ui else null
+	var nest := foe as Nests.Nest
+	var does := _ram_does(_mouse_pos) if enabled and not _mouse_over_ui and foe == null else ""
+	if nest != null and rams != null and not rams.all.is_empty() and not rams.of(Array(map.spearmen().selection())).is_empty():
+		does = "strike"
 	if does == "":
 		if prompts and prompts.has("ram"):
 			prompts.remove("ram")
@@ -1380,6 +1433,8 @@ func _ram_prompt() -> void:
 	var at := _ram_wall_at(_mouse_pos)
 	if rams.can_ram(b):
 		at = Vector2(b.node.global_position.x, b.node.global_position.z)
+	if nest != null:
+		at = nest.pos
 	_ram_mark.position = Vector3(at.x, map.generator.surface_at(at), at.y)
 	prompts.put("ram", "[RMB] Ram it", _ram_mark, 2.6)
 
@@ -1390,6 +1445,8 @@ func _climb_prompt() -> void:
 	var rock: Spearmen.HUGE_ROCK = null
 	if enabled and not map.generator.rocks.is_empty() and not _mouse_over_ui and not map.spearmen().selection().is_empty():
 		rock = _charge_at(_mouse_pos) as Spearmen.HUGE_ROCK
+	elif enabled and not _mouse_over_ui:
+		rock = _ladder_at(_mouse_pos)
 	if rock == null:
 		if prompts:
 			prompts.remove("climb")
@@ -1455,10 +1512,16 @@ func start_placing(b: String) -> void:
 	zones.soldiers = builder_picked().get("soldiers", false)
 	zones.placing = b if b == "" or build_bar.reason_of(b) == "" or zones.menu_reason(b) == "" else ""
 	_try_key = []
+	_hide_yield()
 	_crew_men.assign(map.spearmen().selection().map(map.spearmen().man) if zones.placing != "" and zones.soldiers else [])
 	zones.preview(-1, "")
 	spots.invalidate_asked()
 	build_bar.chosen = zones.placing
+
+
+func _hide_yield() -> void:
+	if prompts and prompts.has("yield"):
+		prompts.remove("yield")
 
 
 func stop_placing() -> void:
@@ -1514,11 +1577,13 @@ func _show_placing() -> void:
 	if _mouse_over_ui:
 		zones.preview(-1, "")
 		_shown_try = []
+		_hide_yield()
 		return
 	var t := _try_at(_mouse_pos)
 	if t == _shown_try:
 		return
 	_shown_try = t
+	_hide_yield()
 	if t.is_empty():
 		zones.preview(-1, "")
 		build_bar.tell("")
@@ -1535,10 +1600,33 @@ func _show_placing() -> void:
 	elif Zones.is_palisade(zones.placing):
 		var what := "stone" if zones.placing == Zones.STONE_WALL else "wood"
 		says = "Click: %d %s round this cell" % [int((o.get("cost", {}) as Dictionary).get(what, 0)), what]
-	elif zones.placing == "gatherers":
-		var at := map.cells[t[0]].centroid if t[1] == BuildSpots.NONE else Vector2(t[1].x, t[1].y)
-		says = Villagers.forage_note(map.find_props, at, map.generator.settings.cell_size)
+	elif zones.placing == "sawmill" and zones.villagers != null:
+		says = zones.villagers.logs.hint(map.cells[t[0]].centroid if t[1] == BuildSpots.NONE else Vector2(t[1].x, t[1].y))
 	build_bar.tell(says)
+	_show_yield(t)
+
+
+## While placing a hut that gathers: how much there is of its good round the
+## spot, over it (Villagers.spot_yields) - three pips, for a hut with one
+## good in words too.
+func _show_yield(t: Array) -> void:
+	var town := zones.town()
+	if town == null or town.villagers == null or not Villagers.YIELD_GOODS.has(zones.placing):
+		return
+	var at := map.cells[t[0]].centroid if t[1] == BuildSpots.NONE else Vector2(t[1].x, t[1].y)
+	var parts := PackedStringArray()
+	var all := town.villagers.spot_yields(zones.placing, t[0], at)
+	for y: Array in all:
+		parts.append("[GOOD:%s][PIPS:%d]" % [YIELD_ICON.get(y[0], y[0]), y[1]] + (String(y[2]).left(1).to_upper() + String(y[2]).substr(1) if all.size() == 1 else ""))
+	if parts.is_empty():
+		return
+	_make_prompts()
+	prompts.put("yield", "[SEP]".join(parts), Vector3(at.x, map.generator.surface_at(at), at.y), YIELD_LIFT)
+
+
+const YIELD_LIFT := 2.6
+## Good -> its icon, where they differ.
+const YIELD_ICON := {"reed": "grain"}
 
 
 var _shown_try := []

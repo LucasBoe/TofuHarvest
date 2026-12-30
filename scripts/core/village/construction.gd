@@ -84,7 +84,7 @@ extends Node
 ##
 ## A standing building is upgraded (Buildings.UPGRADES) as a site too
 ## (start_upgrade): like a repair it is no site of sites(), but new work, brought
-## with the others' and built by its trade. A forge works on and is a weapon
+## with the others' and built by a carpenter. A forge works on and is a weapon
 ## smithy with the last unit (upgraded). A hut stands, and its people keep their
 ## beds, while the goods are brought; with the first unit worked in it comes
 ## down and a town house goes up in its place (house_raised) - the same
@@ -339,7 +339,9 @@ func start(cell_id: int, b: String, at := Vector3.INF) -> bool:
 	s.building = wb
 	s.cell = cell_id
 	s.trade = Buildings.builder_of(b)
-	var cost: Dictionary = Buildings.PLACEABLE[b].get("cost", {"wood": 2})
+	var cost := Buildings.cost(b)
+	if cost.is_empty():
+		cost = {"wood": 2}
 	for res: String in cost:
 		for k in int(cost[res]):
 			s.todo.append(res)
@@ -554,10 +556,10 @@ static func _stands(s: Site) -> bool:
 # --- upgrades (Buildings.UPGRADES) -------------------------------------
 
 ## Orders standing building `b` upgraded to what UPGRADES has for it: the
-## helpers bring what it takes, its builder (Buildings.upgrader_of) works it in.
+## helpers bring what it takes, a carpenter (Buildings.upgrader_of) works it in.
 ## False if there is none for it, or it is at it already.
 func start_upgrade(b: PlacedBuilding) -> bool:
-	var up: Dictionary = Buildings.UPGRADES.get(b.def_id, {})
+	var up := Buildings.upgrade_of(b.def_id)
 	if up.is_empty() or b.upgrade != "" or _upgrade_of(b) != null or coming_down(b):
 		return false
 	var s := Site.new()
@@ -880,13 +882,13 @@ static func cost_of(b: PlacedBuilding) -> Dictionary:
 	var from := b.def_id
 	var ups: Array[Dictionary] = []
 	for id: String in Buildings.UPGRADES:
-		var up: Dictionary = Buildings.UPGRADES[id]
+		var up := Buildings.upgrade_of(id)
 		if up.get("to", "") == b.def_id:
 			from = id
 			ups.append(up)
 		elif id == b.def_id and b.upgrade != "":
 			ups.append(up)
-	var out: Dictionary = Buildings.PLACEABLE.get(from, {}).get("cost", {}).duplicate()
+	var out: Dictionary = Buildings.cost(from).duplicate()
 	for up in ups:
 		for res: String in up.cost:
 			out[res] = int(out.get(res, 0)) + int(up.cost[res])
@@ -1040,6 +1042,29 @@ func _gone(s: Site) -> void:
 	village.remove_building(s.building)
 	taken_down.emit(s.building)
 	sites_changed.emit(s.building.cell_id)
+
+
+## `b` is brought down by men (BuildingDamage): all work at it is off, what lay
+## there for it given back, the goods in it laid down as when it is taken down
+## - and it is gone, nothing of what it was built of left.
+func wreck(b: PlacedBuilding) -> void:
+	drop_upgrade(b)
+	for s: Site in _sites.duplicate():
+		if s.building != b:
+			continue
+		if s.strip:
+			_sites.erase(s) # (its piles are the building itself)
+		else:
+			drop_repair(s)
+	for s: Site in _easing.duplicate():
+		if s.building == b:
+			_easing.erase(s)
+	takedown_begun.emit(b)
+	var at := Vector2(b.node.global_position.x, b.node.global_position.z)
+	_dust_emitter(village, Vector3(at.x, village.gen.surface_at(at) + 0.1, at.y), 0.3, 1.6, 26, 0.75)
+	village.remove_building(b)
+	taken_down.emit(b)
+	sites_changed.emit(b.cell_id)
 
 
 # --- a fire's wood (ForwardFires) --------------------------------------

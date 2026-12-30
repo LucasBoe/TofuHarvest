@@ -207,6 +207,7 @@ const RAID_ROUND := Vector2(3.0, 15.0)
 ## Thrown back by Land.ward: white for so long, carried off for so long.
 const WARD_FLASH := 0.09
 const WARD_THROW := 0.3
+const ROCK := preload("res://scripts/core/land/huge_rock.gd")
 const WARD := preload("res://scripts/core/land/ward.gd")
 
 ## SCARED: caught in light, fleeing out of it. HOME: daybreak, off to the
@@ -1146,6 +1147,8 @@ func _strike_point(m: Monster, victim: Vector2) -> Vector3:
 	var feet := gen.surface_at(victim)
 	if m.victim is Spearmen.Spearman and (m.victim as Spearmen.Spearman).perch != null:
 		feet = (m.victim as Spearmen.Spearman).way_pos.y # (up on a huge rock)
+	elif ROCK.aloft.has(m.victim): # (up on a lookout)
+		feet = m.victim.global_position.y if m.victim is Node3D else (m.victim as Villagers.Worker).sprite.position.y
 	var body := Vector3(victim.x, feet, victim.y) + up * VICTIM_PX * px
 	# The tip is left of the center in the art (facing left); mirrored when
 	# striking from the left.

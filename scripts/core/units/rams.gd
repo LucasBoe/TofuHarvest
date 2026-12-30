@@ -7,8 +7,8 @@ extends Node3D
 ## It lies where it was laid down. Six soldiers sent to it (take) walk to
 ## their places and lift it; from then on they go as one, slowly, wherever it
 ## is sent (go), or at a building (ram_building) or the palisade (ram_wall):
-## there they swing it, blow after blow, till the building is badly damaged
-## (BuildingDamage: it can be mended again) or the wall has a gap to walk
+## there they swing it, blow after blow, till the building falls
+## (BuildingDamage) or the wall has a gap to walk
 ## through. A wall in the way of a building is broken first. Meanwhile their
 ## hands are full: they strike at nobody, so they want others about them. One
 ## of them down, or ordered to anything else, and it falls; the rest are free
@@ -37,6 +37,8 @@ const TUCKED := 0.42
 ## How high it is carried, and lies.
 const HELD := 0.45
 const REST_Y := RADIUS * 0.8
+## The boughs still on its trunk while it is made: how far along, which way out.
+const BOUGHS := [[1.5, 0.5], [0.4, -0.7], [-0.7, 0.6], [-1.7, -0.4]]
 ## Lifting it takes so long (a man bends, takes hold, heaves), setting it down.
 const LIFT := 1.1
 const SET := 0.65
@@ -74,12 +76,22 @@ const REST := 0.75
 ## What a blow takes off a building (BuildingDamage.STANDS 30, 45 a big one)
 ## and off each of three stakes side by side (Palisades.STAKE_HEALTH 18).
 const BLOW := 9.0
+## ... and on a nest (Nests.HEALTH 140: five of them); how far off its middle
+## the trunk meets it (m).
+const NEST_BLOW := 28.0
+const NEST_SKIN := 0.6
+## So often it looks for a way to what it is sent against, two for each side.
+const TRIES := 7
 const STAKE_BLOW := 18.0
 ## A gap in the wall: no stake left so near the place.
 const GAP := 0.75
 ## Men come from so far; so close they are at their place.
 const CALL := 40.0
 const AT_PLACE := 0.35
+## One who can't get to his place at it after so long (s), but is this near (m),
+## goes there as the crow flies.
+const SQUEEZE := 7.0
+const NEAR_IT := 6.0
 ## The rivals: no enemy of theirs so near the trunk when they take it up
 ## again; the next building they go on to, how far off.
 const CLEAR := 5.0
@@ -93,8 +105,8 @@ var map: Land
 var outlaws: Outlaws
 var all: Array[Ram] = []
 var chips: RamChips
-var _mesh: Mesh
-var _bars: Mesh
+static var _mesh: Mesh
+static var _bars: Mesh
 
 
 class Ram:
@@ -114,8 +126,12 @@ class Ram:
 	## the wall in the way of it, broken first.
 	var work: PlacedBuilding
 	var wall := Vector2.INF
+	## ... or a monsters' nest (the user, 2026-12-29: "I wanna ram nests").
+	var nest: Nests.Nest
 	var through := Vector2.INF
 	var tries := 0
+	## Sides of it that could not be reached (ways out from it).
+	var shut: Array[Vector2] = []
 	## The blow under way: seconds in, landed; how far the trunk is swung.
 	var t := 0.0
 	var hit := false
@@ -283,6 +299,10 @@ func ram_wall(r: Ram, at: Vector2) -> void:
 	_aim(r, null, at)
 
 
+func ram_nest(r: Ram, n: Nests.Nest) -> void:
+	_aim(r, null, Vector2.INF, n)
+
+
 ## Whether it could be sent against `b`.
 func can_ram(b: PlacedBuilding) -> bool:
 	return map.damage.can_strike(b, true)
@@ -312,11 +332,13 @@ func assail(r: Ram, far := INF) -> bool:
 	return true
 
 
-func _aim(r: Ram, b: PlacedBuilding, wall: Vector2) -> void:
+func _aim(r: Ram, b: PlacedBuilding, wall: Vector2, nest: Nests.Nest = null) -> void:
 	r.work = b
+	r.nest = nest
 	r.wall = wall
 	r.through = Vector2.INF
 	r.tries = 0
+	r.shut.clear()
 	r.wait = 0.0
 	r.back = 0.0
 	r.goal = Vector2.INF
@@ -524,6 +546,7 @@ func _gather(r: Ram, delta: float) -> void:
 		if (m.pos as Vector2).distance_to(at) <= AT_PLACE:
 			_turn(m, r.dir)
 			continue
+		var there_was := there
 		there = false
 		var done := false
 		if m is Spearmen.Spearman:
@@ -532,9 +555,13 @@ func _gather(r: Ram, delta: float) -> void:
 			done = outlaws.haul_walk(m, at, delta)
 		if done and (m.pos as Vector2).distance_to(at) < 1.6: # (a tree by it: near enough)
 			_put(m, (m.pos as Vector2).move_toward(at, 2.0 * delta))
+		elif r.t > SQUEEZE and (m.pos as Vector2).distance_to(place(r, i)) < NEAR_IT:
+			# (It lies against something, his place cut off from him: he squeezes in.)
+			_put(m, (m.pos as Vector2).move_toward(place(r, i), 2.0 * delta))
+			there = there_was and (m.pos as Vector2).distance_to(place(r, i)) <= AT_PLACE
 	if there:
 		r.state = St.CARRIED
-		if r.work != null or r.wall.is_finite():
+		if r.work != null or r.nest != null or r.wall.is_finite():
 			_plan(r)
 		elif r.goal.is_finite():
 			_set_out(r, r.goal)
@@ -609,7 +636,7 @@ func _plan(r: Ram) -> void:
 			or map.player_paths.walkable_position(via).distance_to(via) > 0.3:
 		via = Vector2.INF
 	_set_out(r, stand - r.out * LEAD, via)
-	if r.through.is_finite() or r.work == null:
+	if r.through.is_finite() or (r.work == null and r.nest == null):
 		return
 	# The wall in between - still there where the way ends, or a long way round
 	# it: through it.
@@ -677,6 +704,18 @@ func _spot(r: Ram) -> bool:
 		if r.out.dot(r.pos - r.spot) < 0.0:
 			r.out = -r.out
 		return true
+	if r.nest != null:
+		# Round all the way: from wherever there is room, the nearest.
+		var low := INF
+		for k in 16:
+			var out := Vector2.from_angle(k * TAU / 16.0)
+			var at := r.nest.pos + out * NEST_SKIN
+			var cost := _room_cost(at, out, r.shut) + r.front().distance_to(at + out * (LENGTH + 1.0)) + absf(r.dir.angle_to(-out))
+			if cost < low:
+				low = cost
+				r.spot = at
+				r.out = out
+		return true
 	# A building: well inside one of its walls, not a corner; the nearest with
 	# room to stand before it and to swing.
 	var foot := r.work.footprint
@@ -694,7 +733,7 @@ func _spot(r: Ram) -> bool:
 		var near := clampf((r.front() - a).dot(b - a) / (len * len), in_from, 1.0 - in_from)
 		for t: float in [near, 0.5]:
 			var at := a.lerp(b, t)
-			var cost := _room_cost(at, out) + r.front().distance_to(at + out * (LENGTH + 1.0)) + absf(r.dir.angle_to(-out))
+			var cost := _room_cost(at, out, r.shut) + r.front().distance_to(at + out * (LENGTH + 1.0)) + absf(r.dir.angle_to(-out))
 			if cost < best:
 				best = cost
 				r.spot = at
@@ -703,8 +742,11 @@ func _spot(r: Ram) -> bool:
 
 
 ## How much stands in the way of six men swinging a trunk at `at`, along `out`.
-func _room_cost(at: Vector2, out: Vector2) -> float:
+func _room_cost(at: Vector2, out: Vector2, shut: Array[Vector2] = []) -> float:
 	var cost := 0.0
+	for way in shut:
+		if absf(way.angle_to(out)) < 0.35:
+			cost += 100.0
 	var y := map.generator.walk_at(at + out * 0.5)
 	for k in 6:
 		var p := at + out * (0.8 + k * 0.95)
@@ -727,6 +769,8 @@ func _mark(r: Ram) -> Vector2:
 		return r.through
 	if r.wall.is_finite():
 		return r.wall
+	if r.nest != null and r.nest.alive:
+		return r.spot if r.spot.is_finite() else r.nest.pos
 	if r.work != null and can_ram(r.work):
 		return r.spot if r.spot.is_finite() else map.damage.wall_point(r.work, r.pos)
 	return Vector2.INF
@@ -764,7 +808,9 @@ func _carry(r: Ram, delta: float) -> void:
 		if d.length() > LENGTH * 0.5 + 2.6:
 			# Not close enough (the way there is shut): once more, then no.
 			r.tries += 1
-			if r.tries > 2:
+			if r.tries % 2 == 0:
+				r.shut.append(r.out) # (from another side, then)
+			if r.tries > TRIES:
 				_aim(r, null, Vector2.INF)
 			else:
 				_plan(r)
@@ -776,7 +822,7 @@ func _carry(r: Ram, delta: float) -> void:
 		elif absf(r.dir.angle_to(d)) > 0.03:
 			_turn_to(r, d, delta)
 			r.moving = true
-		elif r.work != null and not r.through.is_finite() and _stake_between(r.pos + r.dir * LENGTH * 0.5, target).is_finite():
+		elif (r.work != null or r.nest != null) and not r.through.is_finite() and _stake_between(r.pos + r.dir * LENGTH * 0.5, target).is_finite():
 			r.through = _stake_between(r.pos + r.dir * LENGTH * 0.5, target)
 			_plan(r) # (a stake still in the way)
 		else:
@@ -863,6 +909,7 @@ func _ram(r: Ram, delta: float) -> void:
 		r.back = STEP_BACK
 	elif not _mark(r).is_finite():
 		r.work = null
+		r.nest = null
 		r.state = St.CARRIED
 		r.back = STEP_BACK
 
@@ -878,7 +925,10 @@ func _blow(r: Ram) -> void:
 	var sp := map.spearmen()
 	var hit := Vector3(at.x, map.generator.walk_at(at) + HELD, at.y)
 	r.since = 0.0
-	if r.work != null and not r.through.is_finite():
+	if r.nest != null and not r.through.is_finite():
+		map.nests().poke(r.nest, at, NEST_BLOW)
+		chips.burst(hit, -r.dir, 7, RamChips.SLIME, 2.2)
+	elif r.work != null and not r.through.is_finite():
 		var of: String = map.damage.material_of(r.work.def_id)
 		map.damage.strike(r.work, BLOW, r.pos, true)
 		chips.burst(hit, -r.dir, 5, RamChips.WOOD, 2.2)
@@ -971,6 +1021,19 @@ func _raised(r: Ram) -> Vector2:
 	return ends * (HELD - REST_Y)
 
 
+## How high the middle line of a trunk lying at `mid`, its head to `dir`, is
+## at 0.35 of its length ahead (x) and behind (y): on the highest bump under
+## it, never sunk into one.
+static func rest(gen: LandGenerator, mid: Vector2, dir: Vector2) -> Vector2:
+	var half := dir * LENGTH * 0.35
+	var ys := Vector2(gen.walk_at(mid + half), gen.walk_at(mid - half))
+	var over := 0.0
+	for i in 13:
+		var t := -1.35 + 0.225 * i # (from past the tail to past the head)
+		over = maxf(over, gen.walk_at(mid + half * t) - lerpf(ys.y, ys.x, t * 0.5 + 0.5))
+	return ys + Vector2.ONE * (REST_Y + over)
+
+
 func _place(r: Ram, delta: float) -> void:
 	if r.up():
 		r.lift = move_toward(r.lift, 1.0, delta / LIFT)
@@ -1006,8 +1069,9 @@ func _place(r: Ram, delta: float) -> void:
 	var mid := r.pos + r.dir * r.swing + side * sway
 	var head := mid + r.dir * LENGTH * 0.35
 	var tail := mid - r.dir * LENGTH * 0.35
-	var a := Vector3(head.x, gen.walk_at(head) + REST_Y + ends.x, head.y)
-	var b := Vector3(tail.x, gen.walk_at(tail) + REST_Y + ends.y, tail.y)
+	var ys := rest(gen, mid, r.dir)
+	var a := Vector3(head.x, lerpf(ys.x, gen.walk_at(head) + REST_Y, clampf(ends.x / (HELD - REST_Y), 0.0, 1.0)) + ends.x, head.y)
+	var b := Vector3(tail.x, lerpf(ys.y, gen.walk_at(tail) + REST_Y, clampf(ends.y / (HELD - REST_Y), 0.0, 1.0)) + ends.y, tail.y)
 	var c := (a + b) * 0.5
 	r.mark.position = c
 	var cam := get_viewport().get_camera_3d()
@@ -1139,8 +1203,40 @@ func _undress(m: Object) -> void:
 		m.sprite.texture = (m.sprite.get_meta("sheet") as Array)[0]
 
 
+## A ram being made (CraftSteps), `share` of the work done: the felled trunk
+## with its boughs, those cut off one after the other, then the bars set. At
+## the end it is the very ram.
+static func in_making() -> Node3D:
+	var n := _build()
+	var k := 0
+	for s: Array in BOUGHS:
+		var bough := MeshInstance3D.new()
+		var c := CylinderMesh.new()
+		c.top_radius = 0.035
+		c.bottom_radius = 0.075
+		c.height = 0.95
+		c.radial_segments = 5
+		bough.name = "Bough%d" % k
+		bough.mesh = c
+		bough.material_override = _plain(Color("5e4128"))
+		var out := Vector3(sin(float(s[1])), cos(float(s[1])), 0.0)
+		var along := (out + Vector3(0, 0, -0.55)).normalized()
+		bough.basis = Basis(Quaternion(Vector3.UP, along))
+		bough.position = out * RADIUS * 0.8 + Vector3(0, 0, s[0]) + along * 0.45
+		n.add_child(bough)
+		k += 1
+	return n
+
+
+static func show_making(n: Node3D, share: float) -> void:
+	for k in BOUGHS.size():
+		(n.get_node("Bough%d" % k) as Node3D).visible = share < 0.45 * (k + 1) / BOUGHS.size()
+	for k in ALONG.size():
+		(n.get_node("Bar%d" % k) as Node3D).visible = share >= 0.8 + 0.2 * (k + 0.5) / ALONG.size()
+
+
 ## The trunk along +Z, blunt at the front; three crossbars to carry it by.
-func _build() -> Node3D:
+static func _build() -> Node3D:
 	if _mesh == null:
 		var c := CylinderMesh.new()
 		c.top_radius = RADIUS * 1.12
@@ -1182,6 +1278,7 @@ func _build() -> Node3D:
 		n.add_child(core)
 	for z in ALONG:
 		var bar := MeshInstance3D.new()
+		bar.name = "Bar%d" % ALONG.find(z)
 		bar.mesh = _bars
 		bar.material_override = _plain(Color("8a5e36"))
 		bar.position = Vector3(0.0, -RADIUS * 0.75, z)

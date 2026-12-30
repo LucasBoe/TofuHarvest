@@ -29,7 +29,10 @@ const BOAT_GEN := "res://scripts/core/village/boat_gen.gd"
 ## units, the mesh scaled to it), speed (units/s), how fast it swings round
 ## (radians/s: the bigger, the slower - the user, 2026-12-17: "slow down
 ## boat turn speed"), and a line for its panel.
-## Costs rise with the size, mostly reed (the user, 2026-12-16).
+## Costs rise with the size, mostly reed (the user, 2026-12-16). The big boat
+## takes rope (the user, 2026-12-30: "reed -> rope -> ships"): as much reed in
+## all as before, two for each rope; the small one none, so that fishing never
+## waits for a ropemaker. (Where there is no rope at all: Villagers.boat_cost.)
 ## Two kinds (the user, 2026-12-17): small boats - a shared pool the
 ## fishers and reedcutters take out (BoatGen's fishing boat, always alike) -
 ## and big boats for transport and fighting: a captain, goods, spearmen
@@ -38,7 +41,7 @@ const SPECS := {
 	&"small": {"name": "Small boat", "model": &"fisher", "cost": {"wood": 2, "reed": 5}, "craft": 14.0, "length": 7.9,
 		"speed": 2.2, "turn": 0.6,
 		"tip": "Fishers row it out onto the open lake, reedcutters to the reed beds: far more each trip than from the bank. Moors at a fishers hut's pier, or pulled up on the bank by a reed camp."},
-	&"big": {"name": "Big boat", "model": &"cargo", "cost": {"wood": 4, "reed": 9}, "craft": 26.0, "length": 9.9,
+	&"big": {"name": "Big boat", "model": &"cargo", "cost": {"wood": 4, "reed": 3, "rope": 3}, "craft": 26.0, "length": 9.9,
 		"speed": 2.0, "turn": 0.4,
 		"tip": "A captain steers it where you send it: stock across the water, and spearmen to where they must fight. Moors at the boatyard."},
 }
@@ -95,6 +98,7 @@ const BERTH_GAP := 3.4
 ## Water a hull keeps between its middle line and any bank (world units:
 ## the widest hull's half beam and a little).
 const CLEARANCE := 1.6
+const RIVER_CLEARANCE := 1.2
 ## Rocking on the water: height (units) and roll (radians) of the swell.
 const BOB := 0.025
 ## Oar strokes a second at full way (Boat.stroke runs 0..1 a stroke); the
@@ -153,14 +157,25 @@ class Boat:
 	var captain: Object
 	var order := {}
 	var cargo := {}
+	var food: Array[String] = [] # (the kind of each unit of food in it: Storage.FOOD)
 	var riders: Array = []
 	var landed := Vector2.INF
 	var deck: Array[Sprite3D] = []
 	## Moored in its yard's slip (the dock's covered berth, BoatGen "berth"
 	## meta): it lies bow in, leaves backing out, comes home bow first.
 	var slip := false
-	## Backing out of the slip to here before it turns (INF: not).
+	## Backing off the bank to here before it turns (INF: not).
 	var astern := Vector2.INF
+	## In narrow water (_tight): under way stern first, where on its path it
+	## has room to turn round (INF: nowhere, or no need to), and the side it is
+	## swinging round to there now (-1 / 1; 0: it isn't).
+	var aback := false
+	var turn_at := Vector2.INF
+	var spin := 0.0
+	## The way on once it has backed out of its slip (_back_out; empty: none).
+	var after := PackedVector2Array()
+	## How far the oars have gone over to backing (0..1, eased).
+	var backing := 0.0
 	## The slip it lies in now (_slip's dict; {}: none) - its own, or any
 	## yard's it was sent into (dock) - and the one it is going into.
 	var lying_in := {}
@@ -169,6 +184,10 @@ class Boat:
 	## water just off it it pushes off from and comes in to.
 	var beached := false
 	var off_beach := Vector2.INF
+
+	## The way it makes headway: its bow's, or the stern's going astern.
+	func way_dir() -> Vector2:
+		return -dir if aback else dir
 
 var gen: LandGenerator
 var fleet: Array[Boat] = []
@@ -217,7 +236,9 @@ func setup(p_gen: LandGenerator) -> void:
 # ---------------------------------------------------------------------------
 
 ## A new boat of `kind`, built at `yard`: moored on the water beside it.
-func launch(yard: PlacedBuilding, kind: StringName) -> Boat:
+## `from` (Vector2.INF: none): where it floats off the stocks, heading `dir` -
+## it rows to its berth from there, if there is a way.
+func launch(yard: PlacedBuilding, kind: StringName, from := Vector2.INF, dir := Vector2.ZERO) -> Boat:
 	kind = kind_of(kind)
 	var b := Boat.new()
 	b.kind = kind
@@ -238,8 +259,19 @@ func launch(yard: PlacedBuilding, kind: StringName) -> Boat:
 	_place(b, 0.0)
 	# A small boat goes on to the nearest fishers hut with room at its pier;
 	# none: it waits at the yard.
+	if from.is_finite():
+		b.pos = from
+		b.dir = dir
+		b.lying_in = {}
+		_place(b, 0.0)
 	if kind == &"small":
 		_place_small(b)
+	if from.is_finite() and not b.sailing and not sail(b, b.berth):
+		b.pos = b.berth
+		b.dir = b.home_dir
+		if b.slip:
+			b.lying_in = _slip(yard)
+		_place(b, 0.0)
 	return b
 
 
@@ -534,11 +566,13 @@ func sail(b: Boat, to: Vector2, rest := Vector2.ZERO, into := {}) -> bool:
 		to = clear_spot(b, to)
 	var from := b.pos
 	var astern := Vector2.INF
-	# Out of a slip: straight back out past its mouth first.
+	# Out of a slip: back out past its mouth first, and on stern first until
+	# there is room to turn (_plan_turn).
+	var lead := 0.0
 	var leaving := not b.lying_in.is_empty() and not (not into.is_empty() and (into.inner as Vector2).distance_to(b.lying_in.inner) < 0.1)
 	if leaving and b.pos.distance_to(_slip_spot(b, b.lying_in)) < 1.5:
-		astern = (_lanes(b, b.lying_in) as Array)[0]
-		from = astern
+		from = (_lanes(b, b.lying_in) as Array)[0]
+		lead = b.pos.distance_to(from)
 	var p: PackedVector2Array
 	if home and b.beached and b.off_beach.is_finite():
 		# Up onto its bank: in from the water off it, bow first.
@@ -564,9 +598,9 @@ func sail(b: Boat, to: Vector2, rest := Vector2.ZERO, into := {}) -> bool:
 		p = water_path(b.off_beach, to)
 	else:
 		p = water_path(from, to)
-		if p.is_empty() and astern != Vector2.INF:
+		if p.is_empty() and lead > 0.0:
 			# (No open water off the slip's mouth: rowed straight out.)
-			astern = Vector2.INF
+			lead = 0.0
 			p = water_path(b.pos, to)
 		# Home to a berth inside its place's footprint (a fishers hut's pier,
 		# blocked to the water grid): the last stretch straight in.
@@ -580,9 +614,15 @@ func sail(b: Boat, to: Vector2, rest := Vector2.ZERO, into := {}) -> bool:
 	if leaving:
 		b.lying_in = {}
 	b.into = into
+	if astern == Vector2.INF and p[0].distance_to(b.pos) > 0.01:
+		p.insert(0, b.pos)
 	b.path = p
 	b.path_i = 0
 	b.sailing = true
+	b.after = PackedVector2Array()
+	_plan_turn(b, lead)
+	if lead > 0.0:
+		_back_out(b, to)
 	return true
 
 
@@ -598,8 +638,26 @@ func _joined(p: Vector2) -> bool:
 	if c.x == -99999:
 		return false
 	if not _joined_memo.has(c):
-		_joined_memo[c] = open_water_spot(_center(c), 8.0, 30.0).is_finite()
+		_joined_memo[c] = open_water_spot(_center(c), 8.0, 30.0).is_finite() or _river_runs(c)
 	return _joined_memo[c]
+
+
+## `c` lies on a river a boat gets RIVER_RUN along.
+const RIVER_RUN := 16.0
+func _river_runs(c: Vector2i) -> bool:
+	if gen.water_at(_center(c)) <= gen.settings.water_level + 0.1:
+		return false
+	var seen := {c: true}
+	var next: Array[Vector2i] = [c]
+	while not next.is_empty():
+		var q: Vector2i = next.pop_back()
+		if Vector2(q - c).length() * NAV_STEP >= RIVER_RUN:
+			return true
+		for o: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			if not seen.has(q + o) and _open(q + o):
+				seen[q + o] = true
+				next.append(q + o)
+	return false
 
 
 ## Sends `b` to boatyard `yard` (any, not only its own): into its slip if
@@ -723,6 +781,7 @@ func _process(delta: float) -> void:
 		elif b.rest_dir != Vector2.ZERO:
 			var turn: float = float(SPECS[b.kind].turn) * 0.7 * delta
 			b.dir = b.dir.rotated(clampf(b.dir.angle_to(b.rest_dir), -turn, turn)).normalized()
+			b.aback = false
 		_place(b, delta)
 		_place_deck(b)
 		if lord_boat == b and is_instance_valid(lord):
@@ -1001,7 +1060,7 @@ func refresh_deck(b: Boat) -> void:
 		if n <= 0:
 			continue
 		var sp := Sprite3D.new()
-		sp.texture = Storage._stack_texture(r, clampi(ceili(n / 4.0), 1, 4))
+		sp.texture = Storage._stack_texture(r, clampi(ceili(n / 4.0), 1, 4), b.food if r == "food" else [])
 		sp.pixel_size = CameraController.SPRITE_PIXEL
 		sp.centered = false
 		sp.offset = Vector2(-sp.texture.get_width() * 0.5, 0)
@@ -1026,6 +1085,11 @@ func _place_deck(b: Boat) -> void:
 
 
 func _step(b: Boat, delta: float) -> void:
+	if b.astern == Vector2.INF and (b.spin != 0.0 or _tight(b)):
+		_step_tight(b, delta)
+		return
+	b.aback = b.astern != Vector2.INF
+	b.backing = move_toward(b.backing, float(b.aback), delta * 1.6)
 	var full: float = float(SPECS[b.kind].speed) * delta
 	var step := full
 	var turn: float = float(SPECS[b.kind].turn) * delta
@@ -1081,8 +1145,250 @@ func _step(b: Boat, delta: float) -> void:
 	var pace := maxf(moved / maxf(full, 0.0001), absf(b.steer))
 	b.stroke = fmod(b.stroke + delta * STROKE_RATE * clampf(pace, 0.35, 1.0), 1.0)
 	if b.path_i >= b.path.size():
+		_arrive(b)
+
+
+## Narrow water (a small river, a slip; the user, 2026-12-29: "boats stop
+## swinging over banks"): the hull lies along its way, bow and stern both on
+## the line it follows. Facing the wrong way it goes stern first, up to where
+## its whole length has room to turn (_plan_turn).
+const TIGHT_ROOM := 1.5
+const ABACK := 0.6
+func _step_tight(b: Boat, delta: float) -> void:
+	var full: float = float(SPECS[b.kind].speed) * delta
+	var turn: float = float(SPECS[b.kind].turn) * delta
+	var along := _chord(b)
+	var swung := 0.0
+	var moved := 0.0
+	if b.spin != 0.0:
+		var left := fposmod(b.dir.angle_to(along) * b.spin, TAU)
+		if left > TAU - 0.3:
+			left = 0.0 # (just past it)
+		swung = minf(turn, left) * b.spin
+		b.dir = b.dir.rotated(swung).normalized()
+		b.aback = false
+		if left <= turn:
+			b.spin = 0.0
+	else:
+		b.aback = b.dir.dot(along) < 0.0
+		var off := b.dir.angle_to(-along if b.aback else along)
+		swung = clampf(off, -turn, turn)
+		b.dir = b.dir.rotated(swung).normalized()
+		var step := full * (ABACK if b.aback else 1.0) * clampf(1.0 - (absf(off) - 0.1) * 2.5, 0.12, 1.0)
+		while b.path_i < b.path.size() and step > 0.0:
+			var at := b.path[b.path_i]
+			var d := b.pos.distance_to(at)
+			var go := minf(step, d)
+			b.pos = at if d <= step else b.pos.move_toward(at, go)
+			moved += go
+			step -= go
+			if d > go:
+				break
+			b.path_i += 1
+			if at == b.turn_at:
+				b.turn_at = Vector2.INF
+				if b.aback:
+					b.spin = _swing_side(b, b.pos, b.dir, _chord(b))
+				if b.spin != 0.0:
+					break
+	b.backing = move_toward(b.backing, float(b.aback), delta * 1.6)
+	b.steer = move_toward(b.steer, -swung / maxf(turn, 0.0001) if turn > 0.0 else 0.0, delta * 1.6)
+	b.speed = moved / maxf(delta, 0.0001)
+	var pace := maxf(moved / maxf(full, 0.0001), absf(b.steer))
+	b.stroke = fmod(b.stroke + delta * STROKE_RATE * clampf(pace, 0.35, 1.0), 1.0)
+	if b.path_i >= b.path.size() and b.spin == 0.0:
+		_arrive(b)
+
+
+## Too little water round `b` to swing about freely: _step_tight's.
+func _tight(b: Boat) -> bool:
+	return not _room_round(b.pos, hull_length(b) * 0.5 + TIGHT_ROOM)
+
+
+## Water (no pier or slip in it) all round `p` within `r`.
+func _room_round(p: Vector2, r: float) -> bool:
+	for k in 12:
+		var out := Vector2.from_angle(TAU * k / 12.0) * r
+		if not _afloat(p + out) or not _afloat(p + out * 0.55):
+			return false
+	return true
+
+
+func _afloat(p: Vector2) -> bool:
+	return gen.is_water(p, 0.0) and not _dry.has(_cell(p))
+
+
+## The line from a point of `b`'s way just behind it to one just ahead (its
+## ends lie on them), as a direction.
+func _chord(b: Boat) -> Vector2:
+	var r := hull_length(b) * 0.4
+	var ahead := b.pos
+	var last := Vector2.ZERO
+	var left := r
+	var i := b.path_i
+	while i < b.path.size() and left > 0.0:
+		var to := b.path[i] - ahead
+		var d := to.length()
+		if d > 0.001:
+			last = to / d
+			ahead += last * minf(d, left)
+			left -= d
+		i += 1
+	if left > 0.0:
+		if last == Vector2.ZERO: # (at its end: as it came)
+			last = b.way_dir()
+		ahead += last * left
+	var behind := b.pos
+	left = r
+	i = mini(b.path_i, b.path.size()) - 1
+	while i >= 0 and left > 0.0:
+		var to := b.path[i] - behind
+		var d := to.length()
+		if d > 0.001:
+			behind += to / d * minf(d, left)
+			left -= d
+		i -= 1
+	if left > 0.0: # (before its start: as it lay)
+		behind -= (b.dir if b.dir.dot(ahead - behind) >= 0.0 else -b.dir) * left
+	var line := ahead - behind
+	return line.normalized() if line.length() > 0.01 else b.dir
+
+
+## `b`'s hull at `p`, its bow toward `dir`: all of it over water.
+func _hull_fits(b: Boat, p: Vector2, dir: Vector2) -> bool:
+	var l := hull_length(b) * 0.5
+	var w := hull_beam(b) * 0.5
+	var side := dir.orthogonal()
+	for e: Vector2 in [Vector2(0.95, 0.0), Vector2(0.65, 0.7), Vector2(0.3, 1.0)]:
+		for s: float in [-1.0, 1.0]:
+			if not _afloat(p + dir * l * e.x + side * w * e.y * s) or not _afloat(p - dir * l * e.x + side * w * e.y * s):
+				return false
+	return true
+
+
+## The side (-1 / 1, the shorter way first) `b` can swing round to at `p`,
+## from heading `from` to `to`, with no end over a bank; 0: neither.
+func _swing_side(b: Boat, p: Vector2, from: Vector2, to: Vector2) -> float:
+	var a := from.angle_to(to)
+	for turn: float in [a, a - signf(a) * TAU if a != 0.0 else TAU]:
+		# (Halfway round first: it is there that it mostly fails.)
+		if not _hull_fits(b, p, from.rotated(turn * 0.5)):
+			continue
+		var n := ceili(absf(turn) / 0.2)
+		var fits := true
+		for k in range(1, n):
+			if not _hull_fits(b, p, from.rotated(turn * k / n)):
+				fits = false
+				break
+		if fits:
+			return signf(turn)
+	return 0.0
+
+
+## `b`, its path just laid, faces away from it: finds the first place on it
+## (past `lead`, out of its slip) with room to turn round, and has it turn
+## there. None, or a short way: it goes stern first all along.
+const TURN_FOR := 9.0
+const TURN_ASIDE: Array[float] = [0.0, 1.6, -1.6, 3.2, -3.2, 4.8, -4.8]
+func _plan_turn(b: Boat, lead: float) -> void:
+	b.turn_at = Vector2.INF
+	b.spin = 0.0
+	if b.astern != Vector2.INF or b.path.size() < 2 or b.dir.dot(_chord(b)) >= 0.0:
+		return
+	var total := 0.0
+	for i in b.path.size() - 1:
+		total += b.path[i].distance_to(b.path[i + 1])
+	if total - lead < TURN_FOR and b.into.is_empty():
+		return
+	# (Lined up for a slip it can no longer turn.)
+	var last := b.path.size() - (2 if not b.into.is_empty() else 1)
+	var went := 0.0
+	for i in last:
+		var a := b.path[i]
+		var d := a.distance_to(b.path[i + 1])
+		if d < 0.01:
+			continue
+		var t := (b.path[i + 1] - a) / d
+		var s := 0.0
+		while s < d:
+			if went + s >= lead:
+				var p := a + t * s
+				# (Its way keeps to the inner bank: also out beside it.)
+				for off: float in TURN_ASIDE:
+					var q := p + t.orthogonal() * off
+					if off != 0.0 and (not _open(_cell(q)) or not _clear(p, q)):
+						continue
+					if _swing_side(b, q, -t, t) == 0.0:
+						continue
+					b.turn_at = q
+					if off == 0.0:
+						b.path.insert(i + 1, q)
+						return
+					# Out to it at a slant, and as gently back.
+					var from := a + t * maxf(s - absf(off) * 1.5, 0.0)
+					var on := a + t * minf(s + absf(off) * 1.5, d)
+					if went + maxf(s - absf(off) * 1.5, 0.0) < lead or not _clear(from, q):
+						from = p
+					if not _clear(q, on):
+						on = p
+					b.path.insert(i + 1, on)
+					b.path.insert(i + 1, q)
+					b.path.insert(i + 1, from)
+					return
+			s += NAV_STEP
+		went += d
+
+
+## Out of its slip into a narrow river `b` backs away from where it is going,
+## as a cart out of a yard, then goes on bow first - rather than stern first
+## for long (no room to turn on the first BACK_FAR of its way).
+const BACK_FAR := 12.0
+func _back_out(b: Boat, to: Vector2) -> void:
+	var out := b.path[1] # (off the slip's mouth: sail)
+	if b.path.size() < 3 or _room_round(out, hull_length(b) * 0.5 + TIGHT_ROOM) \
+			or b.turn_at.is_finite() and b.turn_at.distance_to(out) < BACK_FAR:
+		return
+	var on := b.path[b.path.size() - 1]
+	for i in range(2, b.path.size()):
+		if b.path[i].distance_to(out) > 2.0:
+			on = b.path[i]
+			break
+	var away := (out - on).normalized()
+	for far: float in [6.0, 5.0, 4.2]:
+		for k in 9:
+			var q := out + away.rotated(ceilf(k * 0.5) * 0.16 * (1.0 if k % 2 == 0 else -1.0)) * far
+			if not _open(_cell(q)) or not _clear(out, q):
+				continue
+			var way := water_path(q, to)
+			if way.size() < 2:
+				continue
+			if not b.into.is_empty() or b.path[b.path.size() - 1].distance_to(way[way.size() - 1]) > 0.05:
+				# (Its last stretch, into a slip or a berth, is not the grid's.)
+				way = water_path(q, out)
+				way.append_array(b.path.slice(2))
+			b.path = PackedVector2Array([b.path[0], out, q])
+			b.after = way
+			b.turn_at = Vector2.INF
+			return
+
+
+func _arrive(b: Boat) -> void:
+	if not b.after.is_empty():
+		b.path = b.after
+		b.after = PackedVector2Array()
+		b.path_i = 0
+		_plan_turn(b, 0.0)
+		return
+	if b.sailing:
 		b.sailing = false
 		b.arrived = true
+		# In a tight spot, or in a slip, it lies the way it came if it can't
+		# swing round to how it should.
+		if b.rest_dir != Vector2.ZERO and b.dir.dot(b.rest_dir) < 0.0 and (not b.into.is_empty() \
+				or _tight(b) and _swing_side(b, b.pos, b.dir, b.rest_dir) == 0.0):
+			b.rest_dir = -b.rest_dir
+		b.spin = 0.0
+		b.turn_at = Vector2.INF
 		b.lying_in = b.into
 		b.into = {}
 		b.speed = 0.0
@@ -1455,7 +1761,16 @@ func _lanes(b: Boat, sl: Dictionary) -> Array:
 	_ensure_nav()
 	var d: Vector2 = sl.dir
 	var near: Vector2 = (sl.mouth as Vector2) + d * (hull_length(b) * 0.55 + 0.4)
+	# A small river: only out to its middle, and round there.
+	if not _open(_cell(near)):
+		for i in range(1, 12):
+			var q := near - d * (i * 0.4)
+			if _open(_cell(q)):
+				return [q, q]
 	var far := near + d * (hull_length(b) * 0.6 + 1.5)
+	for i in 8:
+		if not gen.is_water(near.lerp(far, i / 7.0), 0.0):
+			return [near, near] # (the other bank)
 	for i in 20:
 		if _open(_cell(far)):
 			break
@@ -1472,6 +1787,34 @@ func _yard_pos(yard: PlacedBuilding) -> Vector2:
 # ---------------------------------------------------------------------------
 # The water grid
 # ---------------------------------------------------------------------------
+
+## The water within `area` changed (a slip dug, YardSlip): the grid there, or
+## all of it when next asked for if it doesn't reach so far.
+func waters_changed(area: Rect2) -> void:
+	_joined_memo.clear()
+	if _nav == null:
+		return
+	var c0 := _cell(area.position)
+	var c1 := _cell(area.end)
+	if not _rect.encloses(Rect2i(c0, c1 - c0 + Vector2i.ONE)):
+		_nav = null
+		_dry = {}
+		_blocks_sig = []
+		return
+	for y in range(c0.y, c1.y + 1):
+		for x in range(c0.x, c1.x + 1):
+			var c := Vector2i(x, y)
+			if gen.is_water(_center(c), -NAV_DEPTH):
+				_wet[c] = true
+			else:
+				_wet.erase(c)
+	_blocks_sig = [] # (what stands in the water is looked at again)
+	for y in range(c0.y - 2, c1.y + 3):
+		for x in range(c0.x - 2, c1.x + 3):
+			var c := Vector2i(x, y)
+			if _rect.has_point(c):
+				_nav.set_point_solid(c, not _clear_round(_wet, c))
+
 
 func _ensure_nav() -> void:
 	if _nav == null:
@@ -1577,11 +1920,14 @@ func _build_nav() -> void:
 func _clear_round(wet: Dictionary, c: Vector2i) -> bool:
 	if not wet.has(c) or _dry.has(c):
 		return false
-	var r := int(ceil(CLEARANCE / NAV_STEP))
+	# (Small rivers: a hull just fits, RIVER_CLEARANCE.)
+	var wide := RIVER_CLEARANCE if gen.water_at(_center(c)) > gen.settings.water_level + 0.1 else CLEARANCE
+	var r := int(ceil(wide / NAV_STEP))
+	var r2 := wide * wide / (NAV_STEP * NAV_STEP) + 0.01
 	for dy in range(-r, r + 1):
 		for dx in range(-r, r + 1):
 			var q := c + Vector2i(dx, dy)
-			if dx * dx + dy * dy <= r * r and (not wet.has(q) or _dry.has(q)):
+			if dx * dx + dy * dy <= r2 and (not wet.has(q) or _dry.has(q)):
 				return false
 	return true
 
@@ -1712,6 +2058,7 @@ func _row(b: Boat, delta: float) -> void:
 				var u := (t - 0.6) / 0.4
 				sw = lerpf(1.0, -1.0, smoothstep(0.0, 1.0, u))
 				up = sin(u * PI)
+			sw *= 1.0 - 2.0 * b.backing
 			turn = Basis(Vector3.RIGHT, sw * POLE_SWING * b.rowing)
 			# Turning, it pushes off to the side away from the turn: the
 			# pole's foot out to the outer side (about UP: a foot down aft
@@ -1744,7 +2091,8 @@ func _row(b: Boat, delta: float) -> void:
 			# through the water, aft in the air - while the outer side pulls.
 			# Eased in by how hard it turns; halfway the blade only dips and
 			# lifts in place, so it never jumps.
-			var back := smoothstep(0.2, 0.85, b.steer * side_sign)
+			# (Under way stern first both sides back.)
+			var back := maxf(smoothstep(0.2, 0.85, b.steer * side_sign), b.backing)
 			sw *= 1.0 - 2.0 * back
 			turn = Basis(Vector3.UP, sw * OAR_SWEEP * side_sign * b.rowing)
 			if out.length() > 0.001:
@@ -1782,9 +2130,14 @@ func _look_args() -> void:
 func _scale(b: Boat) -> float:
 	var m := b.node.mesh
 	if m and m.has_meta("crew"):
-		return gen.settings.cell_size / 6.0 * Village.SCALE * size_scale
+		return model_scale()
 	var l := m.get_aabb().size.z if m else 1.0
 	return float(SPECS[b.kind].length) / maxf(l, 0.01)
+
+
+## BoatGen's model units on the water.
+func model_scale() -> float:
+	return gen.settings.cell_size / 6.0 * Village.SCALE * size_scale
 
 
 ## The hull for `kind`: BoatGen's once it exists (a parallel session

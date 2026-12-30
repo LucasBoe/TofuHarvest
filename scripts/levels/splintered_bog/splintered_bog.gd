@@ -156,6 +156,10 @@ func takedown_reason(b: PlacedBuilding) -> String:
 	return opening.needs_building(b) if opening != null else super(b)
 
 
+func can_lose() -> bool:
+	return opening == null and super()
+
+
 func leaving_loses() -> String:
 	return "This chapter will start over." if opening != null else super()
 

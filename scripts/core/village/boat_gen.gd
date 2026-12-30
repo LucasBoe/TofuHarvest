@@ -154,6 +154,74 @@ static func build(kind: StringName, rng_seed := 0) -> ArrayMesh:
 	return m
 
 
+## The hull of `kind` as it is being built, the very boat build() gives in the
+## end: 1 the keel, 2-3 its ribs, 4-7 reed bound on from the keel up to the
+## rim, 8 lashed, its ends curled up, 9 dark with pitch.
+const STAGES := 9
+
+static func build_stage(kind: StringName, stage: int) -> ArrayMesh:
+	var k: StringName = kind if HULLS.has(kind) else &"punt"
+	stage = clampi(stage, 1, STAGES)
+	var key := "%s/stage%d" % [k, stage]
+	if _cache.has(key):
+		return _cache[key]
+	var b := BuildingGen._B.new()
+	b.rng.seed = hash("%s/0" % k)
+	b.xf = Transform3D(Basis.from_scale(Vector3.ONE * SIZE), Vector3.ZERO)
+	var h := _Hull.new(HULLS[k], b.rng)
+	if stage < 7:
+		_frame(b, h, stage)
+	if stage >= 4:
+		var was := wet
+		wet = was if stage >= 9 else 0.0
+		_hull(b, h, mini(stage - 3, 4) * 2, stage >= 8)
+		wet = was
+	b.attached = false
+	b.xf = Transform3D.IDENTITY
+	b.uv = _scaled(b.uv)
+	b.uv2 = _scaled(b.uv2)
+	b.duv = _scaled(b.duv)
+	b.duv2 = _scaled(b.duv2)
+	var m := b.commit(detail_material() if stage < 4 else material())
+	var d := b.commit(material(), true)
+	if d != null:
+		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, d.surface_get_arrays(0), [], {},
+			(Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+			| (Mesh.ARRAY_CUSTOM_R_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT))
+		m.surface_set_material(1, detail_material())
+	_cache[key] = m
+	return m
+
+
+## The keel, a thick bundle of reed from end to end, and (stage 2: half of
+## them, 3 on: all) the ribs bent up from it to the rim.
+static func _frame(b: BuildingGen._B, h: _Hull, stage: int) -> void:
+	b.begin_piece()
+	var prev := Vector3.INF
+	for i in 13:
+		var t := lerpf(-0.97, 0.97, i / 12.0)
+		var p := Vector3(0, h.yk(t) + 0.03, h.z(t))
+		if prev.is_finite():
+			_taper(b, prev, p, 0.032, 0.032, 6, THATCH, Vector3.RIGHT, 1.0)
+		prev = p
+	b.end_piece()
+	if stage < 2:
+		return
+	b.tint = Color(2.0, 1.7, 1.3) # (fresh-cut, pale against the dark bay)
+	var n := 7
+	for k in (4 if stage == 2 else n):
+		var t := lerpf(-0.75, 0.75, float(k) / (n - 1))
+		b.begin_piece()
+		prev = Vector3.INF
+		for j in 9:
+			var p := h.inner(t, j / 4.0 - 1.0)
+			if prev.is_finite():
+				b.beam(prev, p, 0.024, 4, TIMBER, LOG_END)
+			prev = p
+		b.end_piece()
+	b.tint = Color.WHITE
+
+
 ## One oar of `kind` (the punt: its pole), pivot at the origin, the shaft
 ## along -Z, the blade end at -Z; model units, the same scale as build().
 ## Shared per kind (rng_seed is kept for the API; every oar is the same).
@@ -316,7 +384,9 @@ const STATIONS := 16
 const RING := 8
 
 
-static func _hull(b: BuildingGen._B, h: _Hull) -> void:
+## `rows`: how many of its RING rows of reed are on, from the keel up; `bound`:
+## the lashings and the curled ends too (build_stage: a hull half built).
+static func _hull(b: BuildingGen._B, h: _Hull, rows := RING, bound := true) -> void:
 	var ts := PackedFloat32Array()
 	for i in STATIONS + 1:
 		var t := float(i) / STATIONS * 2.0 - 1.0
@@ -333,7 +403,7 @@ static func _hull(b: BuildingGen._B, h: _Hull) -> void:
 		for i in STATIONS:
 			var t0 := ts[i]
 			var t1 := ts[i + 1]
-			for j in RING:
+			for j in range((RING - rows) / 2, (RING + rows) / 2):
 				var u0 := float(j) / RING * 2.0 - 1.0
 				var u1 := float(j + 1) / RING * 2.0 - 1.0
 				var q: Array
@@ -362,6 +432,8 @@ static func _hull(b: BuildingGen._B, h: _Hull) -> void:
 				b.quad(q, uv, nn, Vector2(arc * 2.0, h.l), THATCH)
 		b.end_piece()
 	b.tint = Color.WHITE
+	if rows < RING:
+		return
 	# The top of the walls, and the fat roll of reed along each rim.
 	for s: float in [-1.0, 1.0]:
 		b.begin_piece()
@@ -384,6 +456,8 @@ static func _hull(b: BuildingGen._B, h: _Hull) -> void:
 			prev = p
 		b.end_piece()
 		b.attached = false
+	if not bound:
+		return
 	# Rope bands round the hull.
 	b.attached = true
 	var n := maxi(2, int(h.l * 0.8 / h.band))

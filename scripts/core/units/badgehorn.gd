@@ -66,6 +66,7 @@ const KINDS := {
 		"charge": 0.0, "butt": 0.0, "run": 3.4, "roam": 0.0, "ear": 0.8, "near": 0.0, "reach": 0.0, "wide": 0.0, "room": 0.7, "girth": 0.0,
 		"body": 3.0, "bar": 10.0, "mark": 9.0, "head": Vector2(0, 6), "shadow": 0.9, "voice": 2.6},
 }
+const ROCK := preload("res://scripts/core/land/huge_rock.gd")
 const EARTH := preload("res://shaders/badger_earth.gdshader")
 
 ## A colony unless told otherwise: how far its dens lie from its middle, how
@@ -1506,6 +1507,8 @@ func _can_reach(o: Object) -> bool:
 	if o == null or not is_instance_valid(o) or not _people.has(o):
 		return false
 	if o is Spearmen.Spearman and ((o as Spearmen.Spearman).perch != null or (o as Spearmen.Spearman).ride.is_valid()):
+		return false
+	if ROCK.aloft.has(o): # (the lord or a villager up on a lookout)
 		return false
 	var p: Vector2 = _people[o]
 	if map.ward.has(p):

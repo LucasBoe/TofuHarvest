@@ -264,6 +264,8 @@ func _refresh() -> void:
 	var v := map.folk_at(_building)
 	var yard := built and _building.def_id == "boatyard"
 	for kind: StringName in Boats.KINDS:
+		if yard:
+			_price("boat:" + kind, v.boat_cost(kind))
 		_update_queue("boat:" + kind, yard, v.boat_shortfall(_building, 1, kind) if yard else {})
 	var camp := built and _building.def_id == "training_camp"
 	for a: Array in ARMS:
@@ -370,22 +372,42 @@ func _spec() -> Array:
 			if not seats.is_empty() and (seats.master as Array).is_empty() and not seats.get("stand_in", false):
 				out.append(["warn", "No boatwright here: the boats wait."])
 			elif not bi.crafting and String(bi.waiting) != "":
-				out.append(["status", "Waiting for %s." % bi.waiting])
+				out.append(["status", "Waiting for rope: a ropemaker makes it." if bi.waiting == "rope" else "Waiting for %s." % bi.waiting])
 	if _building.def_id == "ox_station" and map.ox_carts != null:
 		map.ox_carts.spec(out, _building)
+	if _building.def_id == "lookout" and map.watch != null:
+		_watch_spec(out)
 	if _building.def_id == "digpit":
 		_dig_spec(out)
+	if _building.def_id == "gatherers" and map.generator.settings.wild_finds:
+		_forage_spec(out)
+	if _building.def_id == "healer":
+		_healer_spec(out)
 	if _building.def_id == "carpenter" and v.archery:
 		_bow_spec(out)
 	if _building.def_id == "forge":
 		_forge_spec(out, seats)
 	if _building.def_id == "charcoal":
 		_clamp_spec(out, seats)
+	if _building.def_id == "ropewalk":
+		_rope_spec(out, seats)
+	if _building.def_id == "sawmill":
+		var li := v.logs.info(_building)
+		if not li.is_empty():
+			out.append(["row", "Trunks waiting", str(li.logs), ""])
+			out.append(["row", "On their way", str(li.coming), ""])
+			out.append(["row", "A trunk gives", "%d planks" % Villagers.MILL_PLANKS, "planks", "A sawing woodcamp gets %d." % Villagers.SAWN_PLANKS])
+			if int(li.logs) + int(li.coming) == 0:
+				out.append(["status", "Waiting for trunks from a woodcamp." if v.wants_sawn() else v.why_unsawn()])
+	if _building.def_id == "woodcamp" and v.logs.at_camp(_building) > 0:
+		out.append(["row", "Trunks for the mill", str(v.logs.at_camp(_building)), ""])
+	if _building.def_id == "woodcamp" and _building.upgrade != "":
+		out.append(["row", "A trunk gives", "%d planks" % Villagers.SAWN_PLANKS, "planks", "The rest of the tree stays wood."])
 	if info.beds > 0:
 		out.append(["fold", "residents", "Residents", "%d / %d" % [info.residents, info.beds], info.people])
 	if construction != null and Buildings.UPGRADES.has(_building.def_id):
 		_upgrade_spec(out)
-	if info.job == "" and info.beds == 0 and seats.is_empty():
+	if info.job == "" and info.beds == 0 and seats.is_empty() and _building.def_id != "lookout":
 		out.append(["row", "No workers or beds", "", ""])
 	return out
 
@@ -399,7 +421,7 @@ func _site_spec(out: Array, site: Dictionary) -> void:
 	var mends: bool = site.get("mends", false)
 	out.append(["row", "Materials", "%d / %d" % [site.delivered, site.total], "", "", "", _first_button(mends)])
 	var need: Dictionary = {String(site.stuff): int(site.total)} if mends and site.get("stuff", "") != "" \
-		else site.get("upgrade", Buildings.PLACEABLE.get(_building.def_id, {})).get("cost", {})
+		else site.get("upgrade", {"cost": Buildings.cost(_building.def_id)}).get("cost", {})
 	if not need.is_empty() and int(site.delivered) < int(site.total):
 		out.append(["needs", "Needs", _have(need, site.todo), need])
 	out.append(["row", "Mended" if mends else ("Building " + String(site.upgrade.name) if site.has("upgrade") else "Building"), "%d / %d" % [site.built, site.total], "", ""])
@@ -432,9 +454,11 @@ func _upgrade_spec(out: Array) -> void:
 	if not v.can_upgrade(_building):
 		return
 	var id := _building.def_id
-	var up: Dictionary = Buildings.UPGRADES[id]
+	var up := Buildings.upgrade_of(id)
 	var by := Buildings.upgrader_of(id)
 	var tip := "{battle_axes}Makes battle-axes for axemen.\n{tools}Can still make tools."
+	if id == "woodcamp":
+		tip = "{planks}Saws a trunk into %d planks.\n{wood}The rest of the tree stays wood." % Villagers.SAWN_PLANKS
 	if up.has("to"):
 		tip = "{villagers}%d beds instead of %d.\nSpecialists move in first." % [Villagers.BEDS[up.to], Villagers.BEDS[id]]
 	var able := by == Buildings.ANYONE or v.has_master(by)
@@ -690,6 +714,50 @@ func _dig_spec(out: Array) -> void:
 		out.append(["note", "One load in %d is peat." % Villagers.PEAT_EVERY])
 
 
+## A gatherers' hut: what they gather.
+func _forage_spec(out: Array) -> void:
+	var v := map.folk_at(_building)
+	var after := v.forage_of(_building)
+	var opts: Array = []
+	for d: Array in [["food", "Mushrooms", "Food for the store"], ["herbs", "Herbs", "A healer treats the hurt with them"],
+			["stone", "Loose stones", "Without a quarry, till none are left"]]:
+		var why := v.forage_reason(d[0])
+		opts.append([d[0], "forage:" + String(d[0]), after == d[0], why == "", "{%s}%s\n%s." % [d[0], d[1], d[2] if why == "" else why]])
+	out.append(["pick", "Gather:", opts])
+	if v.forage_gone(_building):
+		out.append(["status", "%s: they pick mushrooms." % ("No herbs grown now" if after == "herbs" else "No loose stones left here")])
+
+
+## A healer's hut: who lies in it, and what keeps them from being treated.
+func _healer_spec(out: Array) -> void:
+	var v := map.folk_at(_building)
+	var lying := v.patients(_building).map(func(w: Villagers.Worker) -> Array: return [v.index_of_worker(w), w.name])
+	out.append(["fold", "patients", "Patients", "%d / %d" % [lying.size(), Villagers.SICKBEDS], lying])
+	if v.healer_of(_building) == null:
+		out.append(["status", "Nobody is treated without a healer."])
+	elif v.economy.amount("herbs") <= 0:
+		out.append(["warn", "No herbs in store: nobody is treated"])
+	else:
+		out.append(["note", "The hurt come here by themselves. By day the healer also goes out to hurt soldiers."])
+
+
+## A lookout: who keeps watch up there.
+func _watch_spec(out: Array) -> void:
+	var who: Object = map.watch.keeper(_building)
+	if who == null:
+		out.append(["note", "Sees farther with somebody up there: select anyone and right-click it."])
+		return
+	if who is Villagers.Worker:
+		var w := who as Villagers.Worker
+		out.append(["seat", [w.folk.index_of_worker(w), w.name], "On watch", "Keeps watch by day, sleeps at home."])
+	elif who is Spearmen.Spearman:
+		out.append(["seat", [who, (who as Spearmen.Spearman).name], "On watch", ""])
+	else:
+		out.append(["row", "On watch", "You", ""])
+	out.append(["status", "Sees farther now." if map.watch.manned(_building) else "Nobody up there right now."])
+	out.append(["action", "", "Call down", "", true, "watch_off"])
+
+
 ## A forge: what it makes and what the smith is at.
 func _forge_spec(out: Array, seats: Dictionary) -> void:
 	var v := map.folk_at(_building)
@@ -728,9 +796,11 @@ static func _takes(cost: Dictionary) -> String:
 func _clamp_spec(out: Array, seats: Dictionary) -> void:
 	var ci := map.folk_at(_building).clamp_info(_building)
 	out.append(["row", "Makes", "Coal", "coal", "{wood}%d wood smoulder to\n{coal}%d coal" % [Villagers.CLAMP_WOOD, Villagers.CLAMP_COAL]])
-	if float(ci.left) > 0.0:
-		out.append(["row", "Smouldering", "%d%%" % (roundi((1.0 - float(ci.left) / Villagers.CLAMP_BURN) * 20.0) * 5), ""])
-	elif int(ci.ready) > 0:
+	if float(ci.burning) >= 0.0:
+		out.append(["row", "Burning", "%d%%" % (roundi(float(ci.burning) * 20.0) * 5), ""])
+	if float(ci.building) >= 0.0:
+		out.append(["row", "Going up", "%d%%" % (roundi(float(ci.building) * 20.0) * 5), ""])
+	if int(ci.ready) > 0:
 		out.append(["status", "Coal ready to rake out."])
 	elif not (seats.get("master", []) as Array).is_empty():
 		match String(ci.waiting):
@@ -738,6 +808,20 @@ func _clamp_spec(out: Array, seats: Dictionary) -> void:
 				out.append(["status", "Enough coal in store: the charburner rests."])
 			"wood":
 				out.append(["status", "Waiting for wood: some is left for the fires."])
+
+
+## A ropewalk: how far its rope is, and what it waits for.
+func _rope_spec(out: Array, seats: Dictionary) -> void:
+	var ri := map.folk_at(_building).ropewalk_info(_building)
+	out.append(["row", "Makes", "Rope", "rope", "{reed}%d reed twisted into\n{rope}%d rope, for a big boat" % [Villagers.ROPE_REED, Villagers.ROPE_MAKES]])
+	if float(ri.work) > 0.0:
+		out.append(["row", "In the making", "%d%%" % (roundi(float(ri.progress) * 20.0) * 5), ""])
+	elif not (seats.get("master", []) as Array).is_empty():
+		match String(ri.waiting):
+			"full":
+				out.append(["status", "Enough rope in store: the ropemaker rests."])
+			"reed":
+				out.append(["status", "Waiting for reed: some is left for the roofs."])
 
 
 ## "Ox Driver" -> "Ox drivers": a crew's name as a row's label.
@@ -1319,6 +1403,17 @@ func _queue_row(icon: Texture2D, title: String, cost: Dictionary, tip: String, s
 	return {"row": row, "queue": q, "name": title_l, "costs": labels, "cost": cost, "tip": tip}
 
 
+## A queue row's cost as this map has it (Villagers.boat_cost): goods out of
+## play go off the row.
+func _price(key: String, cost: Dictionary) -> void:
+	var q: Dictionary = _qrows[key]
+	q.cost = cost
+	for r: String in q.costs:
+		var l: Label = q.costs[r]
+		(l.get_parent() as Control).visible = cost.has(r)
+		l.text = str(cost.get(r, 0))
+
+
 ## Shows a queue row (`shown`); its card adds one only while the stock can
 ## pay for it (`short`: what it lacks, resource -> units; those in red, the
 ## row dimmed). `about`: the name's tooltip.
@@ -1545,6 +1640,16 @@ func _seat_action(what: String) -> void:
 	if what.begins_with("dig:"):
 		map.folk_at(_building).set_dig(_building, what.trim_prefix("dig:"))
 		_shown = [] # (the picked one shows at once)
+		_timer = 0.0
+		return
+	if what.begins_with("forage:"):
+		map.folk_at(_building).set_forage(_building, what.trim_prefix("forage:"))
+		_shown = []
+		_timer = 0.0
+		return
+	if what == "watch_off":
+		map.watch.clear(_building)
+		_shown = []
 		_timer = 0.0
 		return
 	if what == "ox:trips":

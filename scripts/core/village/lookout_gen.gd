@@ -3,8 +3,8 @@ extends RefCounted
 ## high open platform on four splayed stilts, a railing round it and a ladder up
 ## its front, no roof (the user, the same day: "make lookout higher and top
 ## section is just an open platform") - all poles, nothing quite square.
-## Nobody has to stand on it: its village sees far from it (FogOfWar.
-## SIGHT_LOOKOUT).
+## Its village sees far from it (FogOfWar.SIGHT_LOOKOUT), farther with someone up
+## there (Lookouts).
 
 const G := preload("res://scripts/core/village/building_gen.gd")
 const M := G.Mat
@@ -65,4 +65,6 @@ static func build(b: G._B) -> void:
 		var y := lerpf(-0.03, DECK + 0.16, t)
 		var z := lerpf(foot, HALF + 0.05, t)
 		b.beam(Vector3(-0.13, y, z), Vector3(0.13, y + b.rng.randf_range(-0.012, 0.012), z), 0.012, 4, M.TIMBER)
+	# The way up: the ladder's foot, its top, where one stands (StoneTowers).
+	b.meta["ladder"] = PackedVector3Array([Vector3(0, 0, foot + 0.1), Vector3(0, DECK + 0.03, HALF + 0.08), Vector3(0, DECK + 0.03, 0.05)])
 	b.footprint = Vector2(1.25, 1.25)

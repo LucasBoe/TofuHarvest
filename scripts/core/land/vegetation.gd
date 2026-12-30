@@ -49,6 +49,25 @@ const HIGHLAND_ROCKS := preload("res://scripts/core/land/highland_rocks.gd")
 const MUSHROOM := "sprite://mushroom"
 const MUSHROOM_TEXTURE := "res://sprites/mushroom.png"
 const MUSHROOM_REGROW := 240.0
+## So many more patches of them than _scatter_row's own rolls give (a share;
+## the user, 2026-12-30: "50% more mushrooms").
+const MORE_MUSHROOMS := 0.5
+## Herbs (LandSettings.wild_finds), likewise. (Loose stones don't come back.)
+## Several kinds, each full and sparse (sprites/herbs/<kind>_1.png, _2.png): a
+## patch is all of one kind.
+const HERB := "sprite://herb/"
+const HERB_TEXTURE := "res://sprites/herbs/%s.png"
+const HERB_KINDS: Array[String] = ["sage", "yarrow", "tansy", "mint"]
+const HERB_REGROW := 300.0
+## Loose stones to gather (LandSettings.wild_finds): there the small rocks lie
+## as fieldstones about as big as a stone good and in its colours, shaped like
+## the bog's boulders (HIGHLAND_ROCKS.mesh), a little sunk in (m), the grass
+## low round them (STONE_BARE, m: Grass.stones).
+const STONE := "gen://loose_stone/"
+const STONE_SHADER := preload("res://shaders/loose_stone.gdshader")
+const STONE_KINDS := 3
+const STONE_SUNK := 0.08
+const STONE_BARE := 0.8
 
 ## Model scale relative to cell_size / 6 (models are authored ~1 unit per tile).
 const SCALE_TREE_LARGE := 0.6
@@ -67,6 +86,8 @@ var blocked_cells: Dictionary = {}
 var clear_spots: Array = []
 ## Ground kept open to the eye (Village.open_spots).
 var open_spots: Array[Vector4] = []
+## Where the loose stones lay when the map was built (STONE).
+var stones := PackedVector2Array()
 ## Animates the props construction clears (set by Land).
 var fader: InstanceFader
 ## Where felled trees go on (set by Land).
@@ -160,6 +181,7 @@ func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
 	# heavy trees are chunked for LOD.
 	var chunks: Dictionary = {}
 	var cheap: Dictionary = {}
+	stones.clear()
 	var fir_d := INF
 	var fir := []
 	for row: Dictionary in _rows:
@@ -179,6 +201,9 @@ func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
 					elif TREES_LARGE.has(path) and d < 1.0:
 						var key0 := Vector2i(floori(sxf.origin.x / CHUNK), floori(sxf.origin.z / CHUNK))
 						chunks.get_or_add(key0, {}).get_or_add(path, []).append(sxf)
+				continue
+			if s.wild_finds and ROCKS_SMALL.has(path):
+				_lay_stones(cheap, xforms)
 				continue
 			if not (TREES_LARGE.has(path) or TREES_SLIM.has(path)):
 				cheap.get_or_add(path, []).append_array(xforms)
@@ -229,6 +254,20 @@ func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
 			mu.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			mu.name = "Mushrooms"
 			add_child(mu)
+			continue
+		if path.begins_with(HERB):
+			var he := _mmi(herb_mesh(path.trim_prefix(HERB)), cheap[path], [])
+			he.multimesh.set_meta("kind", "herb")
+			he.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			he.name = "Herbs_" + path.trim_prefix(HERB)
+			add_child(he)
+			continue
+		if path.begins_with(STONE):
+			var lie := _mmi(HIGHLAND_ROCKS.mesh(int(path.trim_prefix(STONE))), cheap[path], [])
+			lie.multimesh.set_meta("kind", "stone")
+			lie.material_override = _stone_material()
+			lie.name = "Stones_" + path.trim_prefix(STONE)
+			add_child(lie)
 			continue
 		var mmi := _mmi(model_mesh(path), cheap[path], [])
 		mmi.name = path.get_file().get_basename()
@@ -378,7 +417,8 @@ func fell(pos: Vector2, from: Vector2) -> Timber.Felled:
 
 ## Work targets for the villagers within `radius` of `center` (map
 ## positions, one per prop - not each of its LOD copies), not yet taken
-## away: "tree" anything tall enough to fell, "mushroom" the mushrooms.
+## away: "tree" anything tall enough to fell, "mushroom" the mushrooms, "herb"
+## and "stone" (loose ones) where there are wild finds.
 func find(kind: String, center: Vector2, radius: float) -> Array[Vector2]:
 	var out: Array[Vector2] = []
 	if fader == null:
@@ -399,19 +439,22 @@ func find(kind: String, center: Vector2, radius: float) -> Array[Vector2]:
 	return out
 
 
-## A gatherer picked the mushroom at `pos`: it shrinks away, and a new one
-## comes up in its place MUSHROOM_REGROW (game) seconds later.
-func pick_mushroom(pos: Vector2) -> void:
+## A gatherer picked the mushroom (herb, stone) at `pos`: it shrinks away, and
+## a new one comes up in its place REGROW (game) seconds later - no new stone.
+const REGROW := {"mushroom": MUSHROOM_REGROW, "herb": HERB_REGROW}
+func pick_mushroom(pos: Vector2, kind := "mushroom") -> void:
 	if fader == null:
 		return
 	for it: Array in fader.scan(self, Rect2(pos - Vector2(0.2, 0.2), Vector2(0.4, 0.4))):
 		var mm: MultiMesh = it[0]
-		if mm.get_meta("kind", "") != "mushroom" or (it[2] as Vector2).distance_to(pos) > 0.05:
+		if mm.get_meta("kind", "") != kind or (it[2] as Vector2).distance_to(pos) > 0.05:
 			continue
 		var i: int = it[1]
 		var xf := mm.get_instance_transform(i)
 		fader.fade(mm, i, 0.0, InstanceFader.SINK)
-		get_tree().create_timer(MUSHROOM_REGROW, false).timeout.connect(func() -> void:
+		if not REGROW.has(kind):
+			return
+		get_tree().create_timer(REGROW[kind], false).timeout.connect(func() -> void:
 			fader.restore(mm, i, xf))
 		return
 
@@ -506,7 +549,7 @@ static func _leaf_key(p: Vector2) -> Vector2i:
 ## Hides (zero scale) every MultiMesh instance under `root` whose position
 ## lies in `area` and satisfies `drop(Vector2)`; MultiMeshes whose bounds miss
 ## the area are skipped. Returns how many were hidden.
-static func hide_instances(root: Node, area: Rect2, drop: Callable) -> int:
+static func hide_instances(root: Node, area: Rect2, drop: Callable, below := INF) -> int:
 	var n := 0
 	var flat := Basis.from_scale(Vector3.ZERO)
 	for node in root.find_children("*", "MultiMeshInstance3D", true, false):
@@ -520,7 +563,7 @@ static func hide_instances(root: Node, area: Rect2, drop: Callable) -> int:
 		for i in mm.instance_count:
 			var xf := mm.get_instance_transform(i)
 			var p := Vector2(xf.origin.x, xf.origin.z)
-			if area.has_point(p) and xf.basis != flat and drop.call(p):
+			if area.has_point(p) and xf.basis != flat and drop.call(p) and (below == INF or InstanceFader.height_of(mm, i) < below):
 				mm.set_instance_transform(i, Transform3D(flat, xf.origin))
 				n += 1
 	return n
@@ -657,6 +700,7 @@ static func _mmi(mesh: Mesh, xforms: Array, colors: Array, customs: Array = []) 
 
 
 static var _lo_mat: ShaderMaterial
+static var _loose_mat: ShaderMaterial
 
 
 static func _lo_material() -> ShaderMaterial:
@@ -1046,6 +1090,9 @@ func _scatter_row(zi: int) -> void:
 	var highland := s.map_type == LandSettings.MapType.ROCKY_HIGHLANDS
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(Vector2i(s.world_seed, zi))
+	# (Their own dice: everything else stands where it stood without them.)
+	var more := RandomNumberGenerator.new()
+	more.seed = hash(Vector3i(s.world_seed, zi, 7))
 	var out := {}
 	# Roads: nothing on the slim track itself; big trees stand well back (their
 	# crowns would hide it from the camera), slim trees and bushes line it.
@@ -1128,6 +1175,8 @@ func _scatter_row(zi: int) -> void:
 			elif pick < 0.60 * thick:
 				_add(out, _pick(ROCKS_SMALL, rng), yaw, pos, SCALE_ROCK_SMALL * sc * rng.randf_range(0.7, 1.7))
 				continue
+		if more.randf() < _mushrooms_at(b, _overlay.sample_biome2(p), slope) * MORE_MUSHROOMS:
+			_add_mushrooms(out, pos, more)
 		if b.a > 0.4:
 			# Rock outcrop / river bank pebbles.
 			if gen.water_at(p) > -INF:
@@ -1156,6 +1205,8 @@ func _scatter_row(zi: int) -> void:
 				_add(out, _pick(BUSHES, rng), yaw, pos, SCALE_BUSH * sc * rng.randf_range(0.7, 1.1))
 			elif roll < 0.18:
 				_add_mushrooms(out, pos, rng)
+			elif s.wild_finds and roll < 0.2:
+				_add_herbs(out, pos, rng)
 		elif _overlay.sample_biome2(p).r > 0.35 and slope < 1.2:
 			# Lush forest: a looser broadleaf canopy over thick undergrowth.
 			if roll < (0.09 if highland else 0.14):
@@ -1165,6 +1216,8 @@ func _scatter_row(zi: int) -> void:
 				_add(out, _pick(BUSHES, rng), yaw, pos, SCALE_BUSH * sc * rng.randf_range(0.9, 1.5))
 			elif roll < 0.55:
 				_add_mushrooms(out, pos, rng)
+			elif s.wild_finds and roll < 0.6:
+				_add_herbs(out, pos, rng)
 		elif b.r > 0.35 and slope < 1.2:
 			# Woodland: big crowns with slim trees in between, a little undergrowth.
 			if roll < (0.20 if highland else 0.24) * b.r:
@@ -1188,6 +1241,8 @@ func _scatter_row(zi: int) -> void:
 				_add(out, LOG_GEN, yaw, pos - Vector3(0, 0.05, 0), sc * rng.randf_range(1.0, 1.8))
 			elif roll < 0.49:
 				_add_mushrooms(out, pos, rng)
+			elif s.wild_finds and roll < 0.58:
+				_add_herbs(out, pos, rng)
 		elif b.g < 0.2 and roll > 0.996 and _overlay.sample_biome2(p).b < 0.3:
 			# Small groups of stones in the meadows.
 			for j in rng.randi_range(2, 4):
@@ -1205,6 +1260,8 @@ func _scatter_row(zi: int) -> void:
 		elif b.g < 0.2 and slope < 0.8 and roll < 0.075:
 			# The odd cluster of field mushrooms in the meadow grass.
 			_add_mushrooms(out, pos, rng)
+		elif s.wild_finds and b.g < 0.2 and slope < 0.8 and roll < 0.15:
+			_add_herbs(out, pos, rng)
 	_rows[zi] = _in_view(out, _origin.y + zi * _step)
 
 
@@ -1265,6 +1322,22 @@ func clear_open(at: Vector2) -> void:
 	clear_where(area, _on_open, at)
 
 
+## The share of sample points that get mushrooms on such ground (the rolls
+## in _scatter_row).
+static func _mushrooms_at(b: Color, b2: Color, slope: float) -> float:
+	if b.a > 0.4:
+		return 0.0
+	if b2.g > 0.35:
+		return 0.03
+	if b2.r > 0.35 and slope < 1.2:
+		return 0.05
+	if b.r > 0.35 and slope < 1.2:
+		return 0.04
+	if b.r > 0.12 and slope < 1.0:
+		return 0.04
+	return 0.02 if b.g < 0.2 and slope < 0.8 else 0.0
+
+
 ## One to three mushrooms close together on the forest floor around `pos`.
 func _add_mushrooms(out: Dictionary, pos: Vector3, rng: RandomNumberGenerator) -> void:
 	for j in rng.randi_range(1, 3):
@@ -1273,13 +1346,63 @@ func _add_mushrooms(out: Dictionary, pos: Vector3, rng: RandomNumberGenerator) -
 			_add(out, MUSHROOM, Basis(), Vector3(p.x, _gen.surface_at(p) - 0.02, p.y), 1.0)
 
 
+## Two to four herbs of one kind in a loose patch around `pos`. (The kind goes
+## by the place, not by `rng`: that would shift everything scattered after it.)
+func _add_herbs(out: Dictionary, pos: Vector3, rng: RandomNumberGenerator) -> void:
+	var kind: String = HERB_KINDS[mini(int(_keep_hash(pos) * HERB_KINDS.size()), HERB_KINDS.size() - 1)]
+	for j in rng.randi_range(2, 4):
+		var p := Vector2(pos.x, pos.z) + Vector2(rng.randf_range(-0.8, 0.8), rng.randf_range(-0.8, 0.8))
+		if _gen.surface_at(p) > _gen.settings.water_level + 0.05 and not _gen.is_water(p) and not _gen.on_deck(p):
+			var at := Vector3(p.x, _gen.surface_at(p) - 0.02, p.y)
+			_add(out, HERB + kind + ("_1" if _keep_hash(at) < 0.6 else "_2"), Basis(), at, 1.0)
+
+
 ## The mushroom billboard: the sprite on a camera-facing quad standing on
 ## its base, one world texel per pixel. Unshaded (lit facing the camera it
 ## would go dark against the sun), tinted like the loose goods instead (set_night).
 static func mushroom_mesh() -> Mesh:
-	if _mesh_cache.has(MUSHROOM):
-		return _mesh_cache[MUSHROOM]
-	var tex: Texture2D = load(MUSHROOM_TEXTURE)
+	return _sprite_mesh(MUSHROOM, MUSHROOM_TEXTURE)
+
+
+## `which`: a kind and its size, "sage_1".
+static func herb_mesh(which: String) -> Mesh:
+	return _sprite_mesh(HERB + which, HERB_TEXTURE % which)
+
+
+## Loose stones where the small rocks `xforms` would lie: at half of the
+## places, up to three together (those off dry ground are left out), so there
+## are about as many, but in groups.
+func _lay_stones(out: Dictionary, xforms: Array) -> void:
+	for xf: Transform3D in xforms:
+		var h := _keep_hash(xf.origin)
+		if h > 0.5:
+			continue
+		for i in 3:
+			var p := Vector2(xf.origin.x, xf.origin.z)
+			if i > 0:
+				p += Vector2.from_angle(h * 26.0 + i * 2.3) * (0.7 + 0.12 * i)
+				if _gen.is_water(p) or _gen.on_deck(p) or _gen.surface_at(p) < _gen.settings.water_level + 0.05:
+					continue
+			var k := lerpf(0.82, 1.0, _keep_hash(Vector3(p.x, 0.0, p.y)))
+			var lies := Basis(Vector3.UP, h * 50.0 + i * 1.9).scaled_local(Vector3(k, k * 1.15, k))
+			out.get_or_add(STONE + str((int(h * 600.0) + i) % STONE_KINDS), []).append(
+				Transform3D(lies, Vector3(p.x, _gen.surface_at(p) - STONE_SUNK, p.y)))
+			stones.append(p)
+
+
+static func _stone_material() -> ShaderMaterial:
+	if _loose_mat == null:
+		_loose_mat = ShaderMaterial.new()
+		_loose_mat.shader = STONE_SHADER
+		_loose_mat.set_shader_parameter("fbm_tex", FbmTexture.texture())
+		_loose_mat.set_shader_parameter("sunk", STONE_SUNK)
+	return _loose_mat
+
+
+static func _sprite_mesh(key: String, texture: String) -> Mesh:
+	if _mesh_cache.has(key):
+		return _mesh_cache[key]
+	var tex: Texture2D = load(texture)
 	var size := Vector2(tex.get_width(), tex.get_height()) * CameraController.SPRITE_PIXEL
 	var q := QuadMesh.new()
 	q.size = size
@@ -1294,17 +1417,22 @@ static func mushroom_mesh() -> Mesh:
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.albedo_color = Storage.DAY_TINT
 	q.material = m
-	_mesh_cache[MUSHROOM] = q
+	_mesh_cache[key] = q
 	return q
 
 
 ## The mushrooms' tint: Storage's day tint, dimmed blue at night
 ## (`night` 0..1, set by Main every frame).
 static func set_night(night: float) -> void:
-	var m := (mushroom_mesh() as QuadMesh).material as StandardMaterial3D
 	var t := Storage.DAY_TINT.lerp(Storage.NIGHT_TINT, night)
-	if not t.is_equal_approx(m.albedo_color):
-		m.albedo_color = t
+	var meshes: Array[Mesh] = [mushroom_mesh()]
+	for kind in HERB_KINDS:
+		meshes.append(herb_mesh(kind + "_1"))
+		meshes.append(herb_mesh(kind + "_2"))
+	for mesh in meshes:
+		var m := (mesh as QuadMesh).material as StandardMaterial3D
+		if not t.is_equal_approx(m.albedo_color):
+			m.albedo_color = t
 
 
 static func _pick(list: Array, rng: RandomNumberGenerator) -> String:

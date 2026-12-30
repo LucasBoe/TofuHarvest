@@ -26,6 +26,15 @@ var radius := 0.0
 ## 3rd) and out on top; no ropes.
 var title := "huge rock"
 var inside := false
+## A ladder up a lookout (StoneTowers, Lookouts): no ropes either, and no
+## soldier goes up while somebody else is on it (`taken`).
+var ladder := false
+var taken := false
+## Its way up while it stood (its ways go when it breaks).
+var last_way := PackedVector3Array()
+## Who else is up on one or on its ladder: the lord or a villager -> its foot on
+## the map (Lookouts). Beasts on the ground don't get at them.
+static var aloft := {}
 
 var _tris: TriangleMesh
 
@@ -42,6 +51,24 @@ func setup(gen: LandGenerator, p_cell: int, shape: PackedVector2Array, p_node: M
 	_tris = node.mesh.generate_triangle_mesh()
 	for top in _tops(gen):
 		ways.append(_way(gen, top))
+
+
+static func length(way: PackedVector3Array) -> float:
+	var out := 0.0
+	for k in way.size() - 1:
+		out += way[k].distance_to(way[k + 1])
+	return out
+
+
+## The point `d` metres along `way`.
+static func along(way: PackedVector3Array, d: float) -> Vector3:
+	var left := maxf(d, 0.0)
+	for k in way.size() - 1:
+		var part := way[k].distance_to(way[k + 1])
+		if left < part:
+			return way[k].lerp(way[k + 1], left / part)
+		left -= part
+	return way[way.size() - 1]
 
 
 ## Where a ray from `origin` along `dir` (world) meets it: how far off (INF: not).

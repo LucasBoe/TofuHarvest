@@ -7,6 +7,8 @@ extends Node
 
 const ROCK := preload("res://scripts/core/land/huge_rock.gd")
 const KIND := "stone_tower"
+## The lookout: a ladder up the outside, room for one (Lookouts).
+const LADDER := "lookout"
 ## How often it looks for towers finished, broken or gone (s).
 const EVERY := 0.5
 
@@ -30,9 +32,10 @@ func _process(delta: float) -> void:
 	for t in map.settlements:
 		var sites := t.construction.sites() if t.construction else []
 		for b in t.buildings():
-			if b.def_id == KIND and is_instance_valid(b.node) and not sites.has(b):
+			if b.def_id in [KIND, LADDER] and is_instance_valid(b.node) and not sites.has(b):
 				standing[b] = true
-				b.unbreakable = true # (the user, 2026-12-21: no Badgehorn harms it)
+				if b.def_id == KIND:
+					b.unbreakable = true # (the user, 2026-12-21: no Badgehorn harms it)
 	for b: PlacedBuilding in _climbs.keys():
 		if not standing.has(b):
 			_drop(b)
@@ -49,6 +52,20 @@ func _process(delta: float) -> void:
 			c.ways.assign(_ways[b])
 
 
+## What there is to climb at `b` (null: nothing), whose it is, and the
+## lookouts'.
+func climb_of(b: PlacedBuilding) -> ROCK:
+	return _climbs.get(b)
+
+
+func building_of(c: ROCK) -> PlacedBuilding:
+	return _climbs.find_key(c)
+
+
+func ladders() -> Array:
+	return _climbs.values().filter(func(c: ROCK) -> bool: return c.ladder)
+
+
 func _add(b: PlacedBuilding) -> void:
 	var mi := b.node as MeshInstance3D
 	var mesh: Mesh = mi.mesh if mi else null
@@ -57,8 +74,9 @@ func _add(b: PlacedBuilding) -> void:
 	var door: Vector3 = mesh.get_meta("door", Vector3(0, 0, 0.5)) if mesh else Vector3(0, 0, 0.5)
 	var stands: PackedVector2Array = mesh.get_meta("stands", PackedVector2Array([Vector2(-0.2, 0.1), Vector2(0.2, 0.1)])) if mesh else PackedVector2Array()
 	var c := ROCK.new()
-	c.title = "stone tower"
-	c.inside = true
+	c.ladder = b.def_id == LADDER
+	c.title = "lookout" if c.ladder else "stone tower"
+	c.inside = not c.ladder
 	c.cell = b.cell_id
 	c.pos = Vector2(xf.origin.x, xf.origin.z)
 	c.footprint = b.footprint
@@ -66,6 +84,13 @@ func _add(b: PlacedBuilding) -> void:
 		c.radius = maxf(c.radius, p.distance_to(c.pos))
 	c.radius += 0.9
 	var gen := map.generator
+	if c.ladder:
+		var up: PackedVector3Array = xf * (mesh.get_meta("ladder", PackedVector3Array([Vector3(0, 0, 0.9), Vector3(0, 3.1, 0)])) as PackedVector3Array)
+		up[0].y = gen.surface_at(Vector2(up[0].x, up[0].z))
+		deck = (mesh.get_aabb().end.y if mesh else 3.5) - 0.7
+		c.ways.append(up)
+		c.last_way = up
+		stands.clear()
 	for s in stands:
 		var foot := xf * (door + Vector3(0, 0, 0.15))
 		foot.y = gen.surface_at(Vector2(foot.x, foot.z))

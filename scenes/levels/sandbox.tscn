@@ -8,6 +8,8 @@
 script = ExtResource("3_settings")
 town_people = 6
 town_crowded = true
+river_width = 1.4
+wild_finds = true
 
 [node name="Sandbox" instance=ExtResource("1_chapter")]
 script = ExtResource("2_sandbox")
