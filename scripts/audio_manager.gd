@@ -335,7 +335,7 @@ func clang(pos: Vector2) -> void:
 	_clang_n += 1
 	var p := _clangs[_clang_n % _clangs.size()]
 	p.global_position = Vector3(pos.x, map.generator.surface_at(pos) + 0.5, pos.y)
-	p.pitch_scale = randf_range(0.95, 1.06) if _clang_own > 0 else randf_range(1.5, 1.75)
+	p.pitch_scale = randf_range(0.9, 1.1) if _clang_own > 0 else randf_range(1.5, 1.75)
 	p.volume_db = CLANG_DB + randf_range(-1.5, 1.0)
 	p.play()
 	if _clang_own > 0:
