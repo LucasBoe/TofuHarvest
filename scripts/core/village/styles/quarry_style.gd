@@ -1,29 +1,25 @@
 @tool
 class_name QuarryStyle
 extends BuildingStyle
-## Quarry: the mason's (Buildings.CRAFTS) - a turfed hump of rock, taller than
-## a man, cut back in high pale benches; its floor white with stone dust, shear
-## legs with a block on the rope, squared blocks stacked in the yard and a
-## little reed-roofed shelter beside the rock. The stone comes out of here.
-## Never on swamp (Buildings.PLACEABLE).
+## Quarry: the mason's (Buildings.CRAFTS) - a broad round pit cut down into the
+## pale rock in rings (the terrain is cut away there, as for the digpit), its
+## rim white with stone dust, shear legs with a block on the rope, squared
+## blocks stacked beside it and a little reed-roofed shelter. The stone comes
+## out of here. Never on swamp (Buildings.PLACEABLE).
 
-@export_group("Yard")
-@export_range(0.8, 2.0, 0.01) var width := 1.7
-@export_range(0.6, 1.6, 0.01) var depth := 1.45
-@export_group("Rock")
-## The rock's share of the yard's width and depth (at the back left), and
-## its height.
-@export_range(0.4, 0.9, 0.01) var rock_width := 0.7
-@export_range(0.3, 0.8, 0.01) var rock_depth := 0.58
-@export_range(0.3, 1.2, 0.01) var rock_height := 0.95
-## Steps cut into its front, each a step lower toward the yard.
-@export_range(1, 5) var steps := 3
-## The weathered rock; its fresh cuts (the step tops, the blocks) stay lighter.
-@export var rock_tint := Color(0.6, 0.6, 0.58)
+## The yard, square.
+@export_range(1.6, 3.2, 0.01) var width := 2.6
+@export_group("Pit")
+@export_range(0.6, 1.5, 0.01) var radius := 1.16
+@export_range(0.3, 1.2, 0.01) var depth := 0.56
+## Rings down to the floor, each a ledge this wide.
+@export_range(1, 4) var rings := 3
+@export_range(0.1, 0.5, 0.01) var ledge := 0.29
+@export_range(12, 40) var sides := 24
 @export_group("Blocks")
 ## Cut blocks stacked in the yard (a pyramid, the bottom row three long).
 @export_range(0, 6) var stacked_blocks := 6
-## Shear legs at the left end of the steps, a block hanging on their rope.
+## Shear legs over the pit's edge, a block hanging on their rope.
 @export var shear_legs := true
 @export_group("Shelter")
 @export_range(0.25, 0.6, 0.01) var shelter_width := 0.36

@@ -14,3 +14,6 @@ the top edge.
 |---|---|---|
 | stone_rough.png | 1 | stone carried from the quarry's face to the banker |
 | stone_banker.png | 4 | on the banker: rough, two sides squared, all but done, the block (as icon_stone.png) |
+
+The loose stones the gatherers pick up are `sprites/stone_1.png` to `stone_3.png`
+(same rules: one stage, no outline, the four colours of icon_stone.png).

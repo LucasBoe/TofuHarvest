@@ -304,7 +304,8 @@ void fragment() {
 		}
 	}
 	// Contact darkening at the foot of walls and posts (near model y = 0).
-	float foot = smoothstep(0.0, 0.22, model_y);
+	// (Not down in the quarry's pit: its rock lies open to the sky.)
+	float foot = mat == 23 && model_y < 0.0 ? 1.0 : smoothstep(0.0, 0.22, model_y);
 	if (mat != 18 && mat != 24) {
 		col *= mix(foot_shade, 1.0, foot);
 	}

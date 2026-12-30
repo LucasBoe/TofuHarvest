@@ -49,11 +49,17 @@ const HIGHLAND_ROCKS := preload("res://scripts/core/land/highland_rocks.gd")
 const MUSHROOM := "sprite://mushroom"
 const MUSHROOM_TEXTURE := "res://sprites/mushroom.png"
 const MUSHROOM_REGROW := 240.0
-## Herbs (LandSettings.wild_finds), likewise; loose stones are the small
-## rocks, and those don't come back.
+## Herbs (LandSettings.wild_finds), likewise. (Loose stones don't come back.)
 const HERB := "sprite://herb"
 const HERB_TEXTURE := "res://sprites/herb.png"
 const HERB_REGROW := 300.0
+## Loose stones to gather (LandSettings.wild_finds): there the small rocks lie
+## as round fieldstones instead, as big as a stone good and in its colours,
+## outlined like it, the grass low round them (STONE_BARE, m: Grass.stones).
+const STONE := "sprite://stone_"
+const STONE_TEXTURE := "res://sprites/stone_%s.png"
+const STONE_KINDS := 3
+const STONE_BARE := 1.0
 
 ## Model scale relative to cell_size / 6 (models are authored ~1 unit per tile).
 const SCALE_TREE_LARGE := 0.6
@@ -72,6 +78,8 @@ var blocked_cells: Dictionary = {}
 var clear_spots: Array = []
 ## Ground kept open to the eye (Village.open_spots).
 var open_spots: Array[Vector4] = []
+## Where the loose stones lay when the map was built (STONE).
+var stones := PackedVector2Array()
 ## Animates the props construction clears (set by Land).
 var fader: InstanceFader
 ## Where felled trees go on (set by Land).
@@ -165,6 +173,7 @@ func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
 	# heavy trees are chunked for LOD.
 	var chunks: Dictionary = {}
 	var cheap: Dictionary = {}
+	stones.clear()
 	var fir_d := INF
 	var fir := []
 	for row: Dictionary in _rows:
@@ -184,6 +193,9 @@ func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
 					elif TREES_LARGE.has(path) and d < 1.0:
 						var key0 := Vector2i(floori(sxf.origin.x / CHUNK), floori(sxf.origin.z / CHUNK))
 						chunks.get_or_add(key0, {}).get_or_add(path, []).append(sxf)
+				continue
+			if s.wild_finds and ROCKS_SMALL.has(path):
+				_lay_stones(cheap, xforms)
 				continue
 			if not (TREES_LARGE.has(path) or TREES_SLIM.has(path)):
 				cheap.get_or_add(path, []).append_array(xforms)
@@ -242,10 +254,15 @@ func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
 			he.name = "Herbs"
 			add_child(he)
 			continue
+		if path.begins_with(STONE):
+			var lie := _mmi(stone_mesh(int(path.trim_prefix(STONE))), cheap[path], [])
+			lie.multimesh.set_meta("kind", "stone")
+			lie.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			lie.name = "Stones_" + path.trim_prefix(STONE)
+			add_child(lie)
+			continue
 		var mmi := _mmi(model_mesh(path), cheap[path], [])
 		mmi.name = path.get_file().get_basename()
-		if s.wild_finds and ROCKS_SMALL.has(path):
-			mmi.multimesh.set_meta("kind", "stone")
 		add_child(mmi)
 	for key: Vector2i in chunks:
 		_build_chunk(key, chunks[key])
@@ -1318,10 +1335,37 @@ static func herb_mesh() -> Mesh:
 	return _sprite_mesh(HERB, HERB_TEXTURE)
 
 
-static func _sprite_mesh(key: String, texture: String) -> Mesh:
+## Loose stones where the small rocks `xforms` would lie: at half of the
+## places, up to three together (those off dry ground are left out), so there
+## are about as many, but in groups.
+func _lay_stones(out: Dictionary, xforms: Array) -> void:
+	for xf: Transform3D in xforms:
+		var h := _keep_hash(xf.origin)
+		if h > 0.5:
+			continue
+		for i in 3:
+			var p := Vector2(xf.origin.x, xf.origin.z)
+			if i > 0:
+				p += Vector2.from_angle(h * 26.0 + i * 2.3) * (0.7 + 0.12 * i)
+				if _gen.is_water(p) or _gen.on_deck(p) or _gen.surface_at(p) < _gen.settings.water_level + 0.05:
+					continue
+			_add(out, STONE + str(1 + (int(h * 600.0) + i) % STONE_KINDS), Basis(), Vector3(p.x, _gen.surface_at(p) - 0.05, p.y), 1.0)
+			stones.append(p)
+
+
+## Loose stone `kind` (1 .. STONE_KINDS).
+static func stone_mesh(kind: int) -> Mesh:
+	return _sprite_mesh(STONE + str(kind), STONE_TEXTURE % kind, true)
+
+
+static func _sprite_mesh(key: String, texture: String, outline := false) -> Mesh:
 	if _mesh_cache.has(key):
 		return _mesh_cache[key]
 	var tex: Texture2D = load(texture)
+	if outline:
+		var img := tex.get_image()
+		img.convert(Image.FORMAT_RGBA8)
+		tex = ImageTexture.create_from_image(Storage.outlined(img))
 	var size := Vector2(tex.get_width(), tex.get_height()) * CameraController.SPRITE_PIXEL
 	var q := QuadMesh.new()
 	q.size = size
@@ -1344,7 +1388,7 @@ static func _sprite_mesh(key: String, texture: String) -> Mesh:
 ## (`night` 0..1, set by Main every frame).
 static func set_night(night: float) -> void:
 	var t := Storage.DAY_TINT.lerp(Storage.NIGHT_TINT, night)
-	for mesh: Mesh in [mushroom_mesh(), herb_mesh()]:
+	for mesh: Mesh in [mushroom_mesh(), herb_mesh(), stone_mesh(1), stone_mesh(2), stone_mesh(3)]:
 		var m := (mesh as QuadMesh).material as StandardMaterial3D
 		if not t.is_equal_approx(m.albedo_color):
 			m.albedo_color = t

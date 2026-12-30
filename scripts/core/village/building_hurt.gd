@@ -33,8 +33,10 @@ static var _made := {}
 ## whole mesh is `whole`, at `stage` (1 damaged, 2 badly), struck from `from`
 ## (its own direction, x/z). [] if it is none of BuildingGen's.
 static func meshes(whole: Mesh, def_id: String, stage: int, from: Vector2) -> Array:
-	var pit := def_id == "digpit" # (its walls fitted to the ground: they stay)
-	var key: String = "digpit" if pit else whole.get_meta("gen_key", "")
+	var pit := Village.PITS.has(def_id) # (its walls fitted to the ground: they stay)
+	if def_id == "quarry" and whole.has_meta("rim"): # (what stands round it breaks, too)
+		return _quarry(whole.get_meta("rim"), stage, from)
+	var key: String = def_id if pit else whole.get_meta("gen_key", "")
 	if key == "":
 		return []
 	var side := 0
@@ -48,6 +50,17 @@ static func meshes(whole: Mesh, def_id: String, stage: int, from: Vector2) -> Ar
 		_made[id] = [b.commit(G.material()), b.commit(G.material(), true)]
 	var out: Array = _made[id]
 	return [whole, out[1]] if pit else out
+
+
+## The quarry's, fitted to its own ground: not kept (one per quarry).
+static func _quarry(rim: PackedFloat32Array, stage: int, from: Vector2) -> Array:
+	var side := 0
+	for i in SIDES.size():
+		if SIDES[i].dot(from) > SIDES[side].dot(from):
+			side = i
+	var b := G.pit_drawn(rim, "quarry")
+	_break(b, stage, SIDES[side], hash("quarry:%d:%d" % [stage, side]), "quarry")
+	return [b.commit(G.material()), b.commit(G.material(), true)]
 
 
 static func _break(b: G._B, stage: int, side: Vector2, seed_: int, kind: String) -> void:

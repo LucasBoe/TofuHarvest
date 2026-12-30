@@ -2544,8 +2544,8 @@ func _build_cell(id: int, rng: RandomNumberGenerator, placed: Array, sc: float,
 		var roof := Buildings.roof_material(b)
 		if roof and Buildings.ROOF_SURFACE.has(def.mesh):
 			_last_node.set_surface_override_material(Buildings.ROOF_SURFACE[def.mesh], roof)
-		if b == "digpit":
-			_fit_pit(_last_node)
+		if PITS.has(b):
+			_fit_pit(_last_node, b)
 		_solid.append(_shape(mesh_path, p as Vector2, _last_node.basis.get_scale().x, _last_node.rotation.y, 0.0))
 		_add_attached(mesh_path, _last_node)
 		decorate.append([b, p, mesh_path, _last_node])
@@ -3461,12 +3461,18 @@ static func _inside(area: PackedVector2Array, poly: PackedVector2Array) -> bool:
 	return true
 
 
-## The digpit is a real hole: its walls follow the ground around the rim, and
+## Buildings that are a real hole in the ground.
+const PITS := ["digpit", "quarry"]
+## The terrain shader's array of holes (terrain.gdshader, outline_occluder).
+const MAX_HOLES := 24
+
+
+## A pit (`id`, PITS) is a real hole: its walls follow the ground around the rim, and
 ## the terrain is cut away above it (`holes`, passed to the terrain shader).
-func _fit_pit(node: MeshInstance3D) -> void:
+func _fit_pit(node: MeshInstance3D, id: String) -> void:
 	var t := node.transform
 	var sc := t.basis.get_scale().x
-	var st: Resource = BuildingGen.style("digpit")
+	var st: Resource = BuildingGen.style(id)
 	var n: int = st.sides
 	var r: float = st.radius
 	var rim := PackedFloat32Array()
@@ -3474,14 +3480,15 @@ func _fit_pit(node: MeshInstance3D) -> void:
 		var a := TAU * i / n
 		var w := t * (Vector3(cos(a), 0, sin(a)) * r)
 		rim.append((gen.surface_at(Vector2(w.x, w.z)) - t.origin.y) / sc)
-	node.mesh = BuildingGen.pit_mesh(rim)
-	holes.append(Vector3(t.origin.x, t.origin.z, r * sc - 0.03))
+	node.mesh = BuildingGen.pit_mesh(rim, id)
+	# (Inside the walls all the way between their corners.)
+	holes.append(Vector3(t.origin.x, t.origin.z, r * sc * cos(PI / n) - (0.02 if id == "digpit" else 0.07)))
 
 
 ## Holes for the terrain shader's fixed array (unused ones zero).
 func terrain_holes() -> PackedVector3Array:
 	var out := holes.duplicate()
-	out.resize(12)
+	out.resize(MAX_HOLES)
 	return out
 
 
@@ -4851,8 +4858,8 @@ func finish_site(wb: PlacedBuilding) -> void:
 	var node := wb.node as MeshInstance3D
 	var path: String = node.get_meta("site_path", "")
 	_site_shapes.erase(wb.footprint)
-	if wb.def_id == "digpit":
-		_fit_pit(node)
+	if PITS.has(wb.def_id):
+		_fit_pit(node, wb.def_id)
 	_solid.append(wb.footprint)
 	_add_attached(path, node)
 	_contact_shadow(node)
@@ -4972,7 +4979,7 @@ func remove_building(wb: PlacedBuilding) -> void:
 				(d[0] as Node).queue_free()
 			_solid.erase(d[1])
 			deco_footprints.erase(d[1])
-		if wb.def_id == "digpit":
+		if PITS.has(wb.def_id):
 			var at := wb.node.position
 			for i in range(holes.size() - 1, -1, -1):
 				if Vector2(holes[i].x, holes[i].y).distance_to(Vector2(at.x, at.z)) < 0.05:

@@ -3290,27 +3290,28 @@ func _task_of(w: Worker, cam: Basis) -> Array:
 		else:
 			kind = "axe"
 			hit = _trunk_at(who.prop, kind, cam)
-	elif who.state == St.GATHER and who.job == Job.DIGGER and b != null and is_instance_valid(b.node) and (b.node as MeshInstance3D).mesh.has_meta("pit"):
-		# (Down in the pit, on its floor.)
+	elif who.state == St.GATHER and who.job in [Job.DIGGER, Job.MASON] and b != null and is_instance_valid(b.node) and (b.node as MeshInstance3D).mesh.has_meta("pit"):
+		# (Down in the pit: on its floor, the mason at the bed of stone there.)
 		var pit: Dictionary = (b.node as MeshInstance3D).mesh.get_meta("pit")
 		var xf := b.node.global_transform
 		if others.any(func(o: Worker) -> bool: return o.craft_kind == "spade" and o.craft_spot.get("side", 0.0) == side):
 			side = -side
 		hit = xf * (pit.floor as Vector3)
-		var spot := CraftSteps.at_work(hit, "spade", side, hit.y, func(_at: Vector3) -> float: return 0.0, cam, -1.5)
+		var spot := {}
+		if who.job == Job.MASON:
+			var bed := _yard_at(b, "cut0")
+			var end := _yard_at(b, "cut1")
+			if end.distance_to(w.sprite.position) < bed.distance_to(w.sprite.position):
+				bed = end
+			spot = CraftSteps.at_work(bed, "pickaxe", side, hit.y, func(_at: Vector3) -> float: return 0.0, cam, 0.0)
+		else:
+			spot = CraftSteps.at_work(hit, "spade", side, hit.y, func(_at: Vector3) -> float: return 0.0, cam, -1.5)
 		var via: Array[Vector3] = []
 		for q: Vector3 in pit.via:
 			via.append(xf * q)
 		spot["via"] = via
 		spot["bank"] = xf * (pit.bank as Vector3)
 		return ["pit", spot]
-	elif who.state == St.GATHER and who.job == Job.MASON and b != null:
-		kind = "pickaxe"
-		hit = _yard_at(b, "cut0")
-		var other := _yard_at(b, "cut1")
-		if other.is_finite() and other.distance_to(w.sprite.position) < hit.distance_to(w.sprite.position):
-			hit = other
-		bite = 0.0
 	elif who.state == St.CRAFT and who.job == Job.SMITH and who.yard == "pickaxe":
 		var left := float(_forge_good(b).work) - float(_forge(b).work)
 		kind = "dip" if left <= CraftSteps.QUENCH else "pickaxe"

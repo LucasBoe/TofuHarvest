@@ -246,6 +246,7 @@ func regenerate() -> void:
 		for box in _props.boulders.boxes_in(f._paths.bounds()):
 			f._paths.refresh(box)
 	_vision.build(generator, _props.tree_spots())
+	_grass.stones = _props.stones
 	_grass.build(generator, overlay, _village)
 	_rebuild_player_paths()
 	if _village.hearth_cell >= 0:
