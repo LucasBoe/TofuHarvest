@@ -9310,12 +9310,13 @@ static func _draw_tool(img: Image, kind: String, hand: Vector2i, tip: Vector2i, 
 	if kind in ["hang", "fhang", "lay", "layb", "bowl", "sort", "heft"]:
 		# (Bare hands, and what is in them.)
 		var at := hand + tip
-		var in_hand: Dictionary = {"herb": [["pp", "hh", "hh"], 0], "onefish": [["f", "f", "w", "f"], 0], "billet": [["ooo", "ll."], 0],
+		var in_hand: Dictionary = {"herb": [["pp", "hh", "hh"], 0], "onefish": [["f", "f", "w", "f"], 0], "billet": [["BBB", "bb."], 0],
 			"block": [["mmm", "mmm"], 0], "bowl": [["l.l", "lll"], 0], "mushroom": [["n"], 0]}
 		var rows: Array = in_hand[extra][0] if in_hand.has(extra) else []
 		for y in rows.size():
 			for x in String(rows[y]).length():
-				var paint: Dictionary = {"p": Color(0.62, 0.44, 0.78), "h": Color(0.42, 0.58, 0.28)}
+				var paint: Dictionary = {"p": Color(0.62, 0.44, 0.78), "h": Color(0.42, 0.58, 0.28),
+					"B": Color("805c44"), "b": Color("5b3d35")} # (billets: as billet_long.png)
 				var c: Color = paint.get(rows[y][x], CraftSteps.PAINT.get(rows[y][x], Color.TRANSPARENT))
 				if c.a > 0.5:
 					px.call(at + Vector2i(x, y), c)
