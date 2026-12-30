@@ -10,7 +10,7 @@ const ICON := "res://sprites/icons/icon_%s.png"
 const ICON_FILE := {"reed": "grain"}
 
 ## Names that Economy.good_name wouldn't put well.
-const NAMES := {"ore": "Bog ore", "battle_axes": "Battle-axes"}
+const NAMES := {"ore": "Bog ore", "battle_axes": "Battle-axes", "rams": "Battering ram", "trebuchets": "Trebuchet"}
 
 
 ## An icon alone.

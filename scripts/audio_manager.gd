@@ -292,6 +292,8 @@ func _on_dug(_pos: Vector2) -> void:
 ## A spearman's work (Spearmen.struck): his hammer as a builder's; a branch
 ## snapped off a tree, a light high crack; a load set down, a dull knock.
 func _on_struck(kind: String, pos: Vector2) -> void:
+	if ENGINE.has(kind) and _engine(kind, pos):
+		return
 	match kind:
 		"hammer":
 			_on_hammer(pos)
@@ -299,11 +301,75 @@ func _on_struck(kind: String, pos: Vector2) -> void:
 			_knock(pos, randf_range(2.1, 2.5), HAMMER_DB - 3.0)
 		"put":
 			_knock(pos, randf_range(0.7, 0.85), HAMMER_DB - 2.0)
-		"ram": # (a battering ram lands: deep, with the wood's crack over it)
+		"ram", "loose": # (a battering ram lands, a trebuchet's arm stops: deep, with the wood's crack over it)
 			_knock(pos, randf_range(0.42, 0.48), HAMMER_DB + 3.0)
 			_knock(pos, randf_range(0.8, 0.95), HAMMER_DB - 2.0)
+		"throw": # (a trebuchet's weight let go: wood creaking)
+			_knock(pos, randf_range(0.6, 0.68), HAMMER_DB)
+		"winch": # (its winch's pawl drops in after a pull)
+			_knock(pos, randf_range(1.15, 1.3), HAMMER_DB - 9.0)
+		"stone", "crash": # (its stone comes down, on the ground or on what stands there)
+			_knock(pos, randf_range(0.3, 0.36), HAMMER_DB + 5.0)
+			_knock(pos, randf_range(0.65, 0.8), HAMMER_DB)
 		"thud": # (its trunk falls to the ground)
 			_knock(pos, randf_range(0.5, 0.58), HAMMER_DB - 1.0)
+
+
+## A trebuchet's own sounds (docs/sounds.md): what is heard -> [file name, dB].
+## Recordings are taken as they are: audio/trebuchet_throw1.wav, ..2.wav (at
+## most ENGINE_OWN, any but the last one again). Without any, the knocks of
+## _on_struck stand in for some, the others are silent.
+const ENGINE := {
+	"roll": ["trebuchet_roll", -10.0],
+	"props": ["trebuchet_set_up", -8.0],
+	"winch": ["trebuchet_winch", -10.0],
+	"load": ["trebuchet_load", -8.0],
+	"throw": ["trebuchet_throw", -5.0],
+	"loose": ["trebuchet_loose", -4.0],
+	"stone": ["trebuchet_land", -3.0],
+	"crash": ["trebuchet_crash", -2.0],
+}
+const ENGINE_OWN := 8
+const ENGINE_POOL := 6
+var _engine_files: Dictionary = {} # (file name -> its recordings)
+var _engine_last: Dictionary = {}
+var _engine_players: Array[AudioStreamPlayer3D] = []
+
+
+## Plays the recording of `kind` at `pos`. False: there is none.
+func _engine(kind: String, pos: Vector2) -> bool:
+	if map == null:
+		return false
+	var file: String = ENGINE[kind][0]
+	if not _engine_files.has(file):
+		var found: Array[AudioStream] = []
+		while found.size() < ENGINE_OWN and ResourceLoader.exists(DIR + "%s%d.wav" % [file, found.size() + 1]):
+			found.append(load(DIR + "%s%d.wav" % [file, found.size() + 1]))
+		_engine_files[file] = found
+	var own: Array[AudioStream] = _engine_files[file]
+	if own.is_empty():
+		return false
+	if _engine_players.is_empty():
+		for i in ENGINE_POOL:
+			var made := AudioStreamPlayer3D.new()
+			made.name = "Engine%d" % i
+			map.add_child(made)
+			register_3d(made)
+			_engine_players.append(made)
+	for p in _engine_players:
+		if p.playing:
+			continue
+		var k := randi() % own.size()
+		if own.size() > 1 and k == int(_engine_last.get(file, -1)):
+			k = (k + 1) % own.size()
+		_engine_last[file] = k
+		p.stream = own[k]
+		p.global_position = Vector3(pos.x, map.generator.surface_at(pos) + 0.5, pos.y)
+		p.pitch_scale = randf_range(0.95, 1.05)
+		p.volume_db = float(ENGINE[kind][1]) + randf_range(-1.0, 1.0)
+		p.play()
+		break
+	return true
 
 
 ## A smith's hammer on the anvil at map position pos (Chapter I's smithy,

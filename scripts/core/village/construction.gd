@@ -1622,6 +1622,13 @@ func hammer_puff(at: Vector2) -> void:
 	_dust_emitter(village, Vector3(at.x, village.gen.surface_at(at) + 0.05, at.y), 0.0, 0.18, 3, 0.3, 1.3)
 
 
+## The dust where something heavy comes down (a trebuchet's stone).
+func thud_puff(at: Vector2) -> void:
+	if village == null or village.gen == null:
+		return
+	_dust_emitter(village, Vector3(at.x, village.gen.surface_at(at) + 0.05, at.y), 0.9, 0.25, 9, 0.5, 1.6)
+
+
 ## A one-shot burst of dust under `parent` at `at` (world) that frees
 ## itself: puffs rise from a ring of radius r0..r1 around it, `size` scales
 ## them.

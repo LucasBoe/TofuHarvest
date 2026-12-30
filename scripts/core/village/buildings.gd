@@ -153,6 +153,8 @@ const BUILT_BY := {
 const UPGRADES := {
 	"hut": {"name": "Town House", "to": "town_house", "cost": {"stone": 8, "wood": 6, "mud": 2}},
 	"forge": {"name": "Weapon Smithy", "mesh": "forge/1", "cost": {"wood": 8, "mud": 8}},
+	# "so it can also make Trebuchets / Catapults" (the user, 2026-12-30).
+	"carpenter": {"name": "Weapon Workshop", "mesh": "carpenter/1", "cost": {"wood": 12, "mud": 6}},
 	# Plain wood, so it never comes too late (the user, 2026-12-29).
 	"woodcamp": {"name": "Sawing Woodcamp", "mesh": "woodcamp/1", "cost": {"wood": 8}},
 }

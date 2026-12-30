@@ -170,10 +170,11 @@ const LOG_DRIVE := preload("res://scripts/core/village/log_drive.gd")
 var logs: LOG_DRIVE
 ## Woodcamps can be upgraded to saw their logs (saw_camp); a level may hold it back.
 var sawing := true
-## Lays a finished battering ram down: (by the workshop: Vector2) -> void
-## (Chapter1; unset: none are made).
+## Lays a finished battering ram down, or stands a trebuchet there: (by the
+## workshop, place, way: Vector2, good: String) -> void (Chapter1; unset: none
+## are made).
 var ram_out := Callable()
-## Open ground to make one on by the workshop at a map point: [place, the way
+## Open ground to make one on (map point by the workshop, good): [place, the way
 ## its head points].
 var ram_room := Callable()
 
@@ -693,12 +694,19 @@ const BENCH := {
 	# (A battering ram, Rams: one, laid down by the workshop - then back to
 	# what they made before. Never in store.)
 	"rams": {"wood": 8, "work": 40.0, "one": "a battering ram", "single": true},
+	# (A trebuchet, Trebuchets: likewise, but only in a weapon workshop. Of
+	# planks and iron, the user, 2026-12-30.)
+	"trebuchets": {"planks": 16, "ore": 4, "work": 330.0, "one": "a trebuchet", "single": true, "upgraded": true},
 }
 ## With no other carpenter free to build, the one making arms builds in
 ## between: after each bow or shield up to so many units at the sites (the
 ## user, 2026-12-22: "making shields and bows should not fully stop all
 ## building").
 const BENCH_BUILDS := 4
+## What a BENCH good is made of (bench_cost), and how much of it the
+## carpenter fetches at once.
+const BENCH_STUFF: Array[String] = ["wood", "planks", "ore"]
+const BENCH_LOAD := 8
 ## Upkeep per person (villager or spearman) and in-game day: food, eaten
 ## all day long; wood for the torches, burnt at this rate while they burn
 ## (night > TORCH_ON) - over a day that is TORCH_WOOD_PER_DAY x the share of
@@ -973,7 +981,8 @@ var _heal_look := 0.0
 var pit_loads: Dictionary = {}
 ## Carpenters' workshops switched over to arms once (_bench): PlacedBuilding
 ## -> {makes: the BENCH good asked for ("": building), item: the one in hand
-## or lying ready, wood: in for it, work: seconds at it, ready: made and not
+## or lying ready, got: good -> units brought in and not used up (a finished one
+## takes its share), work: seconds at it, ready: made and not
 ## in store yet, made}.
 var benches: Dictionary = {}
 ## The forges' fires (ForgeFire: the coals' glow, sparks off the anvil,
@@ -1836,12 +1845,12 @@ func house_upgraded(b: PlacedBuilding, was: String) -> void:
 
 ## Whether `b` can be upgraded here (Buildings.UPGRADES): it stands, is not
 ## upgraded or at it already, and the level has what it becomes - a weapon
-## smithy where there are axemen (`archery`), town houses (`town_houses`), a
+## smithy or workshop where there are axemen (`archery`), town houses (`town_houses`), a
 ## sawing woodcamp (`sawing`).
 func can_upgrade(b: PlacedBuilding) -> bool:
 	if b == null or not Buildings.UPGRADES.has(b.def_id) or b.upgrade != "" or not _standing(b):
 		return false
-	if not {"forge": archery, "woodcamp": sawing}.get(b.def_id, town_houses):
+	if not {"forge": archery, "carpenter": archery, "woodcamp": sawing}.get(b.def_id, town_houses):
 		return false
 	return construction != null and construction.upgrade_info(b).is_empty()
 
@@ -2091,7 +2100,8 @@ func clear_out(b: PlacedBuilding) -> void:
 		forges.erase(b)
 	if benches.has(b):
 		var k: Dictionary = benches[b]
-		back["wood"] = int(k.wood) + int(k.get("spare", 0))
+		for res: String in k.got:
+			back[res] = int(k.got[res])
 		back[k.item] = int(back.get(k.item, 0)) + int(k.ready)
 		benches.erase(b)
 	if ropewalks.has(b):
@@ -2639,6 +2649,8 @@ func _drop_task(w: Worker) -> void:
 		w.carry = ""
 	if w.bow and w.carry != "":
 		_bow_drop(w)
+	elif w.bow:
+		w.load = {} # (only on the way to fetch it)
 	w.bow = false
 	w.smith = false
 	w.burner = false
@@ -4022,9 +4034,7 @@ func _wanted(b: PlacedBuilding) -> Dictionary:
 					out[r] = int(out.get(r, 0)) + 1
 		"carpenter":
 			if bench_of(b) != "":
-				out["wood"] = int(BENCH[bench_of(b)].wood) - int(_bench(b).get("spare", 0))
-				if BENCH[bench_of(b)].get("single", false):
-					out["wood"] = int(out["wood"]) - int(_bench(b).wood) # (just the one)
+				out = _bench_wants(b)
 	for r: String in out.keys():
 		out[r] = int(out[r]) - _coming(b, r)
 		if int(out[r]) <= 0:
@@ -4083,11 +4093,10 @@ func _hand_in(w: Worker) -> void:
 					order.delivered = int(order.delivered) + n
 				activity = "Boatbuilding"
 			"carpenter":
-				if res == "wood":
-					var k := _bench(b)
-					n = most
-					k["spare"] = int(k.get("spare", 0)) + n
-					activity = _bench_item(k).capitalize()
+				var k := _bench(b)
+				n = clampi(int(_bench_wants(b).get(res, 0)), 0, most)
+				k.got[res] = int(k.got.get(res, 0)) + n
+				activity = _bench_item(k).capitalize()
 	if n > 0:
 		economy.take(res, n, false, activity)
 	if n < w.haul_n:
@@ -4748,6 +4757,8 @@ func _craft_tick(w: Worker, good: String, share: float, delta: float, mate := fa
 	var part := 0
 	if good == "rams" and not mate:
 		part = CraftSteps.ram_part(share)
+	elif good == "trebuchets" and not mate:
+		part = Trebuchets.part_at(share).y
 	var step_name := "%s%d" % [step[0], part]
 	var spot := _craft_place(w, good, share, step, part, mate)
 	if spot.is_empty():
@@ -4810,6 +4821,9 @@ func _craft_place(w: Worker, good: String, share: float, step: Array, part: int,
 	var floor_y := gen.walk_at(Vector2(at.x, at.z))
 	if mate:
 		return CraftSteps.mate_spot(b, step[1], floor_y, look)
+	if good == "trebuchets":
+		var lies: Array = _bench(b).get("lies", [])
+		return {} if lies.is_empty() else CraftSteps.trebuchet_spot(share, lies[0], lies[1], step[1], gen, look)
 	if good == "rams":
 		var lies: Array = _bench(b).get("lies", [])
 		return {} if lies.is_empty() else CraftSteps.ram_spot(step[0], part, lies[0], lies[1], step[1], gen, look)
@@ -4878,7 +4892,7 @@ func _update_pieces() -> void:
 	for b: PlacedBuilding in benches:
 		if _standing(b) and town.owns(b):
 			var k: Dictionary = benches[b]
-			_pieces.show_bench(b, k.item, int(k.wood) >= int(BENCH[k.item].wood), float(k.work) / float(BENCH[k.item].work), int(k.ready),
+			_pieces.show_bench(b, k.item, float(k.work) > 0.0 or bench_short(k, k.item).is_empty(), float(k.work) / float(BENCH[k.item].work), int(k.ready),
 				storage._tint if storage else Color.WHITE, gen, k.get("lies", []))
 		else:
 			_pieces.clear(b)
@@ -6632,7 +6646,50 @@ func _rope_line(w: Worker, line: String) -> String:
 
 ## Workshop `b`'s making of arms (benches).
 func _bench(b: PlacedBuilding) -> Dictionary:
-	return benches.get_or_add(b, {"makes": "", "item": "bows", "wood": 0, "work": 0.0, "ready": 0, "made": 0})
+	return benches.get_or_add(b, {"makes": "", "item": "bows", "got": {}, "work": 0.0, "ready": 0, "made": 0})
+
+
+## What one BENCH good `item` takes, good -> units: planks are wood where
+## nobody saws, a good out of play is left out.
+func bench_cost(item: String) -> Dictionary:
+	var out := {}
+	for res in BENCH_STUFF:
+		var n := int(BENCH[item].get(res, 0))
+		var of := "wood" if res == "planks" and not Buildings.planks else res
+		if n > 0 and economy.in_play(of):
+			out[of] = int(out.get(of, 0)) + n
+	return out
+
+
+## What bench `k` still lacks for one `item`, good -> units ({}: all there).
+func bench_short(k: Dictionary, item: String) -> Dictionary:
+	var out := {}
+	var cost := bench_cost(item)
+	for res: String in cost:
+		var n := int(cost[res]) - int(k.got.get(res, 0))
+		if n > 0:
+			out[res] = n
+	return out
+
+
+## What helpers may bring workshop `b` for the next good asked for - beside
+## what the one in hand uses up -, good -> units.
+func _bench_wants(b: PlacedBuilding) -> Dictionary:
+	var makes := bench_of(b)
+	if makes == "":
+		return {}
+	var k := _bench(b)
+	var item := _bench_item(k)
+	var in_hand: Dictionary = bench_cost(item) if float(k.work) > 0.0 else {}
+	if not in_hand.is_empty() and item == makes and BENCH[item].get("single", false):
+		return {} # (just the one)
+	var out := {}
+	var cost := bench_cost(makes)
+	for res: String in cost:
+		var n := int(cost[res]) + int(in_hand.get(res, 0)) - int(k.got.get(res, 0))
+		if n > 0:
+			out[res] = n
+	return out
 
 
 ## The BENCH good carpenter's workshop `b` is switched over to ("": it
@@ -6647,13 +6704,28 @@ func bench_of(b: PlacedBuilding) -> String:
 func set_bench(b: PlacedBuilding, item: String) -> void:
 	if not archery or b == null or b.def_id != "carpenter" or (item != "" and not BENCH.has(item)):
 		return
+	if item != "" and BENCH[item].get("upgraded", false) and b.upgrade == "":
+		return
 	if item != "" and BENCH[item].get("single", false):
 		if not ram_out.is_valid():
 			return
-		if _bench(b).makes != item:
-			_bench(b)["then"] = _bench(b).makes
+		# (Back to bows or shields after it, never to another such one.)
+		var was: String = _bench(b).makes
+		if was == "" or not BENCH[was].get("single", false):
+			_bench(b)["then"] = was
 	_bench(b).makes = item
 	population_changed.emit() # (who builds changed)
+
+
+## Carpenter's workshop `b` is a weapon workshop now (Buildings.UPGRADES):
+## another model; what is begun on the bench goes on there.
+func arm_workshop(b: PlacedBuilding) -> void:
+	if b == null or b.def_id != "carpenter" or b.upgrade != "" or not is_instance_valid(b.node):
+		return
+	b.upgrade = "siege"
+	var key: String = Buildings.UPGRADES[b.def_id].mesh
+	remade.emit(b, BuildingGen.mesh(key), BuildingGen.attached(key))
+	population_changed.emit()
 
 
 ## The carpenter running their own standing workshop (its master, or an
@@ -6672,13 +6744,8 @@ func _at_bows(w: Worker) -> bool:
 ## The good in hand at bench `k` - the one asked for, once nothing of the
 ## last one is left there.
 static func _bench_item(k: Dictionary) -> String:
-	# (Part of the last one's wood in when the lord switched over: it goes
-	# into the next - else the bench waits for the rest for good.)
-	if String(k.makes) != "" and k.makes != k.item and int(k.ready) == 0 and float(k.work) <= 0.0 \
-			and int(k.wood) > 0 and int(k.wood) < int(BENCH[k.item].wood):
-		k["spare"] = int(k.get("spare", 0)) + int(k.wood)
-		k.wood = 0
-	if String(k.makes) != "" and int(k.ready) == 0 and int(k.wood) == 0 and float(k.work) <= 0.0:
+	# (What was brought in for the last one stays there: the next takes of it.)
+	if String(k.makes) != "" and int(k.ready) == 0 and float(k.work) <= 0.0:
 		k.item = k.makes
 	return k.item
 
@@ -6699,12 +6766,11 @@ func bowyer_count() -> int:
 
 ## A workshop's arms for its panel: {makes: the good asked for, item: the one
 ## in hand, stock (of `makes`), made, ready, progress (0..1, the one in
-## hand), making: at it now, waiting: "wood" or ""}.
+## hand), making: at it now, waiting: the good it lacks or ""}.
 func bench_info(b: PlacedBuilding) -> Dictionary:
-	var k: Dictionary = benches.get(b, {"makes": "", "item": "bows", "wood": 0, "work": 0.0, "ready": 0, "made": 0})
+	var k: Dictionary = benches.get(b, {"makes": "", "item": "bows", "got": {}, "work": 0.0, "ready": 0, "made": 0})
 	var makes := bench_of(b)
 	var item := _bench_item(k)
-	var good: Dictionary = BENCH[makes if makes != "" else item]
 	var info := {"makes": makes, "item": item, "stock": economy.amount(makes), "made": int(k.made),
 		"ready": int(k.ready), "progress": clampf(float(k.work) / float(BENCH[item].work), 0.0, 1.0),
 		"making": _workers.any(func(w: Worker) -> bool: return w.workplace == b and w.bow and w.state == St.CRAFT),
@@ -6712,14 +6778,26 @@ func bench_info(b: PlacedBuilding) -> Dictionary:
 	# (No resting at a full store: he makes them until the workshop is
 	# switched back - the user, 2026-12-22: "He builds until the building is
 	# toggled off.")
-	if makes != "" and not info.making and int(k.wood) < int(good.wood) and economy.amount("wood") < int(good.wood):
-		info.waiting = "wood"
+	if makes != "" and not info.making:
+		info.waiting = _bench_lacks(k, makes)
 	return info
+
+
+## The good that is missing for one `item` at bench `k`, neither there nor in
+## stock enough ("": none is).
+func _bench_lacks(k: Dictionary, item: String) -> String:
+	if float(k.work) > 0.0 and k.item == item:
+		return ""
+	var short := bench_short(k, item)
+	for res: String in short:
+		if economy.amount(res) < int(short[res]):
+			return res
+	return ""
 
 
 ## Start of a carpenter's round of arms making: those lying ready to the
 ## store (CARRY_LOAD at a time, sooner when it holds none or no more can be
-## made), else on with the next - its wood fetched first. False: nothing of
+## made), else on with the next - what it is made of fetched first. False: nothing of
 ## that to do.
 func _bow_task(w: Worker) -> bool:
 	if not _runs_bench(w) or not benches.has(w.seat):
@@ -6727,14 +6805,9 @@ func _bow_task(w: Worker) -> bool:
 	var k := _bench(w.seat)
 	var item := _bench_item(k)
 	var makes := bench_of(w.seat)
-	var need := int(BENCH[item].wood)
-	if makes == item and int(k.wood) < need: # (wood the helpers brought)
-		var n := mini(need - int(k.wood), int(k.get("spare", 0)))
-		k.wood = int(k.wood) + n
-		k["spare"] = int(k.get("spare", 0)) - n
-	var begun := int(k.wood) >= need
-	var more := makes == item \
-		and (begun or economy.amount("wood") >= need)
+	var short := bench_short(k, item)
+	var begun := float(k.work) > 0.0 or (makes == item and short.is_empty())
+	var more := makes == item and (begun or _bench_lacks(k, item) == "")
 	if int(k.ready) > 0 and float(k.work) <= 0.0 \
 			and (int(k.ready) >= CARRY_LOAD or not more or economy.amount(item) <= 0):
 		w.bow = true
@@ -6751,40 +6824,57 @@ func _bow_task(w: Worker) -> bool:
 		else:
 			_go(w, St.TO_WORKSHOP, w.work, true)
 		return true
-	if not more or _coming(w.seat, "wood") >= need - int(k.wood):
+	if not more:
 		return false
-	var src: Array = storage.source("wood", w.pos, w.work, need) if storage else []
-	if src.is_empty() and storage != null:
-		return false
-	w.bow = true
-	w.res = "wood"
-	w.from = src[1] if not src.is_empty() else null
-	_go(w, St.TO_SOURCE, src[0] if not src.is_empty() else _hall())
-	return true
+	for res: String in short:
+		var n := int(short[res]) - _coming(w.seat, res)
+		if n <= 0:
+			continue # (helpers are on their way with it)
+		n = mini(n, BENCH_LOAD)
+		var src: Array = []
+		while storage != null and n > 0: # (no one place has that much: less, and again)
+			src = storage.source(res, w.pos, w.work, n)
+			if not src.is_empty():
+				break
+			n /= 2
+		if storage != null and src.is_empty():
+			continue
+		w.bow = true
+		w.res = res
+		w.load = {res: n}
+		w.from = src[1] if not src.is_empty() else null
+		_go(w, St.TO_SOURCE, src[0] if not src.is_empty() else _hall())
+		return true
+	return false
 
 
 func _bow_arrive(w: Worker) -> void:
 	var item := _bench_item(_bench(w.workplace))
-	var need := int(BENCH[item].wood)
 	match w.state:
 		St.TO_SOURCE:
-			var ok := storage.withdraw(w.from, "wood", need, false, item.capitalize()) if storage \
-				else economy.take("wood", need, false, item.capitalize())
+			var res := w.res
+			var n := int(w.load.get(res, 0))
+			var ok := n > 0 and (storage.withdraw(w.from, res, n, false, item.capitalize()) if storage \
+				else economy.take(res, n, false, item.capitalize()))
 			w.from = null
 			w.res = ""
 			if ok:
-				w.carry = "wood"
-				w.load = {"wood": need}
+				w.carry = res
 				_go(w, St.TO_WORKSHOP, w.work, true)
 			else:
+				w.load = {}
 				w.bow = false
 				w.state = St.WAIT # taken first by someone else
 				w.timer = 2.0
 		St.TO_WORKSHOP:
 			if w.carry != "":
-				_bench(w.workplace).wood = int(_bench(w.workplace).wood) + int(w.load.get("wood", need))
+				var got: Dictionary = _bench(w.workplace).got
+				got[w.carry] = int(got.get(w.carry, 0)) + int(w.load.get(w.carry, 0))
 				w.carry = ""
 				w.load = {}
+				if not _bench_ready(w.workplace): # (off for the rest of it)
+					_next_cycle(w)
+					return
 			w.state = St.CRAFT
 			w.anim = 0.0
 			w.beat = -1
@@ -6805,29 +6895,38 @@ func _bench_heap(w: Worker) -> Vector2:
 	return p if storage == null or storage._clear(p) else w.work
 
 
+## Whether there is something to work at on workshop `b`'s bench.
+func _bench_ready(b: PlacedBuilding) -> bool:
+	var k := _bench(b)
+	return float(k.work) > 0.0 or bench_short(k, _bench_item(k)).is_empty()
+
+
 ## At the bench: the work adds up (kept over the night); one done, the next.
 func _bow_tick(w: Worker, delta: float) -> void:
-	if not _standing(w.workplace):
+	if not _standing(w.workplace) or not _bench_ready(w.workplace):
 		_next_cycle(w)
 		return
 	var k := _bench(w.workplace)
-	var good: Dictionary = BENCH[_bench_item(k)]
+	var item := _bench_item(k)
+	var good: Dictionary = BENCH[item]
 	if good.get("single", false) and (float(k.work) <= 0.0 or not k.has("lies")) and ram_room.is_valid():
-		k["lies"] = ram_room.call(w.work)
+		k["lies"] = ram_room.call(w.work, item)
 	k.work = float(k.work) + delta * _work_speed(w)
-	_craft_tick(w, _bench_item(k), float(k.work) / float(good.work), delta)
+	_craft_tick(w, item, float(k.work) / float(good.work), delta)
 	if float(k.work) < float(good.work):
 		return
 	k.work = 0.0
-	k.wood = maxi(int(k.wood) - int(good.wood), 0)
+	var used := bench_cost(item)
+	for res: String in used:
+		k.got[res] = maxi(int(k.got.get(res, 0)) - int(used[res]), 0)
 	k.made = int(k.made) + 1
 	if good.get("single", false):
 		if ram_out.is_valid():
 			# (Where it was made: it stays lying there.)
 			var lies: Array = k.get("lies", [Vector2.INF, Vector2.ZERO])
-			ram_out.call(w.work, lies[0], lies[1])
+			ram_out.call(w.work, lies[0], lies[1], item)
 		k.erase("lies")
-		if k.makes == k.item:
+		if k.makes == item:
 			k.makes = k.get("then", "")
 			population_changed.emit()
 	else:
@@ -6863,6 +6962,11 @@ func _bow_drop(w: Worker) -> void:
 	w.bow = false
 
 
+## `res` in a sentence.
+static func stuff_name(res: String) -> String:
+	return "bog ore" if res == "ore" else Economy.good_name(res)
+
+
 ## What a carpenter making arms is up to.
 func _bow_line(w: Worker, v: int) -> String:
 	var k := _bench(w.workplace)
@@ -6870,9 +6974,9 @@ func _bow_line(w: Worker, v: int) -> String:
 	var one: String = BENCH[item].one
 	match w.state:
 		St.TO_SOURCE:
-			return "Off to %s for wood for %s." % [storage.place_name(w.from) if storage and w.from != null else "the stock", one]
+			return "Off to %s for %s for %s." % [storage.place_name(w.from) if storage and w.from != null else "the stock", stuff_name(w.res), one]
 		St.TO_WORKSHOP:
-			return "Carrying wood to the workshop for %s." % one if w.carry != "" else "Going to the workbench."
+			return "Carrying %s to the workshop for %s." % [stuff_name(w.carry), one] if w.carry != "" else "Going to the workbench."
 		St.TO_DROP, St.PUT:
 			return "Bringing new %s to %s." % [w.carry if w.carry != "" else item, _drop_place(w)]
 	return String(CraftSteps.STEPS[item][CraftSteps.step_at(item, float(k.work) / float(BENCH[item].work))][3]) \
@@ -6925,12 +7029,14 @@ func set_dig(b: PlacedBuilding, res: String) -> void:
 
 
 ## Why bog pit `b` can't dig `res` now ("" if it can): bog ore only where
-## there is iron, and once a smith is about (one of the village, or a forge).
+## there is iron, and once a smith is about (one of the village, or a forge) or a
+## weapon workshop stands (its trebuchets take some).
 func dig_reason(res: String, b: PlacedBuilding) -> String:
 	if res == "ore" and iron_left(b) <= 0:
 		return "The iron here is dug out" if iron_dug_out(b) else "No iron in the ground here"
-	if res == "ore" and not has_smiths():
-		return "Only a smith has a use for bog ore"
+	if res == "ore" and not has_smiths() \
+			and not town.buildings().any(func(o: PlacedBuilding) -> bool: return o.def_id == "carpenter" and o.upgrade != ""):
+		return "Only a smith or a weapon workshop has a use for bog ore"
 	return ""
 
 
@@ -11140,7 +11246,8 @@ func _carpenter_line(w: Worker, v: int) -> String:
 	var why := "nothing to build" if short == "" else "no %s in store for the sites" % short
 	if _at_bows(w):
 		var makes := bench_of(w.seat)
-		why = "%s enough in store" % makes if economy.amount("wood") >= int(BENCH[makes].wood) else "no wood for %s" % BENCH[makes].one
+		var lacks := _bench_lacks(_bench(w.seat), makes)
+		why = "%s enough in store" % makes if lacks == "" else "not enough %s for %s" % [stuff_name(lacks), BENCH[makes].one]
 	if w.workplace == null:
 		if w.state == St.TO_SOURCE:
 			return "Off to the fire to wait - %s." % why

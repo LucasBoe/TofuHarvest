@@ -27,6 +27,10 @@ extends Node3D
 enum St { LYING, CALLED, CARRIED, RAMMING, SETTING }
 
 const MEN := 6
+## Fewer of ours than these don't get it up. The places so many take (place),
+## that it hangs level.
+const LEAST := 2
+const SPREAD := {1: [1], 2: [1, 4], 3: [0, 4, 2], 4: [0, 2, 3, 5], 5: [0, 2, 3, 5, 1], 6: [0, 1, 2, 3, 4, 5]}
 const LENGTH := 4.6
 const RADIUS := 0.27
 ## The bearers' places: along the trunk from its middle, and off to its side.
@@ -118,6 +122,10 @@ class Ram:
 	var state: int = St.LYING
 	## Spearmen.Spearman or (a rivals' one, `band`) Outlaws.Outlaw, by place.
 	var men: Array = []
+	## The place of each of them; those of ours still on their way to one that
+	## got free.
+	var slots: Array[int] = []
+	var late: Array = []
 	var band: Outlaws.Band
 	var path := PackedVector2Array()
 	var path_i := 0
@@ -170,6 +178,10 @@ class Ram:
 
 	func ours() -> bool:
 		return band == null
+
+	## Its pace and the weight of its blows (1: all are at it).
+	func share() -> float:
+		return maxf(men.size() - late.size(), 1.0) / MEN
 
 	func up() -> bool:
 		return state in [St.CARRIED, St.RAMMING]
@@ -224,24 +236,47 @@ func free_men(indices: Array) -> Array:
 			and not sp.not_ours.has(s))
 
 
-## Six of the men `indices` go and take `r` up, the nearest. False: too few.
+## The nearest of the men `indices` go and take `r` up, or the free places at
+## it. False: too few, or it has all it needs. (Carried, it is one thing to
+## select and command, as a ship is - the user, 2026-12-30: see Trebuchets.)
 func take(r: Ram, indices: Array) -> bool:
-	if r.state != St.LYING or not r.ours():
+	if not r.ours() or r.state == St.SETTING or r.men.size() >= MEN:
 		return false
 	var men := free_men(indices).filter(func(s: Spearmen.Spearman) -> bool: return s.pos.distance_to(r.pos) <= CALL * 3.0)
-	if men.size() < MEN:
+	if men.is_empty() or r.men.size() + men.size() < LEAST:
 		return false
 	men.sort_custom(func(a: Spearmen.Spearman, b: Spearmen.Spearman) -> bool:
 		return a.pos.distance_to(r.pos) < b.pos.distance_to(r.pos))
-	_call_men(r, men.slice(0, MEN))
+	men = men.slice(0, MEN - r.men.size())
+	if r.state == St.LYING:
+		_call_men(r, men)
+		return true
+	for m: Object in men:
+		r.men.append(m)
+		_hitch(r, m)
+		r.mates.erase(m)
+		if r.state != St.CALLED:
+			r.late.append(m)
+	_spread(r)
 	return true
 
 
 func _call_men(r: Ram, men: Array) -> void:
-	# (Each to the place nearest him: they don't cross each other.)
-	var left := men.duplicate()
+	r.men = men.duplicate()
+	r.late = []
+	_spread(r)
+	for m: Object in r.men:
+		_hitch(r, m)
+	r.state = St.CALLED
+	r.t = 0.0
+
+
+## Each to the place nearest him: they don't cross each other.
+func _spread(r: Ram) -> void:
+	var left := r.men.duplicate()
 	r.men = []
-	for i in MEN:
+	r.slots.assign(SPREAD[left.size()])
+	for i in r.slots:
 		var at := place(r, i)
 		var best: Object = left[0]
 		for m: Object in left:
@@ -249,10 +284,38 @@ func _call_men(r: Ram, men: Array) -> void:
 				best = m
 		left.erase(best)
 		r.men.append(best)
-	for m: Object in r.men:
-		_hitch(r, m)
-	r.state = St.CALLED
-	r.t = 0.0
+
+
+## `m` can't go on, or is called away: the rest carry it on without him.
+func lose(r: Ram, m: Object) -> void:
+	if not r.ours() or r.men.size() - 1 < LEAST:
+		lay_down(r, r.slots[r.men.find(m)])
+		return
+	r.men.erase(m)
+	r.late.erase(m)
+	release(m)
+	_spread(r)
+
+
+## Not at a ram or a trebuchet any more.
+func release(m: Spearmen.Spearman) -> void:
+	var sp := map.spearmen()
+	_undress(m)
+	sp.unhitch(m)
+
+
+## `m` goes to his place `to` at one that is on its way itself; true once he
+## is all but there.
+func come_up(m: Spearmen.Spearman, to: Vector2, delta: float) -> bool:
+	var sp := map.spearmen()
+	if m.pos.distance_to(to) < 1.2:
+		return true
+	# (A new way only when his place has moved on a step.)
+	var goal := m.goal if m.goal.is_finite() and m.goal.distance_to(to) < 0.8 else map.player_paths.walkable_position(to)
+	m.moving = false
+	if sp.haul_walk(m, goal, delta) and m.pos.distance_to(to) < NEAR_IT:
+		sp.haul_put(m, m.pos.move_toward(to, 2.0 * delta))
+	return false
 
 
 func _hitch(r: Ram, m: Object) -> void:
@@ -278,7 +341,7 @@ func of(indices: Array) -> Array[Ram]:
 	var out: Array[Ram] = []
 	for i: int in indices:
 		var s := map.spearmen().man(i)
-		if s != null and s.haul != null and not out.has(s.haul):
+		if s != null and s.haul is Ram and not out.has(s.haul):
 			out.append(s.haul)
 	return out
 
@@ -394,14 +457,20 @@ func _drop(r: Ram, first: int) -> void:
 
 ## A bearer (or more) can't go on. Is a free man of theirs at hand for each
 ## and no enemy near, they step in, and it is taken up again for what it was
-## at; else it lies there and the rest are free to fight.
+## at; else ours go on with it, slower, the rivals' lies there and the rest are
+## free to fight.
 func _bearer_lost(r: Ram) -> void:
 	var gone := range(r.men.size()).filter(func(i: int) -> bool: return not _fit(r.men[i]))
 	var subs := _stand_in(r, gone.size())
 	if subs.size() < gone.size():
-		lay_down(r, gone[0])
+		if not r.ours():
+			lay_down(r, r.slots[gone[0]])
+			return
+		for m: Object in gone.map(func(i: int) -> Object: return r.men[i]):
+			if r.men.has(m):
+				lose(r, m)
 		return
-	_drop(r, gone[0])
+	_drop(r, r.slots[gone[0]])
 	if r.state == St.SETTING: # (it was to lie there anyway)
 		lay_down(r)
 		return
@@ -411,10 +480,12 @@ func _bearer_lost(r: Ram) -> void:
 			(was as Spearmen.Spearman).haul = null
 		else:
 			was.haul = null
+		r.late.erase(was)
 		r.men[gone[k]] = subs[k]
 		_hitch(r, subs[k])
 		r.mates.erase(subs[k])
 	r.state = St.CALLED
+	r.late = []
 	r.t = 0.0
 	r.back = 0.0
 	r.through = Vector2.INF
@@ -469,6 +540,8 @@ func _can_lend(r: Ram, o: Outlaws.Outlaw) -> bool:
 func _free(r: Ram) -> void:
 	var men := r.men
 	r.men = []
+	r.slots = []
+	r.late = []
 	for m: Object in men:
 		_undress(m)
 		if m is Spearmen.Spearman:
@@ -541,7 +614,7 @@ func _gather(r: Ram, delta: float) -> void:
 	r.t += delta
 	for i in r.men.size():
 		var m: Object = r.men[i]
-		var at := map.player_paths.walkable_position(place(r, i))
+		var at := map.player_paths.walkable_position(place(r, r.slots[i]))
 		m.moving = false
 		if (m.pos as Vector2).distance_to(at) <= AT_PLACE:
 			_turn(m, r.dir)
@@ -555,10 +628,10 @@ func _gather(r: Ram, delta: float) -> void:
 			done = outlaws.haul_walk(m, at, delta)
 		if done and (m.pos as Vector2).distance_to(at) < 1.6: # (a tree by it: near enough)
 			_put(m, (m.pos as Vector2).move_toward(at, 2.0 * delta))
-		elif r.t > SQUEEZE and (m.pos as Vector2).distance_to(place(r, i)) < NEAR_IT:
+		elif r.t > SQUEEZE and (m.pos as Vector2).distance_to(place(r, r.slots[i])) < NEAR_IT:
 			# (It lies against something, his place cut off from him: he squeezes in.)
-			_put(m, (m.pos as Vector2).move_toward(place(r, i), 2.0 * delta))
-			there = there_was and (m.pos as Vector2).distance_to(place(r, i)) <= AT_PLACE
+			_put(m, (m.pos as Vector2).move_toward(place(r, r.slots[i]), 2.0 * delta))
+			there = there_was and (m.pos as Vector2).distance_to(place(r, r.slots[i])) <= AT_PLACE
 	if there:
 		r.state = St.CARRIED
 		if r.work != null or r.nest != null or r.wall.is_finite():
@@ -781,7 +854,7 @@ func _carry(r: Ram, delta: float) -> void:
 		_hold(r, delta)
 		return # (up with it first)
 	if r.back > 0.0:
-		var by := minf(SPEED * 0.6 * delta, r.back)
+		var by := minf(SPEED * 0.6 * r.share() * delta, r.back)
 		var to := r.pos - r.dir * by
 		var tail := to - r.dir * LENGTH * 0.5
 		r.back -= by
@@ -845,7 +918,7 @@ func _carry(r: Ram, delta: float) -> void:
 ## far round to a side it turns to first, where it stands.
 func _lead(r: Ram, delta: float) -> void:
 	var front := r.front()
-	var step := SPEED * delta * map.overlay.walk_factor(r.pos)
+	var step := SPEED * r.share() * delta * map.overlay.walk_factor(r.pos)
 	while front.distance_to(r.path[r.path_i]) < 0.15 and r.path_i < r.path.size() - 1:
 		r.path_i += 1
 	var d := r.path[r.path_i] - front
@@ -926,11 +999,11 @@ func _blow(r: Ram) -> void:
 	var hit := Vector3(at.x, map.generator.walk_at(at) + HELD, at.y)
 	r.since = 0.0
 	if r.nest != null and not r.through.is_finite():
-		map.nests().poke(r.nest, at, NEST_BLOW)
+		map.nests().poke(r.nest, at, NEST_BLOW * r.share())
 		chips.burst(hit, -r.dir, 7, RamChips.SLIME, 2.2)
 	elif r.work != null and not r.through.is_finite():
 		var of: String = map.damage.material_of(r.work.def_id)
-		map.damage.strike(r.work, BLOW, r.pos, true)
+		map.damage.strike(r.work, BLOW * r.share(), r.pos, true)
 		chips.burst(hit, -r.dir, 5, RamChips.WOOD, 2.2)
 		# (Shaken loose above, it comes down along the wall.)
 		chips.burst(hit + Vector3.UP * 0.9, -r.dir, 6, RamChips.REED if of == "reed" else RamChips.WOOD, 0.8, 1.1)
@@ -940,7 +1013,7 @@ func _blow(r: Ram) -> void:
 		for k: float in [0.0, -0.45, 0.45]:
 			var p := at + r.dir.orthogonal() * k
 			if walls.stake_near(p, GAP) != null:
-				walls.butt(p, STAKE_BLOW, r.pos)
+				walls.butt(p, STAKE_BLOW * r.share(), r.pos)
 		walls.rammed = at
 		walls.rammed_at = walls._clock
 		chips.burst(hit, r.dir, 6, RamChips.WOOD, 2.6, 0.6)
@@ -953,7 +1026,8 @@ func _blow(r: Ram) -> void:
 
 
 func _turn_to(r: Ram, d: Vector2, delta: float) -> void:
-	r.dir = r.dir.rotated(clampf(r.dir.angle_to(d), -TURN * delta, TURN * delta))
+	var turn := TURN * r.share() * delta
+	r.dir = r.dir.rotated(clampf(r.dir.angle_to(d), -turn, turn))
 
 
 ## The bearers at their places.
@@ -970,7 +1044,11 @@ func _hold(r: Ram, delta: float) -> void:
 	r.tuck = move_toward(r.tuck, r.pressed, delta * 3.0)
 	for i in r.men.size():
 		var m: Object = r.men[i]
-		_put(m, (m.pos as Vector2).move_toward(place(r, i), 14.0 * delta))
+		if r.late.has(m):
+			if come_up(m, place(r, r.slots[i]), delta):
+				r.late.erase(m)
+			continue
+		_put(m, (m.pos as Vector2).move_toward(place(r, r.slots[i]), 14.0 * delta))
 		m.moving = r.moving
 
 
@@ -991,6 +1069,18 @@ func _turn(m: Object, dir: Vector2) -> void:
 # ---------------------------------------------------------------------------
 # Picking, drawing
 # ---------------------------------------------------------------------------
+
+## Its card, while it is selected (Spearmen.describe).
+func card(r: Ram) -> Dictionary:
+	var text := "Right-click a building, a palisade or a nest to ram it, the trunk to lay it down."
+	if r.state == St.CALLED:
+		text = "Its bearers are on the way."
+	elif r.state == St.RAMMING:
+		text = "Swinging the ram!"
+	elif r.men.size() < MEN:
+		text = "Slower and weaker with %d men. Select soldiers and right-click it to send them." % r.men.size()
+	return {"name": "Battering Ram", "job": "%d of %d men" % [r.men.size(), MEN], "text": text}
+
 
 ## The ram under screen point `p` (null: none).
 func pick(p: Vector2, cam: Camera3D) -> Ram:
@@ -1145,10 +1235,11 @@ func _picture(r: Ram) -> void:
 	var lean := FightMotion.on_screen(r.dir, cam) * push
 	for i in r.men.size():
 		var m: Object = r.men[i]
-		if r.state == St.CALLED and (m.moving or (m.pos as Vector2).distance_to(place(r, i)) > 1.0):
+		var at := r.slots[i]
+		if r.late.has(m) or r.state == St.CALLED and (m.moving or (m.pos as Vector2).distance_to(place(r, at)) > 1.0):
 			continue # (on his way to it)
 		var sprite: Sprite3D = m.sprite
-		var side := r.dir.orthogonal() * (1.0 if i < 3 else -1.0)
+		var side := r.dir.orthogonal() * (1.0 if at < 3 else -1.0)
 		var row := RamPoses.UP if side.dot(near) > 0.25 and not steep else RamPoses.DOWN
 		# (Seen end on, they turn to the trunk between them.)
 		sprite.flip_h = side.dot(right) > 0.0 if steep else way < 0.0
@@ -1159,7 +1250,7 @@ func _picture(r: Ram) -> void:
 			sprite.frame = row * Spearmen.FRAMES + (1 if act == RamPoses.Act.BACK else 3)
 		else:
 			# (The two sides step in turn; standing, feet together.)
-			sprite.frame = row * Spearmen.FRAMES + ((int(r.tread) + (0 if i < 3 else 2)) % 4 if r.moving else 0)
+			sprite.frame = row * Spearmen.FRAMES + ((int(r.tread) + (0 if at < 3 else 2)) % 4 if r.moving else 0)
 		sprite.offset += lean.round()
 		_torch(r, m, cam)
 

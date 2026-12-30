@@ -464,6 +464,8 @@ var fx: FightFx
 var outlaws: Outlaws
 ## The battering rams (set by the level; null: none).
 var rams: Rams
+## The trebuchets (likewise).
+var trebuchets: Trebuchets
 ## What a soldier's own weapon takes off a building at a blow (a ram's: 9,
 ## Rams.BLOW), and how much more off a palisade's stake (the user, 2026-12-23:
 ## "Any soldier can strike buildings, weakly; rams stay the fast way").
@@ -543,8 +545,9 @@ class Spearman:
 	## it after a fight.
 	var work: Work
 	## The battering ram he helps carry (Rams: it moves him, he does nothing
-	## else); null: none. Any order to him alone and it is laid down.
-	var haul: Rams.Ram
+	## else); null: none. Any order to him alone and it is laid down. Or the
+	## trebuchet he is at (Trebuchets.Thrower), likewise.
+	var haul: Object
 	var name := ""
 	## What he guards: a PlacedBuilding, the PlayerRider, a
 	## Villagers.Worker or another Spearman - or the Nests.Nest he
@@ -1237,8 +1240,8 @@ func step_off(index: int, at: Vector2) -> void:
 	put(index, at)
 
 
-## `s` lends a hand with ram `r` (Rams): what he was at is let go.
-func hitch(s: Spearman, r: Rams.Ram) -> void:
+## `s` lends a hand with ram or trebuchet `r`: what he was at is let go.
+func hitch(s: Spearman, r: Object) -> void:
 	put(index_of(s), s.pos)
 	s.firm = false
 	s.hold = false
@@ -1246,6 +1249,8 @@ func hitch(s: Spearman, r: Rams.Ram) -> void:
 	s.before = null
 	s.called_from = null
 	s.haul = r
+	if not _sel.has(s) and r.men.any(func(m: Object) -> bool: return _sel.has(m)):
+		_sel.append(s) # (one of a crew that is selected)
 
 
 ## His hands free again: he holds where he stands.
@@ -1253,6 +1258,8 @@ func unhitch(s: Spearman) -> void:
 	s.haul = null
 	s.moving = false
 	s.goal = Vector2.INF
+	if _sel.has(s):
+		selected_changed.emit(selected()) # (a soldier on his own again)
 	if s.down or not _men.has(s):
 		return
 	var post := Post.new()
@@ -1262,8 +1269,10 @@ func unhitch(s: Spearman) -> void:
 
 func _let_go(s: Spearman) -> void:
 	s.work = null
-	if s.haul != null and rams != null:
-		rams.lay_down(s.haul)
+	if s.haul is Trebuchets.Thrower:
+		trebuchets.lose(s.haul, s)
+	elif s.haul != null and rams != null:
+		rams.lose(s.haul, s)
 
 
 ## On his way to his place at the ram; true once he gets no nearer.
@@ -1308,7 +1317,7 @@ func _process(delta: float) -> void:
 		if s.down:
 			_lie(s, delta)
 		elif s.haul != null:
-			pass # (Rams)
+			s.rest_t = 0.0 # (Rams, Trebuchets move him; asleep before, he is up now)
 		elif s.ride.is_valid():
 			s.sprite.position = s.ride.call()
 			s.moving = false
@@ -3307,6 +3316,17 @@ func select(index: int) -> void:
 	select_many([index] if man(index) else [])
 
 
+## Whom picking `s` picks: him, or all at the ram or trebuchet he is at.
+func with_crew(s: Spearman) -> Array:
+	return s.haul.men if s.haul != null else [s]
+
+
+## Selects the ram or trebuchet `r`: all who are at it, nobody else.
+func select_crew(r: Object) -> void:
+	_sel.assign(r.men)
+	selected_changed.emit(selected())
+
+
 ## Selects these spearmen (indices); with `add` on top of those selected.
 func select_many(indices: Array, add := false) -> void:
 	var before := _sel.duplicate()
@@ -3314,8 +3334,11 @@ func select_many(indices: Array, add := false) -> void:
 		_sel.clear()
 	for i: int in indices:
 		var s := man(i)
-		if s and not _sel.has(s):
-			_sel.append(s)
+		if s == null:
+			continue
+		for m: Spearman in with_crew(s):
+			if not _sel.has(m):
+				_sel.append(m)
 	if _sel != before:
 		selected_changed.emit(selected())
 
@@ -3325,7 +3348,7 @@ func select_many(indices: Array, add := false) -> void:
 func of_arm(arm: String, first: Spearman = null) -> Array[int]:
 	var out: Array[int] = []
 	for i in _men.size():
-		if _men[i].arm == arm and _men[i] != first and not not_ours.has(_men[i]):
+		if _men[i].arm == arm and _men[i] != first and _men[i].haul == null and not not_ours.has(_men[i]):
 			out.append(i)
 	if first != null and _men.has(first):
 		out.push_front(_men.find(first))
@@ -3337,10 +3360,11 @@ func toggle(index: int) -> void:
 	var s := man(index)
 	if s == null:
 		return
-	if _sel.has(s):
-		_sel.erase(s)
-	else:
-		_sel.append(s)
+	var gone := _sel.has(s)
+	for m: Spearman in with_crew(s):
+		_sel.erase(m)
+		if not gone:
+			_sel.append(m)
 	selected_changed.emit(selected())
 
 
@@ -3363,17 +3387,19 @@ func is_selected(index: int) -> bool:
 
 
 func _update_marker(cam: Camera3D) -> void:
+	# (A ram or a trebuchet is outlined itself: MapControls.)
+	var picked := _sel.filter(func(s: Spearman) -> bool: return s.haul == null)
 	for k in _markers.size():
-		_markers[k].visible = k < _sel.size() and cam != null
+		_markers[k].visible = k < picked.size() and cam != null
 	if cam == null:
 		return
 	var bob := roundf(sin(Time.get_ticks_msec() * 0.006))
-	for k in _sel.size():
+	for k in picked.size():
 		if k >= _markers.size():
 			var m := Villagers.selection_marker()
 			add_child(m)
 			_markers.append(m)
-		var s := _sel[k]
+		var s: Spearman = picked[k]
 		var lift := BAR_LIFT_PX + Villagers.BAR_H + 2.0 if s.bar.visible else CELL.y + 4.0
 		_markers[k].visible = true
 		_markers[k].position = s.sprite.position + cam.global_basis.y * (lift + bob) * CameraController.SPRITE_PIXEL
@@ -3412,16 +3438,14 @@ func describe(index: int) -> Dictionary:
 	var s := man(index)
 	if s == null:
 		return {}
+	if s.haul != null: # (the ram or trebuchet is what is selected)
+		return trebuchets.card(s.haul) if s.haul is Trebuchets.Thrower else rams.card(s.haul)
 	var text := ""
 	if s.down:
 		text = "The lord is carrying him back." if s.carried \
 			else "Laid down to rest. He will be up again soon." if s.mending \
 			else _tended_line(s) if not s.tenders.is_empty() \
 			else "Unconscious. Someone must stay by him for a day - or the lord carries him to a fire, where he is up sooner. Right-click him."
-	elif s.haul != null:
-		text = "On his way to the ram." if s.haul.state == Rams.St.CALLED \
-			else "Swinging the ram!" if s.haul.state == Rams.St.RAMMING \
-			else "Carrying the ram, his hands full. Right-click a building or a palisade to ram it, the trunk to lay it down."
 	elif s.state in [St.CHASE, St.STAB] and s.prey is Outlaws.Outlaw:
 		text = "Fighting an outlaw!"
 	elif s.work != null and (s.prey is Work or s.prey == null):

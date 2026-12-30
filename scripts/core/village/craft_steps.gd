@@ -33,6 +33,13 @@ const STEPS := {
 		[0.45, "trunk", "axe", "Trimming the trunk for a battering ram."],
 		[0.8, "head", "shave", "Rounding off the ram's head."],
 		[1.0, "pegs", "bmallet", "Driving in the pegs to carry the ram by."]],
+	# (Its steps end where Trebuchets.DONE says.)
+	"trebuchets": [
+		[0.32, "frame", "axe", "Hewing the beams for a trebuchet."],
+		[0.52, "wheels", "bmallet", "Driving the wheels onto a trebuchet."],
+		[0.7, "posts", "bmallet", "Pegging the trebuchet's posts in."],
+		[0.86, "arm", "shave", "Shaving the trebuchet's arm down."],
+		[1.0, "weight", "bmallet", "Nailing up the box for the weight."]],
 	"boat": [
 		[0.14, "keel", "tie", "Binding the keel, the first bundle of reed."],
 		[0.34, "ribs", "mallet", "Setting the ribs along the keel."],
@@ -41,7 +48,7 @@ const STEPS := {
 		[1.0, "push", "push", "Pushing the new boat into the water."]],
 }
 ## An apprentice beside the master at it: spot and motion.
-const MATE := {"bows": ["mate", "shave"], "shields": ["mate", "shave"], "rams": ["mate", "shave"], "boat": ["mate", "tie"]}
+const MATE := {"bows": ["mate", "shave"], "shields": ["mate", "shave"], "rams": ["mate", "shave"], "trebuchets": ["mate", "shave"], "boat": ["mate", "tie"]}
 ## What becomes of a load brought in, before it is set down (the user,
 ## 2026-12-30: "all other details for the other jobs"): seconds at it - off
 ## the time spent gathering it (Villagers._gather_time) - and its steps:
@@ -233,11 +240,16 @@ func show_bench(b: PlacedBuilding, good: String, begun: bool, share: float, read
 		return
 	if not _shown.has(b) or _shown[b].good != good:
 		clear(b)
-		_shown[b] = {"good": good, "node": Rams.in_making() if good == "rams" else _sprite(), "ready": []}
+		_shown[b] = {"good": good, "node": Rams.in_making() if good == "rams" else Trebuchets.build(true) if good == "trebuchets" else _sprite(), "ready": []}
 		add_child(_shown[b].node)
 	var e: Dictionary = _shown[b]
 	var node: Node3D = e.node
-	node.visible = begun and (good != "rams" or not lies.is_empty())
+	node.visible = begun and (good not in ["rams", "trebuchets"] or not lies.is_empty())
+	if good == "trebuchets":
+		if node.visible:
+			node.transform = Trebuchets.stand_on(gen, lies[0], lies[1])
+			Trebuchets.show_making(node, share)
+		return
 	if good == "rams":
 		if node.visible:
 			var c: Vector2 = lies[0]
@@ -391,6 +403,26 @@ static func ram_spot(step: String, n: int, at: Vector2, along: Vector2, kind: St
 					if cost < least:
 						least = cost
 						best = _spot(s, hit, side, work, cam)
+	best["trunk"] = [at, along]
+	return best
+
+
+## At a trebuchet being made (standing at `at`, its front to `along`): by the
+## part worked at, `share` of the work done, outside its frame.
+static func trebuchet_spot(share: float, at: Vector2, along: Vector2, kind: String, gen: LandGenerator, cam: Basis) -> Dictionary:
+	var xf := Trebuchets.stand_on(gen, at, along)
+	var hit := xf * Trebuchets.work_point(Trebuchets.part_at(share), share)
+	var best := {}
+	var least := INF
+	for work: String in RAM_WAYS.get(kind, [kind]):
+		for side: float in [1.0, -1.0]:
+			var s := stand_on(hit, work, side, gen, cam)
+			var feet := Vector2(s.x, s.z) - at
+			var in_ := minf(Trebuchets.WIDE * Trebuchets.SIZE + 0.4 - absf(feet.dot(along.orthogonal())), Trebuchets.LONG * Trebuchets.SIZE * 0.5 + 0.3 - absf(feet.dot(along)))
+			var cost := maxf(in_, 0.0) * 5.0 + (0.3 if (s - hit).dot(cam.z) < 0.0 else 0.0) + (0.0 if work == kind else 0.1)
+			if cost < least:
+				least = cost
+				best = _spot(s, hit, side, work, cam)
 	best["trunk"] = [at, along]
 	return best
 

@@ -80,6 +80,8 @@ var _guide_sprites: Array = []
 ## What a story has to look at under the cursor (set_look_outlines), in the
 ## hovered look.
 var _look_meshes: Array = []
+## Rams and trebuchets (set_engine_outlines).
+var _engine_meshes: Array = []
 ## What a panel row under the cursor stands for (set_link_outlines: the
 ## farm's fields, a villager named there), in the hovered look.
 var _link_meshes: Array = []
@@ -224,6 +226,14 @@ func set_look_outlines(meshes: Array) -> void:
 		_look_meshes = meshes
 		_build_mesh_outlines()
 
+## Outlines round the rams and trebuchets selected or under the cursor
+## (MapControls), beside the callers' own: `targets` as set_outlines'.
+func set_engine_outlines(targets: Array) -> void:
+	if targets != _engine_meshes:
+		_engine_meshes = targets
+		_build_mesh_outlines()
+
+
 ## Outlines for what a panel row under the cursor stands for (BuildingDetails:
 ## hover "Fields", a name), in the hovered look; [] [] takes them away.
 func set_link_outlines(meshes: Array, sprites: Array) -> void:
@@ -262,7 +272,10 @@ func _build_mesh_outlines() -> void:
 	for n: Variant in _look_meshes:
 		if is_instance_valid(n):
 			targets.append([n, false])
+	targets.append_array(_engine_meshes)
 	for t in targets:
+		if not is_instance_valid(t[0]):
+			continue
 		var node: Node3D = t[0]
 		if not is_instance_valid(node):
 			continue
@@ -481,6 +494,7 @@ func _process(_delta: float) -> void:
 		var src: Variant = pair[1]
 		if is_instance_valid(src) and is_instance_valid(pair[0]):
 			(pair[0] as Node3D).global_transform = (src as Node3D).global_transform
+			(pair[0] as Node3D).visible = (src as Node3D).is_visible_in_tree()
 	# Put the snapped-off fraction back on screen. The true camera sits
 	# (fx, fy) texels right/up of the snapped one, so the image moves left/down.
 	# And center it on the window as the source camera's view is: it spans

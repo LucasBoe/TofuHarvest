@@ -461,6 +461,8 @@ func _upgrade_spec(out: Array) -> void:
 	var up := Buildings.upgrade_of(id)
 	var by := Buildings.upgrader_of(id)
 	var tip := "{battle_axes}Makes battle-axes for axemen.\n{tools}Can still make tools."
+	if id == "carpenter":
+		tip = "{trebuchets}Makes trebuchets.\n{bows}Can still make all the rest."
 	if id == "woodcamp":
 		tip = "{planks}Saws a trunk into %d planks.\n{wood}The rest of the tree stays wood." % Villagers.SAWN_PLANKS
 	if up.has("to"):
@@ -683,10 +685,15 @@ func _bow_spec(out: Array) -> void:
 	var opts: Array = []
 	for item: String in Villagers.BENCH:
 		var single: bool = Villagers.BENCH[item].get("single", false)
-		if single and not v.ram_out.is_valid():
+		if (single and not v.ram_out.is_valid()) or (Villagers.BENCH[item].get("upgraded", false) and _building.upgrade == ""):
 			continue
-		opts.append([item, "bench:" + item, bi.makes == item, true, "{%s}%s\nOne takes\n{wood}%d wood%s" % [item, \
-			"Battering ram" if single else GoodTip.title(item), int(Villagers.BENCH[item].wood), "\nSix men carry it." if single else ""]])
+		var takes := ""
+		var cost := v.bench_cost(item)
+		for res: String in cost:
+			takes += "\n{%s}%d %s" % ["bog_ore" if res == "ore" else res, int(cost[res]), Villagers.stuff_name(res)]
+		opts.append([item, "bench:" + item, bi.makes == item, true, "{%s}%s\nOne takes%s%s" % [item, \
+			GoodTip.title(item), takes, {"rams": "\nSix men carry it.",
+			"trebuchets": "\nFour men push it. Throws far, over walls."}.get(item, "")]])
 	out.append(["pick", "Makes:", opts])
 	# (The warning's line is kept while he builds: switching him over
 	# doesn't move the icons under the mouse.)
@@ -699,8 +706,8 @@ func _bow_spec(out: Array) -> void:
 			out.append(["status", "Finishing %s first." % Villagers.BENCH[bi.item].one])
 		else:
 			out.append(["status", "Making %s." % Villagers.BENCH[bi.item].one])
-	elif String(bi.waiting) == "wood":
-		out.append(["status", "Waiting for wood."])
+	elif String(bi.waiting) != "":
+		out.append(["status", "Waiting for %s." % Villagers.stuff_name(bi.waiting)])
 
 
 ## So few lumps left in a pit's reach: its panel says so.
@@ -851,7 +858,7 @@ func _torch_state(built: bool) -> String:
 	if _building.def_id == "carpenter" and v.archery:
 		var makes := v.bench_of(_building)
 		if makes != "":
-			if makes != "rams":
+			if not Villagers.BENCH[makes].get("single", false):
 				_last_arm[_building] = makes
 		return "on" if makes != "" else "off"
 	if v.can_stop(_building):
@@ -1733,7 +1740,7 @@ func _seat_action(what: String) -> void:
 		return
 	if what.begins_with("bench:"):
 		var item := what.trim_prefix("bench:")
-		if item != "rams":
+		if not Villagers.BENCH[item].get("single", false):
 			_last_arm[_building] = item
 		map.folk_at(_building).set_bench(_building, item)
 		_shown = [] # (the picked one shows at once)

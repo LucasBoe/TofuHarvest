@@ -285,7 +285,7 @@ func _by_card() -> Dictionary:
 	var unique: Array[String] = []
 	for i: int in spearmen.selection():
 		var m := spearmen.man(i)
-		if m == null:
+		if m == null or m.haul != null: # (at a ram or a trebuchet, which has its own card)
 			continue
 		var key := spearmen.kind_of(m)
 		if key == Spearmen.MILITARY or key == Spearmen.REEDFOLK:
