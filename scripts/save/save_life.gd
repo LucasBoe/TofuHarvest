@@ -89,6 +89,11 @@ func take() -> Dictionary:
 	if guests:
 		out.guests = codec.take(guests, GUESTS)
 		out.deeds = codec.take(guests.deeds, DEEDS)
+	# The craft towns and mercenary camps: who is away there, and who was taught.
+	out.neutral = {}
+	for n: CraftVillages in level.world_input.neutral:
+		out.neutral[String(n.word)] = {"lords": n.places.map(func(p: CraftVillages.Place) -> Dictionary: return p.lords.duplicate(true)),
+			"pupils": n.pupils.map(func(u: CraftVillages.Pupil) -> Array: return [codec.encode(u), u.place.index])}
 	out.bog = bog.take()
 	out.lord = _take_lord()
 	out.clock = codec.take(level.day_night, CLOCK)
@@ -209,6 +214,7 @@ func restore(d: Dictionary) -> void:
 	map.watch._watches.assign(codec.decode(d.watches))
 	codec.put(level.zones, d.zones)
 	bog.put(d.bog)
+	_put_neutral(d.get("neutral", {}))
 	_put_guests(d)
 	_put_clock(d)
 	_put_lord(d)
@@ -220,6 +226,22 @@ func restore(d: Dictionary) -> void:
 		t.economy.goods_changed.emit()
 		t.villagers.population_changed.emit()
 		t.construction.wall_changed.emit()
+
+
+func _put_neutral(d: Dictionary) -> void:
+	for n: CraftVillages in level.world_input.neutral:
+		var was: Dictionary = d.get(String(n.word), {})
+		if was.is_empty():
+			continue
+		for i in mini(n.places.size(), (was.lords as Array).size()):
+			n.places[i].lords = (was.lords[i] as Dictionary).duplicate(true)
+			n._hang(n.places[i])
+		n.pupils.clear()
+		for it: Array in was.pupils:
+			var u: CraftVillages.Pupil = codec.decode(it[0])
+			u.place = n.places[it[1]]
+			n.pupils.append(u)
+		n.panel.changed()
 
 
 func _put_clock(d: Dictionary) -> void:

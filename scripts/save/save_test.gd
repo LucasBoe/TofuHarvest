@@ -107,6 +107,7 @@ func _run() -> void:
 		tree.paused = true
 		var again := SaveGame.snapshot(level)
 		_compare(_first.data, again.data)
+		_learners(level, "back")
 		tree.paused = false
 		if a.has("shots"):
 			await tree.create_timer(4.0).timeout # (the loading screen)
@@ -115,6 +116,7 @@ func _run() -> void:
 		Engine.time_scale = float(a.get("thenfast", "4"))
 		await tree.create_timer(float(a.get("then", "20"))).timeout
 		printerr("SAVETEST went on: day %d, %.2f, %d people" % [level.sky_clock.day, level.day_night.time_of_day, level.map.villagers().villager_count()])
+		_learners(level, "later")
 		var states := {}
 		for f in level.map.folks():
 			for w in f._workers:
@@ -143,6 +145,7 @@ func _run() -> void:
 		for i in 20:
 			await tree.process_frame
 		await _shot(String(a.shots) + "_before.png")
+	_learners(level, "before")
 	var t0 := Time.get_ticks_usec()
 	_first = SaveGame.snapshot(level)
 	printerr("SAVETEST snapshot %.0f ms, day %d, %.2f, %d people, %d objects" % [(Time.get_ticks_usec() - t0) / 1000.0,
@@ -228,6 +231,33 @@ func _setup_village(level: Chapter1) -> void:
 	map.palisades().add_cells([map.village().hearth_cell])
 	level.dev_war(0, 3)
 	map.spearmen().recruit_archer(level.player, level.player.map_position())
+
+
+## People away in the neutral places: one on the way, one learning there, one who
+## came home a master, one a soldier.
+func _setup_learn(level: Chapter1) -> void:
+	var folk := level.map.villagers()
+	for i in 4:
+		folk.dev_spawn(level.map.village().spawn_pos)
+	await get_tree().process_frame
+	for n: CraftVillages in level.world_input.neutral:
+		for p in n.places:
+			var sent := n.send(p, folk.free_learner(p.at), n.crafts[p.index])
+			var u := n.ours(p)
+			printerr("SAVETEST %s %d: sent %s" % [n.word, p.index, sent])
+			if u == null or (p.index == 0 and n.word == &"craft"):
+				continue
+			folk.story_send(folk.index_of_worker(u.who), p.spots[u.craft][2], p.spots[u.craft][1], true, false) # (there at once)
+			u.days = 1.0 if n.word == &"craft" and not Level.user_args().has("taught") else CraftVillages.DAYS
+
+
+## What became of them (after the loading, too).
+func _learners(level: Chapter1, when: String) -> void:
+	for n: CraftVillages in level.world_input.neutral:
+		for p in n.places:
+			printerr("SAVETEST %s %s %d: %s, cloth %s" % [when, n.word, p.index, p.lords, not p.cloths.is_empty()])
+		for u in n.pupils:
+			printerr("SAVETEST   %s stage %d, %.2f days, theirs %s, alive %s" % [u.name, u.stage, u.days, u.place.index, n._lives(u)])
 
 
 ## Bandits and his soldiers at it (with --time=0.9: by night, beasts too).

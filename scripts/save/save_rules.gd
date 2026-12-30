@@ -53,6 +53,7 @@ static func codec() -> SaveCodec:
 	c.add_class("Group", ControlGroups.Group)
 	c.add_class("Figure", Guests.Figure)
 	c.add_class("Party", Guests.Party)
+	c.add_class("Pupil", CraftVillages.Pupil)
 	c.ignore = {
 		# (struck_at: this run's clock. sheets: _craft_sheets.)
 		"Worker": ["sheets", "struck_at"],
@@ -62,6 +63,7 @@ static func codec() -> SaveCodec:
 		"Fire": ["lit", "shown"],
 		"Nest": ["poked_at"],
 		"Site": ["flag", "bounce_tween"],
+		"Pupil": ["place"], # (SaveLife: its number)
 	}
 	var stands := func(o: Object) -> Dictionary: return looks(o.get("sprite") as Sprite3D)
 	for id: String in ["Spearman", "Outlaw", "Beast", "Stranger", "Meal"]:
