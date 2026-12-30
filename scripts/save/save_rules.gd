@@ -40,6 +40,8 @@ static func codec() -> SaveCodec:
 	c.add_class("Band", Outlaws.Band)
 	c.add_class("Outlaw", Outlaws.Outlaw)
 	c.add_class("Ram", Rams.Ram)
+	c.add_class("Trebuchet", Trebuchets.Thrower)
+	c.add_class("Shot", Trebuchets.Shot)
 	c.add_class("Grub", GRUBS.Grub)
 	c.add_class("Meal", GRUBS.Meal)
 	c.add_class("Stranger", GRUBS.Stranger)
@@ -129,7 +131,7 @@ static func name_systems(c: SaveCodec, level: Chapter1) -> void:
 	var map := level.map
 	for it: Array in [[level, "level"], [map, "land"], [map.village(), "village"], [level.player, "player"],
 			[map.spearmen(), "spearmen"], [map.monsters(), "monsters"], [map.nests(), "nests"],
-			[level.outlaws, "outlaws"], [level.rams, "rams"], [map.palisades(), "palisades"],
+			[level.outlaws, "outlaws"], [level.rams, "rams"], [level.trebuchets, "trebuchets"], [map.palisades(), "palisades"],
 			[map.damage, "damage"], [map.timber(), "timber"], [map.ox_carts, "carts"], [map.watch, "watch"],
 			[level.zones, "zones"], [level.get("guests"), "guests"], [level.rig, "rig"]]:
 		c.name_it(it[0], it[1])

@@ -77,6 +77,8 @@ func take() -> Dictionary:
 	out.nest_state = codec.take(map.nests(), NESTS)
 	out.outlaws = codec.take(level.outlaws, OUTLAWS)
 	out.rams = codec.encode(level.rams.all)
+	out.trebuchets = codec.encode(level.trebuchets.all)
+	out.stones = codec.encode(level.trebuchets._air)
 	out.crews = codec.encode(level.world_input.soldier_builders._crews)
 	out.groups = codec.encode(level.world_input.groups._groups)
 	if map.ox_carts:
@@ -448,6 +450,9 @@ func _make_men(d: Dictionary) -> void:
 	for ref: Variant in d.rams.v:
 		var rec := codec.data_of(ref)
 		codec.bind(ref, level.rams.add(rec.pos, rec.dir))
+	for ref: Variant in d.trebuchets.v:
+		var rec := codec.data_of(ref)
+		codec.bind(ref, level.trebuchets.add(rec.pos, rec.dir))
 
 
 ## Those only somebody else still knows of (dead, sent off: a beast's last prey):
@@ -502,6 +507,10 @@ func _put_men(d: Dictionary) -> void:
 		RULES.put_looks(o.sprite, codec.extras.get(o))
 	for r in level.rams.all:
 		level.rams._place(r, 0.0)
+	for e in level.trebuchets.all:
+		level.trebuchets._place(e, 0.0)
+	for s: Trebuchets.Shot in codec.decode(d.stones):
+		level.trebuchets._send_up(s)
 	# (Aboard: each boat seats its own.)
 	for f in map.folks():
 		for b in f.boats.fleet:

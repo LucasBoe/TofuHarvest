@@ -108,6 +108,7 @@ func _run() -> void:
 		var again := SaveGame.snapshot(level)
 		_compare(_first.data, again.data)
 		_learners(level, "back")
+		_engines(level, "back")
 		tree.paused = false
 		if a.has("shots"):
 			await tree.create_timer(4.0).timeout # (the loading screen)
@@ -117,6 +118,7 @@ func _run() -> void:
 		await tree.create_timer(float(a.get("then", "20"))).timeout
 		printerr("SAVETEST went on: day %d, %.2f, %d people" % [level.sky_clock.day, level.day_night.time_of_day, level.map.villagers().villager_count()])
 		_learners(level, "later")
+		_engines(level, "later")
 		var states := {}
 		for f in level.map.folks():
 			for w in f._workers:
@@ -140,12 +142,17 @@ func _run() -> void:
 	Engine.time_scale = float(a.get("fast", "8"))
 	await tree.create_timer(float(what[1]) if what.size() > 1 else 30.0).timeout
 	Engine.time_scale = 1.0
-	tree.paused = true
+	tree.paused = not a.has("air")
 	if a.has("shots"):
 		for i in 20:
 			await tree.process_frame
 		await _shot(String(a.shots) + "_before.png")
+	if a.has("air"): # (until a stone flies)
+		while level.trebuchets._air.is_empty():
+			await tree.process_frame
+		tree.paused = true
 	_learners(level, "before")
+	_engines(level, "before")
 	var t0 := Time.get_ticks_usec()
 	_first = SaveGame.snapshot(level)
 	printerr("SAVETEST snapshot %.0f ms, day %d, %.2f, %d people, %d objects" % [(Time.get_ticks_usec() - t0) / 1000.0,
@@ -258,6 +265,51 @@ func _learners(level: Chapter1, when: String) -> void:
 			printerr("SAVETEST %s %s %d: %s, cloth %s" % [when, n.word, p.index, p.lords, not p.cloths.is_empty()])
 		for u in n.pupils:
 			printerr("SAVETEST   %s stage %d, %.2f days, theirs %s, alive %s" % [u.name, u.stage, u.days, u.place.index, n._lives(u)])
+
+
+## A weapon workshop with a trebuchet begun, one crewed that throws at a hut
+## (:12 or so), one left standing.
+func _setup_siege(level: Chapter1) -> void:
+	var map := level.map
+	var sp := map.spearmen()
+	for c: Cell in map.generator.cells:
+		if c.playable and not c.rim and c.buildings.is_empty() and not map.village()._site_spot(c.id, "carpenter").is_empty() \
+				and c.centroid.distance_to(map.village().fire_pos) < 40.0 and level.construction.start(c.id, "carpenter"):
+			level.construction.finish_now(c.id)
+			break
+	await level._dev_siege()
+	for b in map.village().buildings:
+		if b.def_id == "carpenter" and b.upgrade != "":
+			map.folk_at(b).set_bench(b, "trebuchets")
+			map.folk_at(b)._bench(b).got = {"planks": 16, "ore": 4}
+			map.folk_at(b)._bench(b).item = "trebuchets"
+	var e := level.trebuchets.add(map.player_paths.walkable_position(level.player.map_position() + Vector2(3, 3)))
+	printerr("SAVETEST crew ", level.trebuchets.take(e, range(sp.count())), " of ", sp.count())
+	level.trebuchets.add(map.player_paths.walkable_position(level.player.map_position() + Vector2(-4, 4)), Vector2(0, 1))
+	e.men.map(func(m: Spearmen.Spearman) -> void: sp.haul_put(m, level.trebuchets.place(e, 0)))
+	var best: Nests.Nest = null
+	for n in map.nests().list():
+		if n.alive and (best == null or n.pos.distance_to(e.pos) < best.pos.distance_to(e.pos)):
+			best = n
+	if best != null:
+		var paths := map.player_paths
+		for k in 24:
+			var at := paths.walkable_position(best.pos + Vector2.from_angle(TAU * k / 24.0) * 15.0)
+			if at.distance_to(best.pos) > 9.0 and at.distance_to(best.pos) < 22.0:
+				e.pos = at
+				break
+		e.up = 1.0
+		for m: Spearmen.Spearman in e.men:
+			sp.haul_put(m, level.trebuchets.place(e, e.slots[e.men.find(m)]))
+		level.trebuchets.throw_at_nest(e, best)
+
+
+func _engines(level: Chapter1, when: String) -> void:
+	for f in level.map.folks():
+		for b: PlacedBuilding in f.benches:
+			printerr("SAVETEST %s bench %s %s" % [when, b.upgrade, f.benches[b]])
+	for e in level.trebuchets.all:
+		printerr("SAVETEST %s trebuchet state %d doing %d men %d wound %.2f at %s, stones in the air %d, aims %s" % [when, e.state, e.doing, e.men.size(), e.wound, e.pos, level.trebuchets._air.size(), e.aims()])
 
 
 ## Bandits and his soldiers at it (with --time=0.9: by night, beasts too).

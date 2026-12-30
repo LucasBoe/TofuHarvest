@@ -675,6 +675,12 @@ func _let_fly(e: Thrower) -> void:
 	s.to = Vector3(at.x, map.generator.walk_at(at), at.y)
 	s.span = maxf(way / FLIGHT, FLIGHT_LEAST)
 	s.high = way * ARC
+	_send_up(s)
+	map.spearmen().struck.emit("loose", e.pos)
+
+
+## Stone `s` is in the air (a saved game: again).
+func _send_up(s: Shot) -> void:
 	s.node = _stone(true)
 	add_child(s.node)
 	s.shade = Sprite3D.new()
@@ -686,7 +692,6 @@ func _let_fly(e: Thrower) -> void:
 	add_child(s.shade)
 	_air.append(s)
 	s.node.position = s.from
-	map.spearmen().struck.emit("loose", e.pos)
 
 
 func _fly(s: Shot, delta: float) -> void:
