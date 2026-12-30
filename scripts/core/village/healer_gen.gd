@@ -14,10 +14,10 @@ const WALL := 0.56
 const PITCH := 42.0
 ## The gable's roof reaches this far out over the front.
 const HOOD := 0.3
-## Dried and fresh: the bundles' colors by turns.
+## The herbs in flower and in leaf: the bundles' colors by turns.
 const GREEN := Color(0.7, 1.0, 0.55)
 const PURPLE := Color(0.72, 0.56, 0.95)
-const DRY := Color(1.0, 0.9, 0.66)
+const YELLOW := Color(1.0, 0.8, 0.35)
 
 
 static func build(b: G._B) -> void:
@@ -56,10 +56,12 @@ static func build(b: G._B) -> void:
 		b.beam(Vector3(WIDE * 0.5 + 0.38, 0, z), Vector3(WIDE * 0.5 + 0.38, 0.33, z), 0.026, 5, M.TIMBER)
 	b.attached = true
 	for k in 7:
+		if k == 4 or k == 5:
+			continue # (room for those hung up while one watches: CraftSteps.LYING)
 		var x := lerpf(-WIDE * 0.5 + 0.09, WIDE * 0.5 - 0.09, k / 6.0) + b.rng.randf_range(-0.015, 0.015)
 		var long := b.rng.randf_range(0.15, 0.21)
 		b.begin_piece()
-		b.tint = [PURPLE, GREEN, DRY][k % 3]
+		b.tint = [PURPLE, GREEN, YELLOW][k % 3]
 		b.frustum(Vector3(x, beam_y - 0.02 - long, zp + 0.03), 0.058, 0.018, long, 6, [M.CLOTH, M.TURF, M.THATCH][k % 3])
 		b.end_piece()
 	b.tint = Color.WHITE
