@@ -391,6 +391,18 @@ func _spec() -> Array:
 		_clamp_spec(out, seats)
 	if _building.def_id == "ropewalk":
 		_rope_spec(out, seats)
+	if _building.def_id == "sawmill":
+		var li := v.logs.info(_building)
+		if not li.is_empty():
+			out.append(["row", "Trunks waiting", str(li.logs), ""])
+			out.append(["row", "On their way", str(li.coming), ""])
+			out.append(["row", "A trunk gives", "%d planks" % Villagers.MILL_PLANKS, "planks", "A sawing woodcamp gets %d." % Villagers.SAWN_PLANKS])
+			if int(li.logs) + int(li.coming) == 0:
+				out.append(["status", "Waiting for trunks from a woodcamp." if v.wants_sawn() else v.why_unsawn()])
+	if _building.def_id == "woodcamp" and v.logs.at_camp(_building) > 0:
+		out.append(["row", "Trunks for the mill", str(v.logs.at_camp(_building)), ""])
+	if _building.def_id == "woodcamp" and _building.upgrade != "":
+		out.append(["row", "A trunk gives", "%d planks" % Villagers.SAWN_PLANKS, "planks", "The rest of the tree stays wood."])
 	if info.beds > 0:
 		out.append(["fold", "residents", "Residents", "%d / %d" % [info.residents, info.beds], info.people])
 	if construction != null and Buildings.UPGRADES.has(_building.def_id):
@@ -409,7 +421,7 @@ func _site_spec(out: Array, site: Dictionary) -> void:
 	var mends: bool = site.get("mends", false)
 	out.append(["row", "Materials", "%d / %d" % [site.delivered, site.total], "", "", "", _first_button(mends)])
 	var need: Dictionary = {String(site.stuff): int(site.total)} if mends and site.get("stuff", "") != "" \
-		else site.get("upgrade", Buildings.PLACEABLE.get(_building.def_id, {})).get("cost", {})
+		else site.get("upgrade", {"cost": Buildings.cost(_building.def_id)}).get("cost", {})
 	if not need.is_empty() and int(site.delivered) < int(site.total):
 		out.append(["needs", "Needs", _have(need, site.todo), need])
 	out.append(["row", "Mended" if mends else ("Building " + String(site.upgrade.name) if site.has("upgrade") else "Building"), "%d / %d" % [site.built, site.total], "", ""])
@@ -442,9 +454,11 @@ func _upgrade_spec(out: Array) -> void:
 	if not v.can_upgrade(_building):
 		return
 	var id := _building.def_id
-	var up: Dictionary = Buildings.UPGRADES[id]
+	var up := Buildings.upgrade_of(id)
 	var by := Buildings.upgrader_of(id)
 	var tip := "{battle_axes}Makes battle-axes for axemen.\n{tools}Can still make tools."
+	if id == "woodcamp":
+		tip = "{planks}Saws a trunk into %d planks.\n{wood}The rest of the tree stays wood." % Villagers.SAWN_PLANKS
 	if up.has("to"):
 		tip = "{villagers}%d beds instead of %d.\nSpecialists move in first." % [Villagers.BEDS[up.to], Villagers.BEDS[id]]
 	var able := by == Buildings.ANYONE or v.has_master(by)

@@ -1600,6 +1600,8 @@ func _show_placing() -> void:
 	elif Zones.is_palisade(zones.placing):
 		var what := "stone" if zones.placing == Zones.STONE_WALL else "wood"
 		says = "Click: %d %s round this cell" % [int((o.get("cost", {}) as Dictionary).get(what, 0)), what]
+	elif zones.placing == "sawmill" and zones.villagers != null:
+		says = zones.villagers.logs.hint(map.cells[t[0]].centroid if t[1] == BuildSpots.NONE else Vector2(t[1].x, t[1].y))
 	build_bar.tell(says)
 	_show_yield(t)
 

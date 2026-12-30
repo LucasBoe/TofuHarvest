@@ -62,7 +62,7 @@ const WOOD := 3
 const MEND := {
 	"hut": "reed", "gatherers": "reed", "farm": "reed", "carpenter": "reed", "training_camp": "reed",
 	"storage": "reed", "quarry": "reed", "ox_station": "reed", "woodcamp": "reed", "reedcamp": "reed",
-	"digpit": "reed", "fishers": "reed", "boatyard": "reed", "healer": "reed", "ropewalk": "reed",
+	"digpit": "reed", "fishers": "reed", "boatyard": "reed", "healer": "reed", "ropewalk": "reed", "sawmill": "wood",
 	"forge": "mud", "food_storage": "mud", "charcoal": "mud",
 	"stone_tower": "stone", "town_house": "stone",
 }

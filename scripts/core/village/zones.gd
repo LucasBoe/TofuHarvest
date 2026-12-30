@@ -57,6 +57,7 @@ const COLORS := {
 	"carpenter": Color("b07a3c"),
 	"campfire": Color("e0783a"),
 	"boatyard": Color("3f9a94"),
+	"sawmill": Color("5f8f6a"),
 	"quarry": Color("a8a59c"),
 	"forge": Color("b4583c"),
 	"charcoal": Color("6f6a78"),
@@ -393,6 +394,8 @@ func options(id: int) -> Array:
 			reason = "Needs open water at the bank"
 		if reason == "" and b == "boatyard" and free > 0 and not village.fits_yard_on_shore(c):
 			reason = "No room on the shore for a slip"
+		if reason == "" and b == "sawmill" and not _at_peg and not village.fits_mill_on_shore(c):
+			reason = "Needs a river bank people can walk to"
 		# Full or no room, the ground would take it.
 		var full := reason == "" and free == 0
 		if full:
@@ -478,6 +481,8 @@ func _terrain_tags(c: Cell) -> Array:
 			tags.append("iron shore")
 	if c.stone_at != Vector3.INF:
 		tags.append("bare rock")
+	if village != null and village.on_river(c):
+		tags.append("river")
 	return tags
 
 

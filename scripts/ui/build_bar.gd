@@ -74,6 +74,7 @@ const ICONS := {
 	"food_storage": "food",
 	"fishers": "water",
 	"woodcamp": "wood",
+	"sawmill": "planks",
 	"digpit": "mud",
 	"forge": "tools",
 	"charcoal": "coal",
@@ -687,7 +688,7 @@ func _stock_key(building: String, economy: Economy) -> String:
 
 
 static func _cost_of(building: String) -> Dictionary:
-	return Buildings.PLACEABLE.get(building, {}).get("cost",
+	return Buildings.cost(building) if Buildings.PLACEABLE.has(building) else (
 		{Zones.PALISADE: {"wood": 0}, Zones.STONE_WALL: {"stone": 0}}.get(building, {}))
 
 

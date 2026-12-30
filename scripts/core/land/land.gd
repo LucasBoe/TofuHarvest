@@ -492,6 +492,7 @@ func _rebuild_player_paths() -> void:
 	player_paths.build(generator, _village, Rect2(lo, hi - lo).grow(1.0), 0.6, overlay, true, true)
 	lord_paths.mirror(player_paths, _vision.explored, _vision.explored_box())
 	_beast_paths.clear()
+	_village.foot_paths = foot_paths
 
 
 ## The beasts' walk grid: the player's, with the palisades' gates shut; for
@@ -506,6 +507,18 @@ func beast_paths(breaks := true) -> WalkPaths:
 		p.build(generator, _village, player_paths.bounds(), 0.6, overlay, true, true)
 		_beast_paths[breaks] = p
 	return _beast_paths[breaks]
+
+
+## The villagers' walk grid over the whole land (their own covers only their
+## settlement): through forest too. Made when first asked for, kept beside the
+## beasts'.
+func foot_paths() -> WalkPaths:
+	if not _beast_paths.has("foot"):
+		var p := WalkPaths.new()
+		p.strict = true
+		p.build(generator, _village, player_paths.bounds(), 0.6, overlay, false, true)
+		_beast_paths["foot"] = p
+	return _beast_paths["foot"]
 
 
 ## The ox carts' walk grid: the player's, but they keep to the roads

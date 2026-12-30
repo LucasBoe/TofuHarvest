@@ -397,6 +397,46 @@ func walkable_position(p: Vector2) -> Vector2:
 	return _world(free) if free.x >= 0 and free != cell else p
 
 
+## Whether there is a way on foot from a to b, no straight line through what is
+## in between, of at most `most` metres - also with `shut` (a building to be)
+## standing there.
+func reaches_by(a: Vector2, b: Vector2, shut := PackedVector2Array(), most := INF) -> bool:
+	if _gen == null or _size == Vector2i.ZERO:
+		return true
+	if not bounds().has_point(a) or not bounds().has_point(b):
+		return false
+	var was: Array[Vector2i] = []
+	if not shut.is_empty():
+		var lo := shut[0]
+		var hi := shut[0]
+		for v in shut:
+			lo = lo.min(v)
+			hi = hi.max(v)
+		var from := _cell(lo)
+		var to := _cell(hi)
+		for y in range(from.y, to.y + 1):
+			for x in range(from.x, to.x + 1):
+				var c := Vector2i(x, y)
+				if _grid.is_in_boundsv(c) and not _grid.is_point_solid(c) \
+						and Geometry2D.is_point_in_polygon(_world(c), shut):
+					_grid.set_point_solid(c, true)
+					was.append(c)
+	var ia := _free_near(_cell(a))
+	var ib := _free_near(_cell(b), 2)
+	var ok := ia.x >= 0 and ib.x >= 0
+	if ok and ia != ib:
+		var ids := _grid.get_id_path(ia, ib)
+		ok = not ids.is_empty()
+		if ok and most < INF:
+			var long := 0.0
+			for i in range(1, ids.size()):
+				long += Vector2(ids[i] - ids[i - 1]).length() * _step
+			ok = long <= most
+	for c in was:
+		_grid.set_point_solid(c, false)
+	return ok
+
+
 ## Waypoints from a to b (excluding a, ending exactly at b). Falls back to a
 ## straight line when no path exists.
 func path(a: Vector2, b: Vector2) -> PackedVector2Array:

@@ -40,7 +40,12 @@ const float GUST = 0.9;
 const float SWELL = 3.2;
 const float SWELL_SPEED = 0.7;
 
+// The current of a river (UV2: the way it runs, TerrainBuilder._river_flow):
+// streaks drawn along it, FLOW m/s as the logs drift (LogDrive.SPEED).
+const float FLOW = 0.6;
+
 varying vec3 world_pos;
+varying vec2 flow;
 
 float h2(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -71,8 +76,25 @@ float level_dashes(float tu, float tv, float len) {
 	return step(0.83 - patch_ * 0.18 , dash);
 }
 
+// Streaks along `dir`, carried on with it: two sets, each let go of before it
+// is pulled out of shape in a bend.
+float current(vec2 p, vec2 dir) {
+	float sum = 0.0;
+	for (int k = 0; k < 2; k++) {
+		float ph = fract(TIME * 0.4 + float(k) * 0.5);
+		vec2 o = p - dir * FLOW * (ph - 0.5) / 0.4 + float(k) * 13.7;
+		float s = 0.0;
+		for (int i = -2; i <= 2; i++) {
+			s += vn((o + dir * float(i) * 0.24) * 4.2);
+		}
+		sum = max(sum, step(0.66 + abs(ph - 0.5) * 0.36, s * 0.2));
+	}
+	return sum;
+}
+
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	flow = UV2;
 }
 
 void fragment() {
@@ -91,6 +113,11 @@ void fragment() {
 	float ran_v = dot(world_pos.xz, TOWN_DOWN) - TIME * DRIFT;
 	float ran_u = floor(dot(world_pos.xz, vec2(TOWN_DOWN.y, -TOWN_DOWN.x)) / PIXEL) * PIXEL;
 	float crest = level_dashes(ran_u, ran_v, RIPPLE) * 0.75 * smoothstep(0.10, 0.38, depth);
+	float runs = length(flow);
+	if (runs > 0.05) {
+		// (Its own streaks in place of the wind's ripples, which ran any way.)
+		crest = mix(crest, current(q, flow / runs) * 0.8 * smoothstep(0.08, 0.3, depth), smoothstep(0.1, 0.5, runs));
+	}
 	float iron = px_band(texture(iron_map, (q - iron_origin) / iron_size).g, 6.0);
 	peat = mix(peat, mix(vec3(0.27, 0.095, 0.040), vec3(0.20, 0.070, 0.035), d), iron * 0.9);
 	vec3 col = mix(peat, mix(vec3(0.21, 0.25, 0.255), vec3(0.40, 0.23, 0.15), iron), cloud * 0.13 + crest * 0.37);

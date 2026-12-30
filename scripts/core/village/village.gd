@@ -1337,7 +1337,7 @@ const FIT_NEAR_REACH := [0.6, 1.2, 1.8]
 ## Building b may stand a little off its slot: all but those that search the
 ## shoreline by themselves, and a story's own (a camp in the wild, a bridge).
 static func shifts(b: String) -> bool:
-	return not (b in ["fishers", "boatyard"] or Buildings.is_wild(b))
+	return not (b in ["fishers", "boatyard", "sawmill"] or Buildings.is_wild(b))
 
 
 ## Where building b ordered on slot `at` stands: on it, else (shifts) the
@@ -2602,6 +2602,8 @@ func _find_spot(c: Cell, area: PackedVector2Array, path: String, sc: float,
 		return _find_shore_spot(c, area, path, sc, placed, at, search)
 	if path == BOATYARD:
 		return _yard_spot(c, area, sc, placed, at, search)
+	if path == SAWMILL:
+		return _mill_spot(c, sc, placed, Vector3.INF if search else at)
 	if at != Vector3.INF:
 		# First exactly as tested, then this building's own turns (both
 		# three-quarter sides).
@@ -3246,6 +3248,133 @@ func _yard_height(p: Vector2, yaw: float, sc: float) -> float:
 	return y if is_nan(w) else minf(y, w + YARD_OVER) # (cut into the bank)
 
 
+## The sawmill stands on a river's bank, its back (local -z) and its wheel out
+## over the water; no lake, nothing turns the wheel there.
+const LOG_DRIVE := preload("res://scripts/core/village/log_drive.gd")
+const SAWMILL := "gen://sawmill"
+const SAWMILL_GEN := preload("res://scripts/core/village/sawmill_gen.gd")
+## How far (m) from its peg it may stand, how much of it hangs over the water,
+## and the most its bank may rise over the river.
+const MILL_NEAR := 6.0
+const MILL_OVER := 0.45
+const MILL_RISE := 1.7
+## Its floor over the water (m), at least and at most.
+const MILL_FLOOR := Vector2(0.3, 1.0)
+
+
+## [position, yaw, footprint with margin] on the river nearest `at` (INF:
+## anywhere in the cell), [] if it fits nowhere. Best with the wheel toward the
+## camera.
+func _mill_spot(c: Cell, sc: float, placed: Array, at := Vector3.INF) -> Array:
+	var found := []
+	var peg := Vector2(at.x, at.y)
+	var half := SAWMILL_GEN.DEEP * 0.5 * sc
+	for r in gen.river_paths.size():
+		var path := gen.river_paths[r]
+		for k in range(6, path.size() - 8):
+			var q := path[k]
+			if q.distance_to(peg if at != Vector3.INF else c.centroid) > (MILL_NEAR + 4.0 if at != Vector3.INF else gen.settings.cell_size):
+				continue
+			var t := (path[k + 3] - path[k - 3]).normalized()
+			for n: Vector2 in [Vector2(-t.y, t.x), Vector2(t.y, -t.x)]:
+				var e := 0.0
+				while e < 5.0 and _wet(q + n * e):
+					e += 0.15
+				var p := q + n * (e + half - MILL_OVER)
+				if e < 0.6 or e >= 5.0 or gen.cell_at(p) != c.id:
+					continue
+				var s := -n.dot(Vector2(0.5, 0.866)) * 0.8
+				if at != Vector3.INF:
+					if p.distance_to(peg) > MILL_NEAR:
+						continue
+					s -= p.distance_to(peg) / MILL_NEAR
+				found.append([s, p, n, q - n * (e + 1.2)])
+	found.sort_custom(func(x: Array, y: Array) -> bool: return x[0] > y[0])
+	# (Where nobody gets to: spots by one that failed are not tried again.)
+	var cut_off: Array[Array] = []
+	for f: Array in found:
+		var p: Vector2 = f[1]
+		var n: Vector2 = f[2]
+		if cut_off.any(func(o: Array) -> bool: return p.distance_to(o[0]) < 1.6 and n.dot(o[1]) > 0.0) \
+				or not _fits_mill(c, p, sc, n, placed):
+			continue
+		var yaw := atan2(n.x, n.y)
+		var shape := _shape(SAWMILL, p, sc, yaw, 0.35)
+		if on_foot.is_valid() and not on_foot.call(p + n * (half + 1.3), f[3], shape):
+			cut_off.append([p, n])
+			continue
+		return [p, yaw, shape]
+	return []
+
+
+## (land side, other bank, shape) -> whether people still get to a mill's land
+## side with it standing there, and it shuts no crossing (LogDrive).
+var on_foot: Callable
+## () -> WalkPaths of the whole land for villagers (Land.foot_paths).
+var foot_paths: Callable
+
+
+## (Any dry strip of the bank will do, not only the cell's build area: that is
+## its largest piece of land, and a river often leaves the near one smaller.)
+func _fits_mill(c: Cell, p: Vector2, sc: float, out: Vector2, placed: Array) -> bool:
+	var yaw := atan2(out.x, out.y)
+	if not _wet(p + out * SAWMILL_GEN.WHEEL_Z * sc):
+		return false
+	var size := _footprint(SAWMILL) * sc
+	var rear := _rect(p + out * size.y * 0.27, Vector2(size.x, size.y * 0.42), yaw, 0.0)
+	if not _dry(rear) or not _free_poly(_shape(SAWMILL, p, sc, yaw, 0.35), placed):
+		return false
+	var level := river_level(p + out * SAWMILL_GEN.WHEEL_Z * sc)
+	for v in rear:
+		var id := gen.cell_at(v)
+		if id < 0 or not gen.cells[id].playable or gen.cells[id].terrain == Cell.Terrain.FIELD or gen.surface_at(v) - level > MILL_RISE:
+			return false
+	for h in c.land_holes:
+		if not Geometry2D.intersect_polygons(rear, h).is_empty():
+			return false
+	return true
+
+
+func _mill_height(p: Vector2, yaw: float, sc: float) -> float:
+	var out := _turned(Vector2(0, 1), yaw)
+	var level := river_level(p + out * SAWMILL_GEN.WHEEL_Z * sc)
+	return clampf(gen.surface_at(p + out * SAWMILL_GEN.DEEP * 0.4 * sc) + 0.05, level + MILL_FLOOR.x, level + MILL_FLOOR.y)
+
+
+## Cells with ground on a river's bank, whether or not it runs through them.
+func on_river(c: Cell) -> bool:
+	if _on_river.is_empty():
+		_on_river[-1] = true
+		for path in gen.river_paths:
+			for k in range(3, path.size() - 3, 2):
+				var t := (path[k + 3] - path[k - 3]).normalized()
+				for n: Vector2 in [Vector2(-t.y, t.x), Vector2(t.y, -t.x)]:
+					_on_river[gen.cell_at(path[k] + n * 3.6)] = true
+	return _on_river.has(c.id)
+
+
+var _on_river := {}
+
+
+func fits_mill_on_shore(c: Cell) -> bool:
+	return _mill_peg(c) != Vector3.INF
+
+
+## Where in cell `c` a sawmill would stand (x, y, yaw), INF: nowhere. Asked
+## again now and then: a bridge opens the other bank.
+func _mill_peg(c: Cell) -> Vector3:
+	var key := Vector2i(c.id, c.buildings.size())
+	if not _mill_fits.has(key) or Time.get_ticks_msec() > int(_mill_fits[key][1]):
+		var f := _site_frame(c.id, "sawmill")
+		var spot := [] if f.is_empty() or not on_river(c) else _mill_spot(c, f[2], f[3])
+		_mill_fits[key] = [Vector3.INF if spot.is_empty() else Vector3(spot[0].x, spot[0].y, spot[1]),
+			Time.get_ticks_msec() + 10000 + c.id * 37]
+	return _mill_fits[key][0]
+
+
+var _mill_fits := {}
+
+
 ## The building fits at p: inside the build area, on dry ground, clear of a
 ## pond hole in the cell and of everything placed (with `margin` spacing).
 ## Either side of a way up's trail kept free of buildings (m): the trail
@@ -3752,6 +3881,8 @@ static func _random_point(poly: PackedVector2Array, rng: RandomNumberGenerator) 
 
 func _place(path: String, p: Vector2, yaw: float, sc: float, placed: Array, radius := -1.0,
 		footprint := PackedVector2Array()) -> void:
+	if path == SAWMILL and _runs_left(p, yaw):
+		path += "/1"
 	_last_path = path
 	var mesh := Vegetation.model_mesh(path)
 	var bb := mesh.get_aabb()
@@ -3767,6 +3898,8 @@ func _place(path: String, p: Vector2, yaw: float, sc: float, placed: Array, radi
 		y = _shore_height(p, yaw, sc)
 	elif path == BOATYARD:
 		y = _yard_height(p, yaw, sc)
+	elif path.begins_with(SAWMILL):
+		y = _mill_height(p, yaw, sc)
 	elif path.begins_with("gen://storage") or path.begins_with("gen://food_storage"):
 		y = _deck_ground(p, yaw, _footprint(path) * sc)
 	var mi := MeshInstance3D.new()
@@ -3778,6 +3911,17 @@ func _place(path: String, p: Vector2, yaw: float, sc: float, placed: Array, radi
 	if footprint.is_empty():
 		footprint = _circle(p, radius) if radius > 0.0 else _rect(p, Vector2(bb.size.x, bb.size.z) * sc, yaw, 0.1)
 	placed.append(footprint)
+
+
+## Whether the river by a sawmill at `p` runs toward its left (local -x): then it
+## stands the other way round, its log end up the river.
+func _runs_left(p: Vector2, yaw: float) -> bool:
+	var at: Array = LOG_DRIVE.nearest(gen, p)
+	if int(at[0]) < 0:
+		return false
+	var path := gen.river_paths[at[0]]
+	var k: int = at[1]
+	return (path[mini(k + 3, path.size() - 1)] - path[maxi(k - 3, 0)]).dot(Vector2(cos(yaw), -sin(yaw))) < 0.0
 
 
 ## The highest ground under a raised deck `size` big: a storage or pantry on

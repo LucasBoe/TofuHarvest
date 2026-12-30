@@ -32,7 +32,7 @@ extends RefCounted
 
 enum Mat { DAUB, PLANKS, LOGS_V, THATCH, SHINGLES, TURF, STONE, TIMBER, DARK, WINDOW, DOOR,
 	WATTLE, HIDE, LOGS_H, LOG_END, FLAME, CLOTH, SOIL, WATER, NET, METAL, BOARD, ASHLAR,
-	ROCK, DUST }
+	ROCK, DUST, SAWN }
 ## Material id in COLOR.a as (id + 0.5) / MAT_SLOTS (keep equal in the shaders).
 const MAT_SLOTS := 32.0
 ## Default build stage per material (see the header).
@@ -41,7 +41,7 @@ const STAGE_OF_MAT := {
 	Mat.PLANKS: 1, Mat.TIMBER: 1, Mat.LOGS_V: 1, Mat.BOARD: 1,
 	Mat.DAUB: 2, Mat.WATTLE: 2, Mat.LOGS_H: 2, Mat.LOG_END: 2,
 	Mat.THATCH: 3, Mat.SHINGLES: 3, Mat.TURF: 3, Mat.HIDE: 3, Mat.CLOTH: 3,
-	Mat.DOOR: 4, Mat.WINDOW: 4, Mat.METAL: 4, Mat.NET: 4, Mat.FLAME: 4, Mat.DARK: 4,
+	Mat.DOOR: 4, Mat.WINDOW: 4, Mat.METAL: 4, Mat.NET: 4, Mat.FLAME: 4, Mat.DARK: 4, Mat.SAWN: 4,
 }
 const STAGE_DETAILS := 4
 ## Build order (commit): height layers (model units) pieces are grouped in,
@@ -229,7 +229,7 @@ static func _drawn(key: String) -> _B:
 		"farm": _farm(b, variant == 1)
 		"gatherers": _gatherers(b)
 		"fishers": _fishers(b, variant)
-		"woodcamp": _woodcamp(b)
+		"woodcamp": _woodcamp(b, variant == 1)
 		"storage": _storage(b)
 		"food_storage": _food_storage(b)
 		"training_camp": _training_camp(b)
@@ -250,6 +250,12 @@ static func _drawn(key: String) -> _B:
 		"ropewalk": load("res://scripts/core/village/ropewalk_gen.gd").build(b)
 		"rope_wheel": load("res://scripts/core/village/ropewalk_gen.gd").wheel(b)
 		"town_house": load("res://scripts/core/village/town_house_gen.gd").build(b, variant)
+		"sawmill": load("res://scripts/core/village/sawmill_gen.gd").build(b, variant == 1)
+		"mill_wheel": load("res://scripts/core/village/sawmill_gen.gd").wheel(b)
+		"mill_gate": load("res://scripts/core/village/sawmill_gen.gd").gate(b)
+		"mill_float": load("res://scripts/core/village/sawmill_gen.gd").float_link(b)
+		"mill_stake": load("res://scripts/core/village/sawmill_gen.gd").stake(b)
+		"mill_sawn": load("res://scripts/core/village/sawmill_gen.gd").sawn(b)
 		"fort_ruin": _fort_ruin(b)
 		"hay": _hay(b)
 		"bench": _bench(b)
@@ -689,8 +695,10 @@ static func _fishers(b: _B, variant := 0) -> void:
 
 ## Woodcamp: an open shed of rough boards on leaning posts (one long sloping
 ## roof with loose boards askew), a back wall of logs on a trodden floor.
-## Attached: split firewood stacked inside.
-static func _woodcamp(b: _B) -> void:
+## Attached: split firewood stacked inside. `saws`: upgraded (Villagers.saw_camp)
+## - a trestle by its side (meta "trestle"; the door is where the wood
+## piles up) and sawn boards on the other.
+static func _woodcamp(b: _B, saws := false) -> void:
 	var st: Resource = style("woodcamp")
 	var w: float = st.width
 	var d: float = st.depth
@@ -720,6 +728,21 @@ static func _woodcamp(b: _B) -> void:
 	b.attached = true
 	_log_pile(b, Vector3(-0.3, 0.03, zb + 0.2), Vector3.BACK, 0.28, 0.042, 4)
 	_log_pile(b, Vector3(0.14, 0.03, zb + 0.2), Vector3.BACK, 0.28, 0.042, 3)
+	if saws:
+		var at := Vector3(-w * 0.5 - 0.42, 0.0, zf - 0.1)
+		b.xf = Transform3D(Basis(Vector3.UP, 1.25), at)
+		for x: float in [-0.2, 0.2]:
+			b.beam(Vector3(x, 0, -0.11), Vector3(x, 0.27, 0.05), 0.02, 4, Mat.TIMBER)
+			b.beam(Vector3(x, 0, 0.11), Vector3(x, 0.27, -0.05), 0.02, 4, Mat.TIMBER)
+		b.meta["trestle"] = b.xf * Transform3D(Basis.IDENTITY, Vector3(0, 0.23, 0))
+		var planks: GDScript = load("res://scripts/core/village/sawmill_gen.gd")
+		for i in 4:
+			b.xf = Transform3D(Basis(Vector3.UP, b.rng.randf_range(-0.08, 0.08)), Vector3(w * 0.5 + 0.3, 0.02 + i * 0.045, 0.0))
+			for k in 3:
+				b.tint = planks.PALE if (i + k) % 2 == 1 else planks.BROWN
+				b.box(Vector3((k - 1) * 0.11, 0, 0), Vector3(0.095, 0.035, 0.6), Mat.SAWN)
+		b.tint = Color.WHITE
+		b.xf = Transform3D.IDENTITY
 	b.attached = false
 	b.footprint = Vector2(w + 0.5, d + 0.62)
 

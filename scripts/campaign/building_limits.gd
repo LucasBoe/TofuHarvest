@@ -9,7 +9,7 @@ extends RefCounted
 ## shows from (the level's limit_reached), or NEVER in this chapter. Until then
 ## no menu lists it; once it shows, a note says so (Zones._watch_limits).
 ## ARMS: all but spears and tools - bows, shields, battle-axes and the weapon
-## smithy. "town_house": a hut's upgrade.
+## smithy. "town_house": a hut's upgrade; "sawing": a woodcamp's.
 
 const NEVER := ""
 const ARMS := "arms"
@@ -26,6 +26,8 @@ const LIMITS := {
 		"charcoal": NEVER,
 		"ropewalk": NEVER,
 		"town_house": NEVER,
+		"sawing": NEVER,
+		"sawmill": NEVER,
 		ARMS: NEVER,
 	},
 	# Points: "home" (the old tower is his), "refuge", "quarry" (that place is).
@@ -37,6 +39,8 @@ const LIMITS := {
 		# (Tried out in the free game first; the user, 2026-12-27: "We use the
 		# sandbox mode as base before we continue with the campaign".)
 		"town_house": NEVER,
+		"sawing": NEVER,
+		"sawmill": NEVER,
 	},
 }
 ## Goods only one building makes: out of play while it is held back.

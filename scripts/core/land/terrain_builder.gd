@@ -181,11 +181,41 @@ func build_water() -> ArrayMesh:
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = norms
 	arrays[Mesh.ARRAY_COLOR] = cols
+	arrays[Mesh.ARRAY_TEX_UV2] = _river_flow(verts.size(), index)
 	arrays[Mesh.ARRAY_INDEX] = idx
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
 
 
+## Per water vertex the way its river runs (map space, length = how surely),
+## for the current drawn on it (water.gdshader); 0 on lakes and ponds.
+func _river_flow(count: int, index: Dictionary) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	out.resize(count)
+	var near := PackedFloat32Array()
+	near.resize(count)
+	near.fill(FLOW_REACH)
+	var n := ceili(FLOW_REACH / _w_step)
+	for path in gen.river_paths:
+		var last := path.size() - 1
+		for k in range(0, last, 2):
+			var p := path[k]
+			var t := (path[mini(k + 3, last)] - path[maxi(k - 3, 0)]).normalized()
+			t *= clampf((last - k) / 16.0, 0.0, 1.0) # (it dies away in the pond or lake)
+			var g := Vector2i((p / _w_step).round()) + Vector2i(_w_cnt, _w_cnt)
+			for z in range(-n, n + 1):
+				for x in range(-n, n + 1):
+					var i: int = index.get(g + Vector2i(x, z), -1)
+					if i < 0:
+						continue
+					var d := (Vector2(g.x + x - _w_cnt, g.y + z - _w_cnt) * _w_step).distance_to(p)
+					if d < near[i]:
+						near[i] = d
+						out[i] = t * smoothstep(FLOW_REACH, FLOW_REACH * 0.6, d)
+	return out
+
+
+const FLOW_REACH := 4.0
 var _w_step := 1.0
 var _w_cnt := 0
 var _w_rows: Array = []

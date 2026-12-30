@@ -6,9 +6,9 @@ extends Node
 
 const PLACES := ["carpenter", "forge", "charcoal", "quarry", "healer", "training_camp", "farm",
 	"woodcamp", "gatherers", "gatherers", "reedcamp", "fishers", "boatyard", "digpit",
-	"food_storage", "storage", "hut", "hut", "hut", "hut", "hut"]
-const HELPERS := 14
-const GOODS := {"wood": 60, "reed": 40, "stone": 30, "mud": 30, "ore": 20, "turf": 20, "coal": 20, "herbs": 10, "food": 80}
+	"sawmill", "woodcamp", "ropewalk", "food_storage", "storage", "hut", "hut", "hut", "hut", "hut"]
+const HELPERS := 22
+const GOODS := {"wood": 60, "reed": 40, "stone": 30, "mud": 30, "ore": 20, "turf": 20, "coal": 20, "herbs": 10, "food": 80, "planks": 20}
 
 var lvl: Node
 
@@ -39,15 +39,20 @@ func _go() -> void:
 			missing.append(id)
 		await get_tree().process_frame
 	for i in HELPERS:
-		folk.join_idler("", folk._paths.walkable_position(vc + Vector2.from_angle(i) * 2.0))
+		folk.join("", "", "", folk._paths.walkable_position(vc + Vector2.from_angle(i) * 2.0))
 	for res: String in GOODS:
 		lvl.storage.deposit(res, GOODS[res], vc, null, true)
 	var gathering := ["food", "herbs"]
+	var camps := 0
 	for b: PlacedBuilding in lvl.map.village().buildings:
 		match b.def_id:
 			"carpenter": folk.set_bench(b, "bows")
 			"boatyard": folk.queue_boat(b, 2)
 			"training_camp": folk.queue_training(b, 2)
+			"woodcamp":
+				camps += 1
+				if camps == 2: # (the farther one saws its own trunks)
+					folk.saw_camp(b)
 			"gatherers":
 				if not gathering.is_empty():
 					var after: String = gathering.pop_front()
@@ -58,7 +63,7 @@ func _go() -> void:
 	for w in folk._workers:
 		if w.job == Villagers.Job.HELPER and w.workplace == null and hurt < 2:
 			hurt += 1
-			w.health = 25.0
+			w.health = Villagers.MAX_HEALTH * 0.3
 			folk.flee_home(w)
 	print("ALL WORKPLACES standing: %d, no room for: %s" % [PLACES.size() - missing.size(), missing])
 	if Level.user_args().has("count"):
@@ -85,7 +90,7 @@ func _count(folk: Villagers) -> void:
 	for b: PlacedBuilding in lvl.map.village().buildings:
 		print("DONE yard ", b.def_id, " ", folk._yards.get(b) != null)
 	var did := {}
-	var end := Time.get_ticks_msec() + 50000
+	var end := Time.get_ticks_msec() + 40000
 	while Time.get_ticks_msec() < end:
 		await get_tree().process_frame
 		for w in folk._workers:

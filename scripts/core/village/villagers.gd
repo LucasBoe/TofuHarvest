@@ -162,6 +162,11 @@ var arm_rate: Callable
 var archery := false
 ## Huts can be made town houses (a level's call: Chapter1._limit_town).
 var town_houses := true
+## Logs on their way to the sawmills.
+const LOG_DRIVE := preload("res://scripts/core/village/log_drive.gd")
+var logs: LOG_DRIVE
+## Woodcamps can be upgraded to saw their logs (saw_camp); a level may hold it back.
+var sawing := true
 ## Lays a finished battering ram down: (by the workshop: Vector2) -> void
 ## (Chapter1; unset: none are made).
 var ram_out := Callable()
@@ -235,7 +240,7 @@ const RAW := {"reed": "loose reed", "grain": "cut grain", "stone": "rough stone"
 ## BOATWRIGHT / MASON / SMITH: the boatwright (boats at the boatyard), the
 ## mason (stone at the quarry) and the smith (tools at the forge) crafts.
 ## TRAINEE: a helper who took up a spearman queued at a training camp.
-## SAWYER: saws planks at a sawmill (no such building yet).
+## SAWYER: saws the logs that reach a sawmill (LogDrive).
 ## BURNER: the charburner (coal at the clamp, _burn_task).
 ## ROPEMAKER: the ropemaker (rope of reed at the ropewalk, _rope_task).
 ## HEALER: the healer craft; treats the hurt lying in the healer's hut (healer_on); nobody there:
@@ -246,6 +251,7 @@ enum Job { WOODCUTTER, FARMER, SAWYER, WATER, GATHERER, FISHER, REEDCUTTER, DIGG
 	BOATWRIGHT, MASON, SMITH, CAPTAIN, DRIVER, IDLER, BURNER, HEALER, ROPEMAKER }
 ## PUT: arrived with a load, bending down to set it on the ground (handed in
 ## at the bottom), then standing up again.
+## (CRAFT: a woodcutter at the trestle, sawing their log: Worker.saws.)
 ## FELL: a helper chopping down a tree that stands where a site goes.
 ## TIMBER: the tree they felled is coming down; they watch, axe lowered.
 ## PICK: a woodcutter bending down for a log, coming up with it.
@@ -260,7 +266,7 @@ enum St { HOME, TO_SOURCE, GATHER, TO_WORKSHOP, CRAFT, TO_DROP, WAIT, TO_HOME, P
 	DOWN, CARRIED, FETCH, BRING, TO_STORY, STORY }
 ## A woodcutter's phase of the tree they work (Timber): felling it,
 ## cutting it into logs, carrying the logs off.
-enum Step { FELL, CUT, CARRY }
+enum Step { FELL, CUT, CARRY, TRUNK }
 ## Seconds of the put-down: bending down, crouched (the load is handed in
 ## halfway), standing up again.
 const PUT_DOWN := 0.45
@@ -278,6 +284,21 @@ const HAMMER_FRAMES := [2, 1, 2, 3]
 const FELL_TIME := 3.2
 ## A helper cutting one unit of wood by hand (s; _cut_by_hand).
 const HAND_CUT := 9.0
+## Helpers with nothing to build or carry cut reed at the water's edge and dig
+## mud out of river beds (the user, 2026-12-30: "make helpers collect reed as
+## well, also mud should be fetched simply from river-beds by helpers. Make them
+## more inefficient!"), where the camp and the pit cost planks (Buildings.planks):
+## one unit a trip, this many seconds each (a reed cutter or digger: CARRY_LOAD
+## at 5 s each), HAND_MOST of them at each good, while the store holds fewer
+## than HAND_KEEP of it.
+const HAND_GATHER := 14.0
+const HAND_KEEP := 10
+const HAND_MOST := 2
+## How far (cells) from the nearest own building, and the tool drawn for each.
+const HAND_REACH := 3.0
+const HAND_TOOL := {"reed": "sickle", "mud": "spade"}
+## The places for it are looked for again after this long (ms).
+const HAND_MEMO := 30000
 const FELL_REACH := 0.75
 ## Seconds the feller watches the tree come down (InstanceFader: it tips
 ## over and lies there).
@@ -323,6 +344,12 @@ const WORK := {
 	"bow": [ # drilling with the bow: held low, raised and nocked, drawn, loosed
 		[2, 0, Vector2i(9, 5), Vector2i.ZERO, ""], [2, 3, Vector2i(10, 3), Vector2i.ZERO, "nock"],
 		[2, 3, Vector2i(10, 3), Vector2i.ZERO, "full"], [2, 3, Vector2i(10, 3), Vector2i.ZERO, ""]],
+	"trestle": [ # the woodcutter's: pushed through the log, drawn back
+		[2, 3, Vector2i(9, 3), Vector2i(3, 1), ""], [2, 0, Vector2i(8, 4), Vector2i(3, 1), ""],
+		[2, 0, Vector2i(7, 4), Vector2i(3, 1), ""], [2, 0, Vector2i(8, 4), Vector2i(3, 1), ""]],
+	"carriage": [ # the sawyer's: the log on its carriage pushed on through the saw
+		[2, 3, Vector2i(9, 3), Vector2i.ZERO, ""], [2, 0, Vector2i(8, 4), Vector2i.ZERO, ""],
+		[2, 3, Vector2i(9, 3), Vector2i.ZERO, ""], [2, 0, Vector2i(8, 4), Vector2i.ZERO, ""]],
 	"pickaxe": [ # the mason's: raised overhead, swung over, into the rock, pulled back
 		[2, 2, Vector2i(8, 0), Vector2i(0, -3), ""], [2, 1, Vector2i(8, 2), Vector2i(2, -2), ""],
 		[2, 3, Vector2i(9, 3), Vector2i(3, 1), ""], [2, 0, Vector2i(8, 4), Vector2i(2, 2), ""]],
@@ -406,7 +433,7 @@ const WORK := {
 const WORK_KINDS := ["axe", "hoe", "pick", "rod", "sickle", "spade", "spear", "pickaxe", "bow",
 	"saw", "shave", "mallet", "tie", "brush", "push", "bmallet", "btie",
 	"split", "chisel", "stir", "hang", "fhang", "knife", "flail", "rake", "pat", "lay", "dip", "light", "bowl",
-	"heft", "prop", "clad"]
+	"heft", "prop", "clad", "trestle", "carriage"]
 ## Seconds per frame of each kind and the frame its strike lands on ("rod"
 ## is played by the bite instead, see _work_frame).
 const WORK_TIMES := {
@@ -425,6 +452,7 @@ const WORK_TIMES := {
 	"lay": [[0.24, 0.18, 0.26, 0.2], 2], "dip": [[0.24, 0.2, 0.5, 0.3], 2],
 	"light": [[0.3, 0.24, 0.5, 0.24], 2], "bowl": [[0.4, 0.4, 0.6, 0.5], 2],
 	"heft": [[0.16, 0.2, 0.22, 0.2], 2], "prop": [[0.22, 0.2, 0.22, 0.16], 2], "clad": [[0.26, 0.2, 0.24, 0.16], 2],
+	"trestle": [[0.2, 0.1, 0.2, 0.1], 0], "carriage": [[0.5, 0.4, 0.5, 0.4], 0],
 }
 const JOB_WORK := {
 	Job.WOODCUTTER: "axe", Job.FARMER: "hoe", Job.GATHERER: "pick", Job.FISHER: "rod",
@@ -438,7 +466,7 @@ const JOB_WORK := {
 const TOOL_JOBS := {
 	Job.WOODCUTTER: "axe", Job.FARMER: "hoe", Job.REEDCUTTER: "sickle", Job.DIGGER: "spade",
 	Job.MASON: "pick", Job.CARPENTER: "hammer", Job.BOATWRIGHT: "hammer", Job.HELPER: "axe",
-	Job.SAWYER: "saw",
+	Job.SAWYER: "carriage",
 }
 ## The last seconds of a fisher's wait: the bite, struck (frame 2) and
 ## landed (frame 3, the float gone).
@@ -508,7 +536,8 @@ const FORAGE_FAR := 2.5
 ## only counts while they're there", "they walk out to tend villagers and
 ## soldiers lying hurt outside": _treat_task); one herb is used up per
 ## HERB_HEALS more health. With HERB_STORE of them the healer stops picking
-## more. (Numbers: first guesses.)
+## more. (Measured in
+## the Sandbox: 5 s for 8 wood gained nothing over not sawing.)
 const SICKBEDS := 3
 const HERB_STORE := 20
 ## By day the healer goes out to the hurt within TREAT_FAR of the hut, no foe
@@ -541,6 +570,7 @@ const YIELD := {
 	Job.DIGGER: ["mud", "mud", 1, "hall", 5.0],
 	Job.WATER: ["water", "water", 1, "hall", 3.0],
 	Job.MASON: ["stone", "stone", 1, "camp", 6.5],
+	Job.SAWYER: ["planks", "planks", MILL_PLANKS, "camp", MILL_TIME], # (its own round: _mill_task)
 	Job.BURNER: ["coal", "coal", CLAMP_COAL, "camp", CLAMP_ROUND], # (its own round: _burn_task)
 	Job.HEALER: ["herbs", "herbs", 1, "hall", 7.0],
 	Job.ROPEMAKER: ["rope", "rope", ROPE_MAKES, "camp", 5.0], # (its own round: _rope_task)
@@ -1127,6 +1157,8 @@ class Worker:
 	## Producers: units gathered at the source and not carried off yet -
 	## they gather on until they hold CARRY_LOAD (_gather_more).
 	var held := 0
+	## Helpers: the good they gather by hand ("reed", "mud"; _gather_by_hand).
+	var gathers := ""
 	## Farmers: the field cell they plough or harvest (-1: round the barn).
 	var field := -1
 	## Farmers: the fence run they walk putting it up (Village.fence_run, in
@@ -1140,6 +1172,8 @@ class Worker:
 	## Woodcutters: the felled tree they work on (claimed by its stump, as
 	## `prop`), their phase of it, and the log they went to pick up.
 	var felled: Timber.Felled
+	## Sawing: where they began, before they went along with the cut.
+	var stood := Vector2.ZERO
 	var step: int = Step.FELL
 	var log_at := Vector2.INF
 	## The work animation's last frame (a strike lands as its frame begins).
@@ -1165,6 +1199,15 @@ class Worker:
 	var helm_step := ""
 	var helm_from: Variant = null
 	var helm_n := 0
+	## Woodcutters: their log lies on the camp's trestle, or is on its way
+	## there (saw_camp); its wood stays in `held` meanwhile.
+	var saws := false
+	## Getting it up there (LogDrive._heave): how they move, how far bent down.
+	var heave := Heave.NONE
+	var bent := 0.0
+	## The whole log they take to a sawmill, or on its way there (LogDrive.way,
+	## take_haul); {} none.
+	var log := {}
 	## Smiths: on the forge's round (_smith_task, _smith_learn) - fetching
 	## its materials, carrying them in or a tool out, or at work in its yard:
 	## `yard` the work there ("pump" the bellows, "pickaxe" the anvil,
@@ -1354,6 +1397,9 @@ func build(p_gen: LandGenerator, p_village: Village, p_economy: Economy, overlay
 			if bd.footprint.size() > 2 and Geometry2D.is_point_in_polygon(p, bd.footprint):
 				return false
 		return true
+	logs = LOG_DRIVE.new()
+	add_child(logs)
+	logs.setup(self)
 	train_orders.clear()
 	forges.clear()
 	clamps.clear() # (their nodes went with the children)
@@ -1615,6 +1661,91 @@ func _cut_by_hand(w: Worker) -> bool:
 	return true
 
 
+## Off to gather reed or mud by hand (HAND_GATHER), whichever there is less of.
+## False if there is enough of both, or no place for it near.
+func _gather_by_hand(w: Worker) -> bool:
+	if not Buildings.planks or storage == null:
+		return false
+	var goods := HAND_TOOL.keys().filter(func(res: String) -> bool:
+		if not economy.in_play(res):
+			return false
+		var at := _workers.filter(func(o: Worker) -> bool: return o != w and o.gathers == res).size()
+		return at < HAND_MOST and economy.amount(res) + at < HAND_KEEP)
+	goods.sort_custom(func(a: String, b: String) -> bool: return economy.amount(a) < economy.amount(b))
+	for res: String in goods:
+		var spots := _hand_spots(res).filter(func(q: Array) -> bool:
+			return not _workers.any(func(o: Worker) -> bool: return o != w and o.gathers != "" and o.target.distance_to(q[0]) < 1.0))
+		if spots.is_empty():
+			continue
+		var spot: Array = spots[_rng.randi() % mini(spots.size(), 4)]
+		w.site = null
+		w.gathers = res
+		w.face = spot[1]
+		_go(w, St.TO_SOURCE, spot[0], true)
+		return true
+	return false
+
+
+## Good -> [when to look again (ms), places] (_hand_spots).
+var _hand_memo := {}
+
+
+## Where helpers gather `res`: [where they stand, what they face], the nearest
+## to the hall first. Reed: the edge of open water; mud: the bed of a river, dug
+## from its bank.
+func _hand_spots(res: String) -> Array:
+	var known: Array = _hand_memo.get(res, [0, []])
+	if Time.get_ticks_msec() < int(known[0]):
+		return known[1]
+	var hall := _hall()
+	var reach := gen.settings.cell_size * HAND_REACH
+	var own := PackedVector2Array()
+	for b in town.buildings():
+		if is_instance_valid(b.node):
+			own.append(_door(b))
+	var found := []
+	for path in gen.river_paths:
+		for k in range(2, path.size() - 2, 3):
+			var q := path[k]
+			var near := false
+			for o in own:
+				near = near or o.distance_to(q) < reach
+			if not near:
+				continue
+			var side := (path[k + 1] - path[k - 1]).orthogonal().normalized()
+			for d: Vector2 in [side, -side]:
+				var s := 0.0
+				while s < 6.0 and not _dry(q + d * s):
+					s += 0.25
+				var p := q + d * (s + 0.15)
+				if s > 0.0 and s < 6.0 and _dry(p) and (res == "mud" or _at_water(p)):
+					found.append([p, p - d * 0.8])
+	if res == "reed": # (ponds too)
+		for p in _spots_around(hall, 1.0, reach, 12, _at_water):
+			found.append([p, p + _water_dir(p) * 0.8])
+	found.sort_custom(func(a: Array, b: Array) -> bool:
+		return hall.distance_squared_to(a[0]) < hall.distance_squared_to(b[0]))
+	var out := []
+	for f: Array in found:
+		if _paths.walkable_position(f[0]).distance_to(f[0]) > 0.8 or not logs.reaches(hall, f[0]):
+			continue
+		out.append(f)
+		if out.size() >= 8:
+			break
+	if not out.is_empty() and far_paths == null and village.foot_paths.is_valid():
+		far_paths = village.foot_paths.call() # (out past their own grid)
+	_hand_memo[res] = [Time.get_ticks_msec() + HAND_MEMO, out]
+	return out
+
+
+## What a helper gathered by hand goes into the stock where they stand.
+func _hand_down(w: Worker) -> void:
+	storage.deposit(w.gathers, 1, w.pos, w.into, false, "Helpers")
+	delivered.emit(w.gathers, 1, w.pos)
+	w.into = null
+	w.carry = ""
+
+
 ## Takes the helper's unit where they stand (see _fetch).
 func _take(w: Worker) -> bool:
 	if not Buildings.STORED.has(w.res) or storage == null:
@@ -1651,6 +1782,8 @@ func add_building(b: PlacedBuilding) -> void:
 					w.work = _doors[b.def_id]
 	if b.def_id == "forge":
 		_light_forge(b)
+	if b.def_id == "sawmill":
+		logs.add_mill(b)
 	if Buildings.craft_of(b.def_id) != "":
 		_staffed[b] = true
 		_craft_sites.erase(b)
@@ -1686,11 +1819,12 @@ func house_upgraded(b: PlacedBuilding, was: String) -> void:
 
 ## Whether `b` can be upgraded here (Buildings.UPGRADES): it stands, is not
 ## upgraded or at it already, and the level has what it becomes - a weapon
-## smithy where there are axemen (`archery`), town houses (`town_houses`).
+## smithy where there are axemen (`archery`), town houses (`town_houses`), a
+## sawing woodcamp (`sawing`).
 func can_upgrade(b: PlacedBuilding) -> bool:
 	if b == null or not Buildings.UPGRADES.has(b.def_id) or b.upgrade != "" or not _standing(b):
 		return false
-	if not (archery if b.def_id == "forge" else town_houses):
+	if not {"forge": archery, "woodcamp": sawing}.get(b.def_id, town_houses):
 		return false
 	return construction != null and construction.upgrade_info(b).is_empty()
 
@@ -1922,6 +2056,8 @@ func clear_out(b: PlacedBuilding) -> void:
 		if _queued(b, arm) > 0:
 			queue_training(b, -_queued(b, arm), arm)
 	var back := {}
+	if b.def_id in ["woodcamp", "sawmill"]:
+		back["wood"] = logs.remove(b)
 	if forges.has(b):
 		var f: Dictionary = forges[b]
 		for res: String in ["ore", Economy.PEAT, "coal"]:
@@ -2430,6 +2566,11 @@ func _on_site_cancelled(b: PlacedBuilding) -> void:
 ## going to work in; a woodcutter / gatherer the tree / mushroom they were
 ## working at.
 func _drop_task(w: Worker) -> void:
+	_drop_log(w)
+	if w.gathers != "":
+		if w.carry != "":
+			_hand_down(w)
+		w.gathers = ""
 	if w.cart != null:
 		carts.let_go(w) # (the cart stays where it is)
 	_end_trip(w) # (aboard: back on the bank first, the boat home)
@@ -2477,6 +2618,7 @@ func _drop_task(w: Worker) -> void:
 	w.smith = false
 	w.burner = false
 	w.roper = false
+	w.saws = false
 	w.heals = false
 	w.treats = null
 	w.yard = ""
@@ -2597,7 +2739,7 @@ func _think(w: Worker, delta: float) -> void:
 		_unclaim(w)
 		_carry_off(w)
 		return
-	if not day and w.carry == "" and w.state not in [St.TO_DROP, St.PUT, St.FELL, St.TIMBER, St.PICK] \
+	if not day and w.carry == "" and not w.saws and w.state not in [St.TO_DROP, St.PUT, St.FELL, St.TIMBER, St.PICK] \
 			and not _captain_away(w):
 		_drop_task(w)
 		_go(w, St.TO_HOME, w.home)
@@ -2606,7 +2748,7 @@ func _think(w: Worker, delta: float) -> void:
 	# moment there is some, instead of finishing their idle round first:
 	# building, else carrying loose goods into a storage. One still on the
 	# way to a pile drops the haul for building work.
-	if w.job == Job.HELPER and w.site == null and w.carry == "" \
+	if w.job == Job.HELPER and w.site == null and w.carry == "" and w.log.is_empty() \
 			and (w.state == St.WAIT or w.state == St.TO_SOURCE):
 		var build := construction != null and (construction.has_task(economy) or construction.has_build(BASICS))
 		var recruit := not never_learn.has(w.name) and _camp_wanting_recruit(w.pos) != null
@@ -2660,6 +2802,8 @@ func _think(w: Worker, delta: float) -> void:
 			elif w.state == St.LEARN and w.craft_good not in ["", "task"]:
 				_craft_tick(w, w.craft_good, 0.0, delta, true)
 			# (The axe's chop sound comes with its strikes, _work_hit.)
+			if w.saws:
+				_saw_along(w)
 			w.timer -= delta * (_drill_rate(w.workplace, w.arm) if w.state == St.CRAFT and w.job == Job.TRAINEE else 1.0)
 			if w.timer <= 0.0:
 				_done_working(w)
@@ -2677,6 +2821,9 @@ func _think(w: Worker, delta: float) -> void:
 		St.PICK:
 			# Bent down, the log comes up with them (gone from the ground).
 			w.timer += delta
+			if w.step == Step.TRUNK:
+				_trunk_pick(w)
+				return
 			if w.log_at != Vector2.INF and w.timer >= PUT_DOWN + PUT_HOLD * 0.5:
 				if _timber_alive(w) and timber.take_log(w.felled, w.log_at):
 					w.carry = "wood"
@@ -2722,6 +2869,8 @@ func _think(w: Worker, delta: float) -> void:
 func _next_cycle(w: Worker) -> void:
 	if w.haul:
 		_drop_task(w) # (a haul still open: its load set down loose, its share freed)
+	w.log = {}
+	w.gathers = ""
 	_drop_held(w) # (none normally: carried off before a new round)
 	w.carry = ""
 	w.idle = false
@@ -2794,7 +2943,7 @@ func _next_cycle(w: Worker) -> void:
 			# A mend taken up, or one to take up (_mend_cycle), else carrying.
 			if _mend_cycle(w):
 				return
-			if not _carry_cycle(w):
+			if not _carry_cycle(w) and not _gather_by_hand(w):
 				# Nothing to carry: loitering by the hall.
 				w.site = null
 				var a := _rng.randf() * TAU
@@ -2921,9 +3070,8 @@ func _next_cycle(w: Worker) -> void:
 				w.helping = false
 				_idle(w)
 		Job.SAWYER:
-			var src: Array = storage.source("wood", w.pos, w.work) if storage else []
-			w.from = src[1] if not src.is_empty() else null
-			_go(w, St.TO_SOURCE, src[0] if not src.is_empty() else _doors.get("woodcamp", w.work))
+			if w.workplace == null or not _mill_task(w):
+				_idle(w)
 		Job.TRAINEE:
 			# The wood for a spear (else a bow, a shield) first (from the nearest place holding
 			# enough, else wait for some), then drilling at the camp.
@@ -3001,6 +3149,8 @@ func _carry_cycle(w: Worker) -> bool:
 	var haul: Array = []
 	if task.is_empty() and storage:
 		haul = _needed_haul(w)
+		if haul.is_empty() and _log_haul(w):
+			return true
 		if haul.is_empty():
 			haul = storage.take_haul(w.pos)
 		else:
@@ -3049,7 +3199,7 @@ func _carry_work(w: Worker) -> bool:
 
 ## Loose goods to carry on: into a storage, or to a workshop needing them.
 func _can_haul(w: Worker) -> bool:
-	return storage != null and (storage.can_haul() or not _needed_haul(w).is_empty())
+	return storage != null and (storage.can_haul() or logs.can_haul() or not _needed_haul(w).is_empty())
 
 
 ## Carries as a helper does (a helper, or a carpenter helping out).
@@ -3068,6 +3218,9 @@ func hauled(res: String) -> int:
 
 
 func _arrive(w: Worker) -> void:
+	if not w.log.is_empty():
+		_log_arrive(w)
+		return
 	if _carries(w):
 		_helper_arrive(w)
 		return
@@ -3122,17 +3275,6 @@ func _arrive(w: Worker) -> void:
 		return
 	match w.state:
 		St.TO_SOURCE:
-			if w.job == Job.SAWYER:
-				# Fetch wood from the woodcutter's pile, or wait for some.
-				var activity := _workplace_activity(w)
-				if (storage.withdraw(w.from, "wood", 2, false, activity) if storage
-						else economy.take("wood", 2, false, activity)):
-					w.carry = "wood"
-					_go(w, St.TO_WORKSHOP, w.work)
-				else:
-					w.state = St.WAIT
-					w.timer = 4.0
-				return
 			_start_work(w)
 		St.TO_WORKSHOP:
 			w.carry = ""
@@ -3606,6 +3748,202 @@ func _carry_off(w: Worker) -> void:
 	_go(w, St.TO_DROP, _drop_point(w, y[1], w.work if y[3] == "camp" else _doors.get("clan_hall", w.work)))
 
 
+## Sawing (the user, 2026-12-30: "let's keep sawmill for planks as well as the saw
+## upgrade"): a trunk (LogDrive) becomes planks, at the river's mill or, slower
+## and fewer, on the trestle of an upgraded woodcamp (Buildings.UPGRADES). How
+## many, sawn in how long (s; before it the trunk is heaved up, LogDrive._heave).
+## No more are wanted with PLANKS_ENOUGH in stock, or with less than WOOD_FIRST
+## wood (the fires', the plain buildings'). (First guesses.)
+const MILL_PLANKS := 16
+const MILL_TIME := 10.0
+const SAWN_PLANKS := 10
+const SAW_TIME := 14.0
+const PLANKS_ENOUGH := 60
+const WOOD_FIRST := 25
+## A trunk as plain wood, when it gets nowhere.
+const TRUNK_WOOD := 10
+## Worker.carry with a trunk in tow, and how fast they go then.
+const TRUNK := "trunk"
+const TRUNK_PACE := 0.6
+## What who heaves a trunk up is at.
+enum Heave { NONE, WALK, BEND, PUSH }
+## How far from the trestle the woodcutter stands.
+const SAW_STAND := 0.5
+
+
+## Whether a trunk is wanted for planks now - else the tree is all cut up.
+func wants_sawn() -> bool:
+	return Buildings.planks and economy.amount("planks") < PLANKS_ENOUGH and economy.amount("wood") >= WOOD_FIRST
+
+
+## Why not, in words.
+func why_unsawn() -> String:
+	return "Planks enough: trees become wood." if economy.amount("planks") >= PLANKS_ENOUGH else "Little wood: trees become wood."
+
+
+## The sawyer's round: a trunk out of the water (or off the deck), up on the
+## carriage, on through the saw.
+func _mill_task(w: Worker) -> bool:
+	if not _standing(w.workplace):
+		return false
+	w.log = logs.feed(w.workplace)
+	if w.log.is_empty():
+		return false
+	_go(w, St.TO_SOURCE, w.log.fetch, true)
+	return true
+
+
+## A helper off to haul a trunk from a camp to a mill. False: none to haul.
+func _log_haul(w: Worker) -> bool:
+	w.log = logs.take_haul(w.pos)
+	if w.log.is_empty():
+		return false
+	w.site = null
+	w.res = ""
+	_go(w, St.TO_SOURCE, w.log.fetch, true)
+	return true
+
+
+func _log_arrive(w: Worker) -> void:
+	if w.state == St.TO_SOURCE:
+		# Bent down to the trunk's end (_trunk_pick).
+		w.step = Step.TRUNK
+		w.state = St.PICK
+		w.anim = 0.0
+		w.timer = 0.0
+		var t: Object = w.log.get("trunk")
+		w.face = w.log_at if t == null else Vector2(t.xf.origin.x, t.xf.origin.z)
+		_turn_to(w, w.face)
+	elif w.log.to in ["saw", "trestle"]:
+		_saw_trunk(w)
+	else:
+		_put(w, w.log.face)
+
+
+## Halfway down they have hold of it.
+func _trunk_pick(w: Worker) -> void:
+	if w.carry == "" and w.timer >= PUT_DOWN + PUT_HOLD * 0.5 and not w.log.is_empty():
+		var cut := timber.take_trunk(w.felled) if w.log.get("trunk") == null and _timber_alive(w) else {}
+		if logs.hook(w, cut):
+			w.carry = TRUNK
+		else:
+			w.log = {}
+	if w.timer < PUT_DOWN + PUT_HOLD + PUT_UP:
+		return
+	if w.carry == TRUNK:
+		_go(w, St.TO_WORKSHOP if w.log.to in ["saw", "trestle"] else St.TO_DROP, w.log.stand, true)
+	else:
+		_next_cycle(w) # someone else's, or cleared away
+
+
+## Up under the saw with it (LogDrive._heave), then sawing.
+func _saw_trunk(w: Worker) -> void:
+	var here := w.workplace != null and _standing(w.workplace)
+	if not here or not logs._all.has(w.log.get("trunk")):
+		_drop_log(w)
+		_next_cycle(w)
+		return
+	w.carry = ""
+	w.saws = true
+	w.state = St.CRAFT
+	w.anim = 0.0
+	w.beat = -1
+	w.stood = w.pos
+	var up := 0.0
+	if w.log.to == "saw":
+		up = logs.mount_mill(w.log.trunk, w, w.log.mill)
+	else:
+		# (On from the side its other end is on.)
+		var saw := _saw_xf(w.workplace)
+		var t: LOG_DRIVE.Trunk = w.log.trunk
+		var on := saw.basis.x if (t.nose - t.xf.origin).dot(saw.basis.x) >= 0.0 else -saw.basis.x
+		var flat := Vector2(on.x, on.z).normalized()
+		up = logs.mount(t, w, saw.origin, on, true, t.length * 0.5 + 0.16, w.stood + flat * t.length * 0.5)
+	w.timer = (MILL_TIME if w.job == Job.SAWYER else SAW_TIME) / _work_speed(w) + up
+	w.face = w.log.face
+	_turn_to(w, w.face)
+
+
+## While it is sawn they go along: the sawyer pushing it on, the woodcutter
+## with the cut.
+func _saw_along(w: Worker) -> void:
+	var t: LOG_DRIVE.Trunk = w.log.get("trunk")
+	if t == null or t.ease_t < 1.0:
+		return
+	var out := Vector2(t.out.x, t.out.z)
+	if t.fixed:
+		w.face = logs.cut_at(t)
+		_place(w, w.stood + out * t.length * (0.5 - t.done))
+	else:
+		_place(w, logs.push_on(t))
+		w.face = Vector2(t.blade.x, t.blade.z)
+
+
+## The trunk is let go of: in the river, at the camp, at the mill - or, the mill
+## gone meanwhile, plain wood where they stand.
+func _log_down(w: Worker) -> void:
+	if not logs.set_down(w.log):
+		_trunk_to_wood(w)
+	w.log = {}
+	w.held = 0
+	w.carry = ""
+
+
+func _trunk_to_wood(w: Worker) -> void:
+	logs._free(w.log.trunk)
+	if storage:
+		storage.deposit("wood", TRUNK_WOOD, w.pos, null, true)
+
+
+## Called away with a trunk: it stays there as plain wood; a sawyer's goes back
+## on the mill's deck.
+func _drop_log(w: Worker) -> void:
+	if w.log.is_empty():
+		return
+	if (w.carry == TRUNK or w.saws) and logs._all.has(w.log.get("trunk")):
+		if w.log.to != "saw" or not logs.put_back(w.log):
+			_trunk_to_wood(w)
+	if w.carry == TRUNK:
+		w.carry = ""
+	w.saws = false
+	w.heave = Heave.NONE
+	w.held = 0
+	w.log = {}
+
+
+## Woodcamp `b` saws from now on: another model, with the trestle.
+func saw_camp(b: PlacedBuilding) -> void:
+	if b == null or b.def_id != "woodcamp" or b.upgrade != "" or not is_instance_valid(b.node):
+		return
+	b.upgrade = "saw"
+	var key: String = Buildings.UPGRADES[b.def_id].mesh
+	remade.emit(b, BuildingGen.mesh(key), BuildingGen.attached(key))
+
+
+func _saws_at(b: PlacedBuilding) -> bool:
+	return b != null and b.def_id == "woodcamp" and b.upgrade != "" and is_instance_valid(b.node) and _standing(b)
+
+
+## Woodcamp `b`'s trestle: its top, x the way the boards go.
+func _saw_xf(b: PlacedBuilding) -> Transform3D:
+	var mesh := BuildingGen.mesh(Buildings.UPGRADES[b.def_id].mesh)
+	return b.node.global_transform * (mesh.get_meta("trestle", Transform3D.IDENTITY) as Transform3D)
+
+
+func _saw_spot(b: PlacedBuilding) -> Vector2:
+	var p := _saw_xf(b).origin
+	return Vector2(p.x, p.z)
+
+
+## Where who saws there stands: on the side away from the shed.
+func trestle_stand(b: PlacedBuilding) -> Vector2:
+	var xf := _saw_xf(b)
+	var side := Vector2(xf.basis.z.x, xf.basis.z.z).normalized() * SAW_STAND
+	var at := _saw_spot(b)
+	var home := Vector2(b.node.global_position.x, b.node.global_position.z)
+	return at + side if (at + side).distance_to(home) > (at - side).distance_to(home) else at - side
+
+
 ## Producers leave what they make by their workplace and the helpers carry it
 ## on when there is nothing to build or mend (the user, 2026-12-23: "a lower
 ## prio job for helper where they carry produced goods to storage or to where
@@ -3781,10 +4119,16 @@ static func _put_pace(w: Worker) -> float:
 ## The load touches the ground: into the stock, or worked into the site - or
 ## the one carried home is laid down to rest (_rest).
 func _set_down(w: Worker) -> void:
+	if not w.log.is_empty():
+		_log_down(w)
+		return
 	if w.carry == PERSON:
 		if w.ward != null and _workers.has(w.ward) and w.ward.state == St.CARRIED:
 			_rest(w.ward)
 		w.carry = ""
+		return
+	if w.gathers != "":
+		_hand_down(w)
 		return
 	if _carries(w) and w.haul:
 		# Hauled into the storage (w.haul stays set until standing up: no
@@ -3828,8 +4172,8 @@ func _set_down(w: Worker) -> void:
 		return
 	else:
 		var y := _yield(w)
-		var res: String = "planks" if w.job == Job.SAWYER else y[1]
-		var n: int = 1 if w.job == Job.SAWYER else (w.held if w.held > 0 else int(y[2]))
+		var res: String = y[1]
+		var n: int = w.held if w.held > 0 else int(y[2])
 		w.held = 0
 		w.fresh = 0
 		if w.job == Job.DIGGER and DIGS.has(w.carry):
@@ -3875,6 +4219,8 @@ func _carried_look(w: Worker) -> String:
 		return Storage._most(w.kinds)
 	if RAW.has(w.carry) and not w.rounded and w.job in [Job.FARMER, Job.REEDCUTTER]:
 		return RAW[w.carry]
+	if w.carry == TRUNK:
+		return "" # (dragged along behind them: LogDrive)
 	return w.carry
 
 
@@ -3889,7 +4235,13 @@ func _yield(w: Worker) -> Array:
 		return DIGS[Economy.PEAT if w.peat else w.dig]
 	if w.job == Job.GATHERER:
 		return FORAGES[w.finds]
+	if w.carry == "planks" and w.job == Job.WOODCUTTER:
+		return PLANKS_YIELD
 	return YIELD[w.job]
+
+
+## A load of planks (YIELD's; how many: Worker.held).
+const PLANKS_YIELD := ["planks", "planks", SAWN_PLANKS, "camp", SAW_TIME]
 
 
 ## A new load begun at bog pit `b`: whether it is peat (PEAT_EVERY).
@@ -3903,6 +4255,8 @@ func _peat_next(b: PlacedBuilding) -> bool:
 ## Buildings that can produce this resource, before any deliveries arrive.
 static func resource_producers(resource: String) -> PackedStringArray:
 	var names := PackedStringArray()
+	if resource == "planks":
+		names.append(String(Buildings.UPGRADES.woodcamp.name))
 	for id: String in STAFF:
 		var job: int = STAFF[id][0]
 		if Buildings.DEFS.has(id) and YIELD.has(job) and YIELD[job][1] == resource:
@@ -3917,6 +4271,8 @@ static func resource_producers(resource: String) -> PackedStringArray:
 		names.append(Buildings.building_name("forge"))
 	if BENCH.has(resource):
 		names.append(Buildings.building_name("carpenter"))
+	if Buildings.planks and HAND_TOOL.has(resource):
+		names.append("Helpers")
 	return names
 
 
@@ -3924,6 +4280,16 @@ static func resource_producers(resource: String) -> PackedStringArray:
 ## it ran out), at the site set it down (PUT: delivered as it touches the
 ## ground).
 func _helper_arrive(w: Worker) -> void:
+	if w.gathers != "":
+		if w.state == St.TO_DROP:
+			_put(w, w.pos + _screen_side())
+			return
+		w.state = St.GATHER
+		w.timer = HAND_GATHER * _rng.randf_range(0.8, 1.2) / _work_speed(w)
+		w.anim = 0.0
+		w.beat = -1
+		_turn_to(w, w.face)
+		return
 	if w.haul:
 		_haul_arrive(w)
 		return
@@ -6821,6 +7187,8 @@ func leave_out(res: String) -> void:
 func in_play(building_id: String) -> bool:
 	if economy == null:
 		return true
+	if building_id == "sawmill" and gen.river_paths.is_empty():
+		return false
 	if building_id == "healer" and not gen.settings.wild_finds:
 		return false # (no herbs grow here)
 	var staff: Array = STAFF.get(building_id, [])
@@ -7127,6 +7495,10 @@ func _done_working(w: Worker) -> void:
 					_drop_task(w)
 					_go(w, St.TO_HOME, w.home)
 				return
+			if w.gathers != "":
+				w.carry = w.gathers
+				_go(w, St.TO_DROP, _drop_point(w, w.gathers, _hall()))
+				return
 			if _carries(w): # (_cut_by_hand: off to the site with it)
 				_unclaim(w)
 				if not construction.alive(w.site):
@@ -7165,8 +7537,16 @@ func _done_working(w: Worker) -> void:
 			if w.job == Job.TRAINEE:
 				_graduate.call_deferred(w) # (not while _process walks the workers)
 				return
-			w.carry = "planks"
-			_go(w, St.TO_DROP, _drop_point(w, "planks", _doors.get("clan_hall", w.work)))
+			if w.saws:
+				w.saws = false
+				if w.log.has("trunk"):
+					logs.sawn(w.log.trunk)
+				w.log = {}
+				w.held = MILL_PLANKS if w.job == Job.SAWYER else SAWN_PLANKS
+				w.carry = "planks"
+				_go(w, St.TO_DROP, _drop_point(w, w.carry, w.work))
+				return
+			_next_cycle(w)
 
 
 ## Sets off for `to` (a little off it, so a crowd spreads - unless `exact`:
@@ -7256,6 +7636,8 @@ func _pace(w: Worker) -> float:
 		return w.story_pace
 	if w.fleeing or (w.heals and w.state == St.TO_WORKSHOP and w.pos.distance_to(w.target) > 2.0):
 		return FLEE_PACE # (a healer runs to the hurt)
+	if w.carry == TRUNK:
+		return TRUNK_PACE
 	if not w.running:
 		return 1.0
 	if w.pile != null and w.job == Job.MASON:
@@ -7303,7 +7685,10 @@ func _build_paths(changed := Rect2()) -> void:
 
 
 func _place(w: Worker, p: Vector2) -> void:
-	w.sprite.position = Vector3(p.x, gen.walk_at(p) + 0.03, p.y)
+	var y := gen.walk_at(p)
+	if w.job == Job.SAWYER: # (on the mill's deck)
+		y = maxf(y, logs.floor_at(p))
+	w.sprite.position = Vector3(p.x, y + 0.03, p.y)
 
 
 func _animate(w: Worker, delta: float, cam: Camera3D) -> void:
@@ -7354,6 +7739,13 @@ func _animate(w: Worker, delta: float, cam: Camera3D) -> void:
 			var sx := to.x * cam.global_basis.x.x + to.y * cam.global_basis.x.z
 			if absf(sx) > 0.05:
 				w.sprite.flip_h = sx < 0.0
+	elif w.saws and w.heave in [Heave.WALK, Heave.BEND]:
+		_face(w, w.face, cam)
+		if w.heave == Heave.WALK:
+			w.anim += delta * WALK_FRAMES * speed * TRUNK_PACE
+			w.sprite.frame = int(w.anim) % FRAMES
+		else:
+			w.sprite.frame = ROW_PUT * FRAMES + clampi(int(w.bent * FRAMES), 0, FRAMES - 1)
 	elif w.state == St.STORY:
 		# A story's errand (story_send): the spade going, turned to the work
 		# (or just standing there).
@@ -7384,7 +7776,7 @@ func _animate(w: Worker, delta: float, cam: Camera3D) -> void:
 		# their dummy, turned to it, waiting.
 		_face(w, w.face, cam)
 		w.sprite.frame = 0
-	elif (w.state in [St.GATHER, St.FELL, St.TIMBER, St.LEARN] or (w.state == St.CRAFT and w.job == Job.TRAINEE)) \
+	elif (w.state in [St.GATHER, St.FELL, St.TIMBER, St.LEARN] or (w.state == St.CRAFT and (w.job == Job.TRAINEE or w.saws))) \
 			and _work_row0 >= 0 and JOB_WORK.has(w.job):
 		# Working: the job's own animation, turned toward the work (again
 		# each frame: the camera may turn).
@@ -7396,6 +7788,10 @@ func _animate(w: Worker, delta: float, cam: Camera3D) -> void:
 		var kind: String = JOB_WORK[Job.HELPER] if w.helping and w.state in [St.FELL, St.TIMBER] else JOB_WORK[w.job]
 		if w.job == Job.TRAINEE and w.arm != "spear":
 			kind = "bow" if w.arm == "bow" else "axe"
+		if w.saws:
+			kind = "carriage" if w.job == Job.SAWYER else "trestle"
+		if w.gathers != "":
+			kind = HAND_TOOL[w.gathers]
 		w.sprite.frame = (_work_row0 + WORK_KINDS.find(kind)) * FRAMES + _work_frame(w, kind, delta)
 	elif (w.state == St.LEARN or (w.state == St.CRAFT and (w.boat or w.bow))) and _rows > ROW_PUT:
 		# Hammering on and on, crouched (a boat at the yard; an apprentice
@@ -7544,6 +7940,8 @@ func _work_hit(w: Worker, kind: String) -> void:
 				dug.emit(w.pos)
 		"sickle":
 			_burst(w.pos + dir * 0.4, 0.1, BIT_REED, 3)
+		"trestle", "carriage":
+			_burst(w.face, 0.3, BIT_CHIPS, 2)
 		"pick" when w.heals:
 			_burst(w.pos + dir * minf(to.length(), 0.6), 0.3, BIT_HERB, 3)
 		"pick":
@@ -7866,6 +8264,24 @@ func _to_felled(w: Worker) -> void:
 		w.step = Step.CUT
 		_go(w, St.TO_SOURCE, _paths.walkable_position(timber.cut_spot(f, w.pos)), true)
 		return
+	if f.trunk != null:
+		# The trunk first, by its nearer end, where a saw wants it (still).
+		if w.log.is_empty():
+			w.log = logs.way(w)
+		if w.log.is_empty():
+			timber.chop_trunk(f)
+		else:
+			w.step = Step.TRUNK
+			var xf: Transform3D = f.trunk
+			var ends: Array[Vector2] = []
+			for s: float in [-0.5, 0.5]:
+				var p := xf.origin + xf.basis.x * s
+				ends.append(Vector2(p.x, p.z))
+			w.log_at = ends[0] if ends[0].distance_to(w.log.stand) < ends[1].distance_to(w.log.stand) else ends[1]
+			var past := (w.log_at - Vector2(xf.origin.x, xf.origin.z)).normalized()
+			_go(w, St.TO_SOURCE, _paths.walkable_position(w.log_at + past * PICK_REACH), true)
+			return
+	w.log = {}
 	w.step = Step.CARRY
 	w.log_at = timber.next_log(f, w.pos)
 	if w.log_at == Vector2.INF:
@@ -7900,7 +8316,8 @@ func _start_timber_work(w: Worker) -> void:
 ## come down, TIMBER), or the felled one lies cut into logs (off to the first).
 func _timber_done(w: Worker) -> void:
 	if w.felled != null:
-		if _timber_alive(w) and timber.cut(w.felled):
+		w.log = logs.way(w) if _timber_alive(w) and not w.felled.cut else {}
+		if _timber_alive(w) and timber.cut(w.felled, not w.log.is_empty()):
 			_to_felled(w)
 		else:
 			_next_cycle(w)
@@ -9044,7 +9461,7 @@ func _tool_activity(w: Worker) -> String:
 		Job.CARPENTER:
 			return _bench_item(_bench(w.workplace)).capitalize() if w.bow and w.workplace != null else ("Clearing sites" if w.helping else "Building")
 		Job.HELPER:
-			return "Clearing sites"
+			return "Gathering by hand" if w.gathers != "" else "Clearing sites"
 		Job.BOATWRIGHT:
 			return "Boatbuilding"
 	return _workplace_activity(w)
@@ -9054,7 +9471,7 @@ func _tool_activity(w: Worker) -> String:
 func _tool_note(w: Worker) -> String:
 	if not TOOL_JOBS.has(w.job) or not tools.is_out() or w.rank == RANK_APPRENTICE and not _stands_in(w):
 		return ""
-	return " No tools left in the store. Slow work with a worn-out %s." % TOOL_JOBS[w.job]
+	return " No tools left in the store. Slow work with a worn-out %s." % HAND_TOOL.get(w.gathers, TOOL_JOBS[w.job])
 
 
 func _cmd_tools(args: PackedStringArray) -> String:
@@ -9916,7 +10333,7 @@ static func _draw_tool(img: Image, kind: String, hand: Vector2i, tip: Vector2i, 
 	var px := func(p: Vector2i, c: Color) -> void:
 		if clip.has_point(p):
 			img.set_pixel(p.x, p.y, c)
-	if kind == "push":
+	if kind == "push" or kind == "carriage":
 		return # (bare hands)
 	if kind == "bow":
 		var pull := {"nock": 1, "full": 2}.get(extra, 0) as int
@@ -9981,6 +10398,11 @@ static func _draw_tool(img: Image, kind: String, hand: Vector2i, tip: Vector2i, 
 				head.assign([end + f, end + f + s, end + f * 2, end + f * 2 + s])
 		"sickle":
 			head.assign([end + f, end + f * 2, end + f * 2 + s, end + f + s * 2])
+		"trestle":
+			# All blade but the grip.
+			for p in _line(hand, end):
+				if p != hand:
+					head.append(p)
 		"pickaxe":
 			# A pick across the handle's end, its points bent back.
 			var sy := Vector2i(0, s.y)
@@ -10411,7 +10833,7 @@ const LOADS := {
 	"wood": "an armful of wood", "reed": "a bundle of reed", "grain": "a sack of grain",
 	"loose reed": "an armful of loose reed", "cut grain": "a sheaf of grain",
 	"food": "a basket of food", "mud": "a load of mud", "water": "a bucket of water",
-	"planks": "a stack of planks", "stone": "a load of stone", "turf": "a stack of peat",
+	"planks": "a stack of planks", TRUNK: "a trunk", "stone": "a load of stone", "turf": "a stack of peat",
 	"fish": "a string of fish", "mushrooms": "a basket of mushrooms",
 	"ore": "a lump of bog ore", "herbs": "a bunch of herbs", "coal": "a basket of coal", "rope": "a coil of rope", "tools": "a new tool", "bows": "new bows", "shields": "new shields", "battle_axes": "new battle-axes",
 }
@@ -10424,7 +10846,7 @@ const OUT_LINES := {
 	Job.REEDCUTTER: ["Off to cut reed by the water.", "Wading out toward the reed beds."],
 	Job.DIGGER: ["Going down to the dig pit.", "Off to dig, spade in hand."],
 	Job.WATER: ["Off to the well with a bucket."],
-	Job.SAWYER: ["Fetching wood from the woodcamp."],
+	Job.SAWYER: ["Off to the saw."],
 	Job.MASON: ["Off to the quarry face, pick on the shoulder.", "Heading to the rock for the next block."],
 	Job.SMITH: ["Off to the forge.", "Heading to the forge to light the coals."],
 	Job.BURNER: ["Off to the coal clamp."],
@@ -10439,7 +10861,7 @@ const WORK_LINES := {
 	Job.REEDCUTTER: ["Cutting reed in the shallows.", "Sickle in hand, gathering reed."],
 	Job.DIGGER: ["Digging mud out of the pit.", "Knee-deep in the dig pit."],
 	Job.WATER: ["Drawing water at the well."],
-	Job.SAWYER: ["Sawing planks at the workshop."],
+	Job.SAWYER: ["Pushing a log through the saw."],
 	Job.MASON: ["Breaking stone at the quarry, grit flying.", "Working a block loose with the pick."],
 	Job.SMITH: ["Hammering out a tool at the anvil, sparks flying.", "Beating red iron into shape."],
 	Job.HEALER: ["Picking herbs, root and all.", "Sniffing at a herb before it goes in the basket."],
@@ -10793,6 +11215,22 @@ func _story(w: Worker, v: int) -> String:
 	var logs := w.job == Job.WOODCUTTER and w.felled != null # a tree's three phases
 	if logs and w.carry == "wood":
 		load = "a log"
+	if not w.log.is_empty():
+		if w.state == St.TO_SOURCE:
+			return "Off to pull a trunk out of the river." if w.log.get("wet", false) else "Off to fetch a trunk for the saw."
+		if w.state == St.PICK:
+			return "Pulling a trunk out of the river." if w.log.get("wet", false) else "Getting hold of a trunk."
+		match String(w.log.to):
+			"river":
+				return "Dragging a trunk to the river." if w.state == St.TO_DROP else "Rolling a trunk into the river."
+			"camp":
+				return "Leaving a trunk at the woodcamp for the mill."
+			"saw", "trestle":
+				if w.saws:
+					return _variant(["Sawing a trunk into planks.", "Minding the saw, up and down."] if w.job == Job.SAWYER \
+						else ["Sawing a trunk on the trestle.", "Sawing, with dust up to the elbows."], v)
+				return "Dragging a trunk to the saw."
+		return "Dragging a trunk to the mill."
 	var site := _site_named(w.about) if w.about != "" else "the building site"
 	var helper := _carries(w)
 	var line := ""
@@ -10844,7 +11282,9 @@ func _story(w: Worker, v: int) -> String:
 			else:
 				line = _variant(["Heading home for the night.", "Walking home as the light fades.", "Done for the day, going home."], v)
 		St.TO_SOURCE:
-			if helper and w.haul:
+			if w.gathers != "":
+				line = "Off to the water to cut some reed." if w.gathers == "reed" else "Off to the river to dig some mud."
+			elif helper and w.haul:
 				line = "Off to %s to carry %s to %s." % [storage.place_name(w.from), load, _haul_place(w)]
 			elif helper and w.site and w.res == "fell":
 				line = "Off to fell a tree where the new %s will stand." % w.site.building.display_name()
@@ -10856,7 +11296,7 @@ func _story(w: Worker, v: int) -> String:
 			elif helper:
 				line = _variant(["Wandering by the clan hall, looking for something to do.", "Idling near the clan hall."], v)
 			elif logs and w.step == Step.CUT:
-				line = "Off to cut a felled tree into logs."
+				line = "Off to cut up a felled tree."
 			elif logs:
 				line = "Going for the next log."
 			elif w.job == Job.FARMER and w.running:
@@ -10872,10 +11312,16 @@ func _story(w: Worker, v: int) -> String:
 			else:
 				line = _variant(OUT_LINES.get(w.job, ["Heading out to work."]), v)
 		St.GATHER, St.CRAFT:
-			if helper and w.state == St.GATHER:
+			if w.gathers != "":
+				line = "Cutting reed by hand, slowly." if w.gathers == "reed" else "Digging mud out of the river bed, slowly."
+			elif helper and w.state == St.GATHER:
 				line = "Cutting wood by hand for %s." % site
+			elif w.saws and w.job == Job.SAWYER:
+				line = _variant(["Pushing a log through the saw.", "Minding the saw, up and down."], v)
+			elif w.saws:
+				line = _variant(["Sawing a log on the trestle.", "Sawing, with dust up to the elbows."], v)
 			elif logs:
-				line = "Cutting the felled tree into logs."
+				line = "Cutting up the felled tree."
 			elif w.job == Job.FARMER and village.field_work.has(w.field):
 				if village.field_drained.has(w.field):
 					line = _variant(["Digging a ditch to drain the bog.", "Heaping up drained ground for a field."], v)
@@ -10897,14 +11343,18 @@ func _story(w: Worker, v: int) -> String:
 		St.TIMBER:
 			line = "Timber! Watching the tree come down."
 		St.TO_WORKSHOP:
-			line = "Carrying wood to the workshop."
+			line = ("Rolling a log to the saw." if w.job == Job.SAWYER else "Carrying a log to the trestle.") if w.saws else "Carrying wood to the workshop."
 		St.TO_DROP:
 			if w.mend != null and w.site == w.mend and w.carry == "":
 				line = ("Closing the breach." if w.site.building.def_id == Zones.STONE_WALL else "Putting the broken stakes back up.") if w.running else "Off to mend %s." % site
+			elif w.gathers != "":
+				line = "Carrying %s to %s." % [load, "the storage" if w.into != null else "the clan hall"]
 			else:
 				line = "Carrying %s to %s." % [load, _haul_place(w) if w.haul else (site if helper else _drop_place(w))]
 		St.PUT:
-			if helper and w.haul:
+			if w.gathers != "":
+				line = "Putting %s down." % load
+			elif helper and w.haul:
 				line = "Putting %s down at %s." % [load, _haul_place(w)]
 			elif w.mend != null and w.site == w.mend:
 				line = _variant(["Mending %s." % site, "Working %s into %s." % [load, site]], v) if w.carry != "" \
@@ -10916,7 +11366,7 @@ func _story(w: Worker, v: int) -> String:
 				line = "Dropping off %s at %s." % [load, _drop_place(w)]
 		St.WAIT:
 			line = "Waiting at %s for %s." % [site, w.mend.stuff] if w.mend != null and w.site == w.mend \
-				else "Waiting for wood." if w.job == Job.SAWYER \
+				else ("Waiting for trunks." if wants_sawn() else why_unsawn()) if w.job == Job.SAWYER \
 				else _variant(["Waiting by the clan hall for work.", "Taking a breather by the clan hall."], v)
 	if w.boat:
 		match w.state:
@@ -10977,7 +11427,9 @@ func _drop_place(w: Worker) -> String:
 		return "the storage"
 	if w.workplace != null and is_instance_valid(w.workplace.node) and w.target.distance_to(_door(w.workplace)) < 2.0:
 		return "the " + w.workplace.display_name().to_lower() # (left there for the helpers)
-	if w.job != Job.SAWYER and YIELD.has(w.job) and YIELD[w.job][3] == "camp":
+	if w.job == Job.SAWYER:
+		return "the sawmill"
+	if YIELD.has(w.job) and YIELD[w.job][3] == "camp":
 		if w.job == Job.MASON:
 			return "the quarry"
 		return "the reedcamp" if w.job == Job.REEDCUTTER else "the woodcamp"

@@ -178,6 +178,10 @@ func _frame_start() -> void:
 
 
 func _level_ready() -> void:
+	# Planks are for the maps where they can be sawn (BuildingLimits "sawing").
+	Buildings.planks = limits().get("sawing", "yes") != LIMITS.NEVER
+	if not Buildings.planks:
+		map.economy.leave_out("planks")
 	# Pixel outline around the hovered / selected building (with its attached
 	# parts: winch, awning, boat ...) - only what the ground leaves visible.
 	pixel_view.outline_occluders.append(map.terrain())
@@ -1879,6 +1883,7 @@ func held_back(id: String) -> bool:
 func _limit_town(t: Settlement) -> void:
 	t.villagers.archery = not held_back(LIMITS.ARMS)
 	t.villagers.town_houses = not held_back("town_house")
+	t.villagers.sawing = not held_back("sawing")
 	for b: String in LIMITS.GOODS:
 		if held_back(b):
 			t.villagers.leave_out(LIMITS.GOODS[b])
@@ -2206,6 +2211,8 @@ func wire_town(t: Settlement) -> void:
 	construction.upgraded.connect(func(b: PlacedBuilding, was: String) -> void:
 		if was == "forge":
 			folk.arm_forge(b)
+		elif was == "woodcamp":
+			folk.saw_camp(b)
 		else:
 			map.building_added(b)
 			folk.house_upgraded(b, was)

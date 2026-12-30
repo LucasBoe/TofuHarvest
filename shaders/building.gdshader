@@ -288,6 +288,10 @@ void fragment() {
 	} else if (mat == 20) {
 		// Metal (bell, hoops, blades): a bright streak across.
 		col = metal * (0.78 + 0.42 * step(0.72, fract(U.x * 2.3 + U.y * 0.7)));
+	} else if (mat == 25) {
+		// Freshly sawn wood: pale and plain, a dark line along its edge.
+		col = log_end * 1.12 * (0.95 + h21(vec2(floor(U.y / 0.4), 3.0)) * 0.08);
+		if (min(S.x, S.y) > PIXEL * 3.0 && (S.x < S.y ? U.x : U.y) < PIXEL) col *= 0.62;
 	} else if (mat == 21) {
 		// Loose board (RoadBoards; timber's color): plain - a texel pattern
 		// on a board lying at a slant breaks up into a checker - a little
