@@ -220,7 +220,9 @@ static func _drawn(key: String) -> _B:
 		"campfire": _campfire(b)
 		"bridge": _bridge_yard(b)
 		"forge": _forge(b, variant == 1)
-		"charcoal": _charcoal(b)
+		"charcoal": load("res://scripts/core/village/charcoal_gen.gd").yard(b, variant == 1)
+		"charcoal_stack": load("res://scripts/core/village/charcoal_gen.gd").stack(b, variant)
+		"charcoal_pile": load("res://scripts/core/village/charcoal_gen.gd").pile(b, variant)
 		"ox_station": load("res://scripts/core/village/ox_station_gen.gd").build(b)
 		"stone_tower": load("res://scripts/core/village/stone_tower_gen.gd").build(b)
 		"lookout": load("res://scripts/core/village/lookout_gen.gd").build(b)
@@ -1845,49 +1847,6 @@ static func _axe_head(b: _B, at: Vector3, wide: float, high: float) -> void:
 	b.box(at + Vector3(0, high * 0.25, 0), Vector3(wide * 0.8, high * 0.5, 0.03), Mat.METAL)
 	for s: float in [-1.0, 1.0]:
 		b.box(at + Vector3(wide * 0.62 * s, 0, 0), Vector3(wide * 0.5, high, 0.022), Mat.METAL)
-
-
-## Charcoal clamp: a low dome of sooty turf over the smouldering wood, dark
-## vents in it, smoking from its top and one vent (mesh meta "smoke": the
-## points, model units); finished charcoal heaped on its right, billets
-## stacked on its left for the next burn, a rake leaning on it.
-static func _charcoal(b: _B) -> void:
-	var st: Resource = style("charcoal")
-	var r: float = st.radius
-	var h: float = st.height
-	var at := Vector3(-0.08, 0, 0)
-	b.tint = Color(0.62, 0.56, 0.5)
-	b.prism(at, r + 0.05, 0.012, 10, Mat.SOIL)
-	b.tint = st.turf_tint
-	# The dome: rings of turf, each a little narrower (rough: not round).
-	var steps := [[1.0, 0.92, 0.26], [0.92, 0.74, 0.3], [0.74, 0.44, 0.26], [0.44, 0.12, 0.18]]
-	var y := 0.0
-	b.begin_piece()
-	for s: Array in steps:
-		var hh: float = h * float(s[2])
-		b.frustum(at + Vector3(0, y, 0), r * float(s[0]), r * float(s[1]), hh, 9, Mat.TURF)
-		y += hh
-	b.prism(at + Vector3(0, y - 0.004, 0), r * 0.12, 0.01, 9, Mat.TURF)
-	b.end_piece()
-	b.tint = Color.WHITE
-	var vent := at + Vector3(-r * 0.55, h * 0.4, r * 0.55)
-	b.box(at + Vector3(0, h - 0.004, 0), Vector3(0.05, 0.016, 0.05), Mat.DARK)
-	b.box(vent, Vector3(0.05, 0.035, 0.03), Mat.DARK)
-	for i in 3:
-		var a := b.rng.randf_range(-0.3, PI + 0.3)
-		b.box(at + Vector3(cos(a) * r * 0.86, h * 0.12, sin(a) * r * 0.86), Vector3(0.04, 0.03, 0.03), Mat.DARK)
-	# Charcoal heaped on the right, billets on the left, a rake.
-	_lumps(b, Vector3(r + 0.12, 0, 0.1), 0.15, 0.09, int(st.charcoal_lumps), Vector3(0.035, 0.026, 0.03), Mat.DARK)
-	_log_pile(b, Vector3(-r - 0.12, 0, -0.08), Vector3.BACK, 0.28, 0.028, int(st.billet_rows))
-	var foot := at + Vector3(r * 0.5, 0, r * 0.95)
-	var head := at + Vector3(r * 0.2, h * 0.8, r * 0.3)
-	b.beam(foot, head, 0.009, 4, Mat.TIMBER)
-	b.beam(foot + Vector3(-0.05, 0.01, 0.02), foot + Vector3(0.05, 0.01, 0.02), 0.008, 4, Mat.TIMBER)
-	b.footprint = Vector2(r * 2.0 + 0.5, r * 2.0 + 0.15)
-	b.meta["smoke"] = [at + Vector3(0, h, 0), vent + Vector3(-0.02, 0.01, 0.02)]
-	# (Where the work meets it: CraftSteps.ROUNDS. "dome": middle, radius.)
-	b.meta["yard"] = {"pile": Vector3(-r - 0.12, 0.1, -0.08), "heap": Vector3(r + 0.12, 0.05, 0.1), "dome": at + Vector3(0, h * 0.62, 0)}
-	b.meta["dome"] = r * 0.8
 
 
 ## A heap of small lumps (charcoal, ore): `n` blocks of about `size`, turned
