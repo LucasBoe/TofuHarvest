@@ -46,8 +46,9 @@ var open_spots: Array[Vector4] = []
 var settlement_cells := PackedInt32Array()
 ## Every placed building as its own selectable object.
 var buildings: Array[PlacedBuilding] = []
-## Round holes cut into the terrain (dig pits): x, z, radius in world units.
-var holes := PackedVector3Array()
+## Holes cut into the terrain (dig pits): x, z, radius in world units, and 0
+## for a round one or the phase of an uneven one (BuildingGen.pit_uneven).
+var holes := PackedVector4Array()
 ## Footprints of the placed deco items (grass and paths keep clear of them).
 var deco_footprints: Array[PackedVector2Array] = []
 ## The boulders walkers go round too (Vegetation's; building clears them).
@@ -2551,6 +2552,8 @@ func _build_cell(id: int, rng: RandomNumberGenerator, placed: Array, sc: float,
 			_last_node.set_surface_override_material(Buildings.ROOF_SURFACE[def.mesh], roof)
 		if PITS.has(b):
 			_fit_pit(_last_node, b)
+			if b == "quarry": # (no bush over its edge)
+				clear_spots.append([p, float(BuildingGen.style(b).width) * 0.5 * _last_node.basis.get_scale().x + 0.6])
 		_solid.append(_shape(mesh_path, p as Vector2, _last_node.basis.get_scale().x, _last_node.rotation.y, 0.0))
 		_add_attached(mesh_path, _last_node)
 		decorate.append([b, p, mesh_path, _last_node])
@@ -3481,17 +3484,26 @@ func _fit_pit(node: MeshInstance3D, id: String) -> void:
 	var n: int = st.sides
 	var r: float = st.radius
 	var rim := PackedFloat32Array()
+	# (The quarry's: no two alike.)
+	var phase := 0.0 if id == "digpit" else 0.1 + fposmod(t.origin.x * 1.7 + t.origin.z * 2.9, 6.0)
+	var outline := PackedFloat32Array()
 	for i in n:
 		var a := TAU * i / n
 		var w := t * (Vector3(cos(a), 0, sin(a)) * r)
+		var f := 1.0
+		if phase > 0.0:
+			f = BuildingGen.pit_uneven(atan2(w.z - t.origin.z, w.x - t.origin.x), phase)
+			outline.append(f)
+			w = t * (Vector3(cos(a), 0, sin(a)) * r * f)
 		rim.append((gen.surface_at(Vector2(w.x, w.z)) - t.origin.y) / sc)
+	rim.append_array(outline)
 	node.mesh = BuildingGen.pit_mesh(rim, id)
 	# (Inside the walls all the way between their corners.)
-	holes.append(Vector3(t.origin.x, t.origin.z, r * sc * cos(PI / n) - (0.02 if id == "digpit" else 0.07)))
+	holes.append(Vector4(t.origin.x, t.origin.z, r * sc * cos(PI / n) - (0.02 if id == "digpit" else 0.09), phase))
 
 
 ## Holes for the terrain shader's fixed array (unused ones zero).
-func terrain_holes() -> PackedVector3Array:
+func terrain_holes() -> PackedVector4Array:
 	var out := holes.duplicate()
 	out.resize(MAX_HOLES)
 	return out
@@ -3504,7 +3516,7 @@ func terrain_holes() -> PackedVector3Array:
 func _add_attached(path: String, node: MeshInstance3D, afloat := false) -> void:
 	if not path.begins_with("gen://"):
 		return
-	var am := BuildingGen.attached(path.trim_prefix("gen://"))
+	var am: ArrayMesh = node.mesh.get_meta("parts", null) if node.mesh.has_meta("parts") else BuildingGen.attached(path.trim_prefix("gen://"))
 	if am == null:
 		return
 	var mi := MeshInstance3D.new()

@@ -174,12 +174,22 @@ static func attached(key: String) -> ArrayMesh:
 	return _built(key)[1]
 
 
+## How far out an uneven hole (the quarry's) reaches at the angle `a` (map
+## space), as a share of its radius; `phase` makes one unlike the other. The
+## same as in shaders/holes.gdshaderinc, which cuts the ground.
+static func pit_uneven(a: float, phase: float) -> float:
+	return 0.92 + 0.085 * sin(a * 2.0 + phase) + 0.07 * sin(a * 3.0 + phase * 2.3) + 0.045 * sin(a * 5.0 + phase * 4.1)
+
+
 ## A pit's base shape (digpit, quarry) fitted to the ground: `rim` = the ground
 ## height around it (one per side of its style, model units relative to
 ## its base).
 ## Not cached: one per placed pit.
 static func pit_mesh(rim: PackedFloat32Array, key := "digpit") -> ArrayMesh:
-	var m := pit_drawn(rim, key).commit(material())
+	var b := pit_drawn(rim, key)
+	var m := b.commit(material())
+	if key == "quarry": # (the ground round its own outline: Village._add_attached)
+		m.set_meta("parts", b.commit(material(), true))
 	m.set_meta("rim", rim)
 	return m
 
@@ -949,9 +959,9 @@ static func _carpenter(b: _B) -> void:
 	b.footprint = Vector2(w + 0.2, d + 0.15)
 
 
-## Quarry: a round pit going down into the pale rock in rings, each a ledge a
-## man can stand on; on its floor a bed of stone half taken away, where the
-## mason breaks the blocks. `rim`: the ground round it, as for the digpit.
+## Quarry: a pit going down into the pale rock in uneven rings; on its floor a bed of stone half taken away, where the
+## mason breaks the blocks. `rim`: the ground round it, as for the digpit,
+## then its outline there (pit_uneven).
 ## Round it shear legs with a block on their rope at the back, a small reed
 ## roof over a bench at the back right, squared blocks stacked at the front
 ## right; attached (it lies on the ground): the trodden rim of stone dust.
@@ -962,28 +972,73 @@ static func _quarry(b: _B, rim: PackedFloat32Array) -> void:
 	var n: int = st.sides
 	var rings: int = st.rings
 	var drop: float = float(st.depth) / rings
+	# Dug by hand, no ring like the other: the outline as the ground is cut
+	# there (pit_uneven), each ledge here a mere lip, there twice as broad, up
+	# and down a little. Only the floor is level, and the ledges by the steps.
+	var out := Vector3(-0.72, 0, -0.69).normalized()
+	var fits := rim.size() == n * 2
+	var shape := RandomNumberGenerator.new()
+	shape.seed = hash(rim)
+	var edge: Array[PackedFloat32Array] = [] # per ring: its wall's distance from the middle
+	var level: Array[PackedFloat32Array] = [] # per ring: its ledge's height
+	for k in rings:
+		var p1 := shape.randf() * TAU
+		var p2 := shape.randf() * TAU
+		var rr := PackedFloat32Array()
+		var yy := PackedFloat32Array()
+		for i in n:
+			var a := TAU * i / n
+			var top := r0 * (rim[n + i] if fits else pit_uneven(a, 1.0))
+			var by_steps := smoothstep(0.75, 0.97, Vector2(cos(a), sin(a)).dot(Vector2(out.x, out.z)))
+			var wave := (sin(a * 2.0 + p1) * 0.6 + sin(a * 3.0 + p2) * 0.4) * (1.0 - by_steps)
+			var in_ := (r0 - float(st.ledge) * (rings - 1)) * (1.0 + 0.1 * sin(a * 3.0 + p2) + 0.05 * sin(a * 5.0 + p1))
+			var share := float(k) / maxi(rings - 1, 1)
+			if k > 0 and k < rings - 1:
+				share = clampf(share + wave * 0.36 + shape.randf_range(-0.05, 0.05), 0.12, 0.88)
+			rr.append(lerpf(top, in_, share))
+			yy.append(-drop * (k + 1) + (0.0 if k == rings - 1 else wave * 0.05 + shape.randf_range(-0.012, 0.012)))
+		edge.append(rr)
+		level.append(yy)
+	var around := func(of: PackedFloat32Array, dir: Vector3) -> float:
+		var f := fposmod(atan2(dir.z, dir.x) / TAU, 1.0) * n
+		return lerpf(of[int(f) % n], of[(int(f) + 1) % n], f - floorf(f))
 	# (One piece, the last: a site shows nothing of what lies under the ground.)
 	b.stage = STAGE_DETAILS
 	b.begin_piece()
 	for k in rings:
-		var r := r0 - float(st.ledge) * k
-		var y1 := -drop * (k + 1)
-		var ri := r - float(st.ledge) if k < rings - 1 else 0.0
 		for i in n:
+			var j := (i + 1) % n
 			var d0 := Vector3(cos(TAU * i / n), 0, sin(TAU * i / n))
-			var d1 := Vector3(cos(TAU * (i + 1) / n), 0, sin(TAU * (i + 1) / n))
-			var t0 := -drop * k
-			var t1 := t0
-			if k == 0:
-				t0 = (rim[i] if rim.size() == n else 0.0) + 0.02
-				t1 = (rim[(i + 1) % n] if rim.size() == n else 0.0) + 0.02
-			var seg := TAU * r / n
-			b.quad([d0 * r + Vector3(0, y1, 0), d1 * r + Vector3(0, y1, 0), d1 * r + Vector3(0, t1, 0), d0 * r + Vector3(0, t0, 0)],
-				[Vector2(seg * i, 0), Vector2(seg * (i + 1), 0), Vector2(seg * (i + 1), t1 - y1), Vector2(seg * i, t0 - y1)],
-				-(d0 + d1).normalized(), Vector2(TAU * r, drop), Mat.ROCK)
+			var d1 := Vector3(cos(TAU * j / n), 0, sin(TAU * j / n))
+			var t0: float = level[k - 1][i] if k > 0 else (rim[i] if fits else 0.0) + 0.02
+			var t1: float = level[k - 1][j] if k > 0 else (rim[j] if fits else 0.0) + 0.02
+			var y0 := level[k][i]
+			var y1 := level[k][j]
+			var a0 := d0 * edge[k][i]
+			var a1 := d1 * edge[k][j]
+			var seg := TAU * r0 / n
+			b.tint = Color.WHITE * shape.randf_range(0.93, 1.05)
+			b.quad([a0 + Vector3(0, y0, 0), a1 + Vector3(0, y1, 0), a1 + Vector3(0, t1, 0), a0 + Vector3(0, t0, 0)],
+				[Vector2(seg * i, 0), Vector2(seg * (i + 1), 0), Vector2(seg * (i + 1), t1 - y1), Vector2(seg * i, t0 - y0)],
+				Vector3(a1.z - a0.z, 0, a0.x - a1.x).normalized() * -1.0, Vector2(TAU * r0, drop), Mat.ROCK)
+			b.tint = Color.WHITE
 			var flat := func(p: Vector3) -> Vector2: return Vector2(p.x, p.z) + Vector2.ONE * (r0 + 1.0)
-			var q := [d0 * r, d1 * r, d1 * ri, d0 * ri]
-			b.quad(q.map(func(p: Vector3) -> Vector3: return p + Vector3(0, y1, 0)), q.map(flat), Vector3.UP, Vector2.ONE * (r0 + 1.0) * 2.0, Mat.ROCK)
+			var last := k == rings - 1
+			var q := [a0 + Vector3(0, y0, 0), a1 + Vector3(0, y1, 0),
+				Vector3(0, y1, 0) if last else d1 * edge[k + 1][j] + Vector3(0, y1, 0),
+				Vector3(0, y0, 0) if last else d0 * edge[k + 1][i] + Vector3(0, y0, 0)]
+			b.quad(q, q.map(flat), Vector3.UP, Vector2.ONE * (r0 + 1.0) * 2.0, Mat.ROCK)
+	# Broken stone lying about on the ledges and at the foot of the walls.
+	for i in 11:
+		var dir := Vector3.RIGHT.rotated(Vector3.UP, TAU * (i + shape.randf()) / 11.0)
+		if dir.dot(out) > 0.75:
+			continue
+		var k := shape.randi() % rings
+		var size := shape.randf_range(0.06, 0.15)
+		b.xf = Transform3D(Basis.from_euler(Vector3(shape.randf_range(-0.35, 0.35), shape.randf() * TAU, shape.randf_range(-0.35, 0.35))),
+			dir * (float(around.call(edge[k], dir)) - size * 0.6) + Vector3(0, float(around.call(level[k], dir)) - size * 0.12, 0))
+		b.box(Vector3.ZERO, Vector3(size, size * shape.randf_range(0.5, 0.8), size * shape.randf_range(0.6, 0.9)), Mat.ROCK)
+	b.xf = Transform3D.IDENTITY
 	# The bed on the floor, one end taken off in blocks already.
 	var fl := -float(st.depth)
 	_block(b, -0.3, 0.14, -0.22, 0.08, fl, fl + BED, Color.WHITE, Color.WHITE, Mat.ROCK)
@@ -991,22 +1046,25 @@ static func _quarry(b: _B, rim: PackedFloat32Array) -> void:
 	b.box(Vector3.ZERO, BLOCK, Mat.ROCK)
 	b.xf = Transform3D.IDENTITY
 	# Steps down, ledge by ledge, at the back left.
-	var out := Vector3(-0.72, 0, -0.69).normalized()
-	var via: Array[Vector3] = [out * (r0 - 0.03) + Vector3(0, 0.05, 0)]
+	var via: Array[Vector3] = [out * (float(around.call(edge[0], out)) - 0.03) + Vector3(0, 0.05, 0)]
 	for k in rings:
-		var r := r0 - float(st.ledge) * k
-		var step := out * (r - 0.075) + Vector3(0, -drop * (k + 1), 0)
+		var r: float = around.call(edge[k], out)
+		var y: float = around.call(level[k], out)
+		var above: float = around.call(level[k - 1], out) if k > 0 else 0.0
+		var rise := (above - y) * 0.5
+		var step := out * (r - 0.075) + Vector3(0, y, 0)
 		b.xf = Transform3D(Basis(Vector3.UP, atan2(out.x, out.z)), step)
-		b.box(Vector3.ZERO, Vector3(0.3, drop * 0.5, 0.15), Mat.ROCK)
+		b.box(Vector3.ZERO, Vector3(0.3, rise, 0.15), Mat.ROCK)
 		b.xf = Transform3D.IDENTITY
-		via.append(step + Vector3(0, drop * 0.5, 0))
+		via.append(step + Vector3(0, rise, 0))
 		via.append(step - out * 0.12)
 		if k < rings - 1:
-			via.append(out * (r - float(st.ledge)) + Vector3(0, -drop * (k + 1), 0))
+			via.append(out * float(around.call(edge[k + 1], out)) + Vector3(0, y, 0))
 	b.end_piece()
 	b.stage = -1
 	b.attached = true
-	_dust_ring(b, r0 - 0.02, w * 0.5 + 0.22)
+	_dust_ring(b, r0, w * 0.5 + 0.22, func(a: float) -> float:
+		return around.call(edge[0], Vector3(cos(a), 0, sin(a))) - 0.02)
 	b.attached = false # (what stands there goes up with the site)
 	# The shelter beside it.
 	var sw: float = st.shelter_width
@@ -1026,11 +1084,11 @@ static func _quarry(b: _B, rim: PackedFloat32Array) -> void:
 		# Leaning out over the edge from the back, a rope back to a stake.
 		var away := Vector3(0.16, 0, -0.99).normalized()
 		var along := Vector3(away.z, 0, -away.x)
-		var apex := away * (r0 - 0.26) + Vector3(0, 0.92, 0)
+		var apex := away * (r0 - 0.4) + Vector3(0, 0.92, 0)
 		for s: float in [-1.0, 1.0]:
-			var foot := away * (r0 + 0.1) + along * 0.24 * s
+			var foot := away * (r0 + 0.17) + along * 0.24 * s
 			b.beam(foot, apex + (apex - foot).normalized() * 0.09, 0.03, 4, Mat.PLANKS, Mat.LOG_END)
-		b.beam(apex, away * (r0 + 0.34) + Vector3(0, 0.02, 0), 0.01, 3, Mat.DARK)
+		b.beam(apex, away * (r0 + 0.4) + Vector3(0, 0.02, 0), 0.01, 3, Mat.DARK)
 		var hang := Vector3(apex.x, 0.2, apex.z)
 		b.beam(apex, hang, 0.01, 3, Mat.DARK)
 		b.xf = Transform3D(Basis(Vector3.UP, 0.3), hang + Vector3(0, -BLOCK.y, 0))
@@ -1051,7 +1109,7 @@ static func _quarry(b: _B, rim: PackedFloat32Array) -> void:
 	b.xf = Transform3D.IDENTITY
 	b.footprint = Vector2(w + 0.2, w + 0.2)
 	# (The bed to break, and the way down to it: Villagers.)
-	b.meta["pit"] = {"floor": Vector3(0, fl, 0), "via": via, "bank": out * (r0 + 0.18) + Vector3(0, 0.02, 0)}
+	b.meta["pit"] = {"floor": Vector3(0, fl, 0), "via": via, "bank": out * (float(around.call(edge[0], out)) + 0.18) + Vector3(0, 0.02, 0)}
 	b.meta["yard"] = {"cut0": Vector3(-0.2, fl + BED, 0.0), "cut1": Vector3(0.05, fl + BED, 0.0)}
 
 
@@ -1061,9 +1119,10 @@ const BLOCK := Vector3(0.2, 0.12, 0.14)
 const BED := 0.19
 
 
-## Trodden ground of stone dust round a pit `r0` wide, out to about `r1`
+## Trodden ground of stone dust round a pit `r0` wide, from its edge (`from`:
+## the distance at an angle) out to about `r1`
 ## (Village._drape lays it on the ground).
-static func _dust_ring(b: _B, r0: float, r1: float) -> void:
+static func _dust_ring(b: _B, r0: float, r1: float, from: Callable) -> void:
 	b.begin_piece()
 	var n := 36
 	var rings := 3
@@ -1072,7 +1131,7 @@ static func _dust_ring(b: _B, r0: float, r1: float) -> void:
 		rim.append(b.rng.randf_range(0.6, 1.1))
 	var at := func(r: int, i: int) -> Vector3:
 		var a := TAU * (i % n) / n
-		return Vector3(cos(a), 0.0, sin(a)) * lerpf(r0, lerpf(r0, r1, rim[i % n]), float(r) / rings) + Vector3(0, 0.03, 0)
+		return Vector3(cos(a), 0.0, sin(a)) * lerpf(from.call(a), lerpf(r0, r1, rim[i % n]), float(r) / rings) + Vector3(0, 0.03, 0)
 	# (The shader thins it out by the distance from the middle, from about
 	# two thirds of this on: a little by the pit, mostly at r1.)
 	var half := r0 * 1.45

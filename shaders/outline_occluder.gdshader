@@ -3,9 +3,9 @@ render_mode unshaded, cull_back, fog_disabled;
 // Occluder in PixelView's outline mask: the ground drawn in black, so the
 // parts of an outlined building hidden in it (a dig pit's walls, posts sunk
 // into a slope) drop out of the silhouette. Black counts as "outside" in
-// outline.gdshader. Cuts the same round holes as terrain.gdshader.
+// outline.gdshader. Cuts the same holes as terrain.gdshader.
 
-uniform vec3 holes[24];
+#include "res://shaders/holes.gdshaderinc"
 
 varying vec3 world_pos;
 
@@ -14,13 +14,8 @@ void vertex() {
 }
 
 void fragment() {
-	for (int i = 0; i < 24; i++) {
-		if (holes[i].z <= 0.0) {
-			break; // (they fill up from the first)
-		}
-		if (distance(world_pos.xz, holes[i].xy) < holes[i].z) {
-			discard;
-		}
+	if (in_hole(world_pos.xz)) {
+		discard;
 	}
 	ALBEDO = vec3(0.0);
 }
