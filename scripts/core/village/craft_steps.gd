@@ -66,13 +66,19 @@ const ROUNDS := {
 ## side (README.md there). LYING names a stage by its number.
 const STRIP := "res://sprites/crafts/%s.png"
 const STAGES := {"wood_block": 4, "fish_board": 2, "fish_rack": 3, "reed_heap": 4, "reed_stand": 3, "grain_floor": 4}
+const BUNDLE := "res://sprites/herbs/bundle_%s.png"
+## Pixels from one hung up bundle to the next.
+const BUNDLE_STEP := 5
 ## What lies there meanwhile: place -> its stages, [from this share on, drawn
-## in PAINT].
+## in PAINT] - or, hung up side by side, the pictures of what hangs there.
 const LYING := {
 	"wood": {"block": [[0.0, 0], [0.096, 1], [0.2, 2], [0.296, 3], [0.4, 0], [0.496, 1], [0.6, 2], [0.696, 3], [0.8, 0], [0.896, 1]]},
 	"fish": {"board": [[0.0, 0], [0.3, 1], [0.6, []]], "rack": [[0.6, []], [0.72, 0], [0.85, 1], [0.97, 2]]},
 	"reed": {"heap": [[0.0, 0], [0.25, 1], [0.4, 2], [0.55, 3], [0.68, []]]}, # (then the rack: show_rack)
 	"grain": {"floor": [[0.0, 0], [0.35, 1], [0.7, 2], [0.88, 3]]},
+	# (Each bundle a kind of Vegetation.HERB_KINDS, head down.)
+	"herbs": {"beam": [[0.0, []], [0.3, [BUNDLE % "sage"]], [0.62, [BUNDLE % "sage", BUNDLE % "tansy"]],
+		[0.95, [BUNDLE % "sage", BUNDLE % "tansy", BUNDLE % "yarrow"]]]},
 	"stone": {"banker": [
 		[0.0, ["..caa.c..", ".caaaaaa.", "caaaaaaac", "aaaaaaaaa", ".aaaaaaa."]], [0.35, ["..caaaccc", ".caaaaaac", "caaaaaaac", "aaaaaaaac", ".aaaaaaac"]],
 		[0.65, [".cccccccc", ".caaaaaac", "caaaaaaac", ".aaaaaaac", ".aaaaaaac"]], [0.88, ["cccccccc", "caaaaaac", "caaaaaac", "caaaaaac", "caaaaaac"]]]},
@@ -570,7 +576,7 @@ func show_lying(b: PlacedBuilding, round: String, share: float, at: Callable, ti
 ## Off `b`'s yard with it: carried on (what hangs up stays, till the next).
 func clear_lying(b: PlacedBuilding, all := false) -> void:
 	for place: String in _lying.get(b, {}):
-		if all or (place != "rack" and not place.begins_with("stand")):
+		if all or (place not in ["rack", "beam"] and not place.begins_with("stand")):
 			(_lying[b][place] as Sprite3D).visible = false
 	if all:
 		for s: Node in _lying.get(b, {}).values():
@@ -607,6 +613,8 @@ static func _strip(name: String, n: int) -> Texture2D:
 
 
 static func _drawn(key: String, rows: Array) -> Texture2D:
+	if not _pieces.has(key) and not rows.is_empty() and String(rows[0]).begins_with("res://"):
+		_pieces[key] = ImageTexture.create_from_image(_hung(rows))
 	if not _pieces.has(key):
 		var wide := 0
 		for r: String in rows:
@@ -618,6 +626,18 @@ static func _drawn(key: String, rows: Array) -> Texture2D:
 					img.set_pixel(x, y, PAINT[rows[y][x]])
 		_pieces[key] = ImageTexture.create_from_image(Storage.outlined(img))
 	return _pieces[key]
+
+
+## The pictures `paths` side by side, the room for a third kept free (so none
+## moves when the next is hung up), each outlined.
+static func _hung(paths: Array) -> Image:
+	var img: Image = null
+	for i in paths.size():
+		var one := Storage.outlined(Villagers.rgba(load(paths[i])))
+		if img == null:
+			img = Image.create(one.get_width() + BUNDLE_STEP * 2, one.get_height(), false, Image.FORMAT_RGBA8)
+		img.blend_rect(one, Rect2i(Vector2i.ZERO, one.get_size()), Vector2i(BUNDLE_STEP * i, 0))
+	return img
 
 
 ## A place to stand for `kind`'s stroke at `hit`, on the floor at `floor_y`:

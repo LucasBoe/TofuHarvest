@@ -51,8 +51,11 @@ const MUSHROOM_TEXTURE := "res://sprites/mushroom.png"
 const MUSHROOM_REGROW := 240.0
 ## Herbs (LandSettings.wild_finds), likewise; loose stones are the small
 ## rocks, and those don't come back.
-const HERB := "sprite://herb"
-const HERB_TEXTURE := "res://sprites/herb.png"
+## Several kinds, each full and sparse (sprites/herbs/<kind>_1.png, _2.png): a
+## patch is all of one kind.
+const HERB := "sprite://herb/"
+const HERB_TEXTURE := "res://sprites/herbs/%s.png"
+const HERB_KINDS: Array[String] = ["sage", "yarrow", "tansy", "mint"]
 const HERB_REGROW := 300.0
 
 ## Model scale relative to cell_size / 6 (models are authored ~1 unit per tile).
@@ -235,11 +238,11 @@ func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
 			mu.name = "Mushrooms"
 			add_child(mu)
 			continue
-		if path == HERB:
-			var he := _mmi(herb_mesh(), cheap[path], [])
+		if path.begins_with(HERB):
+			var he := _mmi(herb_mesh(path.trim_prefix(HERB)), cheap[path], [])
 			he.multimesh.set_meta("kind", "herb")
 			he.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			he.name = "Herbs"
+			he.name = "Herbs_" + path.trim_prefix(HERB)
 			add_child(he)
 			continue
 		var mmi := _mmi(model_mesh(path), cheap[path], [])
@@ -1299,12 +1302,15 @@ func _add_mushrooms(out: Dictionary, pos: Vector3, rng: RandomNumberGenerator) -
 			_add(out, MUSHROOM, Basis(), Vector3(p.x, _gen.surface_at(p) - 0.02, p.y), 1.0)
 
 
-## Two to four herbs in a loose patch around `pos`.
+## Two to four herbs of one kind in a loose patch around `pos`. (The kind goes
+## by the place, not by `rng`: that would shift everything scattered after it.)
 func _add_herbs(out: Dictionary, pos: Vector3, rng: RandomNumberGenerator) -> void:
+	var kind: String = HERB_KINDS[mini(int(_keep_hash(pos) * HERB_KINDS.size()), HERB_KINDS.size() - 1)]
 	for j in rng.randi_range(2, 4):
 		var p := Vector2(pos.x, pos.z) + Vector2(rng.randf_range(-0.8, 0.8), rng.randf_range(-0.8, 0.8))
 		if _gen.surface_at(p) > _gen.settings.water_level + 0.05 and not _gen.is_water(p) and not _gen.on_deck(p):
-			_add(out, HERB, Basis(), Vector3(p.x, _gen.surface_at(p) - 0.02, p.y), 1.0)
+			var at := Vector3(p.x, _gen.surface_at(p) - 0.02, p.y)
+			_add(out, HERB + kind + ("_1" if _keep_hash(at) < 0.6 else "_2"), Basis(), at, 1.0)
 
 
 ## The mushroom billboard: the sprite on a camera-facing quad standing on
@@ -1314,8 +1320,9 @@ static func mushroom_mesh() -> Mesh:
 	return _sprite_mesh(MUSHROOM, MUSHROOM_TEXTURE)
 
 
-static func herb_mesh() -> Mesh:
-	return _sprite_mesh(HERB, HERB_TEXTURE)
+## `which`: a kind and its size, "sage_1".
+static func herb_mesh(which: String) -> Mesh:
+	return _sprite_mesh(HERB + which, HERB_TEXTURE % which)
 
 
 static func _sprite_mesh(key: String, texture: String) -> Mesh:
@@ -1344,7 +1351,11 @@ static func _sprite_mesh(key: String, texture: String) -> Mesh:
 ## (`night` 0..1, set by Main every frame).
 static func set_night(night: float) -> void:
 	var t := Storage.DAY_TINT.lerp(Storage.NIGHT_TINT, night)
-	for mesh: Mesh in [mushroom_mesh(), herb_mesh()]:
+	var meshes: Array[Mesh] = [mushroom_mesh()]
+	for kind in HERB_KINDS:
+		meshes.append(herb_mesh(kind + "_1"))
+		meshes.append(herb_mesh(kind + "_2"))
+	for mesh in meshes:
 		var m := (mesh as QuadMesh).material as StandardMaterial3D
 		if not t.is_equal_approx(m.albedo_color):
 			m.albedo_color = t

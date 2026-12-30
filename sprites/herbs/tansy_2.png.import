@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bjnbrtuwcb7nd"
-path="res://.godot/imported/herb.png-ef0e669c82a1787826a3f62de308739d.ctex"
+uid="uid://dd4hi1k4lgxft"
+path="res://.godot/imported/tansy_2.png-f2161e128e9a95d4d9f587b9217469e3.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://sprites/herb.png"
-dest_files=["res://.godot/imported/herb.png-ef0e669c82a1787826a3f62de308739d.ctex"]
+source_file="res://sprites/herbs/tansy_2.png"
+dest_files=["res://.godot/imported/tansy_2.png-f2161e128e9a95d4d9f587b9217469e3.ctex"]
 
 [params]
 

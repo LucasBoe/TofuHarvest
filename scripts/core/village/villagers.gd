@@ -3330,7 +3330,8 @@ func _task_of(w: Worker, cam: Basis) -> Array:
 						side = -side
 			"rack", "beam":
 				var n := clampi(int(share * 6.0), 0, 5) if round != "herbs" else int(share * 3.0) + 2
-				hit += cam.x * (n - 3.5) * 2.0 * CraftSteps.PX - Vector3(0, 0.05, 0)
+				var off := (n - 3.5) * 2.0 if round != "herbs" else float(n - 3) * CraftSteps.BUNDLE_STEP
+				hit += cam.x * off * CraftSteps.PX - Vector3(0, 0.05, 0)
 				key += str(n)
 	elif who.state == St.FELL and who.tree != Vector2.INF:
 		kind = "axe"
@@ -9165,12 +9166,12 @@ static func _draw_tool(img: Image, kind: String, hand: Vector2i, tip: Vector2i, 
 	if kind in ["hang", "fhang", "lay", "bowl"]:
 		# (Bare hands, and what is in them.)
 		var at := hand + tip
-		var in_hand: Dictionary = {"herb": [["pp", "hh", "hh"], 0], "onefish": [["f", "f", "w", "f"], 0], "billet": [["ooo", "ll."], 0],
+		var in_hand: Dictionary = {"herb": [["hh", "hh", "pp"], 0], "onefish": [["f", "f", "w", "f"], 0], "billet": [["ooo", "ll."], 0],
 			"block": [["mmm", "mmm"], 0], "bowl": [["l.l", "lll"], 0], "mushroom": [["n"], 0]}
 		var rows: Array = in_hand[extra][0] if in_hand.has(extra) else []
 		for y in rows.size():
 			for x in String(rows[y]).length():
-				var paint: Dictionary = {"p": Color(0.62, 0.44, 0.78), "h": Color(0.42, 0.58, 0.28)}
+				var paint: Dictionary = {"p": Color("b98ad6"), "h": Color("5f9148")}
 				var c: Color = paint.get(rows[y][x], CraftSteps.PAINT.get(rows[y][x], Color.TRANSPARENT))
 				if c.a > 0.5:
 					px.call(at + Vector2i(x, y), c)
