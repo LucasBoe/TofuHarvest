@@ -220,7 +220,7 @@ const STEP1_WORKSHOP := "The carpenter's workshop"
 const STEP1_WOODCAMP := "A woodcutter's camp"
 const WOODCAMP_HINT := "[LMB] Anyone [SEP] [KEY:B] Woodcamp [SEP] [LMB] a peg by the forest"
 const CAMP_HINT := "[LMB] Harl or Odo [SEP] [KEY:B] Campfire [SEP] [LMB] a peg in the clearing"
-const CAMP_PEG_HINT := "[LMB] A peg in the clearing"
+const CAMP_PEG_HINT := "[LMB] Fireflies in the clearing"
 ## The rebuild's reed and wood are in store when it starts (the village
 ## kept that much from the fire): what its buildings cost, SPARE more.
 const REED_SPARE := 4
@@ -1985,7 +1985,7 @@ func _party_order(picked: Array, pos: Vector2) -> bool:
 ## other peg where it fits (story_anywhere). The old one's ruin is marked;
 ## the chapter waits for it to stand.
 const WORKSHOP_HINT := "[LMB] The carpenter [SEP] [KEY:B] Workshop [SEP] [LMB] a peg on solid ground"
-const WORKSHOP_PEG_HINT := "[LMB] A peg on solid ground"
+const WORKSHOP_PEG_HINT := "[LMB] Fireflies on solid ground"
 
 
 func _rebuild_workshop() -> void:
@@ -2147,7 +2147,7 @@ func _stock_rebuild() -> void:
 ## - each ticked in the goal's tasks once it stands. He places them as
 ## anything else (the bar offers all now). `laid_out`: over once each is
 ## laid out at least (a site: the errand comes then), else once all stand.
-const PEG_HINT := "[LMB] Someone [SEP] [KEY:B] What they build [SEP] [LMB] a peg"
+const PEG_HINT := "[LMB] Someone [SEP] [KEY:B] What they build [SEP] [LMB] the fireflies"
 
 
 func _rebuild_village(laid_out := false) -> void:

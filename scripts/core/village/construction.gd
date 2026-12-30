@@ -359,7 +359,7 @@ func start(cell_id: int, b: String, at := Vector3.INF) -> bool:
 	mi.get_parent().add_child(s.flag)
 	s.flag.global_position = mi.global_position
 	# It grows out of the spot's peg (peg height -> flag post), with a bounce.
-	s.flag.scale = Vector3(1.0, BuildSpots.PEG_SIZE.y / Zones.FLAG_HEIGHT, 1.0)
+	s.flag.scale = Vector3(1.0, BuildSpots.FLAG_FROM / Zones.FLAG_HEIGHT, 1.0)
 	s.flag.create_tween().set_ignore_time_scale(true).tween_property(s.flag, "scale", Vector3.ONE, 0.35) \
 		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	_placed += 1
