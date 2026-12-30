@@ -5576,6 +5576,15 @@ func _way(a: Vector2, b: Vector2) -> PackedVector2Array:
 	if inside and miss < 1.0:
 		return own
 	var far := far_paths.path(a, b)
+	if not inside and box.has_point(a) and (far.is_empty() or far[far.size() - 1].distance_to(b) > 1.0):
+		# (Shut in between the huts, as the coarser far grid sees it: out to
+		# the middle of the village on their own one first.)
+		var mid := far_paths.walkable_position(town.spawn_pos)
+		var on := far_paths.path(mid, b)
+		if not on.is_empty() and on[on.size() - 1].distance_to(b) <= 1.0:
+			var out := _paths.path(a, mid)
+			out.append_array(on)
+			return out
 	if far.is_empty() or (inside and far[far.size() - 1].distance_to(b) >= miss):
 		return own
 	return far
@@ -8509,7 +8518,7 @@ func roster() -> Array:
 		if not rows.has(place):
 			var title: String = Buildings.craft_name(w.craft) if w.craft != "" else JOB_TITLES.get(w.job, "Worker")
 			rows[place] = {"building": place if place is PlacedBuilding else null, "craft": w.craft,
-				"title": "Young and old" if w.job == Job.IDLER else title if place != null else "Helper", "who": []}
+				"title": "Away to learn" if w.job == Job.IDLER and w.state in [St.TO_STORY, St.STORY] else "Young and old" if w.job == Job.IDLER else title if place != null else "Helper", "who": []}
 		(rows[place].who as Array).append([i, w.name, w.rank == RANK_APPRENTICE])
 	var free: Variant = rows.get(null)
 	rows.erase(null)
@@ -8752,6 +8761,8 @@ func describe(index: int) -> Dictionary:
 func _job_line(w: Worker) -> String:
 	if w.job == Job.IDLER and w.old:
 		return "Elder"
+	if w.job == Job.IDLER and w.state in [St.TO_STORY, St.STORY]: # (send_to_learn)
+		return "Away to learn"
 	if w.craft == "":
 		return JOB_TITLES.get(w.job, "Villager")
 	var line := Buildings.craft_name(w.craft) + " · "
@@ -9292,6 +9303,72 @@ func join_idler(person_name: String, at: Vector2, old := false, sheet: Texture2D
 		_go(w, St.TO_HOME, w.home)
 	population_changed.emit()
 	return _workers.find(w)
+
+
+## Whether villager `index` could be sent elsewhere to learn a craft
+## (CraftVillages): "" or why not.
+func learn_reason(index: int) -> String:
+	var w := worker(index)
+	if w == null:
+		return "Nobody is selected"
+	if w.craft != "":
+		return "%s is a %s already" % [w.name, Buildings.craft_name(w.craft).to_lower()]
+	if w.job == Job.IDLER or w.job == Job.TRAINEE or w.job == Job.CAPTAIN or w.job == Job.DRIVER or w.cart != null \
+			or never_learn.has(w.name):
+		return "%s can't leave their work" % w.name if w.job != Job.IDLER else "%s can't go" % w.name
+	if _lying(w) or w.resting or w.fleeing or w.aboard or w.trip != null \
+			or w.state in [St.DOWN, St.CARRIED, St.FETCH, St.BRING, St.TO_STORY, St.STORY]:
+		return "%s can't go now" % w.name
+	return ""
+
+
+## Villager `index` leaves their work for someone else and walks to `at`, out of
+## every day's round until learned() - an IDLER meanwhile: no job takes them.
+func send_to_learn(index: int, at: Vector2, face: Vector2) -> Worker:
+	if learn_reason(index) != "":
+		return null
+	var w := worker(index)
+	var place := w.workplace
+	var post := [w.job, w.work, w.spots, place]
+	_to_helping(w, false)
+	w.job = Job.IDLER
+	w.workplace = null
+	w.work = _hall()
+	w.spots = PackedVector2Array()
+	w.idle = false
+	if place != null and STAFF.has(place.def_id):
+		_open_jobs.append(post)
+	story_send(index, at, face, false, false)
+	population_changed.emit()
+	return w
+
+
+## Back from there: a master of `craft` now, or ("": called home) a helper again.
+func learned(w: Worker, craft: String) -> void:
+	if not _workers.has(w):
+		return
+	w.sprite.visible = true
+	w.job = CRAFT_JOBS.get(craft, Job.HELPER)
+	if craft != "":
+		w.craft = craft
+		w.rank = RANK_MASTER
+		w.taught = _teach_days(craft)
+		w.sheets = _craft_sheets(craft)
+		_refresh_crafts()
+		_claim_houses()
+	if w.state in [St.TO_STORY, St.STORY]:
+		if _working_hours(w):
+			story_release(_workers.find(w))
+		else:
+			_go(w, St.TO_HOME, w.home)
+	population_changed.emit()
+
+
+## They are a soldier from now on (MercenaryCamps): out of the villagers, their
+## bed with them.
+func to_arms(w: Worker) -> void:
+	_leave(w, false)
+	_relocate_homes()
 
 
 ## A child is grown: a helper from now on, as everyone else.

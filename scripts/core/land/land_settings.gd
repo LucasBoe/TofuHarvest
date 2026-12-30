@@ -135,6 +135,9 @@ enum CliffTexture { CLASSIC, FISSURED, LAYERED, WEATHERED, LAYERED_WEATHERED, MO
 ## (Village.starts). 0: one player, in the middle.
 @export_range(0, 4) var player_starts: int = 0
 @export_range(0, 3) var player_slot: int = 0
+## Neutral craft villages lie between them, one for each craft to be learned
+## there (Village.craft_ids; multiplayer: CraftVillages).
+@export var craft_villages: bool = false
 
 @export_group("Lake (LAKE_TOWN)")
 ## The great lake's middle, in cells from the map's center (+x east).

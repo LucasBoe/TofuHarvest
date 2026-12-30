@@ -549,7 +549,7 @@ func _trainers() -> void:
 ## that arm yet; else 0 (they wait).
 func _trained_by(camp: PlacedBuilding, arm: String, folk: Villagers) -> float:
 	var sp := map.spearmen()
-	return 1.0 if sp.arm_count(arm, folk) == 0 or sp.trains_at(camp, arm) else 0.0
+	return 1.0 if (sp.first_alone and sp.arm_count(arm, folk) == 0) or sp.trains_at(camp, arm) else 0.0
 
 
 ## The ox carriers (OxCarts) and their trips' popout: only on a map with other

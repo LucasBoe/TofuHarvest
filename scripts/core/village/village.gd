@@ -403,7 +403,177 @@ func _plan_starts(taken: Dictionary) -> void:
 	settlement_cells = PackedInt32Array([hearth_cell])
 	center = gen.cells[hearth_cell].centroid
 	fire_pos = center
+	if s.craft_villages:
+		craft_ids = _plan_neutral(taken, hearths, crafts_taught().size(), CRAFT_FROM_HOME)
+		camp_ids = _plan_neutral(taken, hearths, CAMPS, CAMP_FROM_HOME)
 	gen._build_type_borders()
+
+
+## The neutral craft villages' cells (LandSettings.craft_villages; built by
+## CraftVillages), as many as there are crafts to be learned there.
+var craft_ids := PackedInt32Array()
+## The mercenary camps' (MercenaryCamps): one for each arm the lord's own men
+## can't teach.
+var camp_ids := PackedInt32Array()
+const CAMPS := 3
+const CAMP_FROM_HOME := 3.4
+## The crafts they teach (Buildings.CRAFTS); no boatwright on a map without
+## water.
+const CRAFTS_TAUGHT: Array[String] = ["smith", "mason", "boatwright", "charburner"]
+## None nearer to a home than this, nor to another (cells; less only where
+## the map has no room for that).
+const CRAFT_FROM_HOME := 4.0
+const CRAFT_APART := 3.6
+## A mercenary camp from a craft village.
+const CAMP_APART := 2.4
+## Its cell is at least this wide from the middle to every side (cells: narrow
+## ones have no room for the houses).
+const CRAFT_ROOM := 0.4
+## So many exchanges are tried to make the ways alike.
+const CRAFT_ROUNDS := 6
+## No nest within this of one, or of its yard's way in (cells).
+const CRAFT_NO_NEST := 1.7
+
+
+func _inner(c: Cell) -> float:
+	var out := INF
+	for k in c.outline.size():
+		out = minf(out, c.centroid.distance_to(Geometry2D.get_closest_point_to_segment(c.centroid,
+			c.outline[k], c.outline[(k + 1) % c.outline.size()])))
+	return out
+
+
+func near_craft_village(p: Vector2) -> bool:
+	for id in craft_ids + camp_ids:
+		if gen.cells[id].centroid.distance_to(p) < CRAFT_NO_NEST * gen.settings.cell_size:
+			return true
+	return false
+
+
+func crafts_taught() -> Array[String]:
+	var wet := not gen.river_paths.is_empty() or gen.cells.any(func(c: Cell) -> bool: return c.terrain == Cell.Terrain.LAKE)
+	return CRAFTS_TAUGHT.filter(func(c: String) -> bool: return wet or c != "boatwright")
+
+
+## Where they lie: far from every home, and so that everyone's nearest is about
+## equally far away, everyone's second nearest too, and so on - by the roads
+## there could be, not as the crow flies. Those roads are laid, old ones: nobody
+## is cut off from any, nor must go round by another's home.
+func _plan_neutral(taken: Dictionary, hearths: Array[int], want: int, from_home: float) -> PackedInt32Array:
+	var s := gen.settings
+	var cs := s.cell_size
+	var far: Array[PackedFloat32Array] = [] # per home: way to every road node
+	var vias: Array[PackedInt32Array] = []
+	for h in hearths:
+		var ways := gen.road_ways(gen.nearest_road_node(gen.cells[h].centroid, cs * 2.0))
+		far.append(ways[0])
+		vias.append(ways[1])
+	var picked: Array[int] = []
+	var node := {} # cell -> road node
+	for ease: float in [1.0, 0.8, 0.6, 0.4]:
+		var fit: Array[int] = []
+		for c in gen.cells:
+			if taken.has(c.id) or c.rim or c.has_river or c.land_share < 0.999 or not _suitable(c, false) or c.terrain == Cell.Terrain.SWAMP \
+					or _inner(c) < CRAFT_ROOM * cs or hearths.any(func(h: int) -> bool:
+						return gen.cells[h].centroid.distance_to(c.centroid) < from_home * ease * cs) \
+					or Array(craft_ids).any(func(o: int) -> bool:
+						return gen.cells[o].centroid.distance_to(c.centroid) < CAMP_APART * ease * cs):
+				continue
+			var n := gen.nearest_road_node(c.centroid, cs * 1.5)
+			if n < 0 or far.any(func(f: PackedFloat32Array) -> bool: return not is_finite(f[n])):
+				continue
+			node[c.id] = n
+			fit.append(c.id)
+		picked = _spread_crafts(fit, node, far, want, CRAFT_APART * ease * cs)
+		if picked.size() == want:
+			break
+	if picked.size() < want:
+		push_warning("Village: room for %d of %d neutral places" % [picked.size(), want])
+	var out := PackedInt32Array()
+	for id in picked:
+		var c := gen.cells[id]
+		taken[id] = true
+		cells[id] = true
+		closed_ids[id] = true
+		if c.terrain != Cell.Terrain.SWAMP:
+			c.terrain = Cell.Terrain.MEADOW
+		c.cell_type = Buildings.CellType.SETTLEMENT
+		out.append(id)
+	# The roads: each home's own best way to every village (many run together).
+	for k in hearths.size():
+		var edges := PackedInt32Array()
+		for id in picked:
+			var at: int = node[id]
+			while vias[k][at] >= 0:
+				var e := vias[k][at]
+				if not edges.has(e):
+					edges.append(e)
+				at = gen.road_edge_b[e] if gen.road_edge_a[e] == at else gen.road_edge_a[e]
+		gen.build_roads(edges)
+	return out
+
+
+## `want` of the cells `fit`, `apart` from each other, the ways from the homes
+## alike: from a first spread, one is exchanged for a better one as long as that
+## helps.
+func _spread_crafts(fit: Array[int], node: Dictionary, far: Array[PackedFloat32Array], want: int, apart: float) -> Array[int]:
+	var free := func(id: int, those: Array[int], but: int) -> bool:
+		for k in those.size():
+			if k != but and gen.cells[those[k]].centroid.distance_to(gen.cells[id].centroid) < apart:
+				return false
+		return true
+	var out: Array[int] = []
+	while out.size() < want:
+		var best := -1
+		var best_cost := INF
+		for id in fit:
+			if free.call(id, out, -1):
+				var cost := _unfair(out + ([id] as Array[int]), node, far)
+				if cost < best_cost:
+					best_cost = cost
+					best = id
+		if best < 0:
+			return out
+		out.append(best)
+	var now := _unfair(out, node, far)
+	for round_ in CRAFT_ROUNDS:
+		var better := false
+		for k in want:
+			for id in fit:
+				if out.has(id) or not free.call(id, out, k):
+					continue
+				var other := out.duplicate()
+				other[k] = id
+				var cost := _unfair(other, node, far)
+				if cost < now - 0.001:
+					now = cost
+					out = other
+					better = true
+		if not better:
+			break
+	return out
+
+
+## How much the homes' ways to the villages `ids` differ (m): their nearest's,
+## their second nearest's ..., the near ones counting most; and a little for
+## ways that are long at all.
+func _unfair(ids: Array[int], node: Dictionary, far: Array[PackedFloat32Array]) -> float:
+	var ways: Array[PackedFloat32Array] = []
+	for f in far:
+		var w := PackedFloat32Array()
+		for id in ids:
+			w.append(f[node[id]])
+		w.sort()
+		ways.append(w)
+	var sum := 0.0
+	for k in ids.size():
+		var lo := INF
+		var hi := 0.0
+		for w in ways:
+			lo = minf(lo, w[k])
+			hi = maxf(hi, w[k])
+		sum += (hi - lo) * (2.5 if k == 0 else 1.0) + hi * 0.1
+	return sum
 
 
 ## Every player's hall and fire, each on its own dice.
@@ -673,6 +843,8 @@ func plan(p_gen: LandGenerator) -> void:
 	if gen.settings.player_starts > 0:
 		places.clear()
 		closed_ids.clear()
+		craft_ids.clear()
+		camp_ids.clear()
 		shared = false
 		_plan_starts(taken)
 		return
@@ -1814,6 +1986,7 @@ func build(p_gen: LandGenerator) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = s.world_seed + 4242
 	var sc := s.cell_size / 6.0 * SCALE
+	hamlet_buildings.clear()
 	if not starts.is_empty():
 		_build_starts(sc)
 		return
@@ -1823,7 +1996,6 @@ func build(p_gen: LandGenerator) -> void:
 		_build_cell(id, rng, placed, sc, buildings)
 	# The hamlet: a well in the middle, then its buildings around it (on its
 	# own dice: the town can change without moving the ruins').
-	hamlet_buildings.clear()
 	if not hamlet_ids.is_empty():
 		var town_rng := RandomNumberGenerator.new()
 		town_rng.seed = s.world_seed + 4343
@@ -2012,11 +2184,7 @@ func add_outpost(at: Vector2, kinds: Array, view_yaw := 0.0) -> Dictionary:
 		gen.trodden.append(at)
 	var placed: Array = _placed_shapes()
 	placed.append_array(_road_strips(at, cs * 1.2))
-	placed.append(_circle(at, OUTPOST_YARD))
-	placed.append(_rect(at + to_cam * OUTPOST_VIEW.y * 0.5, OUTPOST_VIEW, atan2(to_cam.x, to_cam.y), 0.0))
-	if road.is_finite() and road.distance_to(at) > 0.1:
-		var way := at - road
-		placed.append(_rect((at + road) * 0.5, Vector2(OUTPOST_PATH, way.length()), atan2(way.x, way.y), 0.0))
+	placed.append_array(_yard_shapes(at, to_cam, road))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(Vector3i(s.world_seed, id, 77))
 	# All of it within reach of the yard (past the cell's own build area,
@@ -2101,13 +2269,124 @@ func add_outpost(at: Vector2, kinds: Array, view_yaw := 0.0) -> Dictionary:
 	return op
 
 
+## Lays a dense little town in cell `id` (CraftTown.lay; Land.add_craft_town),
+## its wall still to go up: an outpost as add_outpost's, with "town" (all of it).
+func add_craft_town(id: int, view_yaw: float) -> Dictionary:
+	var c := gen.cells[id]
+	var cs := gen.settings.cell_size
+	c.cell_type = Buildings.CellType.SETTLEMENT
+	c.terrain = Cell.Terrain.MEADOW
+	cells[id] = true
+	var town := CraftTown.lay(self, palisades, id, view_yaw)
+	if town.is_empty():
+		return {}
+	var to_cam := Vector2(sin(view_yaw), cos(view_yaw))
+	clear_spots.append([town.mid, cs * 0.75])
+	for k in 3: # (nothing before it: the wall and the gate are seen)
+		clear_spots.append([(town.mid as Vector2) + to_cam * cs * (0.6 + k * 0.4), cs * (0.65 - k * 0.08)])
+	clear_spots.append([(town.gate as Vector2) + town.out * 2.0, 3.5])
+	gen.trodden_yards.append(Vector3(town.center.x, town.center.y, cs * 0.4))
+	gen.trodden.append(town.center)
+	gen.trodden.append(town.gate)
+	CraftTown.open_lane(self, town.way)
+	var all: Array[PlacedBuilding] = []
+	var fires: Array[ForgeFire] = []
+	var forge: PlacedBuilding = town.forge
+	if forge:
+		all.append(forge)
+		c.buildings.assign(["forge"])
+		var grown := Geometry2D.offset_polygon(forge.footprint, 0.2)
+		if not grown.is_empty():
+			deco_footprints.append(grown[0])
+		var m: Mesh = (forge.node as MeshInstance3D).mesh
+		var f := ForgeFire.new()
+		add_child(f)
+		var hearth: Vector3 = forge.node.transform * (m.get_meta("hearth") as Vector3)
+		f.build(hearth, forge.node.transform * (m.get_meta("chimney", m.get_meta("hearth")) as Vector3), hash(hearth))
+		f.night = _outpost_night
+		fires.append(f)
+	var clamp_: PlacedBuilding = town.clamp
+	if clamp_:
+		all.append(clamp_)
+		var grown := Geometry2D.offset_polygon(clamp_.footprint, 0.2)
+		if not grown.is_empty():
+			deco_footprints.append(grown[0])
+		var at := Vector2(clamp_.node.position.x, clamp_.node.position.z)
+		clear_spots.append([at, 2.6])
+		gen.trodden.append(at)
+		gen.trodden.append(town.gate + town.out * 1.2)
+		for q: Vector3 in (clamp_.node as MeshInstance3D).mesh.get_meta("smoke", []):
+			var sm := ForgeFire.smoke_column(0.6, 12)
+			add_child(sm)
+			sm.position = clamp_.node.transform * q
+			sm.color = ForgeFire.smoke_tint(_outpost_night)
+			town.smokes.append(sm)
+	var op := {"cell": id, "center": town.center, "buildings": all, "ruins": [] as Array[PlacedBuilding], "fires": fires,
+		"smokes": town.smokes, "town": town}
+	outposts.append(op)
+	return op
+
+
+## Lays a mercenary camp in cell `id` (MercCamp.lay; Land.add_merc_camp).
+func add_merc_camp(id: int, view_yaw: float) -> Dictionary:
+	var c := gen.cells[id]
+	var cs := gen.settings.cell_size
+	c.cell_type = Buildings.CellType.SETTLEMENT
+	c.terrain = Cell.Terrain.MEADOW
+	cells[id] = true
+	var camp := MercCamp.lay(self, palisades, id, view_yaw)
+	var to_cam := Vector2(sin(view_yaw), cos(view_yaw))
+	clear_spots.append([camp.mid, cs * 0.75])
+	clear_spots.append([(camp.gate as Vector2) + camp.out * 2.0, 3.5])
+	for k in 3: # (nothing before it)
+		clear_spots.append([(camp.mid as Vector2) + to_cam * cs * (0.6 + k * 0.4), cs * (0.6 - k * 0.08)])
+	gen.trodden_yards.append(Vector3(camp.mid.x, camp.mid.y, float(camp.radius) * 0.95))
+	gen.trodden.append(camp.mid)
+	gen.trodden.append(camp.gate)
+	CraftTown.open_lane(self, camp.way)
+	return camp
+
+
+## What an outpost's buildings leave free: its yard at `at`, the camera's side of
+## it, the way in from `road` (INF: none).
+func _yard_shapes(at: Vector2, to_cam: Vector2, road: Vector2) -> Array:
+	var out := [_circle(at, OUTPOST_YARD),
+		_rect(at + to_cam * OUTPOST_VIEW.y * 0.5, OUTPOST_VIEW, atan2(to_cam.x, to_cam.y), 0.0)]
+	if road.is_finite() and road.distance_to(at) > 0.1:
+		var way := at - road
+		out.append(_rect((at + road) * 0.5, Vector2(OUTPOST_PATH, way.length()), atan2(way.x, way.y), 0.0))
+	return out
+
+
+## The place nearest to `at` in its cell (up to 2.4 m off) for the yard of an
+## outpost whose first building, `kind`, fits by it (add_outpost); else `at`.
+func outpost_spot(at: Vector2, kind: String, view_yaw: float) -> Vector2:
+	var id := gen.cell_at(at)
+	var cs := gen.settings.cell_size
+	var to_cam := Vector2(sin(view_yaw), cos(view_yaw))
+	for ring in 5:
+		for k in 1 if ring == 0 else 8:
+			var q := at + Vector2.from_angle(TAU * k / 8.0) * ring * 0.6
+			if gen.cell_at(q) != id:
+				continue
+			var road := _road_point_near(q, cs * 1.2)
+			var placed: Array = _placed_shapes()
+			placed.append_array(_road_strips(q, cs * 1.2))
+			placed.append_array(_yard_shapes(q, to_cam, road))
+			var pb := _place_centerpiece(gen.cells[id], _circle(q, cs * OUTPOST_REACH), kind, q, to_cam, road, placed, true)
+			if pb != null:
+				pb.node.free()
+				return q
+	return at
+
+
 ## An outpost's first building (add_outpost): behind its yard as the camera
 ## sees it (`to_cam`: the way to the camera), a little to the side away from
 ## the footpath in from `road`, front to the camera turned the building's
 ## three-quarter way (its style's yaw) toward `road` (INF: either way), on
 ## the nearest spot to there that fits. Null if none does.
 func _place_centerpiece(c: Cell, area: PackedVector2Array, b: String, at: Vector2, to_cam: Vector2,
-		road: Vector2, placed: Array) -> PlacedBuilding:
+		road: Vector2, placed: Array, trial := false) -> PlacedBuilding:
 	if area.size() < 3:
 		return null
 	var path: String = Buildings.DEFS[b].mesh
@@ -2129,7 +2408,7 @@ func _place_centerpiece(c: Cell, area: PackedVector2Array, b: String, at: Vector
 			side = -side
 		start += side * fp.x * 0.3
 	var pb := _place_near(c, area, b, path, sc, start, yaws, 10, placed)
-	if pb == null:
+	if pb == null and not trial:
 		push_warning("Village: no room for %s in cell %d" % [b, c.id])
 	return pb
 

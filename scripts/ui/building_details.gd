@@ -549,8 +549,11 @@ func _training_spec(out: Array) -> void:
 		if arm != "spear" and not v.archery:
 			continue
 		var ti := v.training_info(_building, arm)
-		if int(ti.queued) > 0 and sp.veterans_at(_building, arm).is_empty() and sp.arm_count(arm, v) > 0:
-			out.append(["warn", "No veteran %s here" % a[2], "go:vet:" + arm])
+		if int(ti.queued) > 0 and sp.veterans_at(_building, arm).is_empty() and (sp.arm_count(arm, v) > 0 or not sp.first_alone):
+			if sp.first_alone or range(sp.count()).any(func(i: int) -> bool: return sp.man(i).veteran and sp.man(i).arm == arm):
+				out.append(["warn", "No veteran %s here" % a[2], "go:vet:" + arm])
+			else:
+				out.append(["note", "No veteran %s yet: a mercenary camp trains one." % a[2]])
 		var why := ""
 		match String(ti.waiting):
 			"wood": why = "Waiting for wood for a spear."
@@ -573,7 +576,7 @@ func _arm_tip(arm: String) -> String:
 	var vets := map.spearmen().veterans_at(_building, arm)
 	if not vets.is_empty():
 		lines.append("Trainer: " + vets[0].name)
-	elif map.spearmen().arm_count(arm, map.folk_at(_building)) == 0:
+	elif map.spearmen().first_alone and map.spearmen().arm_count(arm, map.folk_at(_building)) == 0:
 		lines.append("Your first %s train without a veteran." % Spearmen.ARM_PLURAL[arm])
 	else:
 		lines.append("Veterans fought on %d nights. Select one and right-click the camp." % Spearmen.VETERAN_NIGHTS)

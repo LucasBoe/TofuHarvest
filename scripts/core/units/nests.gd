@@ -322,7 +322,8 @@ func _split(area: PackedInt32Array, village: Village) -> void:
 	var cands := PackedInt32Array()
 	for id in area:
 		if gen.cells[id].playable and not gen.cells[id].rock and not (village and village.cells.has(id)) \
-				and (_hearth == Vector2.INF or gen.cells[id].centroid.distance_to(_hearth) >= _clear):
+				and (_hearth == Vector2.INF or gen.cells[id].centroid.distance_to(_hearth) >= _clear) \
+				and not (village and village.near_craft_village(gen.cells[id].centroid)):
 			cands.append(id)
 	if cands.is_empty():
 		return

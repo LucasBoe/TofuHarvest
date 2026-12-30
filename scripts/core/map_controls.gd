@@ -53,6 +53,8 @@ const STORY_CURSOR := &"hand"
 ## (screen point) -> bool: a ride somewhere else's business (a game with others:
 ## Neighbours.ride_to, to a neighbour's building).
 var elsewhere: Callable
+## Neutral places that teach (CraftVillages, MercenaryCamps).
+var neutral: Array[Node] = []
 ## (screen point) -> PlacedBuilding: someone else's there, for a ram (null:
 ## none; Neighbours.building_at).
 var others_building: Callable
@@ -203,6 +205,8 @@ func _cursor_at(pos: Vector2) -> StringName:
 		return &"build_down" if _lmb_down.x >= 0.0 else &"build"
 	if not _fallen_at(pos).is_empty():
 		return &"hand"
+	if neutral.any(func(n: Node) -> bool: return n.pointed(pos) != null):
+		return &"talk"
 	if _enemy_at(pos) != null:
 		return &"attack"
 	var ram_does := _ram_does(pos)
@@ -423,6 +427,12 @@ func _left_click(pos: Vector2, shift: bool) -> void:
 	# buildings first: it is selected alone.
 	var fleet := _boats_at(pos) if u.is_empty() and b == null else null
 	var bt: Boats.Boat = fleet.pick(pos, rig.camera) if fleet else null
+	var hit := false
+	for n in neutral: # (each of them: the others' panels shut)
+		hit = n.left_click(pos, u.is_empty() and b == null and bt == null) or hit
+	if hit:
+		sound.emit("plop_high")
+		return
 	if bt != null:
 		_let_go_outlaw()
 		map.set_selected_building(null)
@@ -518,6 +528,9 @@ func _left_click(pos: Vector2, shift: bool) -> void:
 ## player rides there (ride_click). Spearmen selected with him, given
 ## nothing to guard, escort him; without him, they go there (_send_click).
 func _right_click(pos: Vector2, shift: bool) -> void:
+	if neutral.any(func(n: Node) -> bool: return n.right_click(pos)):
+		sound.emit("plop_high")
+		return
 	if _boat_click(pos) or _trip_click(pos):
 		return
 	if not _fallen_at(pos).is_empty(): # (before the beasts round them)

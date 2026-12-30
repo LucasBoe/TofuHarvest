@@ -7,12 +7,16 @@ extends Sandbox
 ##   - everyone waits, paused, until all have the map (Net.go)
 ##   - the game's speed and the pause are everyone's: whoever changes them
 ##     changes them for all; the Esc menu does not stop the game
+##   - crafts and arms are learned at neutral places (CraftVillages,
+##     MercenaryCamps): nobody trains an arm at home without a veteran of it
 ##   - no new map (N), no rushing the clock (T), no spearman for free (K)
 
 ## The map's radius (cells) for so many settlements.
 const RADIUS := {1: 7.5, 2: 9.0, 3: 10.5, 4: 11.5}
 
 var neighbours: Neighbours
+var craft_villages: CraftVillages
+var camps: MercenaryCamps
 var game_hud: MultiplayerHud
 
 
@@ -23,6 +27,7 @@ func _enter_tree() -> void:
 	s.player_starts = maxi(Net.starts, 1)
 	s.player_slot = Net.seat
 	s.map_radius = RADIUS[clampi(s.player_starts, 1, 4)]
+	s.craft_villages = true
 
 
 ## (The neighbours' land is no "road in", and nobody's hamlet is out there.)
@@ -33,6 +38,15 @@ func _level_ready() -> void:
 	game_hud = MultiplayerHud.new()
 	game_hud.name = "MultiplayerHud"
 	ui.add_child(game_hud)
+	craft_villages = CraftVillages.new()
+	craft_villages.name = "CraftVillages"
+	map.add_child(craft_villages)
+	craft_villages.setup(self)
+	camps = MercenaryCamps.new()
+	camps.name = "MercenaryCamps"
+	map.add_child(camps)
+	camps.setup(self)
+	map.spearmen().first_alone = false
 	neighbours = Neighbours.new()
 	neighbours.name = "Neighbours"
 	map.add_child(neighbours)
@@ -156,6 +170,16 @@ func fingerprint() -> int:
 			parts.append(roundi(b.node.position.z * 4.0))
 	for n in map.nests().list():
 		parts.append(roundi(n.pos.x * 4.0))
+	parts.append_array(map.village().craft_ids)
+	parts.append_array(map.village().camp_ids)
+	# (Their walls and gates: laid on the made map, each machine by itself.)
+	for id: int in Array(map.village().craft_ids) + Array(map.village().camp_ids):
+		for q in map.palisades().region_of(id):
+			parts.append(roundi(q.x * 4.0))
+			parts.append(roundi(q.y * 4.0))
+		var gate: Vector2 = map.palisades().town_gate.get(id, Vector2.ZERO)
+		parts.append(roundi(gate.x * 4.0))
+		parts.append(roundi(gate.y * 4.0))
 	parts.append(map.vegetation().tree_spots().size())
 	# (Roads are told by their number in the road graph: numbered otherwise,
 	# a neighbour's road would lie somewhere else here.)

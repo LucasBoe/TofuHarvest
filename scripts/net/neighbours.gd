@@ -94,7 +94,7 @@ const GIVE_STOPPED := 4.5
 ## Off by more than this share of a day the clock is set, else eased.
 const CLOCK_JUMP := 0.01
 
-var level: Chapter1
+var level: MultiplayerLevel
 var map: Land
 var _apart: Array[Apart] = [] # by slot (null: ours)
 ## Doing as another machine said: not to be passed on again.
@@ -564,7 +564,7 @@ func _send_figures() -> void:
 	var now_ids := {}
 	var lord := level.player
 	var night := map.is_night()
-	rows.append(_figure(LORD, lord.sprite(), cam, (F_TORCH if night else 0) | F_PREY,
+	rows.append(_figure(LORD, lord.sprite(), cam, (F_TORCH if night else 0) | (0 if _on_neutral(lord.map_position()) else F_PREY),
 		lord._hand.global_position, lord.health / PlayerRider.MAX_HEALTH))
 	if lord._pack.visible:
 		rows.append(_figure(_id_of(lord._pack), lord._pack, cam, F_THING, Vector3.INF, 1.0))
@@ -576,7 +576,7 @@ func _send_figures() -> void:
 			now_ids[w] = true
 			if w.sprite.is_visible_in_tree():
 				var lit: bool = w.flame != null and w.flame.visible
-				rows.append(_figure(_id_of(w), w.sprite, cam, (F_TORCH if lit else 0) | (F_PREY if out.has(w) else 0),
+				rows.append(_figure(_id_of(w), w.sprite, cam, (F_TORCH if lit else 0) | (F_PREY if out.has(w) and not _on_neutral(w.pos) else 0),
 					w.flame.global_position if lit else Vector3.INF, w.health / Villagers.MAX_HEALTH))
 	var men := map.spearmen()
 	var up := men.people()
@@ -586,7 +586,7 @@ func _send_figures() -> void:
 		if s.sprite.is_visible_in_tree():
 			var lit: bool = s.flame != null and s.flame.visible
 			rows.append(_figure(_id_of(s), s.sprite, cam,
-				F_SOLDIER | (F_TORCH if lit else 0) | (F_PREY if up.has(s) else 0),
+				F_SOLDIER | (F_TORCH if lit else 0) | (F_PREY if up.has(s) and not _on_neutral(s.pos) else 0),
 				s.flame.global_position if lit else Vector3.INF, s.health / s.max_health))
 			rows.back().encode_u8(19, maxi(ARMS.find(Spearmen.arm_of(s)), 0))
 	for i in range(0, rows.size(), PER_PACKET):
@@ -599,6 +599,11 @@ func _send_figures() -> void:
 			if not now_ids.has(o):
 				_by_id.erase(_ids[o])
 				_ids.erase(o)
+
+
+## On a craft village's ground nobody lays hands on anybody.
+func _on_neutral(p: Vector2) -> bool:
+	return (level.craft_villages != null and level.craft_villages.on_ground(p)) or (level.camps != null and level.camps.on_ground(p))
 
 
 func _figure(id: int, s: Sprite3D, cam: Camera3D, flags: int, flame: Vector3, health: float) -> PackedByteArray:
@@ -1046,6 +1051,10 @@ func _on_told(slot: int, kind: StringName, d: Array) -> void:
 				a.fire_out = d[0]
 				# (Its light draws in: the host's Stingers go by that.)
 				map.heat().dim(map.generator, map.village().starts[slot].cell, d[1])
+		&"craft", &"merc":
+			var places: CraftVillages = level.craft_villages if kind == &"craft" else level.camps
+			if _is(d, [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_STRING]) and places != null:
+				places.told(slot, d[0], d[1], d[2], d[3])
 		&"gift":
 			if _is(d, [TYPE_STRING, TYPE_INT]):
 				_gift_in(a, d[0], d[1])
@@ -1248,6 +1257,9 @@ func _stung(id: int, damage: float) -> void:
 
 ## `by` (theirs) struck one of ours.
 func _hit_in(a: Apart, id: int, amount: float, from: Vector2, by: Outlaws.Outlaw) -> void:
+	var whom: Object = _by_id.get(id)
+	if _on_neutral(level.player.map_position() if id == LORD else whom.pos if whom != null and "pos" in whom else Vector2.INF):
+		return # (a blow or an arrow on its way as they came there)
 	var there := by.pos if by else from
 	if id == LORD:
 		if there.distance_to(level.player.map_position()) > LORD_FELL:

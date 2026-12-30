@@ -802,6 +802,11 @@ func spear_count(folk: Villagers = null) -> int:
 	return _men.filter(func(s: Spearman) -> bool: return s.arm == "spear" and (folk == null or s.folk == folk)).size()
 
 
+## An arm's first men train without a veteran; false (a game with others): not
+## even those (MercenaryCamps).
+var first_alone := true
+
+
 ## Those of them of `arm` (Villagers.KITS) who learned it here or are veterans:
 ## while there are none, the arm's first men train without one. (A guest who
 ## came with his weapon doesn't end that: taking him in would shut the camp.)
@@ -837,6 +842,10 @@ func _tick_night() -> void:
 ## Spearman s's index (-1: not one of them, e.g. dead).
 func index_of(s: Spearman) -> int:
 	return _men.find(s)
+
+
+func has(s: Spearman) -> bool:
+	return _men.has(s)
 
 
 func man(index: int) -> Spearman:
