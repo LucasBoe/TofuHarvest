@@ -239,7 +239,8 @@ static func text_label(text := "", style := &"") -> Label:
 
 
 ## Fills `row` (emptied first) with a line: its words, and for the tokens
-## in it [LMB] [RMB] [MMB] [WHEEL] the mouse, [KEY:x] a key cap, [SEP] a dot.
+## in it [LMB] [RMB] [MMB] [WHEEL] the mouse, [KEY:x] a key cap, [SEP] a dot,
+## [GOOD:x] a good's icon (sprites/icons), [PIPS:n] n of three pips lit.
 static func fill_line(row: HBoxContainer, text: String) -> void:
 	for c in row.get_children():
 		row.remove_child(c)
@@ -253,6 +254,8 @@ static func fill_line(row: HBoxContainer, text: String) -> void:
 			"RMB": _icon(row, mouse(MOUSE_RIGHT))
 			"MMB", "WHEEL": _icon(row, mouse(MOUSE_MIDDLE))
 			"KEY": row.add_child(key(m.get_string(2)))
+			"GOOD": _icon(row, UIPalette.icon("res://sprites/icons/icon_%s.png" % m.get_string(2)))
+			"PIPS": _icon(row, pips(int(m.get_string(2))))
 			"SEP":
 				var gap := Control.new()
 				gap.custom_minimum_size = Vector2(3, 0)
@@ -275,6 +278,18 @@ static func _icon(row: HBoxContainer, tex: Texture2D) -> void:
 	r.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
 	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(r)
+
+
+## How much a spot gives: three pips, `n` lit (as on a building's panel,
+## BuildingDetails._add_yield).
+static func pips(n: int) -> ImageTexture:
+	var id := "pips%d" % n
+	if not _cache.has(id):
+		var line := ""
+		for i in 3:
+			line += ("####" if i < n else "oooo") + ("." if i < 2 else "")
+		_cache[id] = _from_rows([line, line, line, line], {"#": UIPalette.GOLD, "o": Color("7d6a56")})
+	return _cache[id]
 
 
 ## A little point under a backdrop, aimed down at what it is about: 9 x 5,

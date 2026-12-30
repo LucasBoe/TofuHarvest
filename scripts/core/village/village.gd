@@ -3964,6 +3964,14 @@ func add_site(cell_id: int, b: String, at := Vector3.INF) -> PlacedBuilding:
 	return wb
 
 
+## What a building `b` put at `at` in the cell would clear of trees and
+## plants (add_site): Callable(p) -> bool.
+func site_clears(cell_id: int, b: String, at: Vector2) -> Callable:
+	if (Buildings.PLACEABLE.get(b, {}) as Dictionary).get("type", -1) == Buildings.CellType.WOODLAND:
+		return func(p: Vector2) -> bool: return p.distance_to(at) < gen.settings.cell_size * 0.3
+	return func(p: Vector2) -> bool: return gen.cell_at(p) == cell_id
+
+
 # ---------------------------------------------------------------------------
 # Fields
 # ---------------------------------------------------------------------------

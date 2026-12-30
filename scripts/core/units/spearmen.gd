@@ -3010,8 +3010,10 @@ func _lie(s: Spearman, delta: float) -> void:
 	if s.tend_in <= 0.0:
 		s.tend_in = 0.4
 		_find_tenders(s)
-	if s.mending:
-		s.health += s.folk.with_herbs(DOWN_REGEN * delta) if is_instance_valid(s.folk) and s.folk.healer_near(s.pos) else DOWN_REGEN * delta
+	if is_instance_valid(s.folk) and s.folk.treated(s): # (a healer bends over him, wherever he lies)
+		s.health += s.folk.with_herbs(DOWN_REGEN * delta)
+	elif s.mending:
+		s.health += DOWN_REGEN * delta
 	elif not s.tenders.is_empty():
 		s.health += s.max_health * UP_AT / TEND_SECS * delta
 	if s.health >= s.max_health * UP_AT:
@@ -3209,8 +3211,8 @@ func _heal(s: Spearman, delta: float) -> void:
 	if s.health < s.max_health:
 		var warm := gen.cells[gen.cell_at(s.pos)].heat != FireHeat.Level.COLD
 		var step := delta * (REGEN_WARM if warm else REGEN)
-		# (By a healer's hut: with herbs, a fire near or not.)
-		if is_instance_valid(s.folk) and s.folk.healer_near(s.pos):
+		# (A healer at it, with herbs: a fire near or not.)
+		if is_instance_valid(s.folk) and s.folk.treated(s):
 			step = s.folk.with_herbs(delta * REGEN_WARM)
 		s.health = minf(s.max_health, s.health + step)
 

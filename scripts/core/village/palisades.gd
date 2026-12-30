@@ -53,6 +53,10 @@ extends Node3D
 ## one, all round them, toward the palisaded cells by them too. The palisade
 ## keeps its ring and leaves out what the stone stands on (_mask): inside it a
 ## stone ring stands free, at its edge the stakes end against the stone.
+## It is twice as high as it first was (the user, 2026-12-30:
+## "make them 2x as high"), but the player's own is cut down to half that where
+## it runs along the front of its cells, so that one sees in (_cut_front): the
+## pieces sink, their caps stay on top; as the camera turns, the front moves.
 
 ## Stakes started going up here (map positions): Land clears the plants.
 signal stakes_started(points: PackedVector2Array)
@@ -179,11 +183,27 @@ const BUTT_REACH := 1.5
 const STONE_HEALTH := 90.0
 ## A piece of it: how high (m, range), how much wider or thinner (range) and
 ## how far turned out of the line (radians) - never quite flush with the next.
-const STONE_H := Vector2(1.0, 1.14)
+const STONE_H := Vector2(2.0, 2.28)
 const STONE_WIDE := Vector2(0.92, 1.08)
 const STONE_TURN := 0.09
 ## Each piece a shade lighter or darker (range).
 const STONE_SHADE := Vector2(0.56, 0.78)
+## Cut down at the front (_cut_front): to this share of its height. It is the
+## front where its outer side looks this much toward the camera (cosine; CUT_KEEP
+## less for a piece already down, so that it doesn't waver). A piece's side is
+## that of the wall CUT_EVEN pieces to either hand; a stretch shorter than
+## CUT_RUN pieces goes with its neighbours, and from high to low it steps down
+## over CUT_STEPS to either hand. Sinking or rising takes CUT_TIME (s, real).
+const CUT := 0.5
+const CUT_FRONT := 0.32
+const CUT_KEEP := 0.06
+const CUT_EVEN := 8
+const CUT_RUN := 12
+const CUT_STEPS := 3
+const CUT_TIME := 0.35
+## Looked at anew once the view has turned this far (radians), else this often (s).
+const CUT_TURN := 0.03
+const CUT_EVERY := 1.0
 
 ## A stone wall's gates (the user, 2026-12-27: "stonewalls need gates"): stone
 ## piers, a stone arch from one to the other and wooden doors standing open
@@ -194,6 +214,8 @@ const ARCH_ROAD := {"w": GATE_W, "pier": 2.42, "wide": 1.4, "spring": 1.4, "crow
 const ARCH_SMALL := {"w": WICKET_W, "pier": 2.0, "wide": 0.95, "spring": 1.32, "crown": 1.56, "top": 1.8, "deep": 0.32, "door": Vector2(0.72, 1.34)}
 ## How far the doors stand open (radians, range).
 const DOOR_OPEN := Vector2(1.25, 1.6)
+## They are so much higher in a wall at its full height (cut down: as above).
+const GATE_TALL := 1.3
 
 enum Kind { POINT, BROKEN, POST, BEAM, STONES, STONES_2, PIER, ARCH, ARCH_S, DOOR }
 
@@ -226,6 +248,12 @@ class Stake:
 	var cut := false
 	## Into the enclosure (the battens' side).
 	var inward := Vector2.ZERO
+	## A stone wall's piece: the cell it is there for, the way the wall about it
+	## looks out, how far it is cut down (0..1) and is to be.
+	var cell := -1
+	var out := Vector2.ZERO
+	var low := 0.0
+	var low_to := 0.0
 	var kind := Kind.POINT
 	var slot := -1
 	## Battered (0..1: butt) and the way it gives.
@@ -288,6 +316,11 @@ var _open_at := {}
 var _laying_stone := false
 var _stone_lines: Array = []
 var _off := PackedByteArray()
+## Pieces of stone sinking or rising to their Stake.low_to; the view (toward the
+## camera) they were last looked at from, and when next.
+var _cutting: Array[Stake] = []
+var _cut_view := Vector2.ZERO
+var _cut_in := 0.0
 ## This near a stone wall's line (m) the palisade has no stakes.
 const BY_STONE := 0.2
 
@@ -952,7 +985,10 @@ func _start(got: Array, w: Array) -> void:
 		var side := Vector2(-d.y, d.x)
 		var inside := Geometry2D.is_point_in_polygon(s.p + side * 0.3, region) == outer
 		s.inward = side if inside else -side
-		s.comp = _comp.get(_cell_of(s), -1)
+		s.cell = _cell_of(s)
+		s.comp = _comp.get(s.cell, -1)
+	if w[4]:
+		_look_out(loop)
 	for r in fresh.size():
 		var s: Stake = fresh[r]
 		s.town = town_of(s)
@@ -1990,6 +2026,7 @@ func _new_stake(p: Vector2, gate: bool) -> Stake:
 
 func _process(delta: float) -> void:
 	_clock += delta
+	_cut_front(delta / maxf(Engine.time_scale, 0.01))
 	if _jar_at.is_finite():
 		_jar_t += delta
 		_shiver()
@@ -2038,6 +2075,98 @@ func _process(delta: float) -> void:
 			_village.fence_moved.emit(_dirty.grow(1.0))
 
 
+## Which way the stone wall `loop` looks out at each piece: evened out over its
+## neighbours, as far as they stand side by side.
+func _look_out(loop: Array) -> void:
+	var n := loop.size()
+	for i in n:
+		var s: Stake = loop[i]
+		var sum := -s.inward
+		for way: int in [1, -1]:
+			var last := s
+			for k in range(1, mini(CUT_EVEN, n - 1) + 1):
+				var t: Stake = loop[posmod(i + way * k, n)]
+				if t.p.distance_to(last.p) > GATE_W * 1.5:
+					break
+				sum -= t.inward
+				last = t
+		s.out = sum.normalized()
+
+
+## The player's stone walls are cut down along the front of their cells, as the
+## camera looks now; the rest, and other folk's, stand at their full height.
+func _cut_front(delta: float) -> void:
+	if _stone.is_empty() and _cutting.is_empty():
+		return
+	_cut_in -= delta
+	var cam := get_viewport().get_camera_3d()
+	if cam != null:
+		var view := Vector2(cam.global_basis.z.x, cam.global_basis.z.z).normalized()
+		if _cut_in <= 0.0 or absf(view.angle_to(_cut_view)) > CUT_TURN:
+			_cut_in = CUT_EVERY
+			_cut_view = view
+			for loop: Array in _lines():
+				if not loop.is_empty() and (loop[0] as Stake).stone:
+					_find_front(loop, view)
+	if _cutting.is_empty():
+		return
+	for i in range(_cutting.size() - 1, -1, -1):
+		var s := _cutting[i]
+		s.low = move_toward(s.low, s.low_to, delta / CUT_TIME)
+		if s.h > 0.0:
+			_place(s)
+		if s.low == s.low_to:
+			_cutting.remove_at(i)
+	for k in _arches.size():
+		_place_arch(k)
+
+
+func _find_front(loop: Array, view: Vector2) -> void:
+	var n := loop.size()
+	var front := PackedByteArray()
+	front.resize(n)
+	for i in n:
+		var s: Stake = loop[i]
+		if s.cell >= 0 and (_village == null or not _village.foreign(s.cell)):
+			front[i] = int(s.out.dot(view) > CUT_FRONT - (CUT_KEEP if s.low_to > 0.5 else 0.0))
+	# Short stretches go with their neighbours: high ones first.
+	for v in 2:
+		var from := front.find(1 - v)
+		if from < 0:
+			continue
+		var run := 0
+		for k in range(1, n + 1):
+			var i := (from + k) % n
+			if front[i] == v:
+				run += 1
+				continue
+			if run < CUT_RUN:
+				for j in run:
+					front[posmod(i - 1 - j, n)] = 1 - v
+			run = 0
+	for i in n:
+		var s: Stake = loop[i]
+		var to := 0.0
+		if s.gate:
+			# (Both piers alike, for the arch on them.)
+			var a: Stake = loop[(i + 1) % n]
+			var b: Stake = loop[posmod(i - 1, n)]
+			var with := (i + 1) % n if a.gate and (not b.gate or a.p.distance_to(s.p) < b.p.distance_to(s.p)) else posmod(i - 1, n)
+			to = float(maxi(front[i], front[with]))
+		else:
+			for k in range(-CUT_STEPS, CUT_STEPS + 1):
+				to += front[posmod(i + k, n)]
+			to /= CUT_STEPS * 2 + 1
+		if to == s.low_to and s.low == to:
+			continue
+		s.low_to = to
+		if s.h <= 0.0:
+			s.low = to # (not up yet: it goes up as high as it is to be)
+			continue
+		if not _cutting.has(s):
+			_cutting.append(s)
+
+
 ## Walk grids are to hear of this area (stakes up or down there).
 func _tell(r: Rect2) -> void:
 	_standing_ok = false
@@ -2073,6 +2202,12 @@ func _rebuild_instances() -> void:
 		for s: Stake in loop:
 			all.append(s)
 	all.append_array(_falling)
+	if not _cutting.is_empty(): # (none that is off the wall by now)
+		var here := {}
+		for s in all:
+			here[s] = true
+		_cutting = _cutting.filter(func(s: Stake) -> bool: return here.has(s))
+	_cut_in = 0.0
 	for s in all:
 		s.slot = counts[s.kind]
 		counts[s.kind] += 1
@@ -2153,10 +2288,11 @@ func _place_arch(k: int) -> void:
 	way /= maxf(long, 0.01)
 	var yard := Vector3(a.inward.x + b.inward.x, 0.0, a.inward.y + b.inward.y)
 	yard = (yard - way * yard.dot(way)).normalized()
-	var low := Vector3(0, (up - 1.0) * (float(spec.top) + STAKE_DEEP), 0)
+	var tall := lerpf(GATE_TALL, 1.0, (a.low + b.low) * 0.5)
+	var low := Vector3(0, (up - 1.0) * (float(spec.top) * tall + STAKE_DEEP), 0)
 	var gone := Transform3D(Basis.from_scale(Vector3.ZERO), pa)
 	mm.set_instance_transform(slot, gone if up <= 0.0 else
-		Transform3D(Basis(way * (long / float(spec.w)), Vector3.UP, way.cross(Vector3.UP)), (pa + pb) * 0.5 + low))
+		Transform3D(Basis(way * (long / float(spec.w)), Vector3.UP * tall, way.cross(Vector3.UP)), (pa + pb) * 0.5 + low))
 	mm.set_instance_color(slot, _stone_shade(a.p))
 	var size: Vector2 = spec.door
 	for i in (1 if small else 2):
@@ -2166,7 +2302,7 @@ func _place_arch(k: int) -> void:
 		var to := along * cos(open) + yard * sin(open)
 		var hinge := (pa if i == 0 else pb) + along * (0.17 * float(spec.wide) + 0.03) + yard * 0.1 + low
 		doors.set_instance_transform(first + i, gone if up <= 0.0 else
-			Transform3D(Basis(to * size.x, Vector3.UP * size.y, to.cross(Vector3.UP)), hinge))
+			Transform3D(Basis(to * size.x, Vector3.UP * size.y * tall, to.cross(Vector3.UP)), hinge))
 		doors.set_instance_color(first + i, _shade(by.p, 5.0))
 
 
@@ -2223,14 +2359,16 @@ func _place_stone(s: Stake, at: Vector3, hgt: float) -> void:
 	var way := s.give if s.hurt > 0.0 else _jar_dir
 	if over != 0.0 and way.length_squared() > 0.0:
 		bs = Basis(Vector3(way.y, 0.0, -way.x).normalized(), over) * bs
-	at.y -= (1.0 - smoothstep(0.0, 1.0, s.h)) * (hgt + STAKE_DEEP)
+	# Cut down: so far of it in the ground (a pier, under its arch: lower).
+	var sunk := 0.0 if s.gate else hgt * (1.0 - CUT) * s.low
+	at.y -= (1.0 - smoothstep(0.0, 1.0, s.h)) * (hgt - sunk + STAKE_DEEP)
 	_layers[s.kind].multimesh.set_instance_transform(s.slot,
-		Transform3D(bs * Basis.from_scale(Vector3(wide, hgt / MESH_H, wide)), at))
+		Transform3D(bs * Basis.from_scale(Vector3(wide, hgt / (MESH_H if s.gate else MESH_H * 2.0), wide)), at - bs.y * sunk))
 
 
 func _height(s: Stake) -> float:
 	if s.gate and s.stone:
-		return float((ARCH_SMALL if s.small else ARCH_ROAD).pier)
+		return float((ARCH_SMALL if s.small else ARCH_ROAD).pier) * lerpf(GATE_TALL, 1.0, s.low)
 	if s.gate:
 		return WICKET_H + (_rand(s.p, 1.0) - 0.5) * 0.06 if s.small else GATE_H
 	if s.stone:
@@ -2344,19 +2482,20 @@ static func _arch(b: BuildingGen._B, spec: Dictionary) -> void:
 		b.box(Vector3(cap * (k - 1), float(spec.top) - 0.01, 0), Vector3(cap - 0.015, 0.1, float(spec.deep) + 0.1), BuildingGen.Mat.ASHLAR)
 
 
-## A piece of dry stone wall, a bit longer than SPACING so that it runs into
-## the next: courses of rough stones, wider at the foot, capped with one set
-## on edge. `other`: laid the other way.
+## A piece of dry stone wall, 2 MESH_H high, a bit longer than SPACING so that it
+## runs into the next: courses of rough stones, wider at the foot, capped with one
+## set on edge. `other`: laid the other way. (Its upper half alone is a wall too,
+## the one that shows where it is cut down.)
 static func _stones(b: BuildingGen._B, other: bool) -> void:
 	var y := -STAKE_DEEP
-	var rows := [0.4, 0.3, 0.27, 0.24]
+	var rows := [0.36, 0.34, 0.32, 0.28, 0.4, 0.3, 0.27, 0.24]
+	var deeps := [0.52, 0.5, 0.475, 0.445, 0.42, 0.375, 0.33, 0.285]
 	for k in rows.size():
 		var h: float = rows[k]
-		var deep := 0.42 - 0.045 * k
 		var side := (0.02 if (k % 2 == 0) != other else -0.02)
-		b.box(Vector3(side * 0.6, y, side), Vector3(0.27 + 0.02 * ((k + int(other)) % 2), h + 0.004, deep), BuildingGen.Mat.ASHLAR)
+		b.box(Vector3(side * 0.6, y, side), Vector3(0.27 + 0.02 * ((k + int(other)) % 2), h + 0.004, deeps[k]), BuildingGen.Mat.ASHLAR)
 		y += h
-	b.box(Vector3(0.01 if other else -0.01, y, 0), Vector3(0.17 if other else 0.21, MESH_H - y + (0.05 if other else 0.0), 0.33), BuildingGen.Mat.ASHLAR)
+	b.box(Vector3(0.01 if other else -0.01, y, 0), Vector3(0.17 if other else 0.21, MESH_H * 2.0 - y + (0.05 if other else 0.0), 0.33), BuildingGen.Mat.ASHLAR)
 
 
 ## The road wood's material (world units, no outline, light wrapped round)

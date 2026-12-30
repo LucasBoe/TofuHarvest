@@ -49,6 +49,9 @@ const HIGHLAND_ROCKS := preload("res://scripts/core/land/highland_rocks.gd")
 const MUSHROOM := "sprite://mushroom"
 const MUSHROOM_TEXTURE := "res://sprites/mushroom.png"
 const MUSHROOM_REGROW := 240.0
+## So many more patches of them than _scatter_row's own rolls give (a share;
+## the user, 2026-12-30: "50% more mushrooms").
+const MORE_MUSHROOMS := 0.5
 ## Herbs (LandSettings.wild_finds), likewise. (Loose stones don't come back.)
 ## Several kinds, each full and sparse (sprites/herbs/<kind>_1.png, _2.png): a
 ## patch is all of one kind.
@@ -1087,6 +1090,9 @@ func _scatter_row(zi: int) -> void:
 	var highland := s.map_type == LandSettings.MapType.ROCKY_HIGHLANDS
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(Vector2i(s.world_seed, zi))
+	# (Their own dice: everything else stands where it stood without them.)
+	var more := RandomNumberGenerator.new()
+	more.seed = hash(Vector3i(s.world_seed, zi, 7))
 	var out := {}
 	# Roads: nothing on the slim track itself; big trees stand well back (their
 	# crowns would hide it from the camera), slim trees and bushes line it.
@@ -1169,6 +1175,8 @@ func _scatter_row(zi: int) -> void:
 			elif pick < 0.60 * thick:
 				_add(out, _pick(ROCKS_SMALL, rng), yaw, pos, SCALE_ROCK_SMALL * sc * rng.randf_range(0.7, 1.7))
 				continue
+		if more.randf() < _mushrooms_at(b, _overlay.sample_biome2(p), slope) * MORE_MUSHROOMS:
+			_add_mushrooms(out, pos, more)
 		if b.a > 0.4:
 			# Rock outcrop / river bank pebbles.
 			if gen.water_at(p) > -INF:
@@ -1312,6 +1320,22 @@ func clear_open(at: Vector2) -> void:
 		if at.distance_to(Vector2(o.x, o.y)) <= o.z:
 			area = area.merge(Rect2(o.x - o.z, o.y - o.z, o.z * 2.0, o.z * 2.0))
 	clear_where(area, _on_open, at)
+
+
+## The share of sample points that get mushrooms on such ground (the rolls
+## in _scatter_row).
+static func _mushrooms_at(b: Color, b2: Color, slope: float) -> float:
+	if b.a > 0.4:
+		return 0.0
+	if b2.g > 0.35:
+		return 0.03
+	if b2.r > 0.35 and slope < 1.2:
+		return 0.05
+	if b.r > 0.35 and slope < 1.2:
+		return 0.04
+	if b.r > 0.12 and slope < 1.0:
+		return 0.04
+	return 0.02 if b.g < 0.2 and slope < 0.8 else 0.0
 
 
 ## One to three mushrooms close together on the forest floor around `pos`.

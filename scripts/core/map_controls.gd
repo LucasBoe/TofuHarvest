@@ -1512,10 +1512,16 @@ func start_placing(b: String) -> void:
 	zones.soldiers = builder_picked().get("soldiers", false)
 	zones.placing = b if b == "" or build_bar.reason_of(b) == "" or zones.menu_reason(b) == "" else ""
 	_try_key = []
+	_hide_yield()
 	_crew_men.assign(map.spearmen().selection().map(map.spearmen().man) if zones.placing != "" and zones.soldiers else [])
 	zones.preview(-1, "")
 	spots.invalidate_asked()
 	build_bar.chosen = zones.placing
+
+
+func _hide_yield() -> void:
+	if prompts and prompts.has("yield"):
+		prompts.remove("yield")
 
 
 func stop_placing() -> void:
@@ -1571,11 +1577,13 @@ func _show_placing() -> void:
 	if _mouse_over_ui:
 		zones.preview(-1, "")
 		_shown_try = []
+		_hide_yield()
 		return
 	var t := _try_at(_mouse_pos)
 	if t == _shown_try:
 		return
 	_shown_try = t
+	_hide_yield()
 	if t.is_empty():
 		zones.preview(-1, "")
 		build_bar.tell("")
@@ -1592,10 +1600,31 @@ func _show_placing() -> void:
 	elif Zones.is_palisade(zones.placing):
 		var what := "stone" if zones.placing == Zones.STONE_WALL else "wood"
 		says = "Click: %d %s round this cell" % [int((o.get("cost", {}) as Dictionary).get(what, 0)), what]
-	elif zones.placing == "gatherers":
-		var at := map.cells[t[0]].centroid if t[1] == BuildSpots.NONE else Vector2(t[1].x, t[1].y)
-		says = Villagers.forage_note(map.find_props, at, map.generator.settings.cell_size)
 	build_bar.tell(says)
+	_show_yield(t)
+
+
+## While placing a hut that gathers: how much there is of its good round the
+## spot, over it (Villagers.spot_yields) - three pips, for a hut with one
+## good in words too.
+func _show_yield(t: Array) -> void:
+	var town := zones.town()
+	if town == null or town.villagers == null or not Villagers.YIELD_GOODS.has(zones.placing):
+		return
+	var at := map.cells[t[0]].centroid if t[1] == BuildSpots.NONE else Vector2(t[1].x, t[1].y)
+	var parts := PackedStringArray()
+	var all := town.villagers.spot_yields(zones.placing, t[0], at)
+	for y: Array in all:
+		parts.append("[GOOD:%s][PIPS:%d]" % [YIELD_ICON.get(y[0], y[0]), y[1]] + (String(y[2]).left(1).to_upper() + String(y[2]).substr(1) if all.size() == 1 else ""))
+	if parts.is_empty():
+		return
+	_make_prompts()
+	prompts.put("yield", "[SEP]".join(parts), Vector3(at.x, map.generator.surface_at(at), at.y), YIELD_LIFT)
+
+
+const YIELD_LIFT := 2.6
+## Good -> its icon, where they differ.
+const YIELD_ICON := {"reed": "grain"}
 
 
 var _shown_try := []

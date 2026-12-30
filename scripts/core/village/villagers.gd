@@ -452,6 +452,7 @@ const FISH := Color(0.64, 0.74, 0.82)
 const BIT_CHIPS := Color(0.86, 0.72, 0.48)
 const BIT_DIRT := Color(0.36, 0.26, 0.16)
 const BIT_REED := Color(0.7, 0.72, 0.36)
+const BIT_HERB := Color(0.46, 0.62, 0.34)
 const BIT_SPLASH := Color(0.82, 0.9, 0.96)
 const BIT_STONE := Color("bebab2") # (icon_stone's)
 ## Bog ore off a digger's spade (rust-red), peat off a digger's or a smith's.
@@ -501,28 +502,26 @@ const FORAGE_KIND := {"food": "mushroom", "herbs": "herb", "stone": "stone"}
 const FORAGE_FAR := 2.5
 ## A healer's hut (the user, 2026-12-29: "I would add a special hut for that!")
 ## with its healer and herbs in the store: the hurt rest there instead of at
-## home, SICKBEDS at a time, and heal HERB_PACE times as fast - soldiers within
-## HEALER_NEAR of it too; one herb is used up per HERB_HEALS more health. With
-## HERB_STORE of them the healer stops picking more. (First guesses.)
+## home, SICKBEDS at a time, and heal HERB_PACE times as fast while the healer is
+## at it (the user, the same day: "They run back, work at the bed, and healing
+## only counts while they're there", "they walk out to tend villagers and
+## soldiers lying hurt outside": _treat_task); one herb is used up per
+## HERB_HEALS more health. With HERB_STORE of them the healer stops picking
+## more. (Numbers: first guesses.)
 const SICKBEDS := 3
-const HEALER_NEAR := 7.0
 const HERB_STORE := 20
-const HERB_PACE := 3.0
+## By day the healer goes out to the hurt within TREAT_FAR of the hut, no foe
+## within TREAT_FOES of them; soldiers from below TREAT_HURT of their health, till
+## they are whole. A bout beside someone: TREAT_BOUT s, no farther than TREAT_BY.
+const TREAT_FAR := 32.0
+const TREAT_FOES := 11.0
+const TREAT_HURT := 0.8
+const TREAT_BOUT := 2.6
+const TREAT_BY := 1.5
+const HERB_PACE := 2.0
 const HERB_HEALS := 5.0
 const FORAGE_WOODS := 8
 const FORAGE_SOME := 2
-
-
-## The forage note for a gatherers' hut at `at` ("" without a finder).
-static func forage_note(find: Callable, at: Vector2, cell_size: float) -> String:
-	if not find.is_valid():
-		return ""
-	var n := (find.call("mushroom", at, cell_size * FORAGE_REACH) as Array).size()
-	if n >= FORAGE_WOODS:
-		return "Woods nearby: full loads"
-	if n >= FORAGE_SOME:
-		return "A few mushrooms near"
-	return "Open ground: small finds"
 
 
 ## Gathering jobs: [carried icon, resource, amount, delivered to] - "camp" is
@@ -923,6 +922,7 @@ var digs: Dictionary = {}
 ## food), and the health the herbs gave since the last one used up (/ HERB_HEALS).
 var forages: Dictionary = {}
 var _herbs_due := 0.0
+var _heal_look := 0.0
 ## Loads begun at each bog pit (PlacedBuilding -> int): which are peat.
 var pit_loads: Dictionary = {}
 ## Carpenters' workshops switched over to arms once (_bench): PlacedBuilding
@@ -1258,6 +1258,10 @@ class Worker:
 	var rest_in := false
 	## The healer's hut they are treated in, or on their way to be (_rest_place).
 	var sickbed: PlacedBuilding = null
+	## A healer on their round (_treat_task), and whom they treat out there (a
+	## Worker or a Spearman; null: those in the hut).
+	var heals := false
+	var treats: Object = null
 	## Seconds at their spot by the fire tonight (no bed: _asleep); 0 in any
 	## other state, and when a hit wakes them.
 	var doze := 0.0
@@ -2282,40 +2286,80 @@ func farm_info(b: PlacedBuilding) -> Dictionary:
 		"fresh": _fresh_left(b)}
 
 
-## How well a camp gathers where it stands, for its panel: [1..3, words].
-## Gatherers by the mushrooms in reach (forage_note), woodcutters by the
-## trees round their camp (fewer: longer walks for each load), fishers and
-## reedcutters by how near the water is (the bank they work from).
+## How well a camp gathers where it stands, for its panel: [1..3, words]
+## (_yield_at), of the good it is after.
 func camp_yield(b: PlacedBuilding) -> Array:
-	if b == null or not is_instance_valid(b.node) or gen == null:
+	if b == null or not is_instance_valid(b.node) or gen == null or not YIELD_GOODS.has(b.def_id):
 		return []
-	var at := Vector2(b.node.global_position.x, b.node.global_position.z)
+	var door := _door(b)
+	return _yield_at(forage_of(b) if b.def_id == "gatherers" else String(YIELD_GOODS[b.def_id]),
+		Vector2(b.node.global_position.x, b.node.global_position.z),
+		func(p: Vector2) -> bool: return _in_reach(door, p))
+
+
+## What a building lives off that it gathers round it (camp_yield).
+const YIELD_GOODS := {"gatherers": "food", "woodcamp": "wood", "fishers": "fish", "reedcamp": "reed", "healer": "herbs"}
+
+
+## The same for a `kind` of building yet to be placed at `at` in cell `id`
+## (the user, 2026-12-30: "when placing a hut we can show how good the spots
+## are"): [[good, 1..3, words], ...] - a gatherers' hut's for all it can
+## gather. Not counted: what goes with the ground it takes, and what its
+## people couldn't walk to.
+func spot_yields(kind: String, id: int, at: Vector2) -> Array:
+	if gen == null or not YIELD_GOODS.has(kind):
+		return []
+	var goods: Array = [YIELD_GOODS[kind]]
+	if kind == "gatherers":
+		goods = FORAGES.keys().filter(func(res: String) -> bool: return forage_reason(res) == "")
+	var ways: WalkPaths = null
+	if kind not in ["fishers", "reedcamp"]:
+		ways = WalkPaths.new()
+		var far := 0.0
+		for good: String in goods:
+			far = maxf(far, float(YIELD_FAR.get(good, FORAGE_FAR)) * gen.settings.cell_size + 1.0)
+		ways.build(gen, village, Rect2(at, Vector2.ZERO).grow(far), SPOT_STEP) # (slow ground is no matter here)
+	var takes := village.site_clears(id, kind, at)
+	var out := []
+	for good: String in goods:
+		var y := _yield_at(good, at, func(p: Vector2) -> bool: return not takes.call(p) and ways.reaches(at, p))
+		if not y.is_empty():
+			out.append([good, y[0], y[1]])
+	return out
+
+
+## The walk grid spot_yields looks on (m a point): coarse, it is made for
+## every spot the cursor comes to.
+const SPOT_STEP := 0.8
+## How far round what counts for a good lies (cell sizes; else FORAGE_FAR).
+const YIELD_FAR := {"wood": 1.1, "food": FORAGE_REACH}
+
+
+## How much of `good` there is round `at`: [1..3, words], [] if it can't be
+## told. Mushrooms, herbs, loose stones and trees by those in reach (`there`:
+## Callable(p) -> bool, whether one counts), fish and reed by how near the
+## water is (the bank they work from).
+func _yield_at(good: String, at: Vector2, there: Callable) -> Array:
 	var cs := gen.settings.cell_size
-	match b.def_id:
-		"gatherers":
-			if not prop_finder.is_valid():
-				return []
-			var after := forage_of(b)
-			if after != "food":
-				var got := (prop_finder.call(FORAGE_KIND[after], at, cs * FORAGE_FAR) as Array).size()
-				var what := "herbs" if after == "herbs" else "loose stones"
-				return [3, "many " + what] if got >= 15 else [2, "some " + what] if got >= 5 else [1, "few " + what if got > 0 else "no " + what]
-			var n := (prop_finder.call("mushroom", at, cs * FORAGE_REACH) as Array).size()
-			return [3, "woods nearby"] if n >= FORAGE_WOODS else [2, "a few mushrooms"] if n >= FORAGE_SOME else [1, "open ground"]
-		"woodcamp":
-			if not prop_finder.is_valid():
-				return []
-			var n := (prop_finder.call("tree", at, cs * 1.1) as Array).size()
+	if good in ["fish", "reed"]:
+		# (Their bank: as Job.FISHER's spots - within 0.9 cells, else 1.4.)
+		for r: Array in [[cs * 0.9, 3, "water close"], [cs * 1.4, 2, "water a walk away"]]:
+			for k in 24:
+				for f: float in [0.35, 0.65, 1.0]:
+					if _at_water(at + Vector2.from_angle(TAU * k / 24.0) * float(r[0]) * f):
+						return [r[1], r[2]]
+		return [1, "no water near"]
+	if not prop_finder.is_valid():
+		return []
+	var far := float(YIELD_FAR.get(good, FORAGE_FAR))
+	var n := (prop_finder.call(FORAGE_KIND.get(good, "tree"), at, cs * far) as Array).filter(there).size()
+	match good:
+		"wood":
 			return [3, "thick woods"] if n >= 12 else [2, "some trees"] if n >= 4 else [1, "few trees"]
-		"fishers", "reedcamp":
-			# (Their bank: as Job.FISHER's spots - within 0.9 cells, else 1.4.)
-			for r: Array in [[cs * 0.9, 3, "water close"], [cs * 1.4, 2, "water a walk away"]]:
-				for k in 24:
-					for f: float in [0.35, 0.65, 1.0]:
-						if _at_water(at + Vector2.from_angle(TAU * k / 24.0) * float(r[0]) * f):
-							return [r[1], r[2]]
-			return [1, "no water near"]
-	return []
+		"food":
+			return [3, "many mushrooms"] if n >= FORAGE_WOODS else [2, "a few mushrooms"] if n >= FORAGE_SOME else [1, "hardly a mushroom"]
+	var what := "herbs" if good == "herbs" else "loose stones"
+	return [3, "many " + what] if n >= 15 else [2, "some " + what] if n >= 5 else [1, "few " + what if n > 0 else "no " + what]
 
 
 ## Fresh-soil harvests left on the farm's ripe fields (FRESH_HARVESTS each).
@@ -2417,6 +2461,8 @@ func _drop_task(w: Worker) -> void:
 	w.bow = false
 	w.smith = false
 	w.burner = false
+	w.heals = false
+	w.treats = null
 	w.yard = ""
 	_burn_let_go(w)
 	w.round = ""
@@ -2462,6 +2508,7 @@ func _process(delta: float) -> void:
 		_wear_tools(w, delta, cam)
 		if w.news_t > 0.0:
 			w.news_t -= delta
+	_call_healers(delta)
 	_hire_captains(delta)
 	_update_forges()
 	_update_clamps(delta)
@@ -2471,6 +2518,10 @@ func _process(delta: float) -> void:
 
 
 func _working_hours(w: Worker) -> bool:
+	return _by_day(w) or (w.job == Job.HEALER and _watches_over(w)) # (up at night for those in the hut)
+
+
+func _by_day(w: Worker) -> bool:
 	var end := float(work_end_of.call(w)) if work_end_of.is_valid() else work_end + w.shift
 	return time_of_day > WORK_START + late_start + w.shift and time_of_day < end
 
@@ -2770,13 +2821,13 @@ func _next_cycle(w: Worker) -> void:
 			else:
 				_go(w, St.TO_SOURCE, _pick(w.spots, w.work))
 		Job.HEALER:
-			# By the hut while someone lies in it or there are herbs enough.
+			# The hurt first; none: herbs for the store, else by the hut.
 			w.finds = "herbs"
-			if w.workplace != null and not patients(w.workplace).is_empty() and healer_on(w.workplace) \
-					and _yard_at(w.workplace, "cauldron").is_finite():
-				_go_round(w, "brew")
-			elif w.workplace == null or not patients(w.workplace).is_empty() or economy.amount("herbs") >= HERB_STORE \
-					or not _claim_find(w, gen.settings.cell_size):
+			if w.workplace != null and _treat_task(w):
+				return
+			w.heals = false
+			w.treats = null
+			if w.workplace == null or economy.amount("herbs") >= HERB_STORE or not _claim_find(w, gen.settings.cell_size):
 				_idle(w)
 			else:
 				_go(w, St.TO_SOURCE, _beside(w.prop, MUSHROOM_REACH, w.pos), true)
@@ -3011,6 +3062,9 @@ func _arrive(w: Worker) -> void:
 		return
 	if w.burner:
 		_burn_arrive(w)
+		return
+	if w.heals and w.state == St.TO_WORKSHOP:
+		_treat_arrive(w)
 		return
 	if w.bow:
 		_bow_arrive(w)
@@ -3480,8 +3534,6 @@ func _gather_more(w: Worker) -> bool:
 		return false
 	match w.job:
 		Job.GATHERER, Job.HEALER:
-			if w.job == Job.HEALER and not patients(w.workplace).is_empty():
-				return false # (someone hurt came in)
 			if not _claim_prop(w, FORAGE_KIND[w.finds], w.pos, gen.settings.cell_size * 0.9, 3):
 				return false
 			_go(w, St.TO_SOURCE, _beside(w.prop, MUSHROOM_REACH, w.pos), true)
@@ -6222,7 +6274,9 @@ func forage_gone(b: PlacedBuilding) -> bool:
 	if forage_of(b) == "food" or not prop_finder.is_valid():
 		return false
 	var at := Vector2(b.node.global_position.x, b.node.global_position.z)
-	return (prop_finder.call(FORAGE_KIND[forage_of(b)], at, gen.settings.cell_size * FORAGE_FAR) as Array).is_empty()
+	var door := _door(b)
+	return not (prop_finder.call(FORAGE_KIND[forage_of(b)], at, gen.settings.cell_size * FORAGE_FAR) as Array).any(
+		func(p: Vector2) -> bool: return _in_reach(door, p))
 
 
 ## The healer of hut `b`, up and about - its master, or an apprentice standing in
@@ -6241,16 +6295,154 @@ func healer_on(b: PlacedBuilding) -> bool:
 		and not broken.has(b) and not stopped.has(b) and healer_of(b) != null
 
 
-## Whether one is within HEALER_NEAR of `at`.
-func healer_near(at: Vector2) -> bool:
+## Whether a healer is at it with `who` just now (a Worker, a Spearman): bent
+## over them out there, or by the hut they lie in - with herbs.
+func treated(who: Object) -> bool:
 	if economy == null or economy.amount("herbs") <= 0:
 		return false
-	for w in _workers:
-		if w.job == Job.HEALER and w.workplace != null and is_instance_valid(w.workplace.node) \
-				and Vector2(w.workplace.node.position.x, w.workplace.node.position.z).distance_to(at) <= HEALER_NEAR \
-				and healer_on(w.workplace):
+	var bed: PlacedBuilding = (who as Worker).sickbed if who is Worker and (who as Worker).resting else null
+	for h in _workers:
+		if h.heals and h.state == St.GATHER and (h.treats == who or (h.treats == null and bed != null and h.workplace == bed)):
 			return true
 	return false
+
+
+## Whether healer `w` has someone to look after in their hut, day or night.
+func _watches_over(w: Worker) -> bool:
+	return w.workplace != null and (w.rank != RANK_APPRENTICE or _stands_in(w)) and healer_on(w.workplace) \
+		and not patients(w.workplace).is_empty()
+
+
+## Whom healer `w` should see to now: [whether there is anyone, who (null: those
+## in the hut)]. The fallen out there come first, then the hut, then the others.
+func _hurt_for(w: Worker) -> Array:
+	if hungry or w.workplace == null or not healer_on(w.workplace):
+		return [false, null]
+	var out: Array = _hurt_outside(w) if _by_day(w) else [null, null]
+	if out[0] != null:
+		return [true, out[0]]
+	if not patients(w.workplace).is_empty():
+		return [true, null]
+	return [out[1] != null, out[1]]
+
+
+## The nearest to `w` who lies fallen out there, and the nearest otherwise hurt
+## (resting in the open, or a soldier at his post) - no other healer's.
+func _hurt_outside(w: Worker) -> Array:
+	var best: Array = [null, null]
+	var near := [INF, INF]
+	for p in _workers:
+		if p != w and (p.state == St.DOWN or (p.state == St.HOME and p.resting and not p.rest_in and p.health < MAX_HEALTH)):
+			_nearer(w, p, p.pos, 0 if p.state == St.DOWN else 1, best, near)
+	for s in _guards:
+		var least := s.max_health * (0.99 if s == w.treats else TREAT_HURT)
+		if s.down and not s.carried:
+			_nearer(w, s, s.pos, 0, best, near)
+		elif not s.down and s.health < least and s.state == Spearmen.St.GUARD and not s.moving and s.prey == null and s.perch == null:
+			_nearer(w, s, s.pos, 1, best, near)
+	return best
+
+
+func _nearer(w: Worker, who: Object, at: Vector2, k: int, best: Array, near: Array) -> void:
+	var d := at.distance_to(w.pos)
+	if d >= near[k] or at.distance_to(w.work) > TREAT_FAR:
+		return
+	for h in _workers:
+		if h != w and h.heals and h.treats == who:
+			return
+	if _foes_by(at):
+		return
+	near[k] = d
+	best[k] = who
+
+
+## Whether a foe is within TREAT_FOES of `at`.
+func _foes_by(at: Vector2) -> bool:
+	var land := get_parent() as Land
+	if land == null:
+		return false
+	if land.monsters() != null and land.monsters().first_near(at, TREAT_FOES) != null:
+		return true
+	if land.beasts() != null and land.beasts().threat_near(at, TREAT_FOES):
+		return true
+	var men := land.spearmen()
+	return men != null and men.outlaws != null and men.outlaws.fighter_near(at, TREAT_FOES) != null
+
+
+static func _where_is(who: Object) -> Vector2:
+	return (who as Worker).pos if who is Worker else (who as Spearmen.Spearman).pos
+
+
+## Healer `w` goes and treats whoever needs it (_hurt_for): in the hut by turns at
+## the cauldron and by the door, out there beside them. False: nobody.
+func _treat_task(w: Worker) -> bool:
+	var hurt_one := _hurt_for(w)
+	if not hurt_one[0]:
+		return false
+	var again: bool = w.heals and w.treats == hurt_one[1]
+	w.heals = true
+	w.treats = hurt_one[1]
+	var to := Vector2.ZERO
+	if w.treats != null:
+		w.face = _where_is(w.treats)
+		if again and w.pos.distance_to(w.face) <= TREAT_BY:
+			_treat_here(w)
+			return true
+		to = _paths.walkable_position(_beside(w.face, 0.55, w.pos))
+	else:
+		var hut := w.workplace.node
+		var door := Vector2(hut.global_position.x, hut.global_position.z)
+		w.yard = "door" if w.yard == "cauldron" else "cauldron"
+		if w.yard == "cauldron" and _yard_at(w.workplace, "cauldron").is_finite():
+			_go_round(w, "brew") # (its own steps: CraftSteps.ROUNDS)
+			return true
+		w.face = door
+		to = w.work
+		var mesh := BuildingGen.mesh("healer")
+		if w.yard == "cauldron" and mesh.has_meta("cauldron"):
+			var c := hut.global_transform * (mesh.get_meta("cauldron") as Vector3)
+			w.face = Vector2(c.x, c.z)
+			to = _paths.walkable_position(w.face + (w.face - door).normalized() * 0.5)
+	_go(w, St.TO_WORKSHOP, to, true)
+	return true
+
+
+func _treat_arrive(w: Worker) -> void:
+	if w.treats != null:
+		if not is_instance_valid(w.treats) or _where_is(w.treats).distance_to(w.pos) > TREAT_BY:
+			# (Gone from there, or out of reach: a breath, then whoever is next.)
+			w.heals = false
+			w.treats = null
+			w.state = St.WAIT
+			w.timer = 1.5
+			return
+		w.face = _where_is(w.treats)
+	_treat_here(w)
+
+
+func _treat_here(w: Worker) -> void:
+	w.state = St.GATHER
+	w.timer = TREAT_BOUT * (2.0 if w.treats == null else 1.0) * _rng.randf_range(0.85, 1.15)
+	w.span = w.timer
+	w.anim = 0.0
+	w.beat = -1
+	_turn_to(w, w.face)
+
+
+## Someone hurt came in, or lies out there: a healer out picking or waiting
+## leaves it and goes (looked at twice a second).
+func _call_healers(delta: float) -> void:
+	_heal_look -= delta
+	if _heal_look > 0.0:
+		return
+	_heal_look = 0.5
+	for w in _workers:
+		if w.job != Job.HEALER or w.heals or w.workplace == null or w.carry != "" or w.resting or w.fleeing \
+				or w.state not in [St.TO_SOURCE, St.GATHER, St.WAIT] or (w.rank == RANK_APPRENTICE and not _stands_in(w)):
+			continue
+		if _working_hours(w) and _hurt_for(w)[0]:
+			_unclaim(w)
+			_next_cycle(w)
 
 
 ## Who lies in healer's hut `b`.
@@ -6633,16 +6825,20 @@ func _done_working(w: Worker) -> void:
 		St.WAIT, St.LEARN:
 			_next_cycle(w)
 		St.GATHER:
-			if w.round != "":
-				var brew := w.round == "brew"
+			if w.round != "" and w.round != "brew":
 				if w.round == "reed":
 					_bundles += 1
 					_drying[w.workplace][w.slot] = _bundles
 				w.round = ""
-				if brew:
-					_next_cycle(w)
+				_carry_off(w)
+				return
+			w.round = ""
+			if w.heals:
+				if _working_hours(w):
+					_next_cycle(w) # (on with it, while they are hurt)
 				else:
-					_carry_off(w)
+					_drop_task(w)
+					_go(w, St.TO_HOME, w.home)
 				return
 			if _carries(w): # (_cut_by_hand: off to the site with it)
 				_unclaim(w)
@@ -6771,8 +6967,8 @@ func _walk(w: Worker, delta: float) -> bool:
 func _pace(w: Worker) -> float:
 	if w.state == St.TO_STORY:
 		return w.story_pace
-	if w.fleeing:
-		return FLEE_PACE
+	if w.fleeing or (w.heals and w.state == St.TO_WORKSHOP and w.pos.distance_to(w.target) > 2.0):
+		return FLEE_PACE # (a healer runs to the hurt)
 	if not w.running:
 		return 1.0
 	if w.pile != null and w.job == Job.MASON:
@@ -7054,6 +7250,8 @@ func _work_hit(w: Worker, kind: String) -> void:
 				dug.emit(w.pos)
 		"sickle":
 			_burst(w.pos + dir * 0.4, 0.1, BIT_REED, 3)
+		"pick" when w.heals:
+			_burst(w.pos + dir * minf(to.length(), 0.6), 0.3, BIT_HERB, 3)
 		"pick":
 			_burst(w.pos + dir * minf(to.length(), MUSHROOM_REACH), 0.05, BIT_DIRT, 2)
 		"spear":
@@ -7268,9 +7466,21 @@ func _shore_spot(w: Worker) -> Vector2:
 	return best
 
 
+## Whether they can walk from `from` to `to` (WalkPaths.reaches): what lies
+## across a river with no way over is out of reach, however near.
+func _in_reach(from: Vector2, to: Vector2) -> bool:
+	return _paths.reaches(from, to)
+
+
+## Where `w`'s ways to what they gather start: their workplace (work done,
+## they go back there), else where they are.
+func _reach_from(w: Worker) -> Vector2:
+	return w.work if w.workplace != null else w.pos
+
+
 ## Claims a tree / mushroom (`kind`) for the worker: at random among the `among`
-## nearest to `center` within `radius` that nobody else works at. False if
-## there is none.
+## nearest to `center` within `radius` that they can walk to and nobody else
+## works at. False if there is none.
 func _claim_prop(w: Worker, kind: String, center: Vector2, radius: float, among: int) -> bool:
 	_unclaim(w)
 	if not prop_finder.is_valid():
@@ -7281,9 +7491,15 @@ func _claim_prop(w: Worker, kind: String, center: Vector2, radius: float, among:
 		return false
 	free.sort_custom(func(a: Vector2, b: Vector2) -> bool:
 		return a.distance_squared_to(center) < b.distance_squared_to(center))
-	w.prop = free[_rng.randi() % mini(among, free.size())]
-	_claims[_prop_key(w.prop)] = true
-	return true
+	var from := _reach_from(w)
+	while not free.is_empty():
+		var i := _rng.randi() % mini(among, free.size())
+		if _in_reach(from, free[i]):
+			w.prop = free[i]
+			_claims[_prop_key(w.prop)] = true
+			return true
+		free.remove_at(i)
+	return false
 
 
 ## The nearest rings first: what gatherer `w` is after (Worker.finds).
@@ -7302,7 +7518,7 @@ func _claim_yard_tree(w: Worker, radius: float) -> bool:
 		return false
 	var ground := _overlay.settled
 	var free: Array = (prop_finder.call("tree", w.work, radius) as Array).filter(func(p: Vector2) -> bool:
-		return ground.at(p) > ground.yard_tree and not _claims.has(_prop_key(p)) and _dry(p))
+		return ground.at(p) > ground.yard_tree and not _claims.has(_prop_key(p)) and _dry(p) and _in_reach(w.work, p))
 	if free.is_empty():
 		return false
 	free.sort_custom(func(a: Vector2, b: Vector2) -> bool:
@@ -7329,7 +7545,7 @@ func _claim_felled(w: Worker, center: Vector2, radius: float, among: int) -> boo
 	if timber == null:
 		return false
 	var free := timber.find(center, radius).filter(func(f: Timber.Felled) -> bool:
-		return not _claims.has(_prop_key(f.base)) and _dry(f.along(0.45)))
+		return not _claims.has(_prop_key(f.base)) and _dry(f.along(0.45)) and _in_reach(_reach_from(w), f.along(0.45)))
 	if free.is_empty():
 		return false
 	w.felled = free[_rng.randi() % mini(among, free.size())]
@@ -7584,12 +7800,19 @@ func _heal(w: Worker, delta: float) -> void:
 			rate = REGEN_HOME if w.rest_in else REGEN_HOME * FIRE_REST
 		elif (w.state == St.HOME and w.house != null) or (w.state == St.STORY and not w.sprite.visible): # (hiding indoors)
 			rate = REGEN_HOME
-		w.health = minf(MAX_HEALTH, w.health + (with_herbs(delta * rate) if w.resting and w.sickbed != null and healer_on(w.sickbed) else delta * rate))
+		w.health = minf(MAX_HEALTH, w.health + (with_herbs(delta * rate) if w.resting and treated(w) else delta * rate))
+	elif w.state == St.DOWN and treated(w):
+		# (Tended where they lie: up again, and off to the hut.)
+		w.health += with_herbs(delta * REGEN_HOME)
+		if w.health >= MAX_HEALTH * RECOVER:
+			w.state = St.WAIT
+			w.timer = 0.0
+			flee_home(w)
 	# (One who fled rests until whole; hungry nobody mends: up again then.)
 	# (Treated by a healer: until whole too.)
-	var treated := w.sickbed != null and not hungry and healer_on(w.sickbed)
+	var kept := (w.sickbed != null and not hungry and healer_on(w.sickbed)) or treated(w)
 	if w.resting and (w.health >= MAX_HEALTH or w.fleeing and hungry \
-			or not w.fleeing and not treated and w.health >= MAX_HEALTH * RECOVER):
+			or not w.fleeing and not kept and w.health >= MAX_HEALTH * RECOVER):
 		_get_up(w)
 
 
@@ -8127,8 +8350,10 @@ func _fallen_line(w: Worker, v: int) -> String:
 	if w.fleeing and w.state == St.TO_HOME:
 		return "Hurt - running for home!"
 	if w.resting:
-		if w.sickbed != null and healer_on(w.sickbed) and not hungry:
-			return _variant(["At the healer's, herbs on the wounds.", "At the healer's with a cup of bitter herbs."], v)
+		if w.sickbed != null and not hungry and not treated(w):
+			return "Lying in the healer's hut, waiting for the healer."
+		if treated(w) and not hungry:
+			return _variant(["Herbs on the wounds. They sting.", "Getting a cup of bitter herbs down."], v)
 		if not w.rest_in:
 			return "Lying by the fire, getting their strength back."
 		return _variant(["Resting after a bad night.", "Laid up, getting their strength back."], v)
@@ -8876,8 +9101,17 @@ func _take_bed(beds: Array, work: Vector2) -> PlacedBuilding:
 	return b
 
 
+## One of a crew's `spots`, at random, that can be walked to from their
+## workplace (`fallback`: there, if none can).
 func _pick(spots: PackedVector2Array, fallback: Vector2) -> Vector2:
-	return spots[_rng.randi() % spots.size()] if not spots.is_empty() else fallback
+	if spots.is_empty():
+		return fallback
+	var i := _rng.randi() % spots.size()
+	for k in spots.size():
+		var p := spots[(i + k) % spots.size()]
+		if _in_reach(fallback, p):
+			return p
+	return fallback
 
 
 func _spots_in(cell_ids: PackedInt32Array, n: int) -> PackedVector2Array:
@@ -10181,7 +10415,18 @@ func _craft_line(w: Worker, v: int) -> String:
 				return "Following %s, learning the craft." % m.name if not w.idle else "Waiting at the %s for %s." % [place, m.name]
 		return _variant(["Watching %s at work, learning the craft." % m.name, "At %s's side, learning." % m.name], v)
 	var line := ""
-	if w.job == Job.CARPENTER:
+	if w.heals:
+		var who := ""
+		if w.treats != null:
+			who = String(w.treats.get("name"))
+		else:
+			var lying := patients(w.workplace) if w.workplace != null else ([] as Array[Worker])
+			who = lying[0].name if not lying.is_empty() else "the next one"
+		if w.state == St.TO_WORKSHOP:
+			line = "Running to %s with herbs." % who
+		else:
+			line = "Boiling herbs for %s." % who if w.treats == null and w.yard == "cauldron" else "Dressing %s's wounds." % who
+	elif w.job == Job.CARPENTER:
 		line = _carpenter_line(w, v)
 	elif _at_fire(w) or (w.idle and w.workplace == null):
 		if w.seat != null and construction != null and construction.coming_down(w.seat):
@@ -10198,8 +10443,7 @@ func _craft_line(w: Worker, v: int) -> String:
 	elif w.job == Job.BURNER and w.idle:
 		line = "Resting: the store holds enough coal." if economy.amount("coal") >= CLAMP_CAP else "Waiting at the coal clamp for wood."
 	elif w.job == Job.HEALER and w.idle and w.workplace != null:
-		var lying := patients(w.workplace)
-		line = "Tying herbs into bundles by the hut." if lying.is_empty() else "Boiling herbs for %s." % lying[0].name
+		line = "Tying herbs into bundles by the hut."
 	elif w.state == St.WAIT:
 		line = "Waiting a moment at the %s." % place
 	return line
@@ -11145,6 +11389,8 @@ func _idle(w: Worker) -> void:
 	w.idle = true
 	w.smith = false
 	w.burner = false
+	w.heals = false
+	w.treats = null
 	w.yard = ""
 	_burn_let_go(w)
 	if w.workplace != null:

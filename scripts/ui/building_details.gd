@@ -720,7 +720,7 @@ func _healer_spec(out: Array) -> void:
 	elif v.economy.amount("herbs") <= 0:
 		out.append(["warn", "No herbs in store: nobody is treated"])
 	else:
-		out.append(["note", "The hurt come here by themselves. Hurt soldiers heal faster standing near."])
+		out.append(["note", "The hurt come here by themselves. By day the healer also goes out to hurt soldiers."])
 
 
 ## A lookout: who keeps watch up there.
