@@ -24,6 +24,7 @@ const LIMITS := {
 		"lookout": NEVER,
 		"ox_station": NEVER,
 		"charcoal": NEVER,
+		"ropewalk": NEVER,
 		"town_house": NEVER,
 		ARMS: NEVER,
 	},
@@ -32,10 +33,11 @@ const LIMITS := {
 		"stone_wall": "quarry",
 		"ox_station": "quarry",
 		"charcoal": NEVER, # (no charburner in the story yet: battle-axes take peat)
+		"ropewalk": NEVER, # (nor a ropemaker: boats take reed instead)
 		# (Tried out in the free game first; the user, 2026-12-27: "We use the
 		# sandbox mode as base before we continue with the campaign".)
 		"town_house": NEVER,
 	},
 }
 ## Goods only one building makes: out of play while it is held back.
-const GOODS := {"quarry": "stone", "charcoal": "coal"}
+const GOODS := {"quarry": "stone", "charcoal": "coal", "ropewalk": "rope"}

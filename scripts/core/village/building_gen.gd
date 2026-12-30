@@ -247,6 +247,8 @@ static func _drawn(key: String) -> _B:
 		"stone_tower": load("res://scripts/core/village/stone_tower_gen.gd").build(b)
 		"lookout": load("res://scripts/core/village/lookout_gen.gd").build(b)
 		"healer": load("res://scripts/core/village/healer_gen.gd").build(b)
+		"ropewalk": load("res://scripts/core/village/ropewalk_gen.gd").build(b)
+		"rope_wheel": load("res://scripts/core/village/ropewalk_gen.gd").wheel(b)
 		"town_house": load("res://scripts/core/village/town_house_gen.gd").build(b, variant)
 		"fort_ruin": _fort_ruin(b)
 		"hay": _hay(b)

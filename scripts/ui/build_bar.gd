@@ -55,7 +55,7 @@ const NEWS_BELOW := 24.0
 ## The groups, in order: who builds (Buildings.builder_of) -> title.
 const GROUPS := [[Buildings.ANYONE, "Anyone"], ["carpenter", "Carpenter"], ["mason", "Mason"],
 	["smith", "Smith"], ["charburner", "Charburner"],
-	["healer", "Healer"]]
+	["healer", "Healer"], ["ropemaker", "Ropemaker"]]
 ## B with nobody to build it selected.
 const NOBODY := "Select who should build first"
 ## The group of what a missing craft would build.
@@ -78,6 +78,7 @@ const ICONS := {
 	"forge": "tools",
 	"charcoal": "coal",
 	"healer": "herbs",
+	"ropewalk": "rope",
 }
 const HUT := [
 	"............",

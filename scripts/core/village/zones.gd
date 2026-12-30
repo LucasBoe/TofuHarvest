@@ -64,6 +64,7 @@ const COLORS := {
 	"stone_tower": Color("a8a59c"),
 	"lookout": Color("c9b27a"),
 	"healer": Color("a98bd0"),
+	"ropewalk": Color("d0b070"),
 	"palisade": Color("d8b47a"),
 	"stone_wall": Color("a8a59c"),
 	"palisade_off": Color("c8584a"),

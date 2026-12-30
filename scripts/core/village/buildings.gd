@@ -65,6 +65,8 @@ const DEFS := {
 	# The hurt rest and are treated with herbs in it (Villagers.healer_on);
 	# only where herbs grow (LandSettings.wild_finds).
 	"healer": {"name": "Healer's Hut", "mesh": "gen://healer", "roof": [], "props": []},
+	# The ropemaker's: reed becomes rope for the big boats (Villagers' ROPEMAKER).
+	"ropewalk": {"name": "Ropewalk", "mesh": "gen://ropewalk", "roof": [], "props": []},
 	"campfire": {"name": "Campfire", "mesh": "gen://campfire", "roof": [], "props": []},
 	"bridge": {"name": "Bridge", "mesh": "gen://bridge", "roof": [], "props": []},
 	# The smith's (the smith craft): tools from bog ore and wood. Also the
@@ -104,6 +106,7 @@ const PLACEABLE := {
 	"stone_tower": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"stone": 8, "wood": 6}},
 	"lookout": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 10, "reed": 2}},
 	"healer": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6, "mud": 4, "reed": 4}},
+	"ropewalk": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 8, "reed": 4}},
 	"storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6}},
 	# Mud-walled, reed-roofed: keeps food cool (the user, 2026-12-21: every map).
 	"food_storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"mud": 4, "reed": 4, "wood": 4}},
@@ -128,7 +131,7 @@ const ANYONE := "anyone"
 const BUILT_BY := {
 	"hut": ANYONE, "farm": ANYONE, "gatherers": ANYONE, "woodcamp": ANYONE, "campfire": ANYONE,
 	"quarry": "mason", "stone_tower": "mason", "stone_wall": "mason", "forge": "smith",
-	"charcoal": "charburner", "healer": "healer",
+	"charcoal": "charburner", "healer": "healer", "ropewalk": "ropemaker",
 }
 ## What a standing building can be made into, once, where it stands (the user,
 ## 2026-12-27: "building upgrades ... to increase efficiency or to specialize"):
@@ -185,6 +188,8 @@ const CRAFTS := {
 	"charburner": {"name": "Charburner", "building": "charcoal", "teach_days": 2.0},
 	# (The user, 2026-12-29: "Make it a craft like smith or mason, with apprentices".)
 	"healer": {"name": "Healer", "building": "healer", "teach_days": 3.0},
+	# (The user, 2026-12-30: "create a ropemaker", "reed -> rope -> ships".)
+	"ropemaker": {"name": "Ropemaker", "building": "ropewalk", "teach_days": 3.0},
 }
 
 
@@ -205,7 +210,7 @@ static func craft_name(craft: String) -> String:
 ## that, loose piles hold stock near the clan hall. Water stays at the hall.
 ## Tools too (ToolWear: worn ones are replaced from the nearest), and the
 ## bog ore the smith makes them from. Display order on the storage deck.
-const STORED := ["wood", "planks", "reed", "stone", "turf", "mud", "ore", "coal", "herbs", "tools", "bows", "shields", "battle_axes", "food"]
+const STORED := ["wood", "planks", "reed", "rope", "stone", "turf", "mud", "ore", "coal", "herbs", "tools", "bows", "shields", "battle_axes", "food"]
 ## Storage categories share placement rules but keep their goods separate.
 static func is_storage(id: String) -> bool:
 	return id in ["storage", "food_storage"]

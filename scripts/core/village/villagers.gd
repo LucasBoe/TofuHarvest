@@ -208,7 +208,7 @@ const FRAME_W := 20
 const PAD_TOP := 9
 ## Resources workers carry (icon names).
 const CARRIED := ["wood", "grain", "water", "planks", "food", "reed", "mud", "stone", "turf", "fish", "mushrooms",
-	"tools", "ore", "coal", "herbs", "bows", "shields", "battle_axes", "loose reed", "cut grain", "rough stone"]
+	"tools", "ore", "coal", "herbs", "rope", "bows", "shields", "battle_axes", "loose reed", "cut grain", "rough stone"]
 ## Carried goods drawn with another resource's icon (or an image path): food
 ## as a loaf (icon_food shows all of bread, fish and mushrooms), mushrooms as
 ## the one that grows in the woods. "loose reed", "cut grain": as they come
@@ -237,12 +237,13 @@ const RAW := {"reed": "loose reed", "grain": "cut grain", "stone": "rough stone"
 ## TRAINEE: a helper who took up a spearman queued at a training camp.
 ## SAWYER: saws planks at a sawmill (no such building yet).
 ## BURNER: the charburner (coal at the clamp, _burn_task).
+## ROPEMAKER: the ropemaker (rope of reed at the ropewalk, _rope_task).
 ## HEALER: the healer craft; treats the hurt lying in the healer's hut (healer_on); nobody there:
 ## out picking herbs for it, as the gatherers do.
 ## IDLER: a child, or someone too old to work: they eat, sleep and are about
 ## the fire, nothing more (Guests brings them; Worker.old: which).
 enum Job { WOODCUTTER, FARMER, SAWYER, WATER, GATHERER, FISHER, REEDCUTTER, DIGGER, HELPER, TRAINEE, CARPENTER,
-	BOATWRIGHT, MASON, SMITH, CAPTAIN, DRIVER, IDLER, BURNER, HEALER }
+	BOATWRIGHT, MASON, SMITH, CAPTAIN, DRIVER, IDLER, BURNER, HEALER, ROPEMAKER }
 ## PUT: arrived with a load, bending down to set it on the ground (handed in
 ## at the bottom), then standing up again.
 ## FELL: a helper chopping down a tree that stands where a site goes.
@@ -478,11 +479,11 @@ const STAFF := {
 	"sawmill": [Job.SAWYER, 1], "well": [Job.WATER, 1],
 	"carpenter": [Job.CARPENTER, 1], "boatyard": [Job.BOATWRIGHT, 1], "quarry": [Job.MASON, 1],
 	"forge": [Job.SMITH, 1], "charcoal": [Job.BURNER, 1], "ox_station": [Job.DRIVER, 1],
-	"healer": [Job.HEALER, 1],
+	"healer": [Job.HEALER, 1], "ropewalk": [Job.ROPEMAKER, 1],
 }
 ## Each craft's job (Buildings.CRAFTS id -> Job).
 const CRAFT_JOBS := {"carpenter": Job.CARPENTER, "boatwright": Job.BOATWRIGHT, "mason": Job.MASON,
-	"smith": Job.SMITH, "charburner": Job.BURNER, "healer": Job.HEALER}
+	"smith": Job.SMITH, "charburner": Job.BURNER, "healer": Job.HEALER, "ropemaker": Job.ROPEMAKER}
 ## Forage around a gatherers' hut at `at` (the user, 2026-12-21: shown as
 ## it is placed and on its panel, every map): mushrooms within the
 ## gatherers' middle reach (cell sizes) - FORAGE_WOODS or more: full loads;
@@ -542,6 +543,7 @@ const YIELD := {
 	Job.MASON: ["stone", "stone", 1, "camp", 6.5],
 	Job.BURNER: ["coal", "coal", CLAMP_COAL, "camp", CLAMP_ROUND], # (its own round: _burn_task)
 	Job.HEALER: ["herbs", "herbs", 1, "hall", 7.0],
+	Job.ROPEMAKER: ["rope", "rope", ROPE_MAKES, "camp", 5.0], # (its own round: _rope_task)
 }
 ## Whoever makes a good carries CARRY_LOAD of it a trip (the user,
 ## 2026-12-15): the producers gather on at the source until they hold that
@@ -775,7 +777,7 @@ const SPEC_LIGHT := Color(0.85, 0.85, 0.85)
 const NEWS_TIME := 45.0
 ## What each craft's workplace is called in the stories.
 const CRAFT_PLACES := {"carpenter": "workshop", "boatwright": "boatyard", "mason": "quarry", "smith": "forge", "charburner": "coal clamp",
-	"healer": "healer's hut"}
+	"healer": "healer's hut", "ropemaker": "ropewalk"}
 
 ## Walking speed on open ground (m/s; the ground's: VegetationMasks.walk_factor),
 ## and their walk's frames per meter of it.
@@ -916,6 +918,11 @@ var train_orders: Dictionary = {}
 var forges: Dictionary = {}
 ## Each charburner's yard as it stands (_clamp): PlacedBuilding -> CharcoalYard.
 var clamps: Dictionary = {}
+## Each ropewalk's batch (_ropewalk): PlacedBuilding -> {reed: brought in,
+## work: seconds into the rope under way (RopeWalks.STEPS; 0: none), made};
+## what shows of them.
+var ropewalks: Dictionary = {}
+var _rope_lines: RopeWalks
 ## What each bog pit digs (PlacedBuilding -> a DIGS key; unset: mud).
 var digs: Dictionary = {}
 ## What each gatherers' hut gathers (PlacedBuilding -> a FORAGES key; unset:
@@ -1184,6 +1191,8 @@ class Worker:
 	## How far up the stack was clad as this step began (they stay where they
 	## are till the stroke is through).
 	var clad := 0
+	## Ropemakers: on the ropewalk's round (_rope_task), the goods in hand in `load`.
+	var roper := false
 	## Professions: their craft (a Buildings.CRAFTS id, "" for Folk), rank
 	## (RANK_MASTER / RANK_APPRENTICE, "" for Folk) and the days of work an
 	## apprentice has learned (a master keeps the full course).
@@ -1348,6 +1357,8 @@ func build(p_gen: LandGenerator, p_village: Village, p_economy: Economy, overlay
 	train_orders.clear()
 	forges.clear()
 	clamps.clear() # (their nodes went with the children)
+	ropewalks.clear()
+	_rope_lines = null # (likewise)
 	digs.clear()
 	forages.clear()
 	_herbs_due = 0.0
@@ -1922,6 +1933,10 @@ func clear_out(b: PlacedBuilding) -> void:
 		back["wood"] = int(k.wood) + int(k.get("spare", 0))
 		back[k.item] = int(back.get(k.item, 0)) + int(k.ready)
 		benches.erase(b)
+	if ropewalks.has(b):
+		var r: Dictionary = ropewalks[b]
+		back["reed"] = int(back.get("reed", 0)) + int(r.reed) + (ROPE_REED if float(r.work) > 0.0 else 0)
+		ropewalks.erase(b)
 	for res: String in back:
 		if int(back[res]) > 0:
 			if storage and Buildings.STORED.has(res):
@@ -2453,7 +2468,7 @@ func _drop_task(w: Worker) -> void:
 		w.boat = false
 	if w.job == Job.TRAINEE and w.state == St.CRAFT:
 		w.drill_left = w.timer # (drilling goes on from there next time)
-	if (w.smith or w.burner) and (w.carry != "" or w.burner and not w.load.is_empty()):
+	if (w.smith or w.burner or w.roper) and (w.carry != "" or w.burner and not w.load.is_empty()):
 		_smith_drop(w)
 		w.carry = ""
 	if w.bow and w.carry != "":
@@ -2461,6 +2476,7 @@ func _drop_task(w: Worker) -> void:
 	w.bow = false
 	w.smith = false
 	w.burner = false
+	w.roper = false
 	w.heals = false
 	w.treats = null
 	w.yard = ""
@@ -2513,6 +2529,7 @@ func _process(delta: float) -> void:
 	_update_forges()
 	_update_clamps(delta)
 	_update_pieces()
+	_update_ropewalks(delta, cam)
 	_update_marker(cam)
 
 
@@ -2634,6 +2651,9 @@ func _think(w: Worker, delta: float) -> void:
 					return # (between two places in the yard: no work done)
 			if w.bow and w.state == St.CRAFT:
 				_bow_tick(w, delta)
+				return
+			if w.roper and w.state == St.GATHER:
+				_rope_tick(w, delta)
 				return
 			if w.boat and w.state == St.CRAFT:
 				_boat_tick(w, delta)
@@ -2866,6 +2886,9 @@ func _next_cycle(w: Worker) -> void:
 		Job.BURNER:
 			if w.workplace == null or not _burn_task(w):
 				_idle(w)
+		Job.ROPEMAKER:
+			if w.workplace == null or not _rope_task(w):
+				_idle(w)
 		Job.CARPENTER:
 			# The next unit lying at a site (the oldest site first), stood
 			# where the helper set it down; none: helping out as the helpers
@@ -3062,6 +3085,9 @@ func _arrive(w: Worker) -> void:
 		return
 	if w.burner:
 		_burn_arrive(w)
+		return
+	if w.roper:
+		_rope_arrive(w)
 		return
 	if w.heals and w.state == St.TO_WORKSHOP:
 		_treat_arrive(w)
@@ -3794,6 +3820,9 @@ func _set_down(w: Worker) -> void:
 	elif w.burner:
 		_burn_set_down(w)
 		return
+	elif w.roper:
+		_rope_set_down(w)
+		return
 	elif w.bow:
 		_bow_set_down(w)
 		return
@@ -4177,7 +4206,7 @@ func boat_shortfall(b: PlacedBuilding, n := 1, kind: StringName = BOAT_KIND) -> 
 	for i in n:
 		all.append(kind)
 	for k: StringName in all:
-		var cost: Dictionary = Boats.SPECS[k].cost
+		var cost := boat_cost(k)
 		for res: String in cost:
 			want[res] = int(want.get(res, 0)) + int(cost[res])
 	for res: String in order.get("need", []):
@@ -4190,10 +4219,22 @@ func boat_shortfall(b: PlacedBuilding, n := 1, kind: StringName = BOAT_KIND) -> 
 	return out
 
 
-## One boat's materials, a unit per entry (wood, wood, reed, reed ...).
-static func _boat_units(kind: StringName = BOAT_KIND) -> Array:
-	var out: Array = []
+## What a boat of `kind` takes on this map: where there is no rope
+## (Economy.left_out), two reed for each.
+func boat_cost(kind: StringName) -> Dictionary:
 	var cost: Dictionary = Boats.SPECS[kind].cost if Boats.SPECS.has(kind) else BOAT_COST
+	if not cost.has("rope") or economy == null or economy.in_play("rope"):
+		return cost
+	cost = cost.duplicate()
+	cost["reed"] = int(cost.get("reed", 0)) + ROPE_REED / ROPE_MAKES * int(cost.rope)
+	cost.erase("rope")
+	return cost
+
+
+## One boat's materials, a unit per entry (wood, wood, reed, reed ...).
+func _boat_units(kind: StringName = BOAT_KIND) -> Array:
+	var out: Array = []
+	var cost := boat_cost(kind)
 	for res: String in cost:
 		for i in int(cost[res]):
 			out.append(res)
@@ -5945,6 +5986,252 @@ func _burn_line(w: Worker, v: int, line: String) -> String:
 
 
 # ---------------------------------------------------------------------------
+# The ropewalk: the ropemaker makes rope of reed
+# ---------------------------------------------------------------------------
+
+## A ropemaker (the user, 2026-12-30: "create a ropemaker", "reed -> rope ->
+## ships") brings ROPE_REED reed to the ropewalk, spins it into three strands
+## walking backwards down the lane, lays them into one rope and coils it up
+## (RopeWalks.STEPS): ROPE_MAKES rope, what one big boat takes. The store holds
+## ROPE_CAP before they rest; ROPE_LEAVES reed in it stay for the roofs. (All
+## first guesses.)
+const RopeWalks := preload("res://scripts/core/village/rope_walks.gd")
+const ROPE_REED := 6
+const ROPE_MAKES := 3
+const ROPE_CAP := 9
+const ROPE_LEAVES := 6
+
+
+func _ropewalk(b: PlacedBuilding) -> Dictionary:
+	return ropewalks.get_or_add(b, {"reed": 0, "work": 0.0, "made": 0})
+
+
+## Ropewalk `b` for its panel: _ropewalk's, `progress` (0..1) and `waiting`:
+## "reed", "full" or "".
+func ropewalk_info(b: PlacedBuilding) -> Dictionary:
+	var info := _ropewalk(b).duplicate()
+	info["progress"] = float(info.work) / RopeWalks.total()
+	info["waiting"] = ""
+	if float(info.work) <= 0.0:
+		if economy.amount("rope") >= ROPE_CAP:
+			info.waiting = "full"
+		elif int(info.reed) < ROPE_REED and economy.amount("reed") < ROPE_REED - int(info.reed) + ROPE_LEAVES:
+			info.waiting = "reed"
+	return info
+
+
+## The next piece of a ropemaker's round. False: nothing to do (or another of
+## them is on the lane: it takes one).
+func _rope_task(w: Worker) -> bool:
+	for o in _workers:
+		if o != w and o.roper and o.workplace == w.workplace:
+			return false
+	var k := _ropewalk(w.workplace)
+	if float(k.work) > 0.0 or int(k.reed) >= ROPE_REED:
+		return _to_lane(w)
+	var need := ROPE_REED - int(k.reed)
+	if economy.amount("rope") >= ROPE_CAP or economy.amount("reed") < need + ROPE_LEAVES:
+		return false
+	var src: Array = storage.source("reed", w.pos, w.work, need) if storage else []
+	if src.is_empty() and storage != null:
+		# (No place holds that many: what the nearest has.)
+		src = storage.source("reed", w.pos, w.work)
+		if src.is_empty():
+			return false
+		need = 1
+	w.roper = true
+	w.idle = false
+	w.res = "reed"
+	w.load = {"reed": need}
+	w.from = src[1] if not src.is_empty() else null
+	_go(w, St.TO_SOURCE, src[0] if not src.is_empty() else _hall())
+	return true
+
+
+## Onto the lane, to where the rope under way was left.
+func _to_lane(w: Worker) -> bool:
+	var lane := RopeWalks.lane(w.workplace)
+	if lane.is_empty():
+		return false
+	w.roper = true
+	w.idle = false
+	var p: Vector3 = (lane[0] as Vector3).lerp(lane[1], RopeWalks.at(float(_ropewalk(w.workplace).work)).at)
+	_yard_way(w, Vector2(p.x, p.z))
+	return true
+
+
+## To a spot in a yard: straight when near (it lies in the footprint the paths
+## keep off, as _yard_walk's), else along the paths and in.
+func _yard_way(w: Worker, to: Vector2, state := St.TO_WORKSHOP) -> void:
+	if w.pos.distance_to(to) < YARD_STRAIGHT:
+		w.running = false
+		w.state = state
+		w.target = to
+		w.path = PackedVector2Array([to])
+		w.path_i = 0
+	else:
+		_go(w, state, to, true)
+
+
+func _rope_arrive(w: Worker) -> void:
+	if w.workplace == null:
+		_drop_task(w)
+		_next_cycle(w)
+		return
+	match w.state:
+		St.TO_SOURCE:
+			var n := int(w.load.get("reed", 0))
+			var activity := _workplace_activity(w)
+			var ok := storage.withdraw(w.from, "reed", n, false, activity) if storage and w.from != null \
+				else economy.take("reed", n, false, activity)
+			w.res = ""
+			w.from = null
+			if not ok: # (taken first by someone else)
+				w.load = {}
+				w.roper = false
+				w.state = St.WAIT
+				w.timer = 2.0
+				return
+			w.carry = "reed"
+			_go(w, St.TO_WORKSHOP, w.work)
+		St.TO_WORKSHOP when w.carry == "":
+			w.state = St.GATHER
+			w.timer = 1.0 # (runs on RopeWalks.STEPS, _rope_tick)
+			w.anim = 0.0
+			w.beat = -1
+		_:
+			_put(w, Vector2(w.workplace.node.position.x, w.workplace.node.position.z) if w.carry == "reed" else null)
+
+
+## On the lane: the batch goes on, the ropemaker where it has them.
+func _rope_tick(w: Worker, delta: float) -> void:
+	var lane := RopeWalks.lane(w.workplace)
+	if lane.is_empty():
+		_drop_task(w)
+		_next_cycle(w)
+		return
+	var k := _ropewalk(w.workplace)
+	if float(k.work) <= 0.0:
+		if int(k.reed) < ROPE_REED:
+			_drop_task(w)
+			_next_cycle(w)
+			return
+		k.reed = int(k.reed) - ROPE_REED
+	k.work = float(k.work) + delta * _work_speed(w)
+	var done := float(k.work) >= RopeWalks.total()
+	var p: Vector3 = (lane[0] as Vector3).lerp(lane[1], 1.0 if done else float(RopeWalks.at(float(k.work)).at))
+	w.pos = Vector2(p.x, p.z)
+	if not done:
+		return
+	k.work = 0.0
+	k.made = int(k.made) + ROPE_MAKES
+	w.carry = "rope"
+	w.load = {"rope": ROPE_MAKES}
+	_go(w, St.TO_DROP, _drop_point(w, "rope", w.work))
+
+
+## Walking the lane: always turned to the hooks - so backwards while a strand
+## is spun -, but for the coiling, toward the far post.
+func _rope_pose(w: Worker, delta: float, cam: Camera3D) -> void:
+	var lane := RopeWalks.lane(w.workplace)
+	if lane.is_empty():
+		w.sprite.frame = 0
+		return
+	var now := RopeWalks.at(float(_ropewalk(w.workplace).work))
+	var to: Vector3 = lane[1] if now.kind == "coil" else lane[0]
+	var from: Vector3 = lane[0] if now.kind == "coil" else lane[1]
+	# (Past the end they stand at: turned the same way right up to it.)
+	w.face = Vector2(to.x, to.z) + Vector2(to.x - from.x, to.z - from.z).normalized()
+	_face(w, w.face, cam)
+	w.anim += delta * WALK_FRAMES * float(now.pace) * (to - from).length() * _work_speed(w)
+	var f := int(w.anim) % FRAMES
+	w.sprite.frame = FRAMES - 1 - f if now.kind == "spin" else f
+
+
+func _rope_set_down(w: Worker) -> void:
+	if w.carry == "rope":
+		var n := int(w.load.get("rope", 0))
+		if storage:
+			storage.deposit("rope", n, w.pos, w.into, false, _workplace_activity(w))
+		else:
+			economy.add("rope", n, false, _workplace_activity(w))
+		delivered.emit("rope", n, w.pos)
+	elif w.workplace != null:
+		var k := _ropewalk(w.workplace)
+		k.reed = int(k.reed) + int(w.load.get("reed", 0))
+	else:
+		_smith_drop(w)
+	w.into = null
+	w.load = {}
+	w.carry = ""
+	w.roper = false
+
+
+## An apprentice while the master `m` is on the lane: at the wheel, turning it.
+## False: nothing to turn now.
+func _rope_learn(w: Worker, m: Worker) -> bool:
+	if not (m.roper and m.state == St.GATHER and m.workplace != null):
+		return false
+	var at := RopeWalks.spot(m.workplace, "turner")
+	if not at.is_finite():
+		return false
+	if w.pos.distance_to(at) > 0.2:
+		_yard_way(w, at, St.TO_SOURCE) # (as beside a master: _learn_cycle again once there)
+		return true
+	w.seated = true
+	w.idle = false
+	w.state = St.LEARN
+	w.timer = _rng.randf_range(2.5, 4.5)
+	w.face = RopeWalks.spot(m.workplace, "wheel")
+	_turn_to(w, w.face)
+	return true
+
+
+func _update_ropewalks(delta: float, cam: Camera3D) -> void:
+	if ropewalks.is_empty():
+		return
+	if _rope_lines == null:
+		_rope_lines = RopeWalks.new()
+		_rope_lines.name = "RopeWalks"
+		add_child(_rope_lines)
+	for b: PlacedBuilding in ropewalks.keys():
+		if not is_instance_valid(b.node) or not town.owns(b):
+			_rope_lines.clear(b)
+			ropewalks.erase(b)
+			continue
+		var by: Worker = null
+		for w in _workers:
+			if w.roper and w.workplace == b and w.state == St.GATHER:
+				by = w
+		_rope_lines.show_walk(b, float(ropewalks[b].work), by != null, by.sprite.global_position if by != null else Vector3.ZERO, delta, cam)
+	for b: PlacedBuilding in _rope_lines.shown():
+		if not ropewalks.has(b):
+			_rope_lines.clear(b)
+
+
+## What a ropemaker on their round is up to.
+func _rope_line(w: Worker, line: String) -> String:
+	match w.state:
+		St.TO_SOURCE:
+			return "Off to fetch reed for the ropewalk."
+		St.TO_WORKSHOP:
+			return "Carrying reed to the ropewalk." if w.carry != "" else "Going to the ropewalk."
+		St.TO_DROP:
+			return "Carrying rope to %s." % _drop_place(w) if w.into != null else "Putting the coil down by the ropewalk."
+		St.GATHER:
+			match String(RopeWalks.at(float(_ropewalk(w.workplace).work)).kind) if w.workplace != null else "":
+				"spin":
+					return "Spinning reed into a strand, walking backwards."
+				"back":
+					return "Going back for the next strand."
+				"lay":
+					return "Laying three strands into one rope."
+				"coil":
+					return "Coiling up the rope."
+	return line
+
+
+# ---------------------------------------------------------------------------
 # Bows, shields: a carpenter's workshop switched over from building
 # ---------------------------------------------------------------------------
 
@@ -7079,6 +7366,13 @@ func _animate(w: Worker, delta: float, cam: Camera3D) -> void:
 		else:
 			w.anim += delta * 3.2
 			w.sprite.frame = (int(w.anim) % 2) * 2 + 1
+	elif w.roper and w.state == St.GATHER:
+		_rope_pose(w, delta, cam)
+	elif w.job == Job.ROPEMAKER and w.state == St.LEARN and _rows > ROW_PUT:
+		# An apprentice at the wheel's handle: down with it and up again.
+		_face(w, w.face, cam)
+		w.anim += delta
+		w.sprite.frame = ROW_PUT * FRAMES + int(w.anim * PUMP_RATE * 2.0) % 2
 	elif w.job == Job.SMITH and w.yard != "" and (w.state == St.CRAFT or w.state == St.LEARN) and _work_row0 >= 0:
 		# In the forge's yard: bent over the bellows' lever and up again (the
 		# coals flare), the anvil in bouts with a breath between, the
@@ -7717,8 +8011,8 @@ func _drop_load(w: Worker) -> void:
 			_return_load(w)
 		elif w.bow:
 			_bow_drop(w)
-		elif w.smith or w.burner:
-			_smith_drop(w) # (the forge's or clamp's goods in hand: loose where they fell)
+		elif w.smith or w.burner or w.roper:
+			_smith_drop(w) # (the forge's, clamp's or ropewalk's goods in hand: loose where they fell)
 		else:
 			w.held = 0 # (a producer's load in hand: lost)
 	_drop_task(w)
@@ -10109,7 +10403,7 @@ const JOB_TITLES := {
 	Job.WATER: "Water Carrier", Job.GATHERER: "Gatherer", Job.FISHER: "Fisher",
 	Job.REEDCUTTER: "Reed Cutter", Job.DIGGER: "Digger", Job.HELPER: "Helper",
 	Job.TRAINEE: "Recruit", Job.BOATWRIGHT: "Boatwright", Job.MASON: "Mason", Job.SMITH: "Smith", Job.BURNER: "Charburner",
-	Job.HEALER: "Healer",
+	Job.HEALER: "Healer", Job.ROPEMAKER: "Ropemaker",
 	Job.CAPTAIN: "Captain", Job.DRIVER: "Ox Driver", Job.IDLER: "Child",
 }
 ## What a load of each good is called in the descriptions.
@@ -10119,7 +10413,7 @@ const LOADS := {
 	"food": "a basket of food", "mud": "a load of mud", "water": "a bucket of water",
 	"planks": "a stack of planks", "stone": "a load of stone", "turf": "a stack of peat",
 	"fish": "a string of fish", "mushrooms": "a basket of mushrooms",
-	"ore": "a lump of bog ore", "herbs": "a bunch of herbs", "coal": "a basket of coal", "tools": "a new tool", "bows": "new bows", "shields": "new shields", "battle_axes": "new battle-axes",
+	"ore": "a lump of bog ore", "herbs": "a bunch of herbs", "coal": "a basket of coal", "rope": "a coil of rope", "tools": "a new tool", "bows": "new bows", "shields": "new shields", "battle_axes": "new battle-axes",
 }
 ## Heading out to work / at work, per job (a villager keeps one variant).
 const OUT_LINES := {
@@ -10135,6 +10429,7 @@ const OUT_LINES := {
 	Job.SMITH: ["Off to the forge.", "Heading to the forge to light the coals."],
 	Job.BURNER: ["Off to the coal clamp."],
 	Job.HEALER: ["Out looking for herbs."],
+	Job.ROPEMAKER: ["Off to the ropewalk."],
 }
 const WORK_LINES := {
 	Job.WOODCUTTER: ["Felling a tree, chips flying.", "Chopping wood with steady swings."],
@@ -10148,6 +10443,7 @@ const WORK_LINES := {
 	Job.MASON: ["Breaking stone at the quarry, grit flying.", "Working a block loose with the pick."],
 	Job.SMITH: ["Hammering out a tool at the anvil, sparks flying.", "Beating red iron into shape."],
 	Job.HEALER: ["Picking herbs, root and all.", "Sniffing at a herb before it goes in the basket."],
+	Job.ROPEMAKER: ["Walking backwards all day. It's the job."],
 	Job.BURNER: ["Shovelling earth over a smoking spot.", "Watching the smoke. White is good, blue is bad."],
 }
 
@@ -10442,6 +10738,8 @@ func _craft_line(w: Worker, v: int) -> String:
 		line = _smith_idle_line(w, v)
 	elif w.job == Job.BURNER and w.idle:
 		line = "Resting: the store holds enough coal." if economy.amount("coal") >= CLAMP_CAP else "Waiting at the coal clamp for wood."
+	elif w.job == Job.ROPEMAKER and w.idle and w.workplace != null:
+		line = "Resting: the store holds enough rope." if economy.amount("rope") >= ROPE_CAP else "Waiting at the ropewalk for reed."
 	elif w.job == Job.HEALER and w.idle and w.workplace != null:
 		line = "Tying herbs into bundles by the hut."
 	elif w.state == St.WAIT:
@@ -10633,6 +10931,8 @@ func _story(w: Worker, v: int) -> String:
 		line = _smith_line(w, v, line)
 	if w.burner:
 		line = _burn_line(w, v, line)
+	if w.roper:
+		line = _rope_line(w, line)
 	if w.job == Job.TRAINEE:
 		match w.state:
 			St.TO_SOURCE:
@@ -11247,6 +11547,8 @@ func _learn_cycle(w: Worker) -> void:
 	if w.job == Job.SMITH:
 		_smith_learn(w) # (the bellows and the coals, not at the master's side)
 		return
+	if w.job == Job.ROPEMAKER and _rope_learn(w, m):
+		return
 	if m.craft_good not in ["", "task"] and m.state == St.CRAFT:
 		# At a craft's steps: up to the yard, then at a place of their own there.
 		if w.craft_good == "" and w.pos.distance_to(m.work) > LEARN_REACH:
@@ -11389,6 +11691,7 @@ func _idle(w: Worker) -> void:
 	w.idle = true
 	w.smith = false
 	w.burner = false
+	w.roper = false
 	w.heals = false
 	w.treats = null
 	w.yard = ""

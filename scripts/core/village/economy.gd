@@ -15,13 +15,14 @@ signal goods_changed
 ## Display order and starting stock. Tools wear out with work (ToolWear);
 ## the smith makes them at the forge from bog ore ("ore", dug at a bog pit).
 ## Coal comes from the charburner's clamp (Villagers' BURNER); a weapon smithy
-## needs it. Turf is peat (good_name): part of what every bog pit yields
+## needs it. Rope is made of reed at the ropewalk (Villagers' ROPEMAKER); the
+## big boats need it. Turf is peat (good_name): part of what every bog pit yields
 ## (Villagers.PEAT_EVERY); the fires burn it, the forge needs it.
 ## Bows and shields (a carpenter's workshop switched over to them,
 ## Villagers.set_bench) arm the archers and shield-bearers.
 ## (Raised after the 2026-12-15 playtest: x1.5, food x2.)
 const START := {
-	"reed": 15, "food": 50, "stone": 18, "wood": 60, "turf": 12, "mud": 12, "ore": 0, "coal": 0, "herbs": 0, "tools": 8, "bows": 0, "shields": 0, "battle_axes": 0,
+	"reed": 15, "food": 50, "stone": 18, "wood": 60, "turf": 12, "mud": 12, "ore": 0, "coal": 0, "herbs": 0, "rope": 0, "tools": 8, "bows": 0, "shields": 0, "battle_axes": 0,
 }
 
 ## Peat's key among the goods.

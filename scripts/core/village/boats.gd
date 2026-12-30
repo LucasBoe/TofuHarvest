@@ -29,7 +29,10 @@ const BOAT_GEN := "res://scripts/core/village/boat_gen.gd"
 ## units, the mesh scaled to it), speed (units/s), how fast it swings round
 ## (radians/s: the bigger, the slower - the user, 2026-12-17: "slow down
 ## boat turn speed"), and a line for its panel.
-## Costs rise with the size, mostly reed (the user, 2026-12-16).
+## Costs rise with the size, mostly reed (the user, 2026-12-16). The big boat
+## takes rope (the user, 2026-12-30: "reed -> rope -> ships"): as much reed in
+## all as before, two for each rope; the small one none, so that fishing never
+## waits for a ropemaker. (Where there is no rope at all: Villagers.boat_cost.)
 ## Two kinds (the user, 2026-12-17): small boats - a shared pool the
 ## fishers and reedcutters take out (BoatGen's fishing boat, always alike) -
 ## and big boats for transport and fighting: a captain, goods, spearmen
@@ -38,7 +41,7 @@ const SPECS := {
 	&"small": {"name": "Small boat", "model": &"fisher", "cost": {"wood": 2, "reed": 5}, "craft": 14.0, "length": 7.9,
 		"speed": 2.2, "turn": 0.6,
 		"tip": "Fishers row it out onto the open lake, reedcutters to the reed beds: far more each trip than from the bank. Moors at a fishers hut's pier, or pulled up on the bank by a reed camp."},
-	&"big": {"name": "Big boat", "model": &"cargo", "cost": {"wood": 4, "reed": 9}, "craft": 26.0, "length": 9.9,
+	&"big": {"name": "Big boat", "model": &"cargo", "cost": {"wood": 4, "reed": 3, "rope": 3}, "craft": 26.0, "length": 9.9,
 		"speed": 2.0, "turn": 0.4,
 		"tip": "A captain steers it where you send it: stock across the water, and spearmen to where they must fight. Moors at the boatyard."},
 }

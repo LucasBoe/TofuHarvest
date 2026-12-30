@@ -264,6 +264,8 @@ func _refresh() -> void:
 	var v := map.folk_at(_building)
 	var yard := built and _building.def_id == "boatyard"
 	for kind: StringName in Boats.KINDS:
+		if yard:
+			_price("boat:" + kind, v.boat_cost(kind))
 		_update_queue("boat:" + kind, yard, v.boat_shortfall(_building, 1, kind) if yard else {})
 	var camp := built and _building.def_id == "training_camp"
 	for a: Array in ARMS:
@@ -370,7 +372,7 @@ func _spec() -> Array:
 			if not seats.is_empty() and (seats.master as Array).is_empty() and not seats.get("stand_in", false):
 				out.append(["warn", "No boatwright here: the boats wait."])
 			elif not bi.crafting and String(bi.waiting) != "":
-				out.append(["status", "Waiting for %s." % bi.waiting])
+				out.append(["status", "Waiting for rope: a ropemaker makes it." if bi.waiting == "rope" else "Waiting for %s." % bi.waiting])
 	if _building.def_id == "ox_station" and map.ox_carts != null:
 		map.ox_carts.spec(out, _building)
 	if _building.def_id == "lookout" and map.watch != null:
@@ -387,6 +389,8 @@ func _spec() -> Array:
 		_forge_spec(out, seats)
 	if _building.def_id == "charcoal":
 		_clamp_spec(out, seats)
+	if _building.def_id == "ropewalk":
+		_rope_spec(out, seats)
 	if info.beds > 0:
 		out.append(["fold", "residents", "Residents", "%d / %d" % [info.residents, info.beds], info.people])
 	if construction != null and Buildings.UPGRADES.has(_building.def_id):
@@ -790,6 +794,20 @@ func _clamp_spec(out: Array, seats: Dictionary) -> void:
 				out.append(["status", "Enough coal in store: the charburner rests."])
 			"wood":
 				out.append(["status", "Waiting for wood: some is left for the fires."])
+
+
+## A ropewalk: how far its rope is, and what it waits for.
+func _rope_spec(out: Array, seats: Dictionary) -> void:
+	var ri := map.folk_at(_building).ropewalk_info(_building)
+	out.append(["row", "Makes", "Rope", "rope", "{reed}%d reed twisted into\n{rope}%d rope, for a big boat" % [Villagers.ROPE_REED, Villagers.ROPE_MAKES]])
+	if float(ri.work) > 0.0:
+		out.append(["row", "In the making", "%d%%" % (roundi(float(ri.progress) * 20.0) * 5), ""])
+	elif not (seats.get("master", []) as Array).is_empty():
+		match String(ri.waiting):
+			"full":
+				out.append(["status", "Enough rope in store: the ropemaker rests."])
+			"reed":
+				out.append(["status", "Waiting for reed: some is left for the roofs."])
 
 
 ## "Ox Driver" -> "Ox drivers": a crew's name as a row's label.
@@ -1369,6 +1387,17 @@ func _queue_row(icon: Texture2D, title: String, cost: Dictionary, tip: String, s
 	_queues.add_child(row)
 	row.visible = false
 	return {"row": row, "queue": q, "name": title_l, "costs": labels, "cost": cost, "tip": tip}
+
+
+## A queue row's cost as this map has it (Villagers.boat_cost): goods out of
+## play go off the row.
+func _price(key: String, cost: Dictionary) -> void:
+	var q: Dictionary = _qrows[key]
+	q.cost = cost
+	for r: String in q.costs:
+		var l: Label = q.costs[r]
+		(l.get_parent() as Control).visible = cost.has(r)
+		l.text = str(cost.get(r, 0))
 
 
 ## Shows a queue row (`shown`); its card adds one only while the stock can
