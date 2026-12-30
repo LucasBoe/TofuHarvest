@@ -19,6 +19,10 @@ uniform vec3 turf : source_color = vec3(0.36, 0.40, 0.20);
 uniform vec3 stone : source_color = vec3(0.52, 0.51, 0.47);
 // Dressed stone (mat 22: the stone tower): pale, big blocks, bed joints.
 uniform vec3 ashlar : source_color = vec3(0.6, 0.58, 0.53);
+// Living rock freshly cut, and what is squared out of it (mat 23, the quarry);
+// the dust on the ground there (24). The goods' own palette (icon_stone).
+uniform vec3 rock : source_color = vec3(0.40, 0.405, 0.375);
+uniform vec3 dust : source_color = vec3(0.375, 0.355, 0.30);
 uniform vec3 timber : source_color = vec3(0.32, 0.23, 0.16);
 uniform vec3 dark : source_color = vec3(0.10, 0.08, 0.07);
 uniform vec3 glass : source_color = vec3(0.14, 0.12, 0.10);
@@ -211,6 +215,25 @@ void fragment() {
 		col = ashlar * (0.9 + h21(vec2(floor(x / bw), row)) * 0.14);
 		if (mod(U.y, 0.3) < PIXEL) col *= 0.7;
 		else if (mod(x, bw) < PIXEL) col *= 0.86;
+	} else if (mat == 23) {
+		// Cut rock, calm planes: the tops pale, the faces darker (the steps
+		// show by that alone), a few flakes. Big faces have the row of wedge
+		// holes the blocks were split off by, small blocks a dark lower edge.
+		vec2 flake = floor((T + vec2(floor(T.y / 3.0) * 4.0, 0.0)) / vec2(9.0, 3.0));
+		if (up_y > 0.6) {
+			col = rock * (h21(flake) < 0.2 ? 1.2 : 1.3);
+		} else {
+			col = rock * (h21(flake) < 0.25 ? 0.72 : 0.82);
+			if (S.x > 0.6 && S.y - U.y < 0.2 && mod(U.x, 0.36) < PIXEL) col *= 0.62;
+			if (S.x < 0.6 && U.y < PIXEL) col *= 0.62;
+		}
+	} else if (mat == 24) {
+		// Stone dust, thinning out in tufts toward its rim, chips in it.
+		vec2 r = (U / S - vec2(0.5) - vec2(scale) / S) * 2.0;
+		float gone = h21(T + 5.0) * 0.6 + h21(floor(T / 3.0)) * 0.4;
+		if (length(r) > 0.62 + gone * 0.42) discard;
+		col = dust * (0.9 + h21(floor(T / vec2(4.0, 2.0))) * 0.16);
+		if (h21(T + 21.0) > 0.955) col = rock;
 	} else if (mat == 7) {
 		// Rough timber: grain along the length.
 		col = timber * (0.84 + h21(vec2(T.x, floor(U.y / 0.25))) * 0.26);
@@ -281,8 +304,9 @@ void fragment() {
 		}
 	}
 	// Contact darkening at the foot of walls and posts (near model y = 0).
-	float foot = smoothstep(0.0, 0.22, model_y);
-	if (mat != 18) {
+	// (Not down in the quarry's pit: its rock lies open to the sky.)
+	float foot = mat == 23 && model_y < 0.0 ? 1.0 : smoothstep(0.0, 0.22, model_y);
+	if (mat != 18 && mat != 24) {
 		col *= mix(foot_shade, 1.0, foot);
 	}
 	ALBEDO = col * COLOR.rgb;

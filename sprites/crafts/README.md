@@ -21,3 +21,7 @@ the top edge.
 | grain_sack.png | 1 | the finished grain, carried and stored |
 | fish_board.png | 2 | whole, gutted |
 | fish_rack.png | 3 | one, two, three hung up |
+| stone_rough.png | 1 | stone carried from the quarry's face to the banker |
+| stone_banker.png | 4 | on the banker: rough, two sides squared, all but done, the block (as icon_stone.png) |
+| shield_stages.png | 6 | the shield on the bench, 12x12 each (the finished one: ../icons/icon_shields.png) |
+| billet_long.png | 3 | the charburner's long billet, in hand: held, raised, leaned; each must stay 9x13 |

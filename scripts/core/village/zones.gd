@@ -475,6 +475,8 @@ func _terrain_tags(c: Cell) -> Array:
 		tags.append("shore")
 		if BogIron.on_shore(gen, c):
 			tags.append("iron shore")
+	if c.stone_at != Vector3.INF:
+		tags.append("bare rock")
 	return tags
 
 
@@ -524,6 +526,11 @@ func options_at(id: int, at: Vector3) -> Array:
 			o.far = not BuildRange.allows(self, o.id, spot)
 			o.ok = not o.far
 			o.reason = BuildRange.reason(o.id) if o.far else ""
+		# A quarry: only on the peg where the rock comes up.
+		if o.id == "quarry" and (o.ok or o.get("needs_people", false)) and not on_rock(id, spot):
+			o.ok = false
+			o.needs_people = false
+			o.reason = "Needs " + Buildings.NEED_NAMES["bare rock"]
 		if (o.ok or o.get("needs_people", false)) and o.id != "" and not is_palisade(o.id) \
 				and village.fit_near(id, o.id, at) == Vector3.INF:
 			o.ok = false
@@ -531,6 +538,14 @@ func options_at(id: int, at: Vector3) -> Array:
 			o.full = true # (shown greyed, with why: not hidden)
 			o.reason = "Does not fit on this spot"
 	return out
+
+
+## Whether the peg at `p` in cell `id` is the one by its bare rock
+## (Cell.stone_at; ROCK_NEAR: a building may shift a little off its slot).
+const ROCK_NEAR := 2.2
+func on_rock(id: int, p: Vector2) -> bool:
+	var r := gen.cells[id].stone_at
+	return r != Vector3.INF and Vector2(r.x, r.y).distance_to(p) < ROCK_NEAR
 
 
 ## Whether `at` (Vector3(x, z, yaw)) is one of the story's own pegs.
@@ -597,6 +612,8 @@ func _story_options(id: int, at: Vector3) -> Array:
 ## Each order puts one construction site right away: exactly on `at` (the
 ## spot peg it was ordered on), else in the next free slot.
 func plan(id: int, building: String, at := Vector3.INF) -> void:
+	if building == "quarry" and at == Vector3.INF:
+		at = gen.cells[id].stone_at
 	if village != null and (building == "farm" or (at != Vector3.INF and extra_at(at) == "" and Village.shifts(building))):
 		# (Bigger than the slots: about where the slot is, Village.fit_near.)
 		if at == Vector3.INF:

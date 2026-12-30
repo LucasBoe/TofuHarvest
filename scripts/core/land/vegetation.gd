@@ -49,14 +49,22 @@ const HIGHLAND_ROCKS := preload("res://scripts/core/land/highland_rocks.gd")
 const MUSHROOM := "sprite://mushroom"
 const MUSHROOM_TEXTURE := "res://sprites/mushroom.png"
 const MUSHROOM_REGROW := 240.0
-## Herbs (LandSettings.wild_finds), likewise; loose stones are the small
-## rocks, and those don't come back.
+## Herbs (LandSettings.wild_finds), likewise. (Loose stones don't come back.)
 ## Several kinds, each full and sparse (sprites/herbs/<kind>_1.png, _2.png): a
 ## patch is all of one kind.
 const HERB := "sprite://herb/"
 const HERB_TEXTURE := "res://sprites/herbs/%s.png"
 const HERB_KINDS: Array[String] = ["sage", "yarrow", "tansy", "mint"]
 const HERB_REGROW := 300.0
+## Loose stones to gather (LandSettings.wild_finds): there the small rocks lie
+## as fieldstones about as big as a stone good and in its colours, shaped like
+## the bog's boulders (HIGHLAND_ROCKS.mesh), a little sunk in (m), the grass
+## low round them (STONE_BARE, m: Grass.stones).
+const STONE := "gen://loose_stone/"
+const STONE_SHADER := preload("res://shaders/loose_stone.gdshader")
+const STONE_KINDS := 3
+const STONE_SUNK := 0.08
+const STONE_BARE := 0.8
 
 ## Model scale relative to cell_size / 6 (models are authored ~1 unit per tile).
 const SCALE_TREE_LARGE := 0.6
@@ -75,6 +83,8 @@ var blocked_cells: Dictionary = {}
 var clear_spots: Array = []
 ## Ground kept open to the eye (Village.open_spots).
 var open_spots: Array[Vector4] = []
+## Where the loose stones lay when the map was built (STONE).
+var stones := PackedVector2Array()
 ## Animates the props construction clears (set by Land).
 var fader: InstanceFader
 ## Where felled trees go on (set by Land).
@@ -168,6 +178,7 @@ func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
 	# heavy trees are chunked for LOD.
 	var chunks: Dictionary = {}
 	var cheap: Dictionary = {}
+	stones.clear()
 	var fir_d := INF
 	var fir := []
 	for row: Dictionary in _rows:
@@ -187,6 +198,9 @@ func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
 					elif TREES_LARGE.has(path) and d < 1.0:
 						var key0 := Vector2i(floori(sxf.origin.x / CHUNK), floori(sxf.origin.z / CHUNK))
 						chunks.get_or_add(key0, {}).get_or_add(path, []).append(sxf)
+				continue
+			if s.wild_finds and ROCKS_SMALL.has(path):
+				_lay_stones(cheap, xforms)
 				continue
 			if not (TREES_LARGE.has(path) or TREES_SLIM.has(path)):
 				cheap.get_or_add(path, []).append_array(xforms)
@@ -245,10 +259,15 @@ func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
 			he.name = "Herbs_" + path.trim_prefix(HERB)
 			add_child(he)
 			continue
+		if path.begins_with(STONE):
+			var lie := _mmi(HIGHLAND_ROCKS.mesh(int(path.trim_prefix(STONE))), cheap[path], [])
+			lie.multimesh.set_meta("kind", "stone")
+			lie.material_override = _stone_material()
+			lie.name = "Stones_" + path.trim_prefix(STONE)
+			add_child(lie)
+			continue
 		var mmi := _mmi(model_mesh(path), cheap[path], [])
 		mmi.name = path.get_file().get_basename()
-		if s.wild_finds and ROCKS_SMALL.has(path):
-			mmi.multimesh.set_meta("kind", "stone")
 		add_child(mmi)
 	for key: Vector2i in chunks:
 		_build_chunk(key, chunks[key])
@@ -678,6 +697,7 @@ static func _mmi(mesh: Mesh, xforms: Array, colors: Array, customs: Array = []) 
 
 
 static var _lo_mat: ShaderMaterial
+static var _loose_mat: ShaderMaterial
 
 
 static func _lo_material() -> ShaderMaterial:
@@ -1323,6 +1343,36 @@ static func mushroom_mesh() -> Mesh:
 ## `which`: a kind and its size, "sage_1".
 static func herb_mesh(which: String) -> Mesh:
 	return _sprite_mesh(HERB + which, HERB_TEXTURE % which)
+
+
+## Loose stones where the small rocks `xforms` would lie: at half of the
+## places, up to three together (those off dry ground are left out), so there
+## are about as many, but in groups.
+func _lay_stones(out: Dictionary, xforms: Array) -> void:
+	for xf: Transform3D in xforms:
+		var h := _keep_hash(xf.origin)
+		if h > 0.5:
+			continue
+		for i in 3:
+			var p := Vector2(xf.origin.x, xf.origin.z)
+			if i > 0:
+				p += Vector2.from_angle(h * 26.0 + i * 2.3) * (0.7 + 0.12 * i)
+				if _gen.is_water(p) or _gen.on_deck(p) or _gen.surface_at(p) < _gen.settings.water_level + 0.05:
+					continue
+			var k := lerpf(0.82, 1.0, _keep_hash(Vector3(p.x, 0.0, p.y)))
+			var lies := Basis(Vector3.UP, h * 50.0 + i * 1.9).scaled_local(Vector3(k, k * 1.15, k))
+			out.get_or_add(STONE + str((int(h * 600.0) + i) % STONE_KINDS), []).append(
+				Transform3D(lies, Vector3(p.x, _gen.surface_at(p) - STONE_SUNK, p.y)))
+			stones.append(p)
+
+
+static func _stone_material() -> ShaderMaterial:
+	if _loose_mat == null:
+		_loose_mat = ShaderMaterial.new()
+		_loose_mat.shader = STONE_SHADER
+		_loose_mat.set_shader_parameter("fbm_tex", FbmTexture.texture())
+		_loose_mat.set_shader_parameter("sunk", STONE_SUNK)
+	return _loose_mat
 
 
 static func _sprite_mesh(key: String, texture: String) -> Mesh:

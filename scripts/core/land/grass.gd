@@ -39,6 +39,11 @@ var _avoid: Array = [] # grown building footprints
 var _thinned := {}
 ## Animates the grass the builders trample (set by Land).
 var fader: InstanceFader
+## Loose stones (Vegetation.stones, set by Land): no grass this close round
+## them (Vegetation.STONE_BARE), or it hides them. By BARE_STEP squares.
+var stones := PackedVector2Array()
+const BARE_STEP := 0.3
+var _bare := {}
 var _side := 0
 var _origin := Vector2.ZERO
 var _density := FastNoiseLite.new()
@@ -76,6 +81,13 @@ func build(gen: LandGenerator, overlay: VegetationMasks, village: Village) -> vo
 		var grown := Geometry2D.offset_polygon(fp, 0.15)
 		if not grown.is_empty():
 			_avoid.append(grown[0])
+	_bare.clear()
+	var wide := Vegetation.STONE_BARE
+	for q in stones:
+		for x in range(floori((q.x - wide) / BARE_STEP), floori((q.x + wide) / BARE_STEP) + 1):
+			for z in range(floori((q.y - wide) / BARE_STEP), floori((q.y + wide) / BARE_STEP) + 1):
+				if ((Vector2(x, z) + Vector2(0.5, 0.5)) * BARE_STEP).distance_to(q) < wide:
+					_bare[Vector2i(x, z)] = true
 	var r := gen.terrain_radius() * 0.95
 	_origin = Vector2(-r, -r)
 	_side = int(ceil(r * 2.0 / STEP))
@@ -262,6 +274,8 @@ func _scatter_row(zi: int) -> void:
 	var ledges := gen.cliff_tops
 	var lake := s.map_type == LandSettings.MapType.LAKE_TOWN
 	var town := _village.cells
+	var bare_at := _bare
+	var stony := not bare_at.is_empty()
 	var spots: Array = []
 	for cs: Array in _village.clear_spots:
 		# (Typed first: Godot 4.5 can crash when worker threads run sums or
@@ -384,6 +398,8 @@ func _scatter_row(zi: int) -> void:
 				var tall := rng.randf_range(0.95, 1.5) * lerpf(0.8, 1.15, bed)
 				out.append([WILD, Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(tall * 0.8, tall, tall * 0.8)),
 					Vector3(q.x, gen.surface_at(q) - 0.03, q.y))])
+		if stony and bare_at.has(Vector2i(floori(p.x / BARE_STEP), floori(p.y / BARE_STEP))):
+			continue
 		out.append([t, Transform3D(basis, Vector3(p.x, y - 0.03, p.y))])
 	_rows[zi] = out
 

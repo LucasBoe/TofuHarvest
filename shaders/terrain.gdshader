@@ -2,9 +2,8 @@ shader_type spatial;
 render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 #include "res://shaders/terrain_color.gdshaderinc"
 
-// Round holes cut into the ground (dig pits, Village.holes): x, z and
-// radius in world units (radius 0 = unused); the pit's own walls show below.
-uniform vec3 holes[12];
+// (Dig pits: their own walls show below the holes.)
+#include "res://shaders/holes.gdshaderinc"
 // Diffuse light scattered into the exposed, rain-worn faces on overcast days.
 uniform float cliff_daylight = 1.0;
 uniform vec3 cliff_sun_dir = vec3(-0.7, 0.6, 0.3);
@@ -95,13 +94,8 @@ float fight_glow(vec2 xz) {
 }
 
 void fragment() {
-	for (int i = 0; i < 12; i++) {
-		if (holes[i].z <= 0.0) {
-			break; // (they fill up from the first)
-		}
-		if (distance(world_pos.xz, holes[i].xy) < holes[i].z) {
-			discard;
-		}
+	if (in_hole(world_pos.xz)) {
+		discard;
 	}
 	ROUGHNESS = 0.92;
 	SPECULAR = 0.25;

@@ -75,10 +75,15 @@ var kept := false
 ## Lumps of bog ore in its ground, now and at first (BogIron).
 var iron := 0
 var iron_full := 0
+## Where the rock comes up in it and a quarry can be dug: Vector3(x, z, yaw)
+## (stone_ground.gd; INF: nowhere).
+var stone_at := Vector3.INF
 
 
 func terrain_name() -> String:
 	var ground: String = TERRAIN_NAMES.get(terrain, "?")
 	if BogIron.seen(self):
 		ground = "Red " + ground if BogIron.WET.has(terrain) else ground + ", Red Water"
+	if stone_at != Vector3.INF:
+		ground += ", Bare Rock"
 	return ground + ", Huge Rock" if rock else ground

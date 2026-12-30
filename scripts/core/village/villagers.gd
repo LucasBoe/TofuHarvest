@@ -208,15 +208,17 @@ const FRAME_W := 20
 const PAD_TOP := 9
 ## Resources workers carry (icon names).
 const CARRIED := ["wood", "grain", "water", "planks", "food", "reed", "mud", "stone", "turf", "fish", "mushrooms",
-	"tools", "ore", "coal", "herbs", "bows", "shields", "battle_axes", "loose reed", "cut grain"]
+	"tools", "ore", "coal", "herbs", "bows", "shields", "battle_axes", "loose reed", "cut grain", "rough stone"]
 ## Carried goods drawn with another resource's icon (or an image path): food
 ## as a loaf (icon_food shows all of bread, fish and mushrooms), mushrooms as
 ## the one that grows in the woods. "loose reed", "cut grain": as they come
-## from the bank and the field, not yet worked on in the yard (RAW).
+## from the bank and the field, not yet worked on in the yard (RAW);
+## "rough stone": as it comes off the quarry's face.
 const CARRY_ICON := {"reed": "grain", "food": "bread", "mushrooms": Vegetation.MUSHROOM_TEXTURE,
 	"grain": "res://sprites/crafts/grain_sack.png", "loose reed": "res://sprites/crafts/reed_loose.png",
-	"cut grain": "res://sprites/crafts/grain_cut.png"}
-const RAW := {"reed": "loose reed", "grain": "cut grain"}
+	"cut grain": "res://sprites/crafts/grain_cut.png",
+	"rough stone": "res://sprites/crafts/stone_rough.png"}
+const RAW := {"reed": "loose reed", "grain": "cut grain", "stone": "rough stone"}
 
 ## HELPER: a free villager (a bed but no job). Helpers first fell the
 ## trees standing where a site goes (FELL), then fetch its building material
@@ -451,7 +453,7 @@ const BIT_CHIPS := Color(0.86, 0.72, 0.48)
 const BIT_DIRT := Color(0.36, 0.26, 0.16)
 const BIT_REED := Color(0.7, 0.72, 0.36)
 const BIT_SPLASH := Color(0.82, 0.9, 0.96)
-const BIT_STONE := Color(0.66, 0.65, 0.61)
+const BIT_STONE := Color("bebab2") # (icon_stone's)
 ## Bog ore off a digger's spade (rust-red), peat off a digger's or a smith's.
 const BIT_ORE := Color(0.62, 0.32, 0.16)
 const BIT_PEAT := Color(0.16, 0.14, 0.13)
@@ -3366,27 +3368,28 @@ func _task_of(w: Worker, cam: Basis) -> Array:
 		else:
 			kind = "axe"
 			hit = _trunk_at(who.prop, kind, cam)
-	elif who.state == St.GATHER and who.job == Job.DIGGER and b != null and is_instance_valid(b.node) and (b.node as MeshInstance3D).mesh.has_meta("pit"):
-		# (Down in the pit, on its floor.)
+	elif who.state == St.GATHER and who.job in [Job.DIGGER, Job.MASON] and b != null and is_instance_valid(b.node) and (b.node as MeshInstance3D).mesh.has_meta("pit"):
+		# (Down in the pit: on its floor, the mason at the bed of stone there.)
 		var pit: Dictionary = (b.node as MeshInstance3D).mesh.get_meta("pit")
 		var xf := b.node.global_transform
 		if others.any(func(o: Worker) -> bool: return o.craft_kind == "spade" and o.craft_spot.get("side", 0.0) == side):
 			side = -side
 		hit = xf * (pit.floor as Vector3)
-		var spot := CraftSteps.at_work(hit, "spade", side, hit.y, func(_at: Vector3) -> float: return 0.0, cam, -1.5)
+		var spot := {}
+		if who.job == Job.MASON:
+			var bed := _yard_at(b, "cut0")
+			var end := _yard_at(b, "cut1")
+			if end.distance_to(w.sprite.position) < bed.distance_to(w.sprite.position):
+				bed = end
+			spot = CraftSteps.at_work(bed, "pickaxe", side, hit.y, func(_at: Vector3) -> float: return 0.0, cam, 0.0)
+		else:
+			spot = CraftSteps.at_work(hit, "spade", side, hit.y, func(_at: Vector3) -> float: return 0.0, cam, -1.5)
 		var via: Array[Vector3] = []
 		for q: Vector3 in pit.via:
 			via.append(xf * q)
 		spot["via"] = via
 		spot["bank"] = xf * (pit.bank as Vector3)
 		return ["pit", spot]
-	elif who.state == St.GATHER and who.job == Job.MASON and b != null:
-		kind = "pickaxe"
-		hit = _yard_at(b, "cut0")
-		var other := _yard_at(b, "cut1")
-		if other.is_finite() and other.distance_to(w.sprite.position) < hit.distance_to(w.sprite.position):
-			hit = other
-		bite = 0.0
 	elif who.state == St.CRAFT and who.job == Job.SMITH and who.yard == "pickaxe":
 		var left := float(_forge_good(b).work) - float(_forge(b).work)
 		kind = "dip" if left <= CraftSteps.QUENCH else "pickaxe"

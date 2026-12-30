@@ -61,7 +61,7 @@ const ROUNDS := {
 ## res://sprites/crafts/<round>_<place>.png, a strip of so many stages side by
 ## side (README.md there). LYING names a stage by its number.
 const STRIP := "res://sprites/crafts/%s.png"
-const STAGES := {"wood_block": 4, "fish_board": 2, "fish_rack": 3, "reed_heap": 4, "reed_stand": 3, "grain_floor": 4}
+const STAGES := {"wood_block": 4, "fish_board": 2, "fish_rack": 3, "reed_heap": 4, "reed_stand": 3, "grain_floor": 4, "stone_banker": 4}
 const BUNDLE := "res://sprites/herbs/bundle_%s.png"
 ## Pixels from one hung up bundle to the next.
 const BUNDLE_STEP := 5
@@ -75,9 +75,7 @@ const LYING := {
 	# (Each bundle a kind of Vegetation.HERB_KINDS, head down.)
 	"herbs": {"beam": [[0.0, []], [0.3, [BUNDLE % "sage"]], [0.62, [BUNDLE % "sage", BUNDLE % "tansy"]],
 		[0.95, [BUNDLE % "sage", BUNDLE % "tansy", BUNDLE % "yarrow"]]]},
-	"stone": {"banker": [
-		[0.0, ["..caa.c..", ".caaaaaa.", "caaaaaaac", "aaaaaaaaa", ".aaaaaaa."]], [0.35, ["..caaaccc", ".caaaaaac", "caaaaaaac", "aaaaaaaac", ".aaaaaaac"]],
-		[0.65, [".cccccccc", ".caaaaaac", "caaaaaaac", ".aaaaaaac", ".aaaaaaac"]], [0.88, ["cccccccc", "caaaaaac", "caaaaaac", "caaaaaac", "caaaaaac"]]]},
+	"stone": {"banker": [[0.0, 0], [0.35, 1], [0.65, 2], [0.88, 3]]},
 	# (The iron on the anvil, by the share of the tool done: hot, drawn out, bent
 	# to shape.)
 	"iron": {"anvil": [[0.0, ["YYYYY", "RYYYR"]], [0.3, ["YYYYYYY", "RRYYYRR"]], [0.6, ["RYYYYYYYR"]], [0.8, ["RYYR.....", "RYYYYYYYR"]], [2.0, []]],
@@ -114,7 +112,7 @@ const LAST := {"shields": 0.92}
 const PAINT := {"o": Color("d98a4a"), "l": Color("96582e"), "b": Color("422418"), "d": Color("422418"), "g": Color("5c5e6e"), "s": Color("ded6c4"),
 	"f": Color(0.64, 0.74, 0.82), "w": Color(0.78, 0.77, 0.7), "r": Color(0.7, 0.72, 0.36), "t": Color(0.8, 0.7, 0.46),
 	"y": Color("d9a066"), "n": Color("d9a066"), "m": Color(0.36, 0.26, 0.16), "k": Color(0.16, 0.14, 0.13), "e": Color(0.62, 0.32, 0.16),
-	"a": Color(0.5, 0.5, 0.5), "c": Color(0.66, 0.65, 0.61), "R": Color(1.0, 0.45, 0.12), "Y": Color(1.0, 0.8, 0.35)}
+	"R": Color(1.0, 0.45, 0.12), "Y": Color(1.0, 0.8, 0.35)}
 
 static var _pieces := {}
 static var _images := {}
