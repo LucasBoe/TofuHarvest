@@ -37,6 +37,8 @@ const TUCKED := 0.42
 ## How high it is carried, and lies.
 const HELD := 0.45
 const REST_Y := RADIUS * 0.8
+## The boughs still on its trunk while it is made: how far along, which way out.
+const BOUGHS := [[1.5, 0.5], [0.4, -0.7], [-0.7, 0.6], [-1.7, -0.4]]
 ## Lifting it takes so long (a man bends, takes hold, heaves), setting it down.
 const LIFT := 1.1
 const SET := 0.65
@@ -103,8 +105,8 @@ var map: Land
 var outlaws: Outlaws
 var all: Array[Ram] = []
 var chips: RamChips
-var _mesh: Mesh
-var _bars: Mesh
+static var _mesh: Mesh
+static var _bars: Mesh
 
 
 class Ram:
@@ -1187,8 +1189,40 @@ func _undress(m: Object) -> void:
 		m.sprite.texture = (m.sprite.get_meta("sheet") as Array)[0]
 
 
+## A ram being made (CraftSteps), `share` of the work done: the felled trunk
+## with its boughs, those cut off one after the other, then the bars set. At
+## the end it is the very ram.
+static func in_making() -> Node3D:
+	var n := _build()
+	var k := 0
+	for s: Array in BOUGHS:
+		var bough := MeshInstance3D.new()
+		var c := CylinderMesh.new()
+		c.top_radius = 0.035
+		c.bottom_radius = 0.075
+		c.height = 0.95
+		c.radial_segments = 5
+		bough.name = "Bough%d" % k
+		bough.mesh = c
+		bough.material_override = _plain(Color("5e4128"))
+		var out := Vector3(sin(float(s[1])), cos(float(s[1])), 0.0)
+		var along := (out + Vector3(0, 0, -0.55)).normalized()
+		bough.basis = Basis(Quaternion(Vector3.UP, along))
+		bough.position = out * RADIUS * 0.8 + Vector3(0, 0, s[0]) + along * 0.45
+		n.add_child(bough)
+		k += 1
+	return n
+
+
+static func show_making(n: Node3D, share: float) -> void:
+	for k in BOUGHS.size():
+		(n.get_node("Bough%d" % k) as Node3D).visible = share < 0.45 * (k + 1) / BOUGHS.size()
+	for k in ALONG.size():
+		(n.get_node("Bar%d" % k) as Node3D).visible = share >= 0.8 + 0.2 * (k + 0.5) / ALONG.size()
+
+
 ## The trunk along +Z, blunt at the front; three crossbars to carry it by.
-func _build() -> Node3D:
+static func _build() -> Node3D:
 	if _mesh == null:
 		var c := CylinderMesh.new()
 		c.top_radius = RADIUS * 1.12
@@ -1230,6 +1264,7 @@ func _build() -> Node3D:
 		n.add_child(core)
 	for z in ALONG:
 		var bar := MeshInstance3D.new()
+		bar.name = "Bar%d" % ALONG.find(z)
 		bar.mesh = _bars
 		bar.material_override = _plain(Color("8a5e36"))
 		bar.position = Vector3(0.0, -RADIUS * 0.75, z)

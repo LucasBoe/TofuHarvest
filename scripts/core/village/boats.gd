@@ -232,7 +232,9 @@ func setup(p_gen: LandGenerator) -> void:
 # ---------------------------------------------------------------------------
 
 ## A new boat of `kind`, built at `yard`: moored on the water beside it.
-func launch(yard: PlacedBuilding, kind: StringName) -> Boat:
+## `from` (Vector2.INF: none): where it floats off the stocks, heading `dir` -
+## it rows to its berth from there, if there is a way.
+func launch(yard: PlacedBuilding, kind: StringName, from := Vector2.INF, dir := Vector2.ZERO) -> Boat:
 	kind = kind_of(kind)
 	var b := Boat.new()
 	b.kind = kind
@@ -253,8 +255,19 @@ func launch(yard: PlacedBuilding, kind: StringName) -> Boat:
 	_place(b, 0.0)
 	# A small boat goes on to the nearest fishers hut with room at its pier;
 	# none: it waits at the yard.
+	if from.is_finite():
+		b.pos = from
+		b.dir = dir
+		b.lying_in = {}
+		_place(b, 0.0)
 	if kind == &"small":
 		_place_small(b)
+	if from.is_finite() and not b.sailing and not sail(b, b.berth):
+		b.pos = b.berth
+		b.dir = b.home_dir
+		if b.slip:
+			b.lying_in = _slip(yard)
+		_place(b, 0.0)
 	return b
 
 
@@ -2113,9 +2126,14 @@ func _look_args() -> void:
 func _scale(b: Boat) -> float:
 	var m := b.node.mesh
 	if m and m.has_meta("crew"):
-		return gen.settings.cell_size / 6.0 * Village.SCALE * size_scale
+		return model_scale()
 	var l := m.get_aabb().size.z if m else 1.0
 	return float(SPECS[b.kind].length) / maxf(l, 0.01)
+
+
+## BoatGen's model units on the water.
+func model_scale() -> float:
+	return gen.settings.cell_size / 6.0 * Village.SCALE * size_scale
 
 
 ## The hull for `kind`: BoatGen's once it exists (a parallel session

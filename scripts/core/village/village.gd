@@ -233,6 +233,8 @@ const AREMOL := [
 	[],
 ]
 const AREMOL_RIM := ["fishers", "boatyard"]
+## The boats' size against the buildings' (Boats.size_scale).
+const HULL_SIZE := 0.7
 ## Open water past a hut's pier (world units): its boats lie out there.
 const PIER_WATER := 5.0
 ## How much of a hut's shed stands on the deck (the rest and the pier out
@@ -1733,6 +1735,8 @@ func _place_rim_buildings(sc: float, placed: Array) -> Dictionary:
 				_last_node.set_surface_override_material(Buildings.ROOF_SURFACE[def.mesh], roof)
 			_add_attached(path, _last_node, b == "fishers")
 			_solid.append(shape)
+			if b == "boatyard":
+				_hull_on_stocks(_last_node, bsc / sc)
 			hamlet_buildings.append(PlacedBuilding.new(b, id, _last_node, _last_node.mesh.get_aabb(), shape))
 			spot["w"] = fp.x + 0.6
 			if b == "fishers":
@@ -1746,6 +1750,25 @@ func _place_rim_buildings(sc: float, placed: Array) -> Dictionary:
 			if b == "fishers":
 				town_piers.append({"hut": hamlet_buildings.back(), "spot": spot, "y": float(deck.y)})
 	return out
+
+
+## A boat half built on a neighbour's yard: nobody of the player's works
+## there (CraftSteps shows the hulls of those who do). `size`: the yard's
+## model against the other buildings'.
+func _hull_on_stocks(yard: MeshInstance3D, size: float) -> void:
+	if not yard.mesh.has_meta("stocks"):
+		return
+	var stocks: Dictionary = yard.mesh.get_meta("stocks")
+	var full := BoatGen.build(&"fisher", 0)
+	var k := HULL_SIZE / size
+	var out := ((stocks.mouth as Vector3) - (stocks.inner as Vector3)).normalized()
+	var mi := MeshInstance3D.new()
+	mi.name = "Hull"
+	mi.mesh = BoatGen.build_stage(&"fisher", 5)
+	mi.transform = Transform3D(Basis(Vector3.UP, atan2(out.x, out.z)).scaled(Vector3.ONE * k),
+		(stocks.inner as Vector3) + Vector3(out.x, 0, out.z) * float(full.get_meta("length")) * 0.5 * k
+		+ Vector3.UP * float(full.get_meta("draft")) * k)
+	yard.add_child(mi)
 
 
 # ---------------------------------------------------------------------------
@@ -3521,6 +3544,51 @@ func _place_pool(area: PackedVector2Array, id: String, path: String, node: MeshI
 			own.append([get_child(get_child_count() - 1), rect])
 			node.set_meta("deco", own)
 			break
+
+
+## The work place `key` (BuildingGen.item "yard_...") by building `b`: near
+## `by` on dry, even ground clear of everything placed, with room to stand
+## round it (`ok`: map point -> bool). It goes with the building. Null: no
+## room there.
+func lay_yard(b: PlacedBuilding, key: String, by: Vector2, ok: Callable, loose := false) -> MeshInstance3D:
+	var node := b.node as MeshInstance3D
+	var mesh := BuildingGen.item(key)
+	var size: Vector2 = mesh.get_meta("footprint")
+	var sc := gen.settings.cell_size / 6.0 * SCALE
+	# (First where no building stands before it as the camera looks now; off
+	# the door itself, where loads are set down.)
+	var cam := get_viewport().get_camera_3d()
+	var front := Vector2(cam.global_basis.z.x, cam.global_basis.z.z).normalized() if cam else Vector2.ZERO
+	for n in 320 if loose else 128:
+		var k := n % 16
+		var ring: float = [2.1, 1.5, 2.8, 3.6, 4.6][(n >> 4) % 5] if loose else [2.1, 1.5, 2.8, 3.6][(n >> 4) % 4]
+		var yaw := node.rotation.y + (PI * 0.5 if loose and n >= 160 else 0.0)
+		var p := by + Vector2.from_angle(node.rotation.y + PI * 0.5 + (ceilf(k * 0.5) * (1.0 if k % 2 == 0 else -1.0)) * TAU / 16.0) * ring
+		var rect := _rect(p, size * sc, yaw, 0.0)
+		if Geometry2D.is_point_in_polygon(by, _rect(p, size * sc, yaw, 0.7)) \
+				or not _dry(rect) or not _free_poly(_rect(p, size * sc, yaw, 0.15), _solid):
+			continue
+		if not loose and n < 64 and buildings.any(func(o: PlacedBuilding) -> bool:
+				return o.footprint.size() > 2 and (Geometry2D.is_point_in_polygon(p + front * 1.0, o.footprint) \
+					or Geometry2D.is_point_in_polygon(p + front * 2.2, o.footprint))):
+			continue
+		var h := gen.walk_at(p)
+		var even := true
+		for q in _rect(p, size * sc, yaw, 0.15 if loose else 0.5):
+			even = even and absf(gen.walk_at(q) - h) < (0.45 if loose else 0.3) and ok.call(q)
+		if not even or not ok.call(p):
+			continue
+		_place_item(key, mesh, p, yaw, sc)
+		var mi := get_child(get_child_count() - 1) as MeshInstance3D
+		mi.mesh.set_meta("yard", mesh.get_meta("yard"))
+		mi.set_meta("deco_rect", rect)
+		_solid.append(rect)
+		deco_footprints.append(rect)
+		var own: Array = node.get_meta("deco", [])
+		own.append([mi, rect])
+		node.set_meta("deco", own)
+		return mi
+	return null
 
 
 ## A deco item (BuildingGen.item `key`) set down by a story at `p`, turned

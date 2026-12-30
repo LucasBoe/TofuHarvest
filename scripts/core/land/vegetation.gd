@@ -524,7 +524,7 @@ static func _leaf_key(p: Vector2) -> Vector2i:
 ## Hides (zero scale) every MultiMesh instance under `root` whose position
 ## lies in `area` and satisfies `drop(Vector2)`; MultiMeshes whose bounds miss
 ## the area are skipped. Returns how many were hidden.
-static func hide_instances(root: Node, area: Rect2, drop: Callable) -> int:
+static func hide_instances(root: Node, area: Rect2, drop: Callable, below := INF) -> int:
 	var n := 0
 	var flat := Basis.from_scale(Vector3.ZERO)
 	for node in root.find_children("*", "MultiMeshInstance3D", true, false):
@@ -538,7 +538,7 @@ static func hide_instances(root: Node, area: Rect2, drop: Callable) -> int:
 		for i in mm.instance_count:
 			var xf := mm.get_instance_transform(i)
 			var p := Vector2(xf.origin.x, xf.origin.z)
-			if area.has_point(p) and xf.basis != flat and drop.call(p):
+			if area.has_point(p) and xf.basis != flat and drop.call(p) and (below == INF or InstanceFader.height_of(mm, i) < below):
 				mm.set_instance_transform(i, Transform3D(flat, xf.origin))
 				n += 1
 	return n

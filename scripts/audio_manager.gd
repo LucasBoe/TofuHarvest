@@ -138,6 +138,7 @@ func setup_world(p_map: Land, p_day_night: DayNightCycle) -> void:
 func _hear_folk(folk: Villagers) -> void:
 	folk.chop.connect(_on_chop)
 	folk.hammered.connect(_on_hammer)
+	folk.knocked.connect(_on_hammer)
 	folk.dug.connect(_on_dug)
 	folk.forged.connect(clang) # (the smith's strokes at the anvil)
 	folk.damaged.connect(func(pos: Vector2) -> void: _on_damage("npc_hit", pos))

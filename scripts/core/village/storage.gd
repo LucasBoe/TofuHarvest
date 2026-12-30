@@ -851,6 +851,13 @@ static func _icon(res: String) -> Image:
 	else:
 		src = Image.create(6, 6, false, Image.FORMAT_RGBA8)
 		src.fill(Color(0.6, 0.5, 0.4))
+	var out := outlined(src)
+	_icons[res] = out
+	return out
+
+
+## `src` with a dark 1 px outline round it.
+static func outlined(src: Image) -> Image:
 	var img := Image.create(src.get_width() + 2, src.get_height() + 2, false, Image.FORMAT_RGBA8)
 	img.blit_rect(src, Rect2i(Vector2i.ZERO, src.get_size()), Vector2i.ONE)
 	var out := img.duplicate() as Image
@@ -864,5 +871,4 @@ static func _icon(res: String) -> Image:
 						and img.get_pixel(q.x, q.y).a > 0.5:
 					out.set_pixel(x, y, OUTLINE)
 					break
-	_icons[res] = out
 	return out

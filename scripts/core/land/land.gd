@@ -698,6 +698,16 @@ func clear_plants(area: Rect2, drop: Callable) -> void:
 	Vegetation.hide_instances(_props, area, drop)
 
 
+## Grass and low plants (no trees) within `shape`: things stand there now.
+func clear_low(shape: PackedVector2Array) -> void:
+	var area := Rect2(shape[0], Vector2.ZERO)
+	for q in shape:
+		area = area.expand(q)
+	var inside := func(p: Vector2) -> bool: return Geometry2D.is_point_in_polygon(p, shape)
+	_grass.clear_where(area.grow(0.1), inside, area.get_center())
+	Vegetation.hide_instances(_props, area.grow(0.1), inside, InstanceFader.TALL)
+
+
 ## Field `id` is open ground again (Village.field_ended): its ground and
 ## its neighbours' borders painted anew, its footpath with them.
 func _on_field_ended(id: int) -> void:

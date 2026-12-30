@@ -539,6 +539,7 @@ func _trainers() -> void:
 		t.villagers.drill_rate = func(camp: PlacedBuilding) -> float:
 			return _trained_by(camp, "spear", t.villagers)
 		t.villagers.ram_out = lay_ram
+		t.villagers.ram_room = _ram_spot
 		t.villagers.arm_rate = func(camp: PlacedBuilding, arm: String) -> float:
 			return _trained_by(camp, arm, t.villagers))
 	RecruitComplaints.add_to(self)
@@ -638,28 +639,46 @@ var night_fight: NightFight
 var rams: Rams
 
 
-## A ram the carpenter has made, on open ground by the workshop at `by`.
-func lay_ram(by: Vector2) -> void:
+## A ram the carpenter has made: where it was made (`at`, its head to
+## `along`), else on open ground by the workshop at `by`.
+func lay_ram(by: Vector2, at := Vector2.INF, along := Vector2.ZERO) -> void:
+	if at.is_finite():
+		rams.add(at, along)
+	else:
+		var spot := _ram_spot(by)
+		rams.add(spot[0], spot[1])
+	audio.play("plop_high")
+
+
+## Open ground for a ram by the workshop at `by`, [place, way].
+func _ram_spot(by: Vector2) -> Array[Vector2]:
 	var right := rig.camera.global_basis.x
 	var dir := Vector2(right.x, right.z).normalized()
+	var fire := Vector2(map.fire_position().x, map.fire_position().z)
 	var best := map.player_paths.walkable_position(by)
 	var most := -1
-	for ring: float in [2.5, 4.0, 5.5]:
-		for k in 12:
-			var at := by + Vector2.from_angle(k * TAU / 12.0) * ring
-			var free := 0
-			for q in range(-3, 4): # (both ends clear, and off other rams)
-				var p := at + dir * q * 0.8
-				if map.player_paths.walkable_position(p).distance_to(p) < 0.4 \
-						and rams.all.all(func(r: Rams.Ram) -> bool: return r.pos.distance_to(p) > 2.0):
-					free += 1
-			if free > most:
-				most = free
-				best = at
+	var best_dir := dir
+	for n in 144:
+		# (Near first; across the view, else turned.)
+		var ring: float = [2.5, 4.0, 5.5][n / 48]
+		var along := dir.rotated([0.0, 0.5, -0.5, PI * 0.5][n / 12 % 4])
+		var at := by + Vector2.from_angle(n % 12 * TAU / 12.0) * ring
+		var free := 0
+		var ends := [map.generator.walk_at(at - along * 1.6), map.generator.walk_at(at + along * 1.6)]
+		for q in range(-3, 4): # (both ends clear, off other rams, on even ground)
+			var p := at + along * q * 0.8
+			if map.player_paths.walkable_position(p).distance_to(p) < 0.4 \
+					and p.distance_to(fire) > 2.0 \
+					and absf(map.generator.walk_at(p) - lerpf(ends[0], ends[1], (q * 0.8 + 1.6) / 3.2)) < 0.12 \
+					and rams.all.all(func(r: Rams.Ram) -> bool: return r.pos.distance_to(p) > 2.0):
+				free += 1
+		if free > most:
+			most = free
+			best = at
+			best_dir = along
 		if most == 7:
 			break
-	rams.add(best, dir)
-	audio.play("plop_high")
+	return [best, best_dir]
 
 
 ## Dev: a ram at map point `at` - ours, lying there, six spearmen by it; or

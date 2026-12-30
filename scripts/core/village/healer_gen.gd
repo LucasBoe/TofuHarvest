@@ -100,3 +100,5 @@ static func build(b: G._B) -> void:
 	b.tint = Color.WHITE
 	b.attached = false
 	b.footprint = Vector2(WIDE + 0.55, LONG + 0.7)
+	# (Where the work meets it: CraftSteps.ROUNDS.)
+	b.meta["yard"] = {"beam": Vector3(0.3, beam_y - 0.06, zp + 0.05), "cauldron": c + Vector3(0, 0.2, 0), "door": Vector3(-0.1, 0.26, zf + 0.03)}
