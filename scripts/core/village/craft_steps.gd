@@ -104,15 +104,12 @@ const PIECE := {
 		[0.72, ["....ooooo....", "..ooolllooo..", ".oo.......oo.", "oo.........oo"]],
 		[0.9, ["....ooooo....", "..ooolllooo..", ".oo.......oo.", "ossssssssssso"]],
 	],
-	"shields": [
-		[0.0, ["oo......", "oodoo...", "oodoo...", "oodoodoo", "oodoodoo", "oodoodoo", "oodoodoo", "oodoodoo", "oodoodoo", "...oodoo", "...oodoo", "......oo"]],
-		[0.3, ["oodoodoo", "oodoodoo", "oodoodoo", "oldoldol", "oodoodoo", "oodoodoo", "oodoodoo", "oodoodoo", "oldoldol", "oodoodoo", "oodoodoo", "oodoodoo"]],
-		[0.42, ["..doodo.", ".odoodoo", "oodoodoo", "oldoldol", "oodoodoo", "oodoodoo", "oodoodoo", "oodoodoo", "oldoldol", "oodoodoo", "oodoodoo", "oodoodoo"]],
-		[0.55, ["..dood..", ".odoodo.", "oodoodoo", "oldoldol", "oodoodoo", "oodoodoo", "oodoodoo", "oodoodoo", "oldoldol", "oodoodoo", ".odoodo.", "..dood.."]],
-		[0.68, ["..gggg..", ".gdoodg.", "godoodog", "godoodog", "oodoodoo", "oodoodoo", "oodoodoo", "oodoodoo", "oldoldol", "oodoodoo", ".odoodo.", "..dood.."]],
-		[0.8, ["..gggg..", ".gdoodg.", "godoodog", "godoodog", "godoodog", "godoodog", "godoodog", "godoodog", "godoodog", "godoodog", ".gdoodg.", "..gggg.."]],
-	],
+	"shields": [[0.0], [0.3], [0.42], [0.55], [0.68], [0.8]], # (drawn in ART)
 }
+## Good -> its stages drawn, to edit in Aseprite: a cell ART_PX square for each
+## row of PIECE, from the left, without the outline (put round it here).
+const ART := {"shields": "res://sprites/crafts/shield_stages.png"}
+const ART_PX := 12
 ## From this share on it is the finished one, as it is carried off.
 const LAST := {"shields": 0.92}
 ## The icons' own colours (wood, string, iron).
@@ -699,16 +696,27 @@ static func _piece(good: String, share: float, done := false) -> Texture2D:
 		if stage == list.size():
 			img = Storage._icon(good)
 		else:
-			var rows: Array = list[stage][1]
-			img = Image.create(String(rows[0]).length(), rows.size(), false, Image.FORMAT_RGBA8)
-			for y in rows.size():
-				for x in String(rows[y]).length():
-					if PAINT.has(rows[y][x]):
-						img.set_pixel(x, y, PAINT[rows[y][x]])
+			img = _art(good, stage) if ART.has(good) else _rows(list[stage][1])
 			img = Storage.outlined(img)
 		_images[key] = img
 		_pieces[key] = ImageTexture.create_from_image(img)
 	return _pieces[key]
+
+
+## Stage `stage` of `good` out of its sheet (ART), cropped to its picture.
+static func _art(good: String, stage: int) -> Image:
+	var cell := Villagers.rgba(load(ART[good])).get_region(Rect2i(stage * ART_PX, 0, ART_PX, ART_PX))
+	return cell.get_region(cell.get_used_rect())
+
+
+## `rows` drawn in PAINT.
+static func _rows(rows: Array) -> Image:
+	var img := Image.create(String(rows[0]).length(), rows.size(), false, Image.FORMAT_RGBA8)
+	for y in rows.size():
+		for x in String(rows[y]).length():
+			if PAINT.has(rows[y][x]):
+				img.set_pixel(x, y, PAINT[rows[y][x]])
+	return img
 
 
 ## The stage of `good` at `share` (its list's size: the finished one's icon).
