@@ -566,6 +566,14 @@ static func _house(b: B._B, h: Dictionary, y0: float) -> void:
 	var eave := y0 + int(h.storeys) * STOREY + rng.randf_range(0.0, 0.14)
 	var pitch := PITCH * rng.randf_range(0.9, 1.1)
 	var roof_y := func(q: Vector2) -> float: return eave + pitch * (hw - absf((q - mid).dot(nrm)))
+	# Where the clay begins: at the ground, or over a stone storey (`stone`:
+	# CraftTown's).
+	var foot := y0
+	var upper := h
+	if h.get("stone", false):
+		foot = y0 + STOREY
+		upper = h.duplicate()
+		upper.storeys = int(h.storeys) - 1
 	b.begin_piece()
 	# The frame on its own dice (look trials: the rest stays as it was).
 	var frng := RandomNumberGenerator.new()
@@ -603,9 +611,14 @@ static func _house(b: B._B, h: Dictionary, y0: float) -> void:
 			var lj := p0.distance_to(p1)
 			var t0: float = roof_y.call(p0)
 			var t1: float = roof_y.call(p1)
-			b.poly([Vector3(p0.x, y0, p0.y), Vector3(p1.x, y0, p1.y), Vector3(p1.x, t1, p1.y), Vector3(p0.x, t0, p0.y)],
-				[Vector2(run, 0), Vector2(run + lj, 0), Vector2(run + lj, t1 - y0), Vector2(run, t0 - y0)],
-				nn, Vector2(l, maxf(t0, t1) - y0), B.Mat.DAUB)
+			b.poly([Vector3(p0.x, foot, p0.y), Vector3(p1.x, foot, p1.y), Vector3(p1.x, t1, p1.y), Vector3(p0.x, t0, p0.y)],
+				[Vector2(run, 0), Vector2(run + lj, 0), Vector2(run + lj, t1 - foot), Vector2(run, t0 - foot)],
+				nn, Vector2(l, maxf(t0, t1) - foot), B.Mat.DAUB)
+			if foot > y0: # (its ground storey of stone, down into a slope)
+				b.tint = Color(k, k, k)
+				b.quad([Vector3(p0.x, y0 - 0.6, p0.y), Vector3(p1.x, y0 - 0.6, p1.y), Vector3(p1.x, foot, p1.y), Vector3(p0.x, foot, p0.y)],
+					[Vector2(run, 0), Vector2(run + lj, 0), Vector2(run + lj, foot - y0 + 0.6), Vector2(run, foot - y0 + 0.6)],
+					nn, Vector2(l, foot - y0 + 0.6), B.Mat.STONE)
 			# The shade the eaves throw on it.
 			b.tint = Color(0.42, 0.4, 0.4)
 			var f := nn * 0.012
@@ -617,13 +630,13 @@ static func _house(b: B._B, h: Dictionary, y0: float) -> void:
 		if l > 0.5:
 			walls.append([a, e, l, out])
 			b.tint = FRAME_TINT
-			_frame(b, a, e, l, nn, pts, y0, h, roof_y, style)
+			_frame(b, a, e, l, nn, pts, foot, upper, roof_y, style)
 	# Corner posts.
 	b.tint = FRAME_TINT
 	for i in n:
 		var q := poly[i]
 		if poly[i].distance_to(poly[(i + 1) % n]) > 0.5 or poly[i].distance_to(poly[i - 1]) > 0.5:
-			b.beam(Vector3(q.x, y0, q.y), Vector3(q.x, roof_y.call(q) - 0.05, q.y), POST * 1.2, 4, B.Mat.TIMBER)
+			b.beam(Vector3(q.x, foot, q.y), Vector3(q.x, roof_y.call(q) - 0.05, q.y), POST * 1.2, 4, B.Mat.TIMBER)
 	_openings(b, walls, h, y0, roof_y, frng, style)
 	b.tint = Color.WHITE
 	b.end_piece()

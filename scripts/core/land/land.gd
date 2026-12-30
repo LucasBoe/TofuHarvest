@@ -559,6 +559,8 @@ func _refresh_paths(area: Rect2) -> void:
 		p.refresh(area)
 	lord_paths.refresh(area)
 	_vision.refresh_walls(area) # (a clearing opened in the forest: sight too)
+	if _spearmen != null and _spearmen.paths == player_paths:
+		_spearmen.make_room(area)
 
 
 ## A boulder is cleared away (InstanceFader): the way over its ground opens,
@@ -1497,6 +1499,46 @@ func build_road(edges: PackedInt32Array, burned := PackedVector2Array()) -> void
 	_rebuild_player_paths()
 	_grass.build(generator, overlay, _village)
 	_reclear_palisades()
+
+
+## A dense little walled town laid in cell `id` on the made map (CraftTown), as
+## add_outpost.
+func add_craft_town(id: int, yaw: float) -> Dictionary:
+	var op := _village.add_craft_town(id, yaw)
+	if op.is_empty():
+		return op
+	_palisades.add_cells([id], -1, true)
+	_palisades.finish_now()
+	var area := cell_rect(generator, id).grow(settings.cell_size * Village.OUTPOST_CLEAR)
+	overlay.repaint(area, true)
+	_props.blocked_cells = _village.cells
+	_props.clear_spots = _village.clear_spots
+	_props.clear_cell(id, area.grow(settings.cell_size))
+	for h: Dictionary in op.town.houses:
+		var fp: PackedVector2Array = h.poly
+		_grass.clear_where(area, func(q: Vector2) -> bool: return Geometry2D.is_point_in_polygon(q, fp), op.center)
+	for b: PlacedBuilding in op.buildings:
+		_grass.clear_building(b, area)
+	_reclear_palisades()
+	_refresh_paths(area)
+	return op
+
+
+## A mercenary camp laid in cell `id` on the made map (MercCamp.lay).
+func add_merc_camp(id: int, yaw: float) -> Dictionary:
+	var camp := _village.add_merc_camp(id, yaw)
+	_palisades.add_cells([id], -1, false)
+	_palisades.finish_now()
+	var area := cell_rect(generator, id).grow(settings.cell_size * Village.OUTPOST_CLEAR)
+	overlay.repaint(area, true)
+	_props.blocked_cells = _village.cells
+	_props.clear_spots = _village.clear_spots
+	_props.clear_cell(id, area.grow(settings.cell_size))
+	var r: float = camp.radius
+	_grass.clear_where(area, func(q: Vector2) -> bool: return q.distance_to(camp.mid) < r * 0.85, camp.mid)
+	_reclear_palisades()
+	_refresh_paths(area)
+	return camp
 
 
 ## Other folks' place laid on the made map (Village.add_outpost: `kinds` at

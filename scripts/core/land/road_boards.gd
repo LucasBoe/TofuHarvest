@@ -6,7 +6,7 @@ extends Node3D
 ##           over wet patches, mostly two side by side, staggered and a
 ##           little askew, now and then a gap (lying on the ground, or
 ##           floating on standing water)
-##   river   a footbridge where a road crosses a river: a few long boards
+##   river   a footbridge where a road crosses a river or a pond: a few long boards
 ##           side by side from bank to bank, resting on a log at each end
 ##           (on stakes where the bank is too low); a long span on a trestle
 ##           of two stakes and a crosspiece in the middle
@@ -119,6 +119,7 @@ func _lay(gen: LandGenerator, b: BuildingGen._B, pts: PackedVector2Array) -> voi
 	var under: Array[int] = []
 	for p in pts:
 		under.append(_under(gen, p))
+	var open := _open_water(gen, pts, under)
 	var bridged := PackedByteArray()
 	bridged.resize(n)
 	var rest := ceili(BANK_REST / STEP)
@@ -141,7 +142,7 @@ func _lay(gen: LandGenerator, b: BuildingGen._B, pts: PackedVector2Array) -> voi
 		elif gen.settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS:
 			_boardwalk(gen, b, pts.slice(from, to + 1))
 		else:
-			_bridge(gen, b, pts, from, to, i, j)
+			_bridge(gen, b, pts, from, to, i, j, range(i, j + 1).any(func(q: int) -> bool: return open[q] == 1))
 		for q in range(maxi(from - 2, 0), mini(to + 2, n - 1) + 1):
 			bridged[q] = 1
 		i = j + 1
@@ -161,6 +162,34 @@ func _lay(gen: LandGenerator, b: BuildingGen._B, pts: PackedVector2Array) -> voi
 			next = along + b.rng.randf_range(0.4, 1.1)
 			continue
 		_row(gen, b, pts[q], _dir(pts, q), l)
+
+
+## Stretches over open standing water, a pond's or a lake's: to be bridged like
+## a river (`under` says so then), not laid with loose swamp boards (the user,
+## 2026-12-30: "this is swamp planks where it should be a bridge!"). A bog's
+## puddles - shallower than POND_DEEP all through or shorter than POND_LONG
+## (m) - keep their boards. Per point: 1 there.
+const POND_DEEP := 0.15
+const POND_LONG := 2.0
+
+
+static func _open_water(gen: LandGenerator, pts: PackedVector2Array, under: Array[int]) -> PackedByteArray:
+	var out := PackedByteArray()
+	out.resize(pts.size())
+	var level := gen.settings.water_level
+	var i := 0
+	while i < pts.size():
+		var j := i
+		var deep := 0.0
+		while j < pts.size() and under[j] != Under.RIVER and gen.surface_at(pts[j]) < level:
+			deep = maxf(deep, level - gen.surface_at(pts[j]))
+			j += 1
+		if deep >= POND_DEEP and (j - i) * STEP >= POND_LONG:
+			for q in range(i, j):
+				out[q] = 1
+				under[q] = Under.RIVER
+		i = maxi(j, i + 1)
+	return out
 
 
 ## What the road runs over at p.
@@ -263,10 +292,11 @@ func _row(gen: LandGenerator, b: BuildingGen._B, p: Vector2, d: Vector2, l: floa
 
 ## A footbridge from pts[from] to pts[to] (the water under wet_from..wet_to):
 ## long boards from bank to bank on a log or stakes at each end, on a
-## trestle in the middle if the span is long.
+## trestle in the middle if the span is long. `pond`: over standing water too,
+## which can be wide: it follows the road's bends from trestle to trestle.
 func _bridge(gen: LandGenerator, b: BuildingGen._B, pts: PackedVector2Array,
-		from: int, to: int, wet_from: int, wet_to: int) -> void:
-	var water := -INF
+		from: int, to: int, wet_from: int, wet_to: int, pond := false) -> void:
+	var water := gen.settings.water_level if pond else -INF
 	for q in range(wet_from, wet_to + 1):
 		water = maxf(water, gen.water_at(pts[q]))
 	var a := pts[from]
@@ -281,13 +311,19 @@ func _bridge(gen: LandGenerator, b: BuildingGen._B, pts: PackedVector2Array,
 	var width := BRIDGE_BOARDS * (BRIDGE_W.y + GAP)
 	# Where the boards rest: the two ends, and a trestle midway if long.
 	var rests := [[a, ya], [e, ye]]
-	if span > SPLIT:
+	if pond:
+		var bays := maxi(1, ceili((to - from) * STEP / SPLIT))
+		for k in range(1, bays):
+			rests.insert(k, [pts[from + (to - from) * k / bays], lerpf(ya, ye, float(k) / bays)])
+	elif span > SPLIT:
 		var m := (a + e) * 0.5
 		rests.insert(1, [m, maxf((ya + ye) * 0.5, water + CLEAR)])
 	b.tint = Color.WHITE * b.rng.randf_range(0.85, 0.95)
 	b.tint.a = 1.0
-	for r: Array in rests:
-		_support(gen, b, r[0], side, r[1], width)
+	for k in rests.size():
+		var over: Vector2 = side if not pond else \
+			((rests[mini(k + 1, rests.size() - 1)][0] as Vector2) - (rests[maxi(k - 1, 0)][0] as Vector2)).normalized().orthogonal()
+		_support(gen, b, rests[k][0], over, rests[k][1], width)
 	# Where walkers stand on it (LandGenerator.walk_at): the boards' tops,
 	# as wide as the road they walk (a little wider than the boards).
 	var deck := {"pts": PackedVector2Array(), "ys": PackedFloat32Array(),
@@ -303,6 +339,9 @@ func _bridge(gen: LandGenerator, b: BuildingGen._B, pts: PackedVector2Array,
 		var y0: float = rests[s][1]
 		var y1: float = rests[s + 1][1]
 		var l := p0.distance_to(p1)
+		if pond:
+			d = (p1 - p0) / maxf(l, 0.01)
+			side = d.orthogonal()
 		for k in BRIDGE_BOARDS:
 			var off := (k - (BRIDGE_BOARDS - 1) * 0.5) * (BRIDGE_W.y + GAP) * b.rng.randf_range(0.97, 1.05)
 			var bl := l + b.rng.randf_range(0.15, 0.35)

@@ -284,7 +284,12 @@ const HAMMER_FRAMES := [2, 1, 2, 3]
 ## Felling: seconds of chopping per tree, seconds between strikes, and how
 ## far from the trunk the helper stands (on the site's side - the tree
 ## falls away from it).
-const FELL_TIME := 3.2
+## (Doubled, the user, 2026-12-30: "increase tree fell duration"; a
+## woodcutter's CHOP_TIME and a soldier's, SoldierBuilders.FELL_TIME, too.)
+const FELL_TIME := 6.4
+## A woodcutter chopping at a standing tree till it falls (s): always the whole
+## of it, what their rounds take comes off cutting it up (_gather_time).
+const CHOP_TIME := 8.0
 ## A helper cutting one unit of wood by hand (s; _cut_by_hand).
 const HAND_CUT := 9.0
 ## Helpers with nothing to build or carry cut reed at the water's edge and dig
@@ -740,12 +745,13 @@ var late_start := 0.0
 ## daily rate (4 free beds: one newcomer a day); they come during work hours,
 ## out of a couple's house (or their new home while there is no couple).
 const ARRIVALS_PER_BED := 0.25
-## Much faster while the settlement can feed and house them (the user,
-## 2026-12-23: the early game grew too slowly): a free bed, and food in the
-## stock for WELL_FED days of everyone's meals, the next one's too. Then so
-## many a day come whatever the beds, and so many more for each free one.
-const ARRIVALS_WELL := 8.0
-const ARRIVALS_WELL_PER_BED := 1.0
+## Faster while the settlement can feed and house them (the user, 2026-12-23): a
+## free bed, and food in the stock for WELL_FED days of everyone's meals, the next
+## one's too. Then so many a day come for each villager there is: slow at first,
+## quicker as the village grows, whatever the beds (the user, 2026-12-30: it filled
+## "too fast, especially in the beginning"); at least one, at most ARRIVALS_MOST.
+const ARRIVALS_WELL := 0.2
+const ARRIVALS_MOST := 8.0
 const WELL_FED := 3.0
 ## Love: two villagers meet when they come within MEET_RADIUS of each other
 ## outdoors - again only after parting (beyond MEET_APART, or one going in).
@@ -1579,8 +1585,8 @@ func dev_spawn(at: Vector2) -> void:
 
 
 ## Newcomers move in over time, the faster the more beds are free (`days`:
-## in-game days since the last frame; ARRIVALS_PER_BED), and much faster with
-## food in plenty (well_fed; ARRIVALS_WELL): each takes an open
+## in-game days since the last frame; ARRIVALS_PER_BED); with food in plenty
+## (well_fed) as fast as the village's size allows (ARRIVALS_WELL): each takes an open
 ## job of a new building first, else becomes a helper. They step out of a
 ## couple's house (_birthplace). One due at night comes in the morning.
 ## Beds a story keeps (beds_kept) don't count.
@@ -1588,7 +1594,8 @@ func _arrivals(days: float) -> void:
 	var open := _free_beds.size() - beds_kept
 	if open <= 0 or not arrivals:
 		return
-	_arrival += days * (ARRIVALS_WELL + open * ARRIVALS_WELL_PER_BED if well_fed() else open * ARRIVALS_PER_BED)
+	var most := clampf(_workers.size() * ARRIVALS_WELL, 1.0, ARRIVALS_MOST)
+	_arrival += days * (most if well_fed() else minf(open * ARRIVALS_PER_BED, most))
 	if hungry:
 		# Nobody moves in while the store has no food (the user, 2026-12-21,
 		# every map); the one waiting comes once there is some again.
@@ -1687,6 +1694,13 @@ func _gather_by_hand(w: Worker) -> bool:
 		_go(w, St.TO_SOURCE, spot[0], true)
 		return true
 	return false
+
+
+## Whether helpers fetch `res` by hand when the store runs out of it
+## (_gather_by_hand): there are helpers, and a place for it near.
+func by_hand(res: String) -> bool:
+	return Buildings.planks and storage != null and HAND_TOOL.has(res) and economy.in_play(res) \
+			and _workers.any(func(w: Worker) -> bool: return w.job == Job.HELPER) and not _hand_spots(res).is_empty()
 
 
 ## Good -> [when to look again (ms), places] (_hand_spots).
@@ -1830,6 +1844,14 @@ func can_upgrade(b: PlacedBuilding) -> bool:
 	if not {"forge": archery, "woodcamp": sawing}.get(b.def_id, town_houses):
 		return false
 	return construction != null and construction.upgrade_info(b).is_empty()
+
+
+## Whether a carpenter's workshop stands here (not a site, not badly damaged):
+## without one a carpenter only builds that (Zones.NO_SHOP), and no upgrade is
+## ordered, wherever it is (the user, 2026-12-30: "I
+## could still do upgrades even though my carpenter did not have a workshop").
+func has_workshop() -> bool:
+	return town.buildings().any(func(b: PlacedBuilding) -> bool: return b.def_id == "carpenter" and _standing(b))
 
 
 ## A town house fits a specialist's standing (the user, 2026-12-27: "preferred
@@ -3329,6 +3351,8 @@ func _start_work(w: Worker) -> void:
 ## Seconds of one gathering: what the load's round in the yard takes comes
 ## off it, so a load takes as long as ever.
 func _gather_time(w: Worker) -> float:
+	if w.job == Job.WOODCUTTER and w.prop != Vector2.INF:
+		return CHOP_TIME
 	var t := float(_yield(w)[4])
 	return _owed_off(w, t if w.job == Job.FARMER and village.field_work.has(w.field) else t - _round_off(w))
 
@@ -7546,6 +7570,7 @@ func _done_working(w: Worker) -> void:
 				w.saws = false
 				if w.log.has("trunk"):
 					logs.sawn(w.log.trunk)
+				economy.record_sawn(TRUNK_WOOD, _workplace_activity(w) if w.job == Job.WOODCUTTER else Buildings.building_name("woodcamp"))
 				w.log = {}
 				w.held = MILL_PLANKS if w.job == Job.SAWYER else SAWN_PLANKS
 				w.carry = "planks"
@@ -7611,6 +7636,15 @@ func _way(a: Vector2, b: Vector2) -> PackedVector2Array:
 	if inside and miss < 1.0:
 		return own
 	var far := far_paths.path(a, b)
+	if not inside and box.has_point(a) and (far.is_empty() or far[far.size() - 1].distance_to(b) > 1.0):
+		# (Shut in between the huts, as the coarser far grid sees it: out to
+		# the middle of the village on their own one first.)
+		var mid := far_paths.walkable_position(town.spawn_pos)
+		var on := far_paths.path(mid, b)
+		if not on.is_empty() and on[on.size() - 1].distance_to(b) <= 1.0:
+			var out := _paths.path(a, mid)
+			out.append_array(on)
+			return out
 	if far.is_empty() or (inside and far[far.size() - 1].distance_to(b) >= miss):
 		return own
 	return far
@@ -10669,6 +10703,20 @@ func mouths() -> int:
 	return _workers.size() + _guards.size()
 
 
+## How many work at what: job's name -> people (PlayLog).
+func jobs_count() -> Dictionary:
+	var out := {}
+	for w in _workers:
+		var job: String = String(Job.keys()[w.job]).to_lower()
+		out[job] = int(out.get(job, 0)) + 1
+	return out
+
+
+## How many without a craft work at `b` (PlayLog).
+func crew_count(b: PlacedBuilding) -> int:
+	return _crew_of(b).size()
+
+
 ## The villagers (workers) alone; worker(i) goes up to this.
 func villager_count() -> int:
 	return _workers.size()
@@ -10795,7 +10843,7 @@ func roster() -> Array:
 		if not rows.has(place):
 			var title: String = Buildings.craft_name(w.craft) if w.craft != "" else JOB_TITLES.get(w.job, "Worker")
 			rows[place] = {"building": place if place is PlacedBuilding else null, "craft": w.craft,
-				"title": "Young and old" if w.job == Job.IDLER else title if place != null else "Helper", "who": []}
+				"title": "Away to learn" if w.job == Job.IDLER and w.state in [St.TO_STORY, St.STORY] else "Young and old" if w.job == Job.IDLER else title if place != null else "Helper", "who": []}
 		(rows[place].who as Array).append([i, w.name, w.rank == RANK_APPRENTICE])
 	var free: Variant = rows.get(null)
 	rows.erase(null)
@@ -11044,6 +11092,8 @@ func describe(index: int) -> Dictionary:
 func _job_line(w: Worker) -> String:
 	if w.job == Job.IDLER and w.old:
 		return "Elder"
+	if w.job == Job.IDLER and w.state in [St.TO_STORY, St.STORY]: # (send_to_learn)
+		return "Away to learn"
 	if w.craft == "":
 		return JOB_TITLES.get(w.job, "Villager")
 	var line := Buildings.craft_name(w.craft) + " · "
@@ -11640,6 +11690,83 @@ func join_idler(person_name: String, at: Vector2, old := false, sheet: Texture2D
 		_go(w, St.TO_HOME, w.home)
 	population_changed.emit()
 	return _workers.find(w)
+
+
+## Whether villager `index` could be sent elsewhere to learn a craft
+## (CraftVillages): "" or why not.
+func learn_reason(index: int) -> String:
+	var w := worker(index)
+	if w == null:
+		return "Nobody is selected"
+	if w.craft != "":
+		return "%s is a %s already" % [w.name, Buildings.craft_name(w.craft).to_lower()]
+	if w.job == Job.IDLER or w.job == Job.TRAINEE or w.job == Job.CAPTAIN or w.job == Job.DRIVER or w.cart != null \
+			or never_learn.has(w.name):
+		return "%s can't leave their work" % w.name if w.job != Job.IDLER else "%s can't go" % w.name
+	if _lying(w) or w.resting or w.fleeing or w.aboard or w.trip != null \
+			or w.state in [St.DOWN, St.CARRIED, St.FETCH, St.BRING, St.TO_STORY, St.STORY]:
+		return "%s can't go now" % w.name
+	return ""
+
+
+## The helper nearest to `at` who could be sent to learn (learn_reason; -1: none).
+func free_learner(at: Vector2) -> int:
+	var best := -1
+	for i in _workers.size():
+		var w := _workers[i]
+		if w.job == Job.HELPER and learn_reason(i) == "" \
+				and (best < 0 or w.pos.distance_squared_to(at) < _workers[best].pos.distance_squared_to(at)):
+			best = i
+	return best
+
+
+## Villager `index` leaves their work for someone else and walks to `at`, out of
+## every day's round until learned() - an IDLER meanwhile: no job takes them.
+func send_to_learn(index: int, at: Vector2, face: Vector2) -> Worker:
+	if learn_reason(index) != "":
+		return null
+	var w := worker(index)
+	var place := w.workplace
+	var post := [w.job, w.work, w.spots, place]
+	_to_helping(w, false)
+	w.job = Job.IDLER
+	w.workplace = null
+	w.work = _hall()
+	w.spots = PackedVector2Array()
+	w.idle = false
+	if place != null and STAFF.has(place.def_id):
+		_open_jobs.append(post)
+	story_send(index, at, face, false, false)
+	population_changed.emit()
+	return w
+
+
+## Back from there: a master of `craft` now, or ("": called home) a helper again.
+func learned(w: Worker, craft: String) -> void:
+	if not _workers.has(w):
+		return
+	w.sprite.visible = true
+	w.job = CRAFT_JOBS.get(craft, Job.HELPER)
+	if craft != "":
+		w.craft = craft
+		w.rank = RANK_MASTER
+		w.taught = _teach_days(craft)
+		w.sheets = _craft_sheets(craft)
+		_refresh_crafts()
+		_claim_houses()
+	if w.state in [St.TO_STORY, St.STORY]:
+		if _working_hours(w):
+			story_release(_workers.find(w))
+		else:
+			_go(w, St.TO_HOME, w.home)
+	population_changed.emit()
+
+
+## They are a soldier from now on (MercenaryCamps): out of the villagers, their
+## bed with them.
+func to_arms(w: Worker) -> void:
+	_leave(w, false)
+	_relocate_homes()
 
 
 ## A child is grown: a helper from now on, as everyone else.

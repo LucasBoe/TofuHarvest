@@ -10,7 +10,9 @@ extends Control
 ## follows it as the camera moves. A site that can't be finished because the
 ## store has none of something it still needs (and none is on the way) says so
 ## unasked, over its name: a red popup with the material's icon, "No reed" (the
-## user, 2026-12-22: "strong visible popups"). Hidden while the
+## user, 2026-12-22: "strong visible popups"). What the helpers fetch by hand
+## anyway (Villagers.by_hand: reed, mud) only gets a quiet line, "Needs reed"
+## (the user, 2026-12-30: the red was "too aggressive visually"). Hidden while the
 ## site is behind the camera, in a cutscene or a talk, and while the build
 ## ring is open (it would sit on it). The site put first
 ## (Construction.put_first) - a mend too - wears a small gold mark before its
@@ -55,6 +57,7 @@ class Tag:
 	var down := false # (being taken down when it was made)
 	var popup: PanelContainer # what the store has none of (red)
 	var short_said := "" # the materials the popup names
+	var calm := false # the popup is only a quiet line (no box, no hopping)
 	var short_since := -1.0 # missing since (s; -1: nothing is)
 
 
@@ -148,7 +151,9 @@ func _process(_delta: float) -> void:
 			t.bar.texture = _bar(drawn.x, drawn.y)
 		if on:
 			t.status.text = status(info, town)
-		_show_short(t, short_of(info, town)) # (a damaged one too: the user, 2026-12-22)
+		var short := short_of(info, town) # (a damaged one too: the user, 2026-12-22)
+		var stuck := stuck_of(short, town)
+		_show_short(t, short if stuck.is_empty() else stuck, stuck.is_empty())
 		t.box.reset_size()
 		var size := t.box.get_combined_minimum_size()
 		# (The name keeps its place: the bar hangs under it, the popup sits over
@@ -157,7 +162,7 @@ func _process(_delta: float) -> void:
 		if t.popup.visible:
 			name_h += t.popup.get_combined_minimum_size().y + t.box.get_theme_constant("separation")
 			var hop := fmod(Time.get_ticks_msec() / 1000.0, HOP_EVERY) / HOP_TIME
-			name_h += roundf(sin(hop * PI) * HOP) if hop < 1.0 else 0.0
+			name_h += roundf(sin(hop * PI) * HOP) if hop < 1.0 and not t.calm else 0.0
 		t.box.position = (top - Vector2(size.x * 0.5, name_h)).round()
 
 
@@ -170,15 +175,6 @@ func _make(b: PlacedBuilding) -> Tag:
 	t.popup = PanelContainer.new()
 	t.popup.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	t.popup.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	var back := StyleBoxFlat.new()
-	back.bg_color = SHORT_BG
-	back.border_color = SHORT_RIM
-	back.set_border_width_all(1)
-	back.set_content_margin_all(2)
-	back.content_margin_left = 4
-	back.content_margin_right = 4
-	back.anti_aliasing = false
-	t.popup.add_theme_stylebox_override("panel", back)
 	t.popup.visible = false
 	t.box.add_child(t.popup)
 	var work: Construction = level.map.town_of(b).construction
@@ -223,8 +219,22 @@ func _make(b: PlacedBuilding) -> Tag:
 	return t
 
 
+## The popup's red box.
+static func _short_box() -> StyleBoxFlat:
+	var back := StyleBoxFlat.new()
+	back.bg_color = SHORT_BG
+	back.border_color = SHORT_RIM
+	back.set_border_width_all(1)
+	back.set_content_margin_all(2)
+	back.content_margin_left = 4
+	back.content_margin_right = 4
+	back.anti_aliasing = false
+	return back
+
+
 ## The popup of tag `t` for the materials in `short` (short_of; {}: gone).
-func _show_short(t: Tag, short: Dictionary) -> void:
+## `calm`: the helpers see to them all, a quiet line will do.
+func _show_short(t: Tag, short: Dictionary, calm: bool) -> void:
 	var now := Time.get_ticks_msec() / 1000.0
 	if short.is_empty():
 		t.short_since = -1.0
@@ -234,9 +244,11 @@ func _show_short(t: Tag, short: Dictionary) -> void:
 		t.short_since = now
 	t.popup.visible = now - t.short_since >= SHORT_AFTER
 	var said := ",".join(short.keys())
-	if said == t.short_said:
+	if said == t.short_said and calm == t.calm:
 		return
 	t.short_said = said
+	t.calm = calm
+	t.popup.add_theme_stylebox_override("panel", StyleBoxEmpty.new() if calm else _short_box())
 	for c in t.popup.get_children():
 		t.popup.remove_child(c)
 		c.queue_free()
@@ -251,7 +263,10 @@ func _show_short(t: Tag, short: Dictionary) -> void:
 			icon.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
 			icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			row.add_child(icon)
-		row.add_child(HudGlyphs.text_label("No %s" % r))
+		var label := HudGlyphs.text_label(("Needs %s" if calm else "No %s") % Economy.NAMES.get(r, r))
+		if calm:
+			label.add_theme_color_override("font_color", UIPalette.TEXT_DIM)
+		row.add_child(label)
 	t.popup.add_child(row)
 
 
@@ -287,12 +302,24 @@ static func short_of(info: Dictionary, town: Settlement) -> Dictionary:
 	return short
 
 
+## Of `short` (short_of) what nobody in `town` fetches by hand: the site
+## stands still for it.
+static func stuck_of(short: Dictionary, town: Settlement) -> Dictionary:
+	var stuck := {}
+	for r: String in short:
+		if town.villagers == null or not town.villagers.by_hand(r):
+			stuck[r] = short[r]
+	return stuck
+
+
 ## What site `info` (Construction.site_info) of settlement `town` is waiting
 ## on, in a few words.
 static func status(info: Dictionary, town: Settlement) -> String:
 	if info.get("strip", false): # (Construction.takedown_info)
 		if info.busy:
 			return "Being taken down"
+		if info.get("no_shop", false):
+			return Zones.NO_SHOP
 		return "No carpenter left" if town.villagers != null and town.villagers.carpenter_count() == 0 else "Waiting for a carpenter"
 	if int(info.get("trees", 0)) > 0:
 		return "Clearing trees"
@@ -320,14 +347,17 @@ static func status(info: Dictionary, town: Settlement) -> String:
 			else:
 				if vg != null and vg.carpenter_count() == 0 and vg.bowyer_count() == 0:
 					return "No carpenter left" # (the folk say it too: carpenter_calls.gd)
+				if info.get("no_shop", false):
+					return Zones.NO_SHOP
 				if ready:
 					return "Waiting for a carpenter"
 	var todo: Array = info.get("todo", [])
 	var economy := town.economy
 	var short := short_of(info, town)
 	if not short.is_empty():
-		var r: String = short.keys()[0]
-		return "Needs %d %s - none in store" % [short[r], r]
+		var stuck := stuck_of(short, town)
+		var r: String = short.keys()[0] if stuck.is_empty() else stuck.keys()[0]
+		return "Needs %d %s - %s" % [short[r], r, "gathered by hand" if stuck.is_empty() else "none in store"]
 	if info.get("hand_built", false) and delivered < int(info.get("total", 0)) and economy.amount("wood") <= 0:
 		return "Cutting the wood by hand"
 	# Counted in the store but none to pick up yet (in a hauler's hands).

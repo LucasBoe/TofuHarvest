@@ -21,8 +21,10 @@ signal goods_changed
 ## Bows and shields (a carpenter's workshop switched over to them,
 ## Villagers.set_bench) arm the archers and shield-bearers.
 ## (Raised after the 2026-12-15 playtest: x1.5, food x2.)
+## No stone (the user, 2026-12-30: "remove starter stones"): the first comes from
+## the gatherers, a quarry or trade, and shows in the bar from then on.
 const START := {
-	"reed": 15, "food": 50, "stone": 18, "wood": 60, "planks": 0, "turf": 12, "mud": 12, "ore": 0, "coal": 0, "herbs": 0, "rope": 0, "tools": 8, "bows": 0, "shields": 0, "battle_axes": 0,
+	"reed": 15, "food": 50, "stone": 0, "wood": 60, "planks": 0, "turf": 12, "mud": 12, "ore": 0, "coal": 0, "herbs": 0, "rope": 0, "tools": 8, "bows": 0, "shields": 0, "battle_axes": 0,
 }
 
 ## Peat's key among the goods.
@@ -131,6 +133,18 @@ func take(resource: String, n: int, building := false, activity := "") -> bool:
 	if not building:
 		flowed.emit(resource, -n, activity, false)
 	return true
+
+
+## What the bar calls the trees that became planks.
+const SAWN := "Sawn into planks"
+
+
+## A trunk worth `n` wood was sawn: it never came into the store, so the books
+## show it on both sides, as `felled_by`'s and as gone to the saw (the user,
+## 2026-12-30: "how many wood we lost since it was made to planks").
+func record_sawn(n: int, felled_by: String) -> void:
+	flowed.emit("wood", n, felled_by, false)
+	flowed.emit("wood", -n, SAWN, false)
 
 
 ## Record a delivered construction unit that was already taken from stock.

@@ -2141,6 +2141,43 @@ func nearest_road_node(p: Vector2, max_dist: float) -> int:
 	return best
 
 
+## The best ways along the borders from road node `a` to every node, as if no
+## road were there yet: [their lengths (m; INF: none), each node's last edge].
+func road_ways(a: int) -> Array:
+	var cost := PackedFloat32Array()
+	cost.resize(road_nodes.size())
+	cost.fill(INF)
+	var length := cost.duplicate()
+	var via := PackedInt32Array()
+	via.resize(road_nodes.size())
+	via.fill(-1)
+	if a < 0:
+		return [length, via]
+	var heap := _MinHeap.new()
+	cost[a] = 0.0
+	length[a] = 0.0
+	heap.push(0.0, a)
+	while not heap.is_empty():
+		var top := heap.pop()
+		var u := top.y
+		if top.x > cost[u]:
+			continue
+		for e in road_node_edges[u]:
+			var v := road_edge_b[e] if road_edge_a[e] == u else road_edge_a[e]
+			var d := cost[u] + road_edge_cost[e]
+			if d < cost[v]:
+				cost[v] = d
+				via[v] = e
+				var line := road_edge_line[e]
+				var n := 0.0
+				for k in line.size() - 1:
+					n += line[k].distance_to(line[k + 1])
+				length[v] = length[u] + n
+				heap.push(d, v)
+	return [length, via]
+
+
+
 ## Cheapest chain of road edges from node a to node b (edge ids).
 func road_path(a: int, b: int) -> PackedInt32Array:
 	var out := PackedInt32Array()

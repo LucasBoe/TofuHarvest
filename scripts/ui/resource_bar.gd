@@ -185,7 +185,7 @@ const OUT_OTHER := ["planks", "building waits"]
 const ACTIVITY_ICON := {
 	"Meals": "bread", "Torches": "torch_lit", "Fire": "charcoal", "Boatbuilding": "big_boat",
 	"Building": "planks", "Clearing sites": "trees", "Clan Hall": "villagers",
-	"Bows": "bows", "Shields": "shields",
+	"Bows": "bows", "Shields": "shields", Economy.SAWN: "planks",
 }
 ## How the bar fits the view (_fit): every good with room for its longest
 ## numbers; closer together, no spare room; the daily rates left out too
@@ -483,6 +483,9 @@ static func _activity_icon(what: String) -> String:
 	if _place_icons.is_empty():
 		for id: String in WorkplacesPanel.PRODUCT:
 			_place_icons[Buildings.building_name(id)] = WorkplacesPanel.PRODUCT[id]
+		for id: String in Buildings.UPGRADES: # (an upgraded one goes by its own name)
+			if WorkplacesPanel.PRODUCT.has(id):
+				_place_icons[String(Buildings.UPGRADES[id].name)] = WorkplacesPanel.PRODUCT[id]
 		_place_icons.merge(ACTIVITY_ICON, true)
 	return _place_icons.get(what, "")
 

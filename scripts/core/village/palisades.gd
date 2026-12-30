@@ -325,6 +325,33 @@ var _cut_in := 0.0
 const BY_STONE := 0.2
 
 
+## Towns with one gate and no small ones (CraftTown): cell -> where on the line.
+var town_gate := {}
+
+
+## The ground the wall round cell `id` alone would go round.
+func region_of(id: int) -> PackedVector2Array:
+	var was := _cells
+	_cells = {id: -1}
+	var out := PackedVector2Array()
+	for w: Array in _wall_lines():
+		if w[1] and (w[0] as PackedVector2Array).size() > out.size():
+			out = w[0]
+	_cells = was
+	return out
+
+
+## The gate of a town alone in `region`; INF: none such.
+func _town_gate(region: PackedVector2Array) -> Vector2:
+	var at := Vector2.INF
+	for id: int in _cells if not town_gate.is_empty() else {}:
+		if Geometry2D.is_point_in_polygon(_gen.cells[id].centroid, region):
+			if not town_gate.has(id):
+				return Vector2.INF
+			at = town_gate[id]
+	return at
+
+
 func setup(gen: LandGenerator, village: Village) -> void:
 	_gen = gen
 	_village = village
@@ -332,6 +359,7 @@ func setup(gen: LandGenerator, village: Village) -> void:
 		for k in Kind.size():
 			_layers.append(_layer(Kind.keys()[k], _mesh(k)))
 	_cells.clear()
+	town_gate.clear()
 	_stone.clear()
 	_loops.clear()
 	_leaving.clear()
@@ -410,6 +438,8 @@ func add_cells(ids: Array, town := -1, stone := false) -> void:
 
 
 func remove_cell(id: int) -> void:
+	if town_gate.has(id):
+		return
 	if not _cells.erase(id):
 		return
 	_stone.erase(id)
@@ -662,7 +692,8 @@ func wicket_ways(area: Rect2) -> PackedVector2Array:
 		for i in n:
 			var s: Stake = loop[i]
 			var t: Stake = loop[(i + 1) % n]
-			if s.small and t.small and s.gate and t.gate and s.p.distance_to(t.p) < GATE_W:
+			# (A town's only gate too: on a bend its posts stand closer.)
+			if s.gate and t.gate and (s.small and t.small and s.p.distance_to(t.p) < GATE_W or _is_town_gate(s.p, t.p)):
 				var mid := (s.p + t.p) * 0.5
 				if not area.has_point(mid):
 					continue
@@ -671,6 +702,15 @@ func wicket_ways(area: Rect2) -> PackedVector2Array:
 				out.append(mid - across)
 				out.append(mid + across)
 	return out
+
+
+func _is_town_gate(a: Vector2, b: Vector2) -> bool:
+	if a.distance_to(b) > GATE_W * 1.5:
+		return false
+	for id: int in town_gate:
+		if ((a + b) * 0.5).distance_to(town_gate[id]) < 1.2:
+			return true
+	return false
 
 
 func _look_up() -> void:
@@ -765,6 +805,8 @@ func butt(p: Vector2, amount: float, from: Vector2) -> bool:
 	var s := stake_near(p, BUTT_REACH)
 	if s == null:
 		return false
+	if town_gate.has(_cell_by(s.p)):
+		return true # (a neutral town's: nothing brings it down)
 	s.give = (s.p - from).normalized()
 	s.hurt += amount / (STONE_HEALTH if s.stone else STAKE_HEALTH) + 1e-6 # (so many butts of a share add up to all)
 	struck = true
@@ -1594,6 +1636,13 @@ func _gates(pts: PackedVector2Array, region: PackedVector2Array, outer: bool, gr
 		ends: PackedVector2Array, inner: Dictionary, old: Array[Stake] = []) -> Array:
 	var total := pts.size() * DS
 	var out: Array = []
+	var own := _town_gate(region) if outer else Vector2.INF
+	if own.is_finite():
+		var at := 0
+		for i in pts.size():
+			if pts[i].distance_squared_to(own) < pts[at].distance_squared_to(own):
+				at = i
+		return [at * DS]
 	var box := _box(region).grow(1.0)
 	for e: int in inner:
 		var road: PackedVector2Array = _gen.road_edge_line[e]
@@ -1711,7 +1760,7 @@ func _cross_gate(a: Vector2, b: Vector2, region: PackedVector2Array, pts: Packed
 func _wickets(pts: PackedVector2Array, region: PackedVector2Array, outer: bool, gates: Array) -> Array:
 	var out: Array = []
 	var m := pts.size()
-	if _gen == null or _cells.is_empty() or m < WICKET_LOOK * 4:
+	if _gen == null or _cells.is_empty() or m < WICKET_LOOK * 4 or (outer and _town_gate(region).is_finite()):
 		return out
 	var total := m * DS
 	# Each looked-at point's side: the walled cell and the one across (null:

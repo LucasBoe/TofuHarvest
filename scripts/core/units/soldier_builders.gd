@@ -16,7 +16,7 @@ extends Node
 
 const TAG := "crew"
 const GATHER_TIME := 1.8
-const FELL_TIME := 2.6
+const FELL_TIME := 5.2
 const HAMMER_TIME := 2.4
 const PUFF_EVERY := 0.6
 ## How near a tree he stands, and how far off the site trees are looked for

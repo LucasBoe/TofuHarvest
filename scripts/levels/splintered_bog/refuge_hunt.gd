@@ -209,7 +209,7 @@ func _teach(t: Settlement, camps: Array, axes: int, men: int) -> void:
 			return int(i.queued) + int(i.trained) > 0):
 		ClickGuide.learn("axemen")
 	var teacher: int = story._teacher_near(camps[0], "axe") if not camps.is_empty() else -1
-	var ready := {"forge_axes": forges.any(vg.can_upgrade) and axes < AXES, "axe_trainer": teacher >= 0 and men < AXES,
+	var ready := {"forge_axes": forges.any(vg.can_upgrade) and vg.has_workshop() and axes < AXES, "axe_trainer": teacher >= 0 and men < AXES,
 		"axemen": taught and t.economy.amount("battle_axes") > 0 and men < AXES}
 	var key := ""
 	for k: String in LESSONS:

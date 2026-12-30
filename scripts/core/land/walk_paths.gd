@@ -445,6 +445,13 @@ func path(a: Vector2, b: Vector2) -> PackedVector2Array:
 	if ia.x < 0 or ib.x < 0:
 		return PackedVector2Array() if strict else PackedVector2Array([b])
 	var ids := _grid.get_id_path(ia, ib, true)
+	if strict and (ids.is_empty() or ids[ids.size() - 1] != ib):
+		var free := _way_out(ia)
+		if free != ia:
+			ia = free
+			ids = _grid.get_id_path(ia, ib, true)
+	if strict and ids.size() == 1 and ia != _cell(a):
+		return PackedVector2Array([_world(ia)]) # (off blocked ground: one step)
 	if ids.size() < 2:
 		return PackedVector2Array() if strict else PackedVector2Array([b])
 	var past := not strict and not bounds().has_point(b)
@@ -624,6 +631,82 @@ func _free_near(c: Vector2i, max_r := 8) -> Vector2i:
 					if over.x < 0:
 						over = q
 	return over
+
+
+## Free ground of at most this many grid points with no way on is a pocket:
+## shut in between a building, its props and what stands by it.
+const POCKET := 40
+## How far (grid points) the way out of one is looked for.
+const POCKET_REACH := 10
+
+
+## Where someone shut in a pocket at c gets out: the nearest open ground, past
+## the props or the building's edge there (the user, 2026-12-30: "locked my
+## fighters on a buildting site after it finished") - but not through a
+## palisade, over water or down a cliff. c itself: not shut in, or no way.
+func _way_out(c: Vector2i) -> Vector2i:
+	if _truth != null: # (what bars the way is as it really is)
+		var q := _truth._way_out(c)
+		return c if _grid.is_point_solid(q) else q
+	var seen := _pocket(c)
+	if seen.is_empty():
+		return c
+	var around: Array[Vector2i] = []
+	for dy in range(-POCKET_REACH, POCKET_REACH + 1):
+		for dx in range(-POCKET_REACH, POCKET_REACH + 1):
+			var q := c + Vector2i(dx, dy)
+			if _grid.is_in_boundsv(q) and not _grid.is_point_solid(q) and not seen.has(q):
+				around.append(q)
+	around.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return (a - c).length_squared() < (b - c).length_squared())
+	for q in around:
+		if seen.has(q):
+			continue
+		var own := _pocket(q)
+		if not own.is_empty():
+			seen.merge(own)
+		elif _may_squeeze(_world(c), _world(q)):
+			return q
+	return c
+
+
+## The free ground joined to c, if it is no more than a POCKET ({}: it is).
+func _pocket(c: Vector2i) -> Dictionary:
+	var seen := {c: true}
+	var todo: Array[Vector2i] = [c]
+	while not todo.is_empty():
+		var at: Vector2i = todo.pop_back()
+		for d: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+			var q := at + d
+			if seen.has(q) or not _grid.is_in_boundsv(q) or _grid.is_point_solid(q):
+				continue
+			seen[q] = true
+			if seen.size() > POCKET:
+				return {}
+			todo.append(q)
+	return seen
+
+
+func _may_squeeze(a: Vector2, b: Vector2) -> bool:
+	if _village != null and _village.palisades != null and _village.palisades.bars(a, b):
+		return false
+	if _gen.settings.map_type == LandSettings.MapType.ROCKY_HIGHLANDS:
+		var n := ceili(a.distance_to(b) / 0.25)
+		for i in n + 1:
+			if _gen.is_terrace_wall(a.lerp(b, float(i) / maxi(n, 1))):
+				return false
+	return _dry_between(a, b)
+
+
+## Where someone at p stands clear: p, or the nearest open ground if something
+## stands there now or shuts it in.
+func clear_position(p: Vector2) -> Vector2:
+	var c := _cell(p)
+	var free := _free_near(c)
+	if free.x < 0:
+		return p
+	free = _way_out(free)
+	return p if free == c else _world(free)
 
 
 ## The farthest point of the route after i that a straight walk from i

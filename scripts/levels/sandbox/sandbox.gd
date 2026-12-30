@@ -22,6 +22,10 @@ extends Chapter1
 
 ## Those who come down the road to the fire (null: this map has none).
 var guests: Guests
+## The neutral places far out where one's people learn a craft or an arm (null:
+## this map has none; LandSettings.craft_villages).
+var craft_villages: CraftVillages
+var camps: MercenaryCamps
 
 
 ## Set the seed before Land generates in its _ready.
@@ -87,6 +91,15 @@ func _level_ready() -> void:
 		guests.name = "Guests"
 		map.add_child(guests)
 		guests.setup(self)
+	if map.settings.craft_villages:
+		craft_villages = CraftVillages.new()
+		craft_villages.name = "CraftVillages"
+		map.add_child(craft_villages)
+		craft_villages.setup(self)
+		camps = MercenaryCamps.new()
+		camps.name = "MercenaryCamps"
+		map.add_child(camps)
+		camps.setup(self)
 	if args.has("mills"):
 		preload("res://scripts/levels/sandbox/mill_show.gd").lay.call_deferred(self)
 
