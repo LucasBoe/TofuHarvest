@@ -41,6 +41,8 @@ const GO_TO := ["..#..", "...#.", "#####", "...#.", "..#.."]
 const LOCATE := ["....#....", "..#####..", ".#..#..#.", ".#.....#.", "###.#.###", ".#.....#.", ".#..#..#.", "..#####..", "....#...."]
 
 ## The arrow on an upgrade's button.
+## Room round what stands on the upgrade's button.
+const UPGRADE_PAD := 5
 const UPGRADE := ["....#....", "...###...", "..#####..", ".#######.", "...###...", "...###...", "...###..."]
 
 ## The pickaxe that has a building taken down, and in the colours of its
@@ -302,6 +304,7 @@ func _show_rows(spec: Array) -> void:
 			"choice": _add_choice(r[1], r[2])
 			"pick": _add_pick(r[1], r[2])
 			"yield": _add_yield(r[1], r[2])
+			"upgrade": _add_upgrade(r[1], r[2], r[3], r[4], r[5], r[6])
 			"needs": _add_needs(r[1], r[2], r[3], r[4] if r.size() > 4 else [])
 			"cost": _add_cost(r[1], r[2])
 			"grid": _add_grid(r[1])
@@ -317,6 +320,7 @@ func _show_rows(spec: Array) -> void:
 ## need, button], ["cost", label, goods], ["grid", [[resource, n], ...]],
 ## ["trip", place, [resource, ...]], ["bar", value, max],
 ## ["action", label, button text, tooltip, enabled, what] (_add_action),
+## ["upgrade", words, tip, enabled, have, need, reason] (_add_upgrade),
 ## ["names", people], ["choice", label, opts] (a level's own rows).
 ## A person is [villager index or Spearmen.Spearman, name]; a button
 ## [text, tip, enabled, what, pressed].
@@ -462,18 +466,21 @@ func _upgrade_spec(out: Array) -> void:
 	if up.has("to"):
 		tip = "{villagers}%d beds instead of %d.\nSpecialists move in first." % [Villagers.BEDS[up.to], Villagers.BEDS[id]]
 	var able := by == Buildings.ANYONE or v.has_master(by)
+	var shop := v.has_workshop()
 	var whole := map.damage.hurt(_building) <= 0.0
 	# (The name on the button: beside a plain "Upgrade" it read as a fact about
 	# the hut; the user, 2026-12-27.)
-	out.append(["action", "", "Upgrade to " + String(up.name), tip, able and whole, "upgrade"])
+	var why := ""
+	if not able:
+		why = "Needs a " + Buildings.craft_name(by).to_lower()
+	elif not shop:
+		why = Zones.NO_SHOP
+	elif not whole:
+		why = "Mended first."
 	var have := {}
 	for r: String in up.cost:
 		have[r] = mini(storage.available(r) if storage else 0, int(up.cost[r]))
-	out.append(["needs", "Needs", have, up.cost])
-	if not able:
-		out.append(["warn", "Needs a " + Buildings.craft_name(by).to_lower()])
-	elif not whole:
-		out.append(["status", "Mended first."])
+	out.append(["upgrade", "Upgrade to " + String(up.name), tip, why == "", have, up.cost, why])
 
 
 ## Being taken down (Construction.take_down): the units off it, what still
@@ -485,7 +492,7 @@ func _down_spec(out: Array, down: Dictionary) -> void:
 	if map.folk_at(_building).carpenter_count() == 0:
 		out.append(["warn", "No carpenter left: nobody takes it down"])
 	elif not down.busy:
-		out.append(["status", "Waiting for a carpenter."])
+		out.append(["warn", Zones.NO_SHOP] if down.no_shop else ["status", "Waiting for a carpenter."])
 
 
 ## Of each good `need` lists, those come already (not in `todo`, the units
@@ -573,8 +580,11 @@ func _training_spec(out: Array) -> void:
 		if arm != "spear" and not v.archery:
 			continue
 		var ti := v.training_info(_building, arm)
-		if int(ti.queued) > 0 and sp.veterans_at(_building, arm).is_empty() and sp.arm_count(arm, v) > 0:
-			out.append(["warn", "No veteran %s here" % a[2], "go:vet:" + arm])
+		if int(ti.queued) > 0 and sp.veterans_at(_building, arm).is_empty() and (sp.arm_count(arm, v) > 0 or not sp.first_alone):
+			if sp.first_alone or range(sp.count()).any(func(i: int) -> bool: return sp.man(i).veteran and sp.man(i).arm == arm):
+				out.append(["warn", "No veteran %s here" % a[2], "go:vet:" + arm])
+			else:
+				out.append(["note", "No veteran %s yet: a mercenary camp trains one." % a[2]])
 		var why := ""
 		match String(ti.waiting):
 			"wood": why = "Waiting for wood for a spear."
@@ -597,7 +607,7 @@ func _arm_tip(arm: String) -> String:
 	var vets := map.spearmen().veterans_at(_building, arm)
 	if not vets.is_empty():
 		lines.append("Trainer: " + vets[0].name)
-	elif map.spearmen().arm_count(arm, map.folk_at(_building)) == 0:
+	elif map.spearmen().first_alone and map.spearmen().arm_count(arm, map.folk_at(_building)) == 0:
 		lines.append("Your first %s train without a veteran." % Spearmen.ARM_PLURAL[arm])
 	else:
 		lines.append("Veterans fought on %d nights. Select one and right-click the camp." % Spearmen.VETERAN_NIGHTS)
@@ -1154,10 +1164,71 @@ func _add_action(label: String, text: String, tip: String, enabled: bool, what: 
 		b.panel = self # (as wide as the panel: the tip beside it, not over it)
 		b.theme_type_variation = ""
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		if what == "upgrade": # (the user, 2026-12-28)
-			b.icon = _pix(UPGRADE, UIPalette.GOLD)
 		row.add_child(b)
 	_rows.add_child(row)
+
+
+## The upgrade's button: what it becomes, below it what that takes (of it
+## there: `have`), all on the button (the user, 2026-12-30: the needs under it
+## did "not feel like it belongs together"); `why`: what still stands against it.
+func _add_upgrade(text: String, tip: String, enabled: bool, have: Dictionary, need: Dictionary, why: String) -> void:
+	var b := _small_button("", tip, enabled, "upgrade", false) as SideTip.Push
+	b.panel = self
+	b.theme_type_variation = ""
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var box := VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", 3)
+	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, UPGRADE_PAD)
+	b.add_child(box)
+	var head := HBoxContainer.new()
+	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	head.add_theme_constant_override("separation", 4)
+	head.alignment = BoxContainer.ALIGNMENT_CENTER
+	var mark := TextureRect.new()
+	mark.texture = _pix(UPGRADE, UIPalette.GOLD if enabled else UIPalette.TEXT_DIM)
+	mark.stretch_mode = TextureRect.STRETCH_KEEP
+	mark.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	head.add_child(mark)
+	var l := Label.new()
+	l.text = text
+	if not enabled:
+		l.theme_type_variation = "DimLabel"
+	head.add_child(l)
+	box.add_child(head)
+	var goods := HBoxContainer.new()
+	goods.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	goods.add_theme_constant_override("separation", 6)
+	goods.alignment = BoxContainer.ALIGNMENT_CENTER
+	for r: String in need:
+		goods.add_child(_have_need(r, int(have.get(r, 0)), int(need[r])))
+	box.add_child(goods)
+	if why != "":
+		var w := Label.new()
+		w.text = why
+		w.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		w.add_theme_color_override("font_color", UIPalette.XP)
+		box.add_child(w)
+	var fit := func() -> void: b.custom_minimum_size = box.get_combined_minimum_size() + Vector2.ONE * UPGRADE_PAD * 2.0
+	box.minimum_size_changed.connect(fit)
+	_rows.add_child(b)
+	fit.call()
+
+
+## "2/8 [stone]", green once it is all there.
+func _have_need(r: String, h: int, n: int) -> Control:
+	var pair := GoodTip.pair(r)
+	var v := Label.new()
+	v.text = "%d/%d" % [h, n]
+	v.theme_type_variation = "GoldLabel" if h > 0 else "DimLabel"
+	if h >= n:
+		v.add_theme_color_override("font_color", UIPalette.HP)
+	pair.add_child(v)
+	var t := _icon_rect(r)
+	if t:
+		pair.add_child(t)
+	return pair
 
 
 func _small_button(text: String, tip: String, enabled: bool, what: String, pressed: bool) -> Button:
@@ -1258,19 +1329,7 @@ func _add_needs(label: String, have: Dictionary, need: Dictionary, btn: Array) -
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(l)
 	for r: String in need:
-		var h := int(have.get(r, 0))
-		var n := int(need[r])
-		var pair := GoodTip.pair(r)
-		row.add_child(pair)
-		var v := Label.new()
-		v.text = "%d/%d" % [h, n]
-		v.theme_type_variation = "GoldLabel" if h > 0 else "DimLabel"
-		if h >= n:
-			v.add_theme_color_override("font_color", UIPalette.HP)
-		pair.add_child(v)
-		var t := _icon_rect(r)
-		if t:
-			pair.add_child(t)
+		row.add_child(_have_need(r, int(have.get(r, 0)), int(need[r])))
 		var g := Control.new()
 		g.custom_minimum_size.x = 3
 		row.add_child(g)

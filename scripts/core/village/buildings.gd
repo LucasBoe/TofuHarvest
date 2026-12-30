@@ -87,29 +87,31 @@ const DEFS := {
 ## `avoid` (optional): tags none of which may hold (e.g. no swamp).
 ## The folk build as many of it as fit the cell's slots. `cost`: what helpers
 ## carry from the stock to the site, one unit per trip, per building.
+## Half the reed for those the carpenter doesn't build (BUILT_BY; the user,
+## 2026-12-30: "reduce reed cost for non carpenter buildings"; how much: a guess).
 ## `wild`: a camp out in the wild, offered only while a story asks for it
 ## (Zones.story_building, on its own pegs): the cell stays as it was - no
 ## zone, no settlement, its trees cleared only where it stands.
 const PLACEABLE := {
 	# Wattle and daub under reed (the user, 2026-12-21: every map).
-	"hut": {"type": CellType.SETTLEMENT, "needs": ["meadow", "swamp", "shore"], "cost": {"reed": 6, "mud": 2, "wood": 2}},
+	"hut": {"type": CellType.SETTLEMENT, "needs": ["meadow", "swamp", "shore"], "cost": {"reed": 3, "mud": 2, "wood": 2}},
 	"reedcamp": {"type": CellType.SHORE, "needs": ["swamp", "shore"], "cost": {"wood": 6}},
 	# Mostly mud and reed, a little wood (the user, 2026-12-21: every map).
 	# One slot among the rest (the user, 2026-12-22: "Farm building only takes
 	# one slot"): its fields take the free slots by it (Village.raise_field).
 	"farm": {"type": CellType.SETTLEMENT, "needs": ["meadow"], "cost": {"mud": 6, "reed": 4, "wood": 2}},
-	"gatherers": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6, "reed": 2}},
+	"gatherers": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6, "reed": 1}},
 	"fishers": {"type": CellType.SHORE, "needs": ["shore"], "cost": {"wood": 8, "reed": 2}},
 	"boatyard": {"type": CellType.SHORE, "needs": ["shore"], "cost": {"wood": 10, "reed": 2}},
 	"woodcamp": {"type": CellType.WOODLAND, "needs": ["forest"], "cost": {"wood": 6}},
 	"sawmill": {"type": CellType.SHORE, "needs": ["river"], "cost": {"wood": 14, "mud": 4}},
 	"digpit": {"type": CellType.SETTLEMENT, "needs": ["swamp", "iron shore"], "cost": {"wood": 4}},
-	"quarry": {"type": CellType.SETTLEMENT, "needs": ["bare rock"], "cost": {"wood": 8, "reed": 2}},
+	"quarry": {"type": CellType.SETTLEMENT, "needs": ["bare rock"], "cost": {"wood": 8, "reed": 1}},
 	"ox_station": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 10, "reed": 4}},
 	"stone_tower": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"stone": 8, "wood": 6}},
 	"lookout": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 10, "reed": 2}},
-	"healer": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6, "mud": 4, "reed": 4}},
-	"ropewalk": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 8, "reed": 4}},
+	"healer": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6, "mud": 4, "reed": 2}},
+	"ropewalk": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 8, "reed": 2}},
 	"storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 6}},
 	# Mud-walled, reed-roofed: keeps food cool (the user, 2026-12-21: every map).
 	"food_storage": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"mud": 4, "reed": 4, "wood": 4}},
@@ -129,10 +131,11 @@ const PLACEABLE := {
 ## Who puts a building up (the user, 2026-12-27: "they build their own
 ## workplace but masons also build stone buildings, helpers build basics,
 ## carpenters the rest", "Boatyard should be carpenter as well"): ANYONE (the helpers, a carpenter too), or a craft
-## (CRAFTS); those not listed: the carpenter.
+## (CRAFTS); those not listed: the carpenter - the farm too (the user,
+## 2026-12-30: "make farm into a plank + carpenter building").
 const ANYONE := "anyone"
 const BUILT_BY := {
-	"hut": ANYONE, "farm": ANYONE, "gatherers": ANYONE, "woodcamp": ANYONE, "campfire": ANYONE,
+	"hut": ANYONE, "gatherers": ANYONE, "woodcamp": ANYONE, "campfire": ANYONE,
 	"quarry": "mason", "stone_tower": "mason", "stone_wall": "mason", "forge": "smith",
 	"charcoal": "charburner", "healer": "healer", "ropewalk": "ropemaker",
 }
@@ -170,8 +173,9 @@ static var planks := false
 ## the planks and the fires. Not the reed camp and bog pit (the user, 2026-12-30):
 ## till then helpers fetch reed and mud (Villagers.HAND_GATHER).
 ## Gatherers and the charcoal clamp are (the user, 2026-12-30: "make gatherer
-## plain wood. He should be the default inefficient food source").
-const PLAIN_WOOD := ["hut", "farm", "woodcamp", "carpenter", "storage", "sawmill", "campfire",
+## plain wood. He should be the default inefficient food source"); the farm no
+## longer (the user, the same day: BUILT_BY).
+const PLAIN_WOOD := ["hut", "woodcamp", "carpenter", "storage", "sawmill", "campfire",
 	"gatherers", "charcoal"]
 
 

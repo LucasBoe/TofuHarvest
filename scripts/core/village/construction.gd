@@ -557,10 +557,13 @@ static func _stands(s: Site) -> bool:
 
 ## Orders standing building `b` upgraded to what UPGRADES has for it: the
 ## helpers bring what it takes, a carpenter (Buildings.upgrader_of) works it in.
-## False if there is none for it, or it is at it already.
+## False if there is none for it, it is at it already, or no carpenter's
+## workshop stands (Villagers.has_workshop).
 func start_upgrade(b: PlacedBuilding) -> bool:
 	var up := Buildings.upgrade_of(b.def_id)
 	if up.is_empty() or b.upgrade != "" or _upgrade_of(b) != null or coming_down(b):
+		return false
+	if town != null and town.villagers != null and not town.villagers.has_workshop():
 		return false
 	var s := Site.new()
 	s.building = b
@@ -873,6 +876,8 @@ func why_stays(b: PlacedBuilding) -> String:
 		return "Needed for: %s" % quest
 	if town.villagers != null and town.villagers.carpenter_count() == 0:
 		return "No carpenter to take it down"
+	if town.villagers != null and b.def_id != "carpenter" and not town.villagers.has_workshop():
+		return Zones.NO_SHOP
 	return ""
 
 
@@ -997,7 +1002,7 @@ func takedown_info(b: PlacedBuilding) -> Dictionary:
 		if p.res != "":
 			back[p.res] = int(back.get(p.res, 0)) + 1
 	return {"strip": true, "built": s.built, "delivered": s.built, "total": s.total, "taken": s.taken.size(), "back": back,
-		"busy": not s.taken.is_empty() or s.until > _clock}
+		"busy": not s.taken.is_empty() or s.until > _clock, "no_shop": lacks_shop(s)}
 
 
 func _strip_of(b: PlacedBuilding) -> Site:
@@ -1412,11 +1417,19 @@ static func _beside(s: Site, stand: Vector2, at: Vector2) -> Vector2:
 const CARPENTERS: Array[String] = ["carpenter", Buildings.ANYONE]
 
 
+## Whether site `s` lies still because no carpenter's workshop stands: all a
+## carpenter builds, upgrades or takes down but a workshop itself (Zones.NO_SHOP).
+func lacks_shop(s: Site) -> bool:
+	return s.trade == "carpenter" and s.building != null and s.building.def_id != "carpenter" and not s.kept \
+			and not s.mending() and not Buildings.is_wild(s.building.def_id) \
+			and town != null and town.villagers != null and not town.villagers.has_workshop()
+
+
 ## Is there a new site a carpenter can build at now (Site.ready)? (Idle
 ## carpenters check; mends are the menders'.) `trades`: whose sites count.
 func has_build(trades := CARPENTERS) -> bool:
 	return _sites.any(func(s: Site) -> bool:
-		return not s.kept and not s.mending() and not s.piles.is_empty() and s.ready() and trades.has(s.trade))
+		return not s.kept and not s.mending() and not s.piles.is_empty() and s.ready() and trades.has(s.trade) and not lacks_shop(s))
 
 
 ## Next unit for the asking carpenter (at `from`) to work in, reserved for
@@ -1427,7 +1440,7 @@ func has_build(trades := CARPENTERS) -> bool:
 func take_build(from := Vector2.ZERO, only: Site = null, trades := CARPENTERS) -> Array:
 	for s in _sites:
 		if s.piles.is_empty() or not s.ready() or (only != null and s != only) \
-				or (only == null and (s.kept or s.mending() or not trades.has(s.trade))):
+				or (only == null and (s.kept or s.mending() or not trades.has(s.trade) or lacks_shop(s))):
 			continue
 		var best := 0
 		for i in s.piles.size():
@@ -1564,7 +1577,7 @@ func _info(b: PlacedBuilding, repair: bool) -> Dictionary:
 func _facts(s: Site) -> Dictionary:
 	return {"delivered": s.delivered, "built": s.built, "total": s.total,
 		"todo": s.todo.duplicate(), "trees": s.fell.size() + s.felling, "taken": s.taken.size(),
-		"kept": s.kept, "ready": s.ready(), "trade": s.trade, "mends": s.mends, "stuff": s.stuff, "hand_built": _hand_built(s)}
+		"kept": s.kept, "ready": s.ready(), "trade": s.trade, "no_shop": lacks_shop(s), "mends": s.mends, "stuff": s.stuff, "hand_built": _hand_built(s)}
 
 
 ## The units lying at a site go, icons and all (built, cancelled, new map).

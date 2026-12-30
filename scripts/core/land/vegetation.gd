@@ -52,6 +52,11 @@ const MUSHROOM_REGROW := 240.0
 ## So many more patches of them than _scatter_row's own rolls give (a share;
 ## the user, 2026-12-30: "50% more mushrooms").
 const MORE_MUSHROOMS := 0.5
+## Beside the small rocks' own places, loose stones (STONE) lie at so many of
+## the sample points on open ground and bog, where they are seen (the user,
+## 2026-12-30: "loose stones are gone very fast, can we get more?"; half of
+## them are left out again, _lay_stones).
+const MORE_STONES := 0.09
 ## Herbs (LandSettings.wild_finds), likewise. (Loose stones don't come back.)
 ## Several kinds, each full and sparse (sprites/herbs/<kind>_1.png, _2.png): a
 ## patch is all of one kind.
@@ -1177,6 +1182,10 @@ func _scatter_row(zi: int) -> void:
 				continue
 		if more.randf() < _mushrooms_at(b, _overlay.sample_biome2(p), slope) * MORE_MUSHROOMS:
 			_add_mushrooms(out, pos, more)
+		# (By the place, not the dice: nothing else is scattered otherwise.)
+		if s.wild_finds and b.r < 0.35 and b.a < 0.4 and slope < 0.8 \
+				and _keep_hash(Vector3(p.y, 0.0, p.x)) < MORE_STONES:
+			_add(out, ROCKS_SMALL[0], Basis(), pos, 1.0)
 		if b.a > 0.4:
 			# Rock outcrop / river bank pebbles.
 			if gen.water_at(p) > -INF:

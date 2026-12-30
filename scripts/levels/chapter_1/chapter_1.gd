@@ -557,7 +557,7 @@ func _trainers() -> void:
 ## that arm yet; else 0 (they wait).
 func _trained_by(camp: PlacedBuilding, arm: String, folk: Villagers) -> float:
 	var sp := map.spearmen()
-	return 1.0 if sp.arm_count(arm, folk) == 0 or sp.trains_at(camp, arm) else 0.0
+	return 1.0 if (sp.first_alone and sp.arm_count(arm, folk) == 0) or sp.trains_at(camp, arm) else 0.0
 
 
 ## The ox carriers (OxCarts) and their trips' popout: only on a map with other
@@ -1936,6 +1936,7 @@ func _frame_village() -> void:
 
 ## Resource bar across the top edge of the screen (on Level's UI layer).
 func _build_hud() -> void:
+	PlayLog.add_to(self) # (how the game goes, to look up afterwards)
 	SiteLabels.add_to(self) # (what each building site will be, and how far along)
 	var bar := ResourceBar.new()
 	bar.name = "ResourceBar"

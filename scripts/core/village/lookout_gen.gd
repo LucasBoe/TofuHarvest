@@ -10,11 +10,11 @@ const G := preload("res://scripts/core/village/building_gen.gd")
 const M := G.Mat
 
 ## Up to the platform, and half its width; the stilts' feet stand out to FOOT.
-const DECK := 3.1
+const DECK := 3.9 # (a quarter more than before: the user, 2026-12-30)
 const HALF := 0.4
 const FOOT := 0.58
 ## Rings of poles round the stilts (shares of the way up), crossed braces between.
-const RINGS := [0.0, 0.33, 0.66, 0.97]
+const RINGS := [0.0, 0.25, 0.5, 0.75, 0.97]
 const RAIL := 0.34
 
 
@@ -60,8 +60,8 @@ static func build(b: G._B) -> void:
 	var foot := FOOT + 0.24
 	for x: float in [-0.09, 0.09]:
 		b.beam(Vector3(x * 1.2, -0.03, foot), Vector3(x, DECK + 0.16, HALF + 0.05), 0.017, 4, M.TIMBER)
-	for k in 14:
-		var t := (k + 0.7) / 14.6
+	for k in 18:
+		var t := (k + 0.7) / 18.6
 		var y := lerpf(-0.03, DECK + 0.16, t)
 		var z := lerpf(foot, HALF + 0.05, t)
 		b.beam(Vector3(-0.13, y, z), Vector3(0.13, y + b.rng.randf_range(-0.012, 0.012), z), 0.012, 4, M.TIMBER)

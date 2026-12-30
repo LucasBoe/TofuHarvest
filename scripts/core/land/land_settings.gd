@@ -130,6 +130,10 @@ enum CliffTexture { CLASSIC, FISSURED, LAYERED, WEATHERED, LAYERED_WEATHERED, MO
 ## Other places the player can come to run, each a settlement of its own:
 ## see Places for what goes in one.
 @export var places: Array[Dictionary] = []
+## Neutral places lie far out: craft villages, one for each craft to be learned
+## there (Village.craft_ids: CraftVillages), and mercenary camps
+## (Village.camp_ids: MercenaryCamps).
+@export var craft_villages: bool = false
 
 @export_group("Lake (LAKE_TOWN)")
 ## The great lake's middle, in cells from the map's center (+x east).

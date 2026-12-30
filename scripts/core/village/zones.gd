@@ -81,6 +81,10 @@ const REACH_COLOR := Color(1.0, 0.94, 0.80)
 const OX_CARTS := preload("res://scripts/core/village/ox_carts.gd")
 ## Why what the carpenter builds can't be ordered while the village has none.
 const NO_BUILDER := "No carpenter to build it"
+## ... and while no carpenter's workshop stands: a carpenter then builds only
+## that (the user, 2026-12-30: "without any workshop, all carpenters cant do
+## carpentry work (except their own workshop ...)"; Construction.lacks_shop).
+const NO_SHOP := "Needs a carpenter's workshop"
 ## Why a building that avoids the swamp can't go there.
 const SOLID := "Needs solid ground"
 ## Why a farm can't go on a cell with slots left.
@@ -367,7 +371,7 @@ func options(id: int) -> Array:
 			if reason == "" and b == OX_CARTS.STATION:
 				reason = OX_CARTS.reason(map, town())
 		var people := people_reason(b)
-		var waits := people != "" and people != NO_BUILDER and reason == "" \
+		var waits := people != "" and not people in [NO_BUILDER, NO_SHOP] and reason == "" \
 			and not (zoned and used >= Buildings.slots(c.cell_type))
 		if people != "":
 			reason = people
@@ -445,7 +449,7 @@ func _wild_option(id: int) -> Dictionary:
 
 
 ## Why the folk couldn't put `building` up now, "" if they could: whoever
-## builds it (Buildings.builder_of) is missing - the carpenter (NO_BUILDER),
+## builds it (Buildings.builder_of) is missing - the carpenter (NO_BUILDER; NO_SHOP: his workshop),
 ## a mason, anyone at all - or for a craft's building there is no master of
 ## that craft without a workplace (Villagers.unlock_reason: "Needs a mason").
 func people_reason(building: String, villagers := self.villagers) -> String:
@@ -458,6 +462,8 @@ func people_reason(building: String, villagers := self.villagers) -> String:
 		return "" if villagers.has_master(by) else "Needs a " + Buildings.craft_name(by).to_lower()
 	if by == "carpenter" and villagers.carpenter_count() == 0:
 		return "The carpenter is making arms" if villagers.bowyer_count() > 0 else NO_BUILDER
+	if by == "carpenter" and building != "carpenter" and not Buildings.is_wild(building) and not villagers.has_workshop():
+		return NO_SHOP
 	if villagers.can_unlock(building):
 		return ""
 	var why := villagers.unlock_reason(building)
@@ -587,7 +593,7 @@ func _extra_options(id: int, at: Vector3, b: String) -> Array:
 		return []
 	var site := extra_site(at)
 	var reason := people_reason(b)
-	var waits := reason != "" and reason != NO_BUILDER
+	var waits := not reason in ["", NO_BUILDER, NO_SHOP]
 	if (reason == "" or waits) and not village.fits_at(gen.cell_at(Vector2(site.x, site.y)), b, site):
 		reason = "Does not fit on this spot"
 		waits = false
@@ -606,7 +612,7 @@ func _story_options(id: int, at: Vector3) -> Array:
 		reason = ground_reason(id, story_building)
 		if reason == "":
 			reason = people_reason(story_building)
-			waits = reason != "" and reason != NO_BUILDER
+			waits = not reason in ["", NO_BUILDER, NO_SHOP]
 	if (reason == "" or waits) and not village.fits_at(id, story_building, at):
 		reason = "Does not fit on this spot"
 		waits = false
@@ -1003,7 +1009,7 @@ func _watch_town(town_id: int, villagers: Villagers) -> void:
 			continue
 		var why := people_reason(b, villagers)
 		var key := "%s%d" % [b, town_id]
-		var locked := why != "" and why != NO_BUILDER
+		var locked := not why in ["", NO_BUILDER, NO_SHOP]
 		# (Never the carpenter's workshop: the first carpenter is no unlock
 		# - nothing is built without one - and another is no news: a second
 		# carpenter works beside the first. The user, 2026-12-15.)

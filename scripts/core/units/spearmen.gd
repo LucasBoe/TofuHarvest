@@ -797,6 +797,11 @@ func spear_count(folk: Villagers = null) -> int:
 	return _men.filter(func(s: Spearman) -> bool: return s.arm == "spear" and (folk == null or s.folk == folk)).size()
 
 
+## An arm's first men train without a veteran; false (a game with others): not
+## even those (MercenaryCamps).
+var first_alone := true
+
+
 ## Those of them of `arm` (Villagers.KITS) who learned it here or are veterans:
 ## while there are none, the arm's first men train without one. (A guest who
 ## came with his weapon doesn't end that: taking him in would shut the camp.)
@@ -832,6 +837,10 @@ func _tick_night() -> void:
 ## Spearman s's index (-1: not one of them, e.g. dead).
 func index_of(s: Spearman) -> int:
 	return _men.find(s)
+
+
+func has(s: Spearman) -> bool:
+	return _men.has(s)
 
 
 func man(index: int) -> Spearman:
@@ -919,6 +928,22 @@ func send(indices: Array, to: Vector2, hold := false) -> void:
 			placed[row[k]] = true
 			assign(_men.find(row[k]), post, true)
 			(row[k] as Spearman).hold = hold
+
+
+## The ground in `area` changed (a site laid out, a building done): whoever
+## holds a spot there that is built over or shut in now steps aside.
+func make_room(area: Rect2) -> void:
+	if paths == null:
+		return
+	for s in _men:
+		if s.charge is Post and area.grow(1.0).has_point((s.charge as Post).at):
+			var post := s.charge as Post
+			post.at = paths.clear_position(post.at)
+			# (Right off it, however short the step: he doesn't stand in it.)
+			if s.state == St.GUARD and not s.down and s.perch == null and s.pos.distance_to(post.at) > 0.1 \
+					and paths.clear_position(s.pos) != s.pos:
+				_set_out(s, post.at)
+				s.state = St.WALK
 
 
 ## A man's place in a row sent to `to` (send), moved in toward `to` while the

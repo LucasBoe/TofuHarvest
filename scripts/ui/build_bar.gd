@@ -533,7 +533,14 @@ func _list(menu: Array) -> void:
 	_glows.clear()
 	_reasons.clear()
 	var ours: bool = _who.get("soldiers", false) # (all in one group)
-	for g: Array in ([["", "Soldiers"]] if ours else GROUPS):
+	# The carpenter's workshop first of theirs; while none stands nothing else
+	# of theirs can be built, and their group leads (the user, 2026-12-30).
+	menu = menu.filter(func(o: Dictionary) -> bool: return o.id == "carpenter") \
+			+ menu.filter(func(o: Dictionary) -> bool: return o.id != "carpenter")
+	var groups := GROUPS.duplicate()
+	if menu.any(func(o: Dictionary) -> bool: return o.reason == Zones.NO_SHOP):
+		groups.push_front(groups.pop_at(1))
+	for g: Array in ([["", "Soldiers"]] if ours else groups):
 		_add_group(g[1], menu.filter(func(o: Dictionary) -> bool: return ours or o.by == g[0]))
 	_add_group(MISSING, _missing, true)
 
@@ -805,6 +812,11 @@ func _show_news(building: String) -> void:
 
 
 ## A short note on screen, with an icon or without.
+## A line of news that is not about a building (CraftVillages).
+func say(text: String) -> void:
+	_flash(null, text)
+
+
 func _flash(icon: Texture2D, text: String) -> void:
 	_news_icon.texture = icon
 	_news_icon.visible = icon != null

@@ -50,6 +50,8 @@ const CARRY_LIFT := 1.0
 ## The cursor over a story's own target (story_target) with men selected.
 const STORY_CURSOR := &"hand"
 
+## Neutral places that teach (CraftVillages, MercenaryCamps).
+var neutral: Array[Node] = []
 var map: Land
 var zones: Zones
 ## Ghost markers on the spots that take the building being placed.
@@ -193,6 +195,8 @@ func _cursor_at(pos: Vector2) -> StringName:
 		return &"build_down" if _lmb_down.x >= 0.0 else &"build"
 	if not _fallen_at(pos).is_empty():
 		return &"hand"
+	if map.spearmen().selected() < 0 and neutral.any(func(n: Node) -> bool: return n.pointed(pos) != null):
+		return &"talk"
 	if _enemy_at(pos) != null:
 		return &"attack"
 	var ram_does := _ram_does(pos)
@@ -415,6 +419,12 @@ func _left_click(pos: Vector2, shift: bool) -> void:
 	# buildings first: it is selected alone.
 	var fleet := _boats_at(pos) if u.is_empty() and b == null else null
 	var bt: Boats.Boat = fleet.pick(pos, rig.camera) if fleet else null
+	var hit := false
+	for n in neutral: # (each of them: the others' panels shut)
+		hit = n.left_click(pos, u.is_empty() and b == null and bt == null) or hit
+	if hit:
+		sound.emit("plop_high")
+		return
 	if bt != null:
 		_let_go_outlaw()
 		map.set_selected_building(null)
@@ -510,6 +520,9 @@ func _left_click(pos: Vector2, shift: bool) -> void:
 ## player rides there (ride_click). Spearmen selected with him, given
 ## nothing to guard, escort him; without him, they go there (_send_click).
 func _right_click(pos: Vector2, shift: bool) -> void:
+	if neutral.any(func(n: Node) -> bool: return n.right_click(pos)):
+		sound.emit("plop_high")
+		return
 	if _boat_click(pos) or _trip_click(pos) or _watch_click(pos):
 		return
 	if not _fallen_at(pos).is_empty(): # (before the beasts round them)
@@ -1601,7 +1614,7 @@ func _show_placing() -> void:
 		var what := "stone" if zones.placing == Zones.STONE_WALL else "wood"
 		says = "Click: %d %s round this cell" % [int((o.get("cost", {}) as Dictionary).get(what, 0)), what]
 	elif zones.placing == "sawmill" and zones.villagers != null:
-		says = zones.villagers.logs.hint(map.cells[t[0]].centroid if t[1] == BuildSpots.NONE else Vector2(t[1].x, t[1].y))
+		says = zones.villagers.logs.hint(map.cells[t[0]].centroid if t[1] == BuildSpots.NONE else spots.stands_at(t[0], t[1]))
 	build_bar.tell(says)
 	_show_yield(t)
 
@@ -1613,7 +1626,7 @@ func _show_yield(t: Array) -> void:
 	var town := zones.town()
 	if town == null or town.villagers == null or not Villagers.YIELD_GOODS.has(zones.placing):
 		return
-	var at := map.cells[t[0]].centroid if t[1] == BuildSpots.NONE else Vector2(t[1].x, t[1].y)
+	var at := map.cells[t[0]].centroid if t[1] == BuildSpots.NONE else spots.stands_at(t[0], t[1])
 	var parts := PackedStringArray()
 	var all := town.villagers.spot_yields(zones.placing, t[0], at)
 	for y: Array in all:

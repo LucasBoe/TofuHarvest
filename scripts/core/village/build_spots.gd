@@ -87,6 +87,11 @@ var _spots := {}
 ## building that was asked for.
 var _asked := {}
 var _asked_for := ""
+## Spot -> where the building being placed really stands if ordered there
+## (stands_at; map position). Asked anew with _asked.
+var _stands := {}
+## Where the focus's swarm is.
+var _focus_at := Vector2.INF
 ## Building -> {cell id: whether its ground takes it} - kept
 ## until the map changes (looking takes long, and pegs are gone through
 ## again each frame till all are up).
@@ -102,7 +107,7 @@ var _yards_for := ""
 ## Longest _process so far in µs (dev check: chapter_1.gd --spots).
 var worst_us := 0
 ## Pegs up or on their way: spot (map position) -> [ground point (Vector3),
-## height 0..1, target height 0..1, focus 0..1]. Gone once sunk.
+## height 0..1, target height 0..1, focus 0..1, a shore's own]. Gone once sunk.
 var _pegs := {}
 var _multi: MultiMeshInstance3D
 var _mat: ShaderMaterial
@@ -188,6 +193,7 @@ func invalidate() -> void:
 	_spots.clear()
 	_shore.clear()
 	_asked.clear()
+	_stands.clear()
 	_ground.clear()
 	_dirty = true
 	_queue = PackedInt32Array()
@@ -211,12 +217,14 @@ func invalidate_cell(id: int) -> void:
 	_spots.erase(id)
 	_yards_for = "" # (what is still right is at hand at once)
 	_asked.clear() # (its neighbours' room too)
+	_stands.clear()
 	_dirty = true
 
 
 ## Another building is placed, or by others: what each peg takes is asked anew.
 func invalidate_asked() -> void:
 	_asked.clear()
+	_stands.clear()
 	_dirty = true
 
 
@@ -225,7 +233,8 @@ func invalidate_asked() -> void:
 func consume(at: Vector3) -> void:
 	if at == NONE:
 		return
-	_pegs.erase(Vector2(at.x, at.y))
+	# (Laying the site out may have cleared _stands: the focus's is kept.)
+	_pegs.erase(_focus_at if focus == at else _stands.get(at, Vector2(at.x, at.y)))
 	if focus == at:
 		_set_focus(NONE)
 	_write()
@@ -271,7 +280,7 @@ func spot_near(p: Vector2, deadline := 0) -> Vector3:
 			continue
 		if not _offered(id, s, deadline):
 			continue
-		var d := sp.distance_squared_to(p)
+		var d := stands_at(id, s).distance_squared_to(p)
 		if d < best_d:
 			best_d = d
 			best = s
@@ -287,6 +296,7 @@ func _offered(id: int, s: Vector3, deadline := 0) -> Variant:
 	if b != _asked_for:
 		_asked_for = b
 		_asked.clear()
+		_stands.clear()
 	if b == "":
 		return true
 	if zones.extra_at(s) != "":
@@ -308,7 +318,37 @@ func _offered(id: int, s: Vector3, deadline := 0) -> Variant:
 			or (b == YARD and not zones.village.yard_ready(zones.gen.cells[id], s, deadline))):
 		return null
 	_asked[s] = bool(zones.option_for(id, b, s).ok)
+	if _asked[s] and not Village.shifts(b):
+		# (Two spots the shore's own search sends to the same place: one swarm.)
+		var here := stands_at(id, s)
+		for o: Vector3 in _asked:
+			if o != s and _asked[o] and _stands.has(o) and here.distance_to(_stands[o]) < MERGE:
+				_asked[s] = false
+				break
 	return _asked[s]
+
+
+## Where the building being placed stands if ordered on spot `s` of cell `id`:
+## the sawmill, the boatyard and the fishers' hut look for their place on the
+## bank by themselves, metres off it, others shift to fit (the user, 2026-12-30:
+## "for the sawmill the firefly marked spots differ from the actual building
+## location").
+func stands_at(id: int, s: Vector3) -> Vector2:
+	if s == NONE:
+		return Vector2.INF
+	var b := zones.placing
+	if b == "" or Buildings.is_wild(b) or Zones.is_palisade(b) or zones.extra_at(s) != "" or zones.is_story_spot(s):
+		return Vector2(s.x, s.y)
+	if not _stands.has(s):
+		var at := Vector2(s.x, s.y)
+		var near := zones.village.fit_near(id, b, s)
+		var foot := zones.village.site_footprint(id, b, near) if near != Vector3.INF else PackedVector2Array()
+		if not foot.is_empty():
+			at = Vector2.ZERO
+			for q in foot:
+				at += q / foot.size()
+		_stands[s] = at
+	return _stands[s]
 
 
 ## The points the range shown (and the pegs offered) is measured from: the
@@ -564,7 +604,7 @@ func _retarget(deadline: int) -> void:
 				if takes == null:
 					_dirty = true
 				elif takes:
-					_raise(p, 1.0)
+					_raise(stands_at(id, s), 1.0, _shore.has(p))
 	var near := spot_near(cur, maxi(deadline, Time.get_ticks_usec() + 1)) if hover else NONE
 	if hover and near == NONE and gen.cell_at(cur) >= 0 and not _spots.has(gen.cell_at(cur)):
 		_dirty = true # the cell under the cursor is not worked out yet
@@ -579,9 +619,9 @@ func _story_in(id: int) -> bool:
 	return false
 
 
-func _raise(p: Vector2, target: float) -> void:
+func _raise(p: Vector2, target: float, shore: bool) -> void:
 	if not _pegs.has(p):
-		_pegs[p] = [Vector3(p.x, _base(p), p.y), 0.0, 0.0, 0.0]
+		_pegs[p] = [Vector3(p.x, _base(p), p.y), 0.0, 0.0, 0.0, shore]
 	_pegs[p][2] = target
 
 
@@ -603,8 +643,9 @@ func _set_focus(s: Vector3) -> void:
 	if s == focus:
 		return
 	focus = s
+	_focus_at = stands_at(zones.gen.cell_at(Vector2(s.x, s.y)), s) if s != NONE else Vector2.INF
 	if s != NONE:
-		_raise(Vector2(s.x, s.y), 1.0)
+		_raise(_focus_at, 1.0, _shore.has(Vector2(s.x, s.y)))
 	_moving = true
 	focus_changed.emit()
 
@@ -619,7 +660,7 @@ func _animate() -> void:
 	var k := 1.0 - exp(-RISE_SPEED * dt)
 	var still := true
 	var gone: Array[Vector2] = []
-	var at := Vector2(focus.x, focus.y) if focus != NONE else Vector2.INF
+	var at := _focus_at
 	for p: Vector2 in _pegs:
 		var peg: Array = _pegs[p]
 		var h: float = peg[1]
@@ -661,6 +702,6 @@ func _write() -> void:
 		var dx := (_base(p + Vector2(k, 0.0)) - _base(p - Vector2(k, 0.0))) * 0.5
 		var dz := (_base(p + Vector2(0.0, k)) - _base(p - Vector2(0.0, k))) * 0.5
 		mm.set_instance_transform(i, Transform3D(Basis(Vector3(k, dx, 0.0), Vector3(0.0, k, 0.0), Vector3(0.0, dz, k)), peg[0]))
-		mm.set_instance_custom_data(i, Color(peg[1], fposmod(sin(p.x * 12.9 + p.y * 78.2) * 437.5, 1.0), peg[3], 1.0 if _shore.has(p) else 0.0))
+		mm.set_instance_custom_data(i, Color(peg[1], fposmod(sin(p.x * 12.9 + p.y * 78.2) * 437.5, 1.0), peg[3], 1.0 if peg[4] else 0.0))
 		i += 1
 	mm.visible_instance_count = n
