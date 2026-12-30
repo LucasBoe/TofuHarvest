@@ -408,7 +408,7 @@ func _bar(b: PlacedBuilding, h: Harm) -> void:
 		node.get_parent().add_child(h.bar)
 		_shape(node, h)
 		h.bar.visible = node.is_visible_in_tree()
-	h.bar.texture = Villagers.health_bar_texture(1.0 - h.share, 1.0)
+	h.bar.texture = Villagers.health_bar_texture(1.0 - h.share, 1.0, false, theirs.has(b))
 	_place_bars()
 
 

@@ -501,7 +501,7 @@ func _follow(a: Apart, real: float, now: int, cam: Camera3D) -> void:
 			p.bar.visible = p.health < 255
 			if p.bar.visible:
 				p.bar.texture = Villagers.health_bar_texture(p.health, 255.0, foe != null \
-					and (foe.struck_at.is_finite() or level.outlaws.lord_target == foe or map.spearmen().after(foe)))
+					and (foe.struck_at.is_finite() or level.outlaws.lord_target == foe or map.spearmen().after(foe)), true)
 				p.bar.position = b.y * 20.0 * px
 
 

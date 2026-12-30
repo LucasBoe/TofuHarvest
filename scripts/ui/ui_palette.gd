@@ -33,6 +33,7 @@ const HP := Color("93cf4c")
 const SP := Color("4aa6cf")
 const XP := Color("d24a40")
 const ENEMY := Color("b04fd0")         # enemies' health bars (never a friend's)
+const THEIRS := SP                     # other players' health bars (a game with others)
 
 
 ## The icon at `path` on a square at least `side` pixels big, centred on whole

@@ -6363,19 +6363,22 @@ func _bar_lift(w: Worker) -> float:
 
 ## Bar art for `health` of `max_health`: a pixel per step, at least one
 ## while alive.
-## `enemy`: an enemy's bar (monster nests), in its own color.
-static func health_bar_texture(health: float, max_health: float, enemy := false) -> Texture2D:
-	return _bar_textures(enemy)[clampi(ceili(health / max_health * BAR_W), 1, BAR_W)]
+## `enemy`: an enemy's bar (monster nests), in its own color; `theirs`:
+## another player's (the user, 2026-12-29), in one of its own too.
+static func health_bar_texture(health: float, max_health: float, enemy := false, theirs := false) -> Texture2D:
+	return _bar_textures(enemy, theirs)[clampi(ceili(health / max_health * BAR_W), 1, BAR_W)]
 
 
 static var _bars: Array[ImageTexture] = []
 static var _enemy_bars: Array[ImageTexture] = []
+static var _their_bars: Array[ImageTexture] = []
 
 ## Bar art for 0..BAR_W filled steps: a dark rim, the fill over an empty
 ## slot - for friends green, gold at half, red at a quarter; for enemies
-## always UIPalette.ENEMY (never mistaken for a friend's).
-static func _bar_textures(enemy := false) -> Array[ImageTexture]:
-	var bars := _enemy_bars if enemy else _bars
+## always UIPalette.ENEMY (never mistaken for a friend's), for other players'
+## always UIPalette.THEIRS.
+static func _bar_textures(enemy := false, theirs := false) -> Array[ImageTexture]:
+	var bars := _enemy_bars if enemy else _their_bars if theirs else _bars
 	if bars.is_empty():
 		for n in BAR_W + 1:
 			var img := Image.create(BAR_W + 2, BAR_H, false, Image.FORMAT_RGBA8)
@@ -6384,6 +6387,8 @@ static func _bar_textures(enemy := false) -> Array[ImageTexture]:
 			var fill := UIPalette.HP if f > 0.5 else (UIPalette.GOLD if f > 0.25 else UIPalette.XP)
 			if enemy:
 				fill = UIPalette.ENEMY
+			elif theirs:
+				fill = UIPalette.THEIRS
 			for x in BAR_W:
 				for y in range(1, BAR_H - 1):
 					img.set_pixel(x + 1, y, fill if x < n else UIPalette.SLOT)
