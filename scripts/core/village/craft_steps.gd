@@ -65,6 +65,11 @@ const ROUNDS := {
 	"clamp tend": [0.0, [[1.0, "dome", "pat", "Patching a smoking spot with turf."]]],
 	"clamp rake": [0.0, [[1.0, "heap", "rake", "Raking out the coal."]]],
 }
+## Pictures of what lies there that are drawn in Aseprite:
+## res://sprites/crafts/<round>_<place>.png, a strip of so many stages side by
+## side (README.md there). LYING names a stage by its number.
+const STRIP := "res://sprites/crafts/%s.png"
+const STAGES := {"stone_banker": 4}
 ## What lies there meanwhile: place -> its stages, [from this share on, drawn
 ## in PAINT].
 const LYING := {
@@ -94,9 +99,7 @@ const LYING := {
 		[0.8, ["..kkk.kkk...", "..kkk.kkk...", "kkk.kkk.kkk.", "kkk.kkk.kkk."]]]},
 	"ore": {"row": [[0.0, [".e..........", "eee........."]], [0.3, [".e...ee.....", "eee.eee....."]], [0.55, [".e...ee...e.", "eee.eee.eee."]],
 		[0.8, ["...ee.ee....", ".eeeeeeeeee.", "eeeeeeeeeeee"]]]},
-	"stone": {"banker": [
-		[0.0, ["..caa.c..", ".caaaaaa.", "caaaaaaac", "aaaaaaaaa", ".aaaaaaa."]], [0.35, ["..caaaccc", ".caaaaaac", "caaaaaaac", "aaaaaaaac", ".aaaaaaac"]],
-		[0.65, [".cccccccc", ".caaaaaac", "caaaaaaac", ".aaaaaaac", ".aaaaaaac"]], [0.88, ["cccccccc", "caaaaaac", "caaaaaac", "caaaaaac", "caaaaaac"]]]},
+	"stone": {"banker": [[0.0, 0], [0.35, 1], [0.65, 2], [0.88, 3]]},
 	"clamp rake": {"heap": [[0.0, []], [0.25, ["..k..k..", ".kkgkkk."]], [0.55, ["...kk...", ".kkkgkk.", "kkgkkkkk"]],
 		[0.8, ["...kg...", "..kkkk..", ".kkkgkkk", "kkgkkkkgk"]]]},
 	"clamp stack": {"pile": [[0.0, ["..ooo.ooo...", "..olo.olo...", "ooo.ooo.ooo.", "olo.olo.olo."]], [0.15, ["ooo.ooo.ooo.", "olo.olo.olo."]],
@@ -140,7 +143,7 @@ const LAST := {"shields": 0.92}
 const PAINT := {"o": Color("d98a4a"), "l": Color("96582e"), "b": Color("422418"), "d": Color("422418"), "g": Color("5c5e6e"), "s": Color("ded6c4"),
 	"f": Color(0.64, 0.74, 0.82), "w": Color(0.78, 0.77, 0.7), "r": Color(0.7, 0.72, 0.36), "t": Color(0.8, 0.7, 0.46),
 	"y": Color("d9a066"), "n": Color("d9a066"), "m": Color(0.36, 0.26, 0.16), "k": Color(0.16, 0.14, 0.13), "e": Color(0.62, 0.32, 0.16),
-	"a": Color(0.5, 0.5, 0.5), "c": Color(0.66, 0.65, 0.61), "R": Color(1.0, 0.45, 0.12), "Y": Color(1.0, 0.8, 0.35)}
+	"R": Color(1.0, 0.45, 0.12), "Y": Color(1.0, 0.8, 0.35)}
 
 static var _pieces := {}
 static var _images := {}
@@ -522,9 +525,9 @@ func show_lying(b: PlacedBuilding, round: String, share: float, at: Callable, ti
 		var s: Sprite3D = there[place]
 		var stages: Array = LYING[round][place]
 		var n := stages.filter(func(p: Array) -> bool: return share >= float(p[0])).size() - 1
-		s.visible = n >= 0 and not (stages[n][1] as Array).is_empty()
+		s.visible = n >= 0 and (stages[n][1] is int or not (stages[n][1] as Array).is_empty())
 		if s.visible:
-			var tex := _drawn("%s/%s/%d" % [round, place, n], stages[n][1])
+			var tex := _strip("%s_%s" % [round, place], stages[n][1]) if stages[n][1] is int else _drawn("%s/%s/%d" % [round, place, n], stages[n][1])
 			var hangs := place == "rack" or place == "beam"
 			_stand(s, tex, on, tint if round != "iron" else Color.WHITE)
 			s.offset.y = -tex.get_height() if hangs else 0
@@ -539,6 +542,16 @@ func clear_lying(b: PlacedBuilding, all := false) -> void:
 		for s: Node in _lying.get(b, {}).values():
 			s.queue_free()
 		_lying.erase(b)
+
+
+## Stage `n` of the strip `name` (STAGES), outlined.
+static func _strip(name: String, n: int) -> Texture2D:
+	var key := "%s#%d" % [name, n]
+	if not _pieces.has(key):
+		var img := Villagers.rgba(load(STRIP % name))
+		var wide := img.get_width() / int(STAGES[name])
+		_pieces[key] = ImageTexture.create_from_image(Storage.outlined(img.get_region(Rect2i(n * wide, 0, wide, img.get_height()))))
+	return _pieces[key]
 
 
 static func _drawn(key: String, rows: Array) -> Texture2D:

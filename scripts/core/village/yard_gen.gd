@@ -55,7 +55,7 @@ static func build(b: G._B, of: String) -> void:
 			yard = {"row": Vector3(0, 0.03, 0)}
 			b.footprint = Vector2(0.7, 0.35)
 		"quarry":
-			b.box(Vector3.ZERO, Vector3(0.36, 0.05, 0.26), M.STONE)
+			b.box(Vector3.ZERO, Vector3(0.36, 0.05, 0.26), M.ROCK)
 			b.box(Vector3(0, 0.05, 0), Vector3(0.26, 0.13, 0.2), M.LOGS_H)
 			yard = {"banker": Vector3(0, 0.18, 0)}
 			b.footprint = Vector2(0.45, 0.35)

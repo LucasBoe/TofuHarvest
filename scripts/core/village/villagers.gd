@@ -208,11 +208,14 @@ const FRAME_W := 20
 const PAD_TOP := 9
 ## Resources workers carry (icon names).
 const CARRIED := ["wood", "grain", "water", "planks", "food", "reed", "mud", "stone", "turf", "fish", "mushrooms",
-	"tools", "ore", "coal", "herbs", "bows", "shields", "battle_axes"]
+	"tools", "ore", "coal", "herbs", "bows", "shields", "battle_axes", "rough stone"]
 ## Carried goods drawn with another resource's icon (or an image path): food
 ## as a loaf (icon_food shows all of bread, fish and mushrooms), mushrooms as
-## the one that grows in the woods.
-const CARRY_ICON := {"reed": "grain", "food": "bread", "mushrooms": Vegetation.MUSHROOM_TEXTURE}
+## the one that grows in the woods. "rough stone": as it comes off the
+## quarry's face, until it is squared at the banker (RAW).
+const CARRY_ICON := {"reed": "grain", "food": "bread", "mushrooms": Vegetation.MUSHROOM_TEXTURE,
+	"rough stone": "res://sprites/crafts/stone_rough.png"}
+const RAW := {"stone": "rough stone"}
 
 ## HELPER: a free villager (a bed but no job). Helpers first fell the
 ## trees standing where a site goes (FELL), then fetch its building material
@@ -441,7 +444,7 @@ const BIT_CHIPS := Color(0.86, 0.72, 0.48)
 const BIT_DIRT := Color(0.36, 0.26, 0.16)
 const BIT_REED := Color(0.7, 0.72, 0.36)
 const BIT_SPLASH := Color(0.82, 0.9, 0.96)
-const BIT_STONE := Color(0.66, 0.65, 0.61)
+const BIT_STONE := Color("bebab2") # (icon_stone's)
 ## Bog ore off a digger's spade (rust-red), peat off a digger's or a smith's.
 const BIT_ORE := Color(0.62, 0.32, 0.16)
 const BIT_PEAT := Color(0.16, 0.14, 0.13)
@@ -6498,7 +6501,7 @@ func _animate(w: Worker, delta: float, cam: Camera3D) -> void:
 	w.sprite.modulate = Color.WHITE if is_same(_look(w), _folk) else SPEC_LIGHT
 	# (Setting stakes: the wood for them on the shoulder.)
 	var at_wall := w.running and w.job in [Job.CARPENTER, Job.MASON] and w.pile != null and w.pile.res != ""
-	var key: String = (w.pile.res if at_wall else w.carry if w.carry != "" else _yield(w)[0] if w.round != "" and w.held > 0 and w.state == St.TO_SOURCE else "") + ("+t" if _torch_on() else "")
+	var key: String = (w.pile.res if at_wall else w.carry if w.carry != "" else RAW.get(_yield(w)[0], _yield(w)[0]) if w.round != "" and w.held > 0 and w.state == St.TO_SOURCE else "") + ("+t" if _torch_on() else "")
 	var sheets := w.sheets if not w.sheets.is_empty() else _sheets
 	var asleep := _asleep(w)
 	_update_sleep_mark(w, asleep, cam)

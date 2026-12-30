@@ -31,12 +31,13 @@ extends RefCounted
 ## small for that drop in. Meta "build_pieces" = the piece count.
 
 enum Mat { DAUB, PLANKS, LOGS_V, THATCH, SHINGLES, TURF, STONE, TIMBER, DARK, WINDOW, DOOR,
-	WATTLE, HIDE, LOGS_H, LOG_END, FLAME, CLOTH, SOIL, WATER, NET, METAL, BOARD, ASHLAR }
+	WATTLE, HIDE, LOGS_H, LOG_END, FLAME, CLOTH, SOIL, WATER, NET, METAL, BOARD, ASHLAR,
+	ROCK, DUST }
 ## Material id in COLOR.a as (id + 0.5) / MAT_SLOTS (keep equal in the shaders).
 const MAT_SLOTS := 32.0
 ## Default build stage per material (see the header).
 const STAGE_OF_MAT := {
-	Mat.STONE: 0, Mat.SOIL: 0, Mat.WATER: 0, Mat.ASHLAR: 0,
+	Mat.STONE: 0, Mat.SOIL: 0, Mat.WATER: 0, Mat.ASHLAR: 0, Mat.ROCK: 0, Mat.DUST: 0,
 	Mat.PLANKS: 1, Mat.TIMBER: 1, Mat.LOGS_V: 1, Mat.BOARD: 1,
 	Mat.DAUB: 2, Mat.WATTLE: 2, Mat.LOGS_H: 2, Mat.LOG_END: 2,
 	Mat.THATCH: 3, Mat.SHINGLES: 3, Mat.TURF: 3, Mat.HIDE: 3, Mat.CLOTH: 3,
@@ -939,108 +940,132 @@ static func _carpenter(b: _B) -> void:
 	b.footprint = Vector2(w + 0.2, d + 0.15)
 
 
-## Quarry: a knoll of grey rock at the back left of a dusty yard, its front
-## cut back in steps (the fresh cuts lighter than the weathered rock), rough
-## boulders on its shoulders and turf on top; beside it a little shelter of
-## reed thatch on four posts with a stone bench and a mallet under it.
-## Attached: shear legs leaning out over the yard from the rock's foot, a
-## cut block hanging on their rope (the stay pegged on the rock), a pry bar
-## under a block on the lowest step, cut blocks stacked in the yard.
+## Quarry: cut into a turfed hump of rock at the back left. Its front goes
+## down in high benches of fresh pale stone round a corner, the lowest
+## with a block's bed taken out of it (weathered, darker rock only where nobody
+## has cut); beside it a little reed roof over a stone bench.
+## Attached: the floor of stone dust, shear legs over the corner with a block
+## on their rope, a pry bar at the block coming loose, rubble at the foot and
+## squared blocks stacked at the front right.
 static func _quarry(b: _B) -> void:
 	var st: Resource = style("quarry")
 	var w: float = st.width
 	var d: float = st.depth
 	var zb := -d * 0.5
 	var zf := d * 0.5
-	var g := 0.03
-	b.tint = Color(0.74, 0.8, 0.94) # grey with stone dust
-	b.stage = 0
-	b.box(Vector3.ZERO, Vector3(w + 0.1, g, d + 0.1), Mat.DAUB)
-	b.stage = -1
-	b.tint = Color.WHITE
-	# The rock: a weathered knoll at the back, turf on top; in front of it
-	# one block per step, each higher one shallower and a little narrower, so
-	# the cut front goes down in steps toward the yard.
-	var rock: Color = st.rock_tint
-	var n: int = st.steps
+	var old: Color = st.rock_tint
 	var rh: float = st.rock_height
-	var x0 := -w * 0.5 + 0.04
+	var n: int = st.steps
+	var x0 := -w * 0.5 + 0.02
 	var x1 := x0 + w * float(st.rock_width)
-	var xc := (x0 + x1) * 0.5
-	var z0 := zb + 0.04
+	var z0 := zb + 0.02
 	var z1 := z0 + d * float(st.rock_depth)
-	var sd := (z1 - z0) / (n + 1.0)
-	b.tint = rock
-	_rough_rock(b, Vector3(xc - 0.03, 0.0, z0 + 0.11), (x1 - x0) * 0.58, 0.15, rh * 1.3, 8, true)
+	# The hump: weathered, turf on top, round the back and down the left side.
+	b.tint = old
+	_rough_rock(b, Vector3(lerpf(x0, x1, 0.52), 0.0, z0 + 0.2), (x1 - x0) * 0.54, 0.22, rh * 1.08, 9, true, Mat.ROCK)
+	_rough_rock(b, Vector3(x0 + 0.14, 0.0, lerpf(z0, z1, 0.62)), 0.17, (z1 - z0) * 0.5, rh * 0.62, 7, true, Mat.ROCK)
 	b.tint = Color.WHITE
-	var step_y := PackedFloat32Array()
+	# The benches, the highest at the back. Each is cut back at another place,
+	# so that the front has corners and is no staircase.
+	var sd := (z1 - z0 - 0.2) / n
+	var ends := [0.0, 0.17, 0.05, 0.12, 0.0]
+	var low := rh * 0.94 / n
 	for j in n:
-		var y := rh * (j + 1.0) / n
-		_block(b, x0 + 0.06 + 0.04 * j, x1 - 0.04 * j, z0 + 0.12, z1 - sd * j, 0.0, y, rock, Color.WHITE, Mat.STONE)
-		step_y.append(y)
+		var y := low * (j + 1.0)
+		var right := x1 - float(ends[j % ends.size()])
+		_block(b, x0 + 0.1, right, z0 + 0.12, z1 - sd * j, 0.0, y, Color.WHITE, Color.WHITE, Mat.ROCK)
+	# (Round the corner: the lowest bench runs on along the left side, its end
+	# half gone.)
+	_block(b, x0 + 0.1, x0 + 0.3, z1 - 0.01, z1 + 0.2, 0.0, low, Color.WHITE, Color.WHITE, Mat.ROCK)
+	_block(b, x0 + 0.12, x0 + 0.27, z1 + 0.19, z1 + 0.33, 0.0, low * 0.5, Color.WHITE, Color.WHITE, Mat.ROCK)
 	# The shelter beside the rock: four posts, a small reed gable with horns.
 	var sw: float = st.shelter_width
 	var sh: float = st.shelter_height
 	var sdp := 0.32
-	var sx := minf(x1 + 0.06 + sw * 0.5, w * 0.5 - sw * 0.5)
-	var sz := zb + 0.04 + sdp * 0.5
+	var sx := w * 0.5 - sw * 0.5 - 0.02
+	var sz := zb + 0.06 + sdp * 0.5
 	for x: float in [sx - sw * 0.5, sx + sw * 0.5]:
 		for z: float in [sz - sdp * 0.5, sz + sdp * 0.5]:
-			_post(b, Vector3(x, 0, z), g + sh, 0.022, 0.008)
+			_post(b, Vector3(x, 0, z), sh, 0.022, 0.008)
 	var pitch := deg_to_rad(38.0)
-	_gable(b, Vector3(sx, g + sh, sz), -sw * 0.5 - 0.07, sw * 0.5 + 0.07, sdp, pitch, 0.07, Mat.THATCH, Mat.THATCH, 0.07)
+	_gable(b, Vector3(sx, sh, sz), -sw * 0.5 - 0.07, sw * 0.5 + 0.07, sdp, pitch, 0.07, Mat.THATCH, Mat.THATCH, 0.07)
 	for e: float in [-1.0, 1.0]:
-		_horns(b, Vector3(sx, g + sh, sz), (sw * 0.5 + 0.09) * e, sdp, pitch, 0.3, 0.32, 0.018)
-	# Under it: a block to work on, a mallet and a chisel on it.
-	b.box(Vector3(sx, g, sz), Vector3(0.15, 0.1, 0.1), Mat.STONE)
-	b.beam(Vector3(sx - 0.02, g + 0.105, sz + 0.02), Vector3(sx + 0.06, g + 0.105, sz - 0.03), 0.008, 4, Mat.TIMBER)
-	b.box(Vector3(sx - 0.03, g + 0.1, sz + 0.025), Vector3(0.04, 0.035, 0.035), Mat.TIMBER)
-	b.beam(Vector3(sx + 0.04, g + 0.105, sz + 0.03), Vector3(sx + 0.04, g + 0.105, sz - 0.02), 0.006, 4, Mat.METAL)
+		_horns(b, Vector3(sx, sh, sz), (sw * 0.5 + 0.09) * e, sdp, pitch, 0.3, 0.32, 0.018)
+	b.box(Vector3(sx, 0.0, sz), Vector3(0.17, 0.12, 0.12), Mat.ROCK)
 	b.attached = true
-	# The shear legs at the steps' left end: crossed at the top, out over the
-	# yard; a block on the rope, the stay back to a stake on the rock.
+	# The floor: dust and chips, trodden out toward the front.
+	_dust(b, Vector3(0.02, 0.05, 0.16), w * 0.5 + 0.16, d * 0.5 + 0.02)
+	var face := z1
 	if st.shear_legs:
-		var lx := x0 + 0.2
-		var apex := Vector3(lx - 0.03, rh + 0.14, z1 + 0.24)
+		var lx := x1 + 0.16 # (beside the face: the mason works before it)
+		var apex := Vector3(lx + 0.05, rh * 0.98, face + 0.22)
 		for s: float in [-1.0, 1.0]:
-			var foot := Vector3(lx + 0.16 * s, g, z1 + 0.03)
-			var dir := (apex - foot).normalized()
-			b.beam(foot, apex + dir * 0.07, 0.02, 4, Mat.TIMBER, Mat.LOG_END)
-		var stake := Vector3(lx + 0.04, rh, z1 - sd * (n - 1) - 0.06)
-		b.beam(stake, stake + Vector3(0.0, 0.08, 0.0), 0.014, 4, Mat.TIMBER)
-		b.beam(apex, stake + Vector3(0.0, 0.06, 0.0), 0.005, 3, Mat.DARK)
-		var hang := Vector3(apex.x, 0.24, apex.z)
-		b.beam(apex, hang + Vector3(0, 0.05, 0), 0.006, 3, Mat.DARK)
-		for s: float in [-1.0, 1.0]:
-			b.beam(hang + Vector3(0, 0.05, 0), hang + Vector3(0.06 * s, 0.0, 0.0), 0.005, 3, Mat.DARK)
-		b.xf = Transform3D(Basis(Vector3.UP, 0.3), hang + Vector3(0, -0.09, 0))
-		b.box(Vector3.ZERO, Vector3(0.15, 0.09, 0.11), Mat.STONE)
+			var foot := Vector3(lx + 0.17 * s, 0.0, face + 0.06)
+			b.beam(foot, apex + (apex - foot).normalized() * 0.08, 0.026, 4, Mat.PLANKS, Mat.LOG_END)
+		var stake := Vector3(x1 - 0.12, low * n, z0 + 0.2)
+		b.beam(apex, stake, 0.008, 3, Mat.DARK)
+		var hang := Vector3(apex.x, low + 0.2, apex.z)
+		b.beam(apex, hang, 0.008, 3, Mat.DARK)
+		b.xf = Transform3D(Basis(Vector3.UP, 0.3), hang + Vector3(0, -BLOCK.y, 0))
+		b.box(Vector3.ZERO, BLOCK, Mat.ROCK)
 		b.xf = Transform3D.IDENTITY
-	# A block half pried off the lowest step's right end, the bar under it.
-	var py: float = step_y[0]
-	var pb := Vector3(x1 - 0.14, py, z1 - 0.07)
-	b.xf = Transform3D(Basis.from_euler(Vector3(-0.18, 0.2, 0.0)), pb)
-	b.box(Vector3.ZERO, Vector3(0.14, 0.08, 0.11), Mat.STONE)
+	# A block coming loose on the lowest bench, the bar under it.
+	var pb := Vector3(lerpf(x0, x1, 0.74), low, face - 0.1)
+	b.xf = Transform3D(Basis.from_euler(Vector3(-0.2, 0.25, 0.0)), pb)
+	b.box(Vector3.ZERO, BLOCK, Mat.ROCK)
 	b.xf = Transform3D.IDENTITY
-	b.beam(Vector3(pb.x + 0.05, g, z1 + 0.26), pb + Vector3(0.02, 0.015, 0.03), 0.009, 4, Mat.TIMBER)
-	# Cut blocks stacked in the yard: a pyramid, light (freshly cut).
-	var bx := w * 0.5 - 0.27
-	var bz := zf - 0.2
+	b.beam(Vector3(pb.x + 0.12, 0.02, face + 0.24), pb + Vector3(0.04, 0.03, 0.03), 0.016, 4, Mat.PLANKS)
+	# Rubble at the foot of the cut, off to the side.
+	for i in 5:
+		var r := b.rng.randf_range(0.035, 0.065)
+		b.tint = Color.WHITE if i % 2 == 0 else old
+		_rough_rock(b, Vector3(x1 + b.rng.randf_range(-0.02, 0.16), 0.0, face + b.rng.randf_range(-0.14, 0.08)), r, r, r * 1.3, 5, false, Mat.ROCK)
+	b.tint = Color.WHITE
+	# Squared blocks stacked in the yard.
+	var bx := w * 0.5 - 0.34
+	var bz := zf - 0.18
 	var k := 0
 	for row in 3:
 		for i in 3 - row:
 			if k >= int(st.stacked_blocks):
 				break
 			k += 1
-			var p := Vector3(bx + (i - (2 - row) * 0.5) * 0.155 + b.rng.randf_range(-0.01, 0.01), g + row * 0.09,
-				bz + b.rng.randf_range(-0.012, 0.012))
-			b.xf = Transform3D(Basis(Vector3.UP, b.rng.randf_range(-0.08, 0.08)), p)
-			b.box(Vector3.ZERO, Vector3(0.15, 0.09, 0.11), Mat.STONE)
+			b.xf = Transform3D(Basis(Vector3.UP, b.rng.randf_range(-0.07, 0.07)),
+				Vector3(bx + (i - (2 - row) * 0.5) * (BLOCK.x + 0.012), 0.02 + row * BLOCK.y, bz + b.rng.randf_range(-0.012, 0.012)))
+			b.box(Vector3.ZERO, BLOCK, Mat.ROCK)
 	b.xf = Transform3D.IDENTITY
 	b.attached = false
 	b.footprint = Vector2(w + 0.2, d + 0.15)
-	# (Where the pick meets the lowest step's front: Villagers.)
-	b.meta["yard"] = {"cut0": Vector3(lerpf(x0, x1, 0.42), rh / n * 0.8, z1), "cut1": Vector3(lerpf(x0, x1, 0.68), rh / n * 0.8, z1)}
+	# (Where the pick meets the lowest bench's front: Villagers.)
+	b.meta["yard"] = {"cut0": Vector3(lerpf(x0, x1, 0.4), low * 0.6, z1), "cut1": Vector3(lerpf(x0, x1, 0.56), low * 0.6, z1)}
+
+
+## A squared block of stone (the quarry's).
+const BLOCK := Vector3(0.2, 0.12, 0.14)
+
+
+## Trodden ground of stone dust round `c`: in rings, so that it follows the
+## ground (Village._drape) and does not dive under it.
+static func _dust(b: _B, c: Vector3, rx: float, rz: float) -> void:
+	b.begin_piece()
+	var n := 18
+	var rings := 4
+	var rim := PackedFloat32Array()
+	for i in n:
+		rim.append(b.rng.randf_range(0.84, 1.05))
+	var at := func(r: int, i: int) -> Vector3:
+		var a := TAU * (i % n) / n
+		var k := float(r) / rings * lerpf(1.0, rim[i % n], float(r) / rings)
+		return c + Vector3(cos(a) * rx * k, 0.0, sin(a) * rz * k)
+	var size := Vector2(rx, rz) * 2.0
+	for r in rings:
+		for i in n:
+			var q := [at.call(r, i), at.call(r + 1, i), at.call(r + 1, i + 1), at.call(r, i + 1)]
+			var u := q.map(func(p: Vector3) -> Vector2: return Vector2(p.x - c.x + rx + 1.0, p.z - c.z + rz + 1.0))
+			b.tri(q[0], q[1], q[2], u[0], u[1], u[2], Vector3.UP, size, Mat.DUST)
+			if r > 0:
+				b.tri(q[0], q[2], q[3], u[0], u[2], u[3], Vector3.UP, size, Mat.DUST)
+	b.end_piece()
 
 
 ## Boatyard: a reed-boat yard standing in its own shallow slip of water.
@@ -3126,8 +3151,9 @@ const ROCK_GRAIN := 0.4
 ## A rough lump of rock standing on `at`: `sides` uneven faces, `rx` x `rz`
 ## across at the foot, bulging a little at mid height, narrower and a little
 ## off center on top, `h` high. Its top is turf (`turf`) or bare rock.
-static func _rough_rock(b: _B, at: Vector3, rx: float, rz: float, h: float, sides: int, turf: bool) -> void:
+static func _rough_rock(b: _B, at: Vector3, rx: float, rz: float, h: float, sides: int, turf: bool, mat := Mat.STONE) -> void:
 	b.begin_piece()
+	var grain := ROCK_GRAIN if mat == Mat.STONE else 1.0
 	var shift := Vector3(b.rng.randf_range(-0.15, 0.15) * rx, 0.0, b.rng.randf_range(-0.15, 0.15) * rz)
 	var rings: Array = [[], [], []]
 	for i in sides:
@@ -3149,12 +3175,12 @@ static func _rough_rock(b: _B, at: Vector3, rx: float, rz: float, h: float, side
 			if nn.dot(out) < 0.0:
 				nn = -nn
 			# (UV shrunk: the stone's courses come out as broad strata.)
-			var u0 := circ * i / sides * ROCK_GRAIN
-			var u1 := circ * (i + 1) / sides * ROCK_GRAIN
-			var v0 := (0.0 if r == 0 else h * 0.55) * ROCK_GRAIN
-			var v1 := (h * 0.55 if r == 0 else h) * ROCK_GRAIN
+			var u0 := circ * i / sides * grain
+			var u1 := circ * (i + 1) / sides * grain
+			var v0 := (0.0 if r == 0 else h * 0.55) * grain
+			var v1 := (h * 0.55 if r == 0 else h) * grain
 			b.quad(q, [Vector2(u0, v0), Vector2(u1, v0), Vector2(u1, v1), Vector2(u0, v1)], nn.normalized(),
-				Vector2(circ, h) * ROCK_GRAIN, Mat.STONE)
+				Vector2(circ, h) * grain, mat)
 	var top: Array = rings[2]
 	var mid := Vector3.ZERO
 	for p: Vector3 in top:
@@ -3169,7 +3195,7 @@ static func _rough_rock(b: _B, at: Vector3, rx: float, rz: float, h: float, side
 		var p1: Vector3 = top[(i + 1) % sides]
 		# (UV well away from 0: turf frays only along an edge at v = 0.)
 		b.tri(mid, p0, p1, Vector2(1.0, 1.0), Vector2(1.0 + p0.x - mid.x, 1.0 + p0.z - mid.z),
-			Vector2(1.0 + p1.x - mid.x, 1.0 + p1.z - mid.z), Vector3.UP, size, Mat.TURF if turf else Mat.STONE)
+			Vector2(1.0 + p1.x - mid.x, 1.0 + p1.z - mid.z), Vector3.UP, size, Mat.TURF if turf else mat)
 	b.tint = prev
 	b.end_piece()
 
