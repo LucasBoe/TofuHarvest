@@ -270,6 +270,13 @@ func _level_ready() -> void:
 			return "The rivals bring a ram." if theirs else "A ram, and six men: select them, right-click the trunk.",
 			"A battering ram in the middle of the view, with six men (rivals: theirs, at the nearest building).",
 			"ram [rivals]", Callable(), self)
+		con.add_command("trebuchet", func(_a: PackedStringArray) -> String:
+			var hit: Variant = world_input.ground_at(get_viewport().get_visible_rect().size * 0.5)
+			if hit == null:
+				return "No ground there."
+			dev_trebuchet(Vector2(hit.x, hit.z))
+			return "A trebuchet, and four men: select them, right-click it.",
+			"A trebuchet in the middle of the view, with four men.", "trebuchet", Callable(), self)
 		con.add_command("veteran", func(a: PackedStringArray) -> String:
 			var sp := map.spearmen()
 			var n := clampi(int(a[0]), 0, 9) if not a.is_empty() else Spearmen.VETERAN_NIGHTS
@@ -294,6 +301,11 @@ func _level_ready() -> void:
 	map.add_child(rams)
 	rams.setup(map, outlaws)
 	map.spearmen().rams = rams
+	trebuchets = Trebuchets.new()
+	trebuchets.name = "Trebuchets"
+	map.add_child(trebuchets)
+	trebuchets.setup(map, rams)
+	map.spearmen().trebuchets = trebuchets
 	night_fight = NightFight.new()
 	night_fight.name = "NightFight"
 	map.add_child(night_fight)
@@ -304,6 +316,7 @@ func _level_ready() -> void:
 	_add_beasts()
 	outlaws.damaged.connect(func(pos: Vector2) -> void: (audio as AudioManager).hit_at(pos))
 	map.generated.connect(func(_s: Dictionary) -> void:
+		trebuchets.clear()
 		rams.clear()
 		outlaws.clear())
 	# Swamp monsters are drawn to the people about: the player and villagers out.
@@ -375,6 +388,7 @@ func _level_ready() -> void:
 	world_input.hamlet_folk = hamlet_folk
 	world_input.outlaws = outlaws
 	world_input.rams = rams
+	world_input.trebuchets = trebuchets
 	# (Struck while he rides at a monster or nest, the lord keeps at it.)
 	outlaws.lord_busy = func() -> bool: return world_input.lord.target != null
 	# Details panel for the selected building (bottom left).
@@ -636,29 +650,38 @@ const SKIRMISH_GAP := 11.0
 var night_fight: NightFight
 ## The battering rams (Rams).
 var rams: Rams
+## The trebuchets (Trebuchets).
+var trebuchets: Trebuchets
 
 
-## A ram the carpenter has made: where it was made (`at`, its head to
-## `along`), else on open ground by the workshop at `by`.
-func lay_ram(by: Vector2, at := Vector2.INF, along := Vector2.ZERO) -> void:
-	if at.is_finite():
-		rams.add(at, along)
+## A ram or a trebuchet (`good`) the carpenter has made: where it was made
+## (`at`, its head to `along`), else on open ground by the workshop at `by`.
+func lay_ram(by: Vector2, at := Vector2.INF, along := Vector2.ZERO, good := "rams") -> void:
+	if not at.is_finite():
+		var spot := _ram_spot(by, good)
+		at = spot[0]
+		along = spot[1]
+	if good == "trebuchets":
+		trebuchets.add(at, along)
 	else:
-		var spot := _ram_spot(by)
-		rams.add(spot[0], spot[1])
+		rams.add(at, along)
 	audio.play("plop_high")
 
 
-## Open ground for a ram by the workshop at `by`, [place, way]: nothing standing
-## or lying where the trunk goes, nor beside it, where the carpenter works.
-func _ram_spot(by: Vector2) -> Array[Vector2]:
+## Open ground for a ram (or a trebuchet: `good`) by the workshop at `by`, [place,
+## way]: nothing standing or lying where it goes, nor beside it, where the carpenter works.
+func _ram_spot(by: Vector2, good := "rams") -> Array[Vector2]:
 	var right := rig.camera.global_basis.x
 	var dir := Vector2(right.x, right.z).normalized()
 	var fire := Vector2(map.fire_position().x, map.fire_position().z)
 	var best := map.player_paths.walkable_position(by)
 	var least := INF
 	var best_dir := dir
-	var far := RAM_RINGS[-1] + Rams.LENGTH
+	# (Half its length and half its width.)
+	var room := Vector2(Rams.LENGTH * 0.5, Rams.RADIUS)
+	if good == "trebuchets":
+		room = Vector2(Trebuchets.LONG * 0.5 + 0.8, Trebuchets.WIDE + 0.25) * Trebuchets.SIZE
+	var far := RAM_RINGS[-1] + room.x * 2.0
 	var solid: Array[PackedVector2Array] = []
 	for b in map.village().buildings:
 		solid.append(b.footprint)
@@ -670,7 +693,7 @@ func _ram_spot(by: Vector2) -> Array[Vector2]:
 			var along := dir.rotated(turn)
 			for n in 16:
 				var at := by + Vector2.from_angle(n * TAU / 16.0) * ring
-				var cost := _ram_cost(at, along, fire, solid)
+				var cost := _ram_cost(at, along, fire, solid, room)
 				if cost < least:
 					least = cost
 					best = at
@@ -686,10 +709,11 @@ const RAM_BESIDE := 0.9
 const RAM_ENDS := 1.4
 
 
-## What stands in a ram's way at `at` (0: nothing).
-func _ram_cost(at: Vector2, along: Vector2, fire: Vector2, solid: Array[PackedVector2Array]) -> float:
-	var half := along * (Rams.LENGTH * 0.5 + RAM_ENDS)
-	var side := along.orthogonal() * (Rams.RADIUS + RAM_BESIDE)
+## What stands in the way at `at` of a ram or an engine `room` large (_ram_spot;
+## 0: nothing).
+func _ram_cost(at: Vector2, along: Vector2, fire: Vector2, solid: Array[PackedVector2Array], room: Vector2) -> float:
+	var half := along * (room.x + RAM_ENDS)
+	var side := along.orthogonal() * (room.y + RAM_BESIDE)
 	var strip := PackedVector2Array([at - half - side, at + half - side, at + half + side, at - half + side])
 	var cost := 0.0
 	for f in solid:
@@ -702,12 +726,15 @@ func _ram_cost(at: Vector2, along: Vector2, fire: Vector2, solid: Array[PackedVe
 	for r in rams.all:
 		if Geometry2D.get_closest_point_to_segment(r.pos, at - half, at + half).distance_to(r.pos) < 2.0:
 			cost += 10.0
+	for e in trebuchets.all:
+		if Geometry2D.get_closest_point_to_segment(e.pos, at - half, at + half).distance_to(e.pos) < 2.4 + room.y:
+			cost += 10.0
 	var ends := [map.generator.walk_at(at - along * 1.6), map.generator.walk_at(at + along * 1.6)]
 	for q in range(-3, 4): # (dry, open, even ground)
 		var p := at + along * q * 0.8
 		if absf(map.generator.walk_at(p) - lerpf(ends[0], ends[1], (q * 0.8 + 1.6) / 3.2)) > 0.12:
 			cost += 1.0
-		for e: float in [-0.8, 0.0, 0.8]:
+		for e: float in [-maxf(0.8, room.y), 0.0, maxf(0.8, room.y)]:
 			var o := p + along.orthogonal() * e
 			if map.player_paths.walkable_position(o).distance_to(o) > 0.3:
 				cost += 1.0
@@ -731,6 +758,47 @@ func dev_ram(at: Vector2, theirs := false) -> void:
 		else:
 			var s := sp.post(p, "spear")
 			sp.send([sp.index_of(s)], p)
+	audio.play("plop_high")
+
+
+## Dev (--siege, with --build=carpenter): the weapon workshop stands, selected,
+## its carpenter, the planks and ore for a few trebuchets and four spearmen are there:
+## only what it makes is left to choose.
+func _dev_siege() -> void:
+	var shop: PlacedBuilding
+	for i in 600: # (--build may still be at it)
+		for b in map.village().buildings:
+			if b.def_id == "carpenter" and is_instance_valid(b.node):
+				shop = b
+		if shop != null:
+			break
+		await get_tree().process_frame
+	if shop == null:
+		return
+	var folk := map.folk_at(shop)
+	var at := Vector2(shop.node.global_position.x, shop.node.global_position.z)
+	folk.arm_workshop(shop)
+	for good: String in ["wood", "planks", "ore", "food"]:
+		folk.storage.deposit(good, 60, map.village_center(), null, true)
+	folk.join("Hanno", "carpenter", "master", map.player_paths.walkable_position(at + Vector2(2.5, 2.5)))
+	var sp := map.spearmen()
+	for i in Trebuchets.MEN:
+		sp.post(map.player_paths.walkable_position(map.village_center() + Vector2(-3.0 + i * 1.3, 4.5)), "spear")
+	rig.follow(null)
+	rig.set_view(shop.node.global_position, deg_to_rad(START_YAW), 20.0)
+	map.set_selected_building(shop)
+
+
+## Dev: a trebuchet at map point `at`, four spearmen by it.
+func dev_trebuchet(at: Vector2) -> void:
+	var sp := map.spearmen()
+	var right := rig.camera.global_basis.x
+	at = map.player_paths.walkable_position(at)
+	var e := trebuchets.add(at, Vector2(right.x, right.z).normalized())
+	for i in Trebuchets.MEN:
+		var p := map.player_paths.walkable_position(trebuchets.place(e, i))
+		var s := sp.post(p, "spear")
+		sp.send([sp.index_of(s)], p)
 	audio.play("plop_high")
 
 
@@ -812,6 +880,8 @@ func _dev_args() -> void:
 				join_place(i)
 	if args.has("outlaws") or args.has("warband"):
 		dev_war(int(args.get("outlaws", "0")), int(args.get("warband", "0")))
+	if args.has("siege"):
+		_dev_siege()
 	if args.has("skirmish"):
 		dev_skirmish(int(args.skirmish) if str(args.skirmish).is_valid_int() else 3)
 	if args.has("hamlet"):
@@ -2213,6 +2283,8 @@ func wire_town(t: Settlement) -> void:
 			folk.arm_forge(b)
 		elif was == "woodcamp":
 			folk.saw_camp(b)
+		elif was == "carpenter":
+			folk.arm_workshop(b)
 		else:
 			map.building_added(b)
 			folk.house_upgraded(b, was)

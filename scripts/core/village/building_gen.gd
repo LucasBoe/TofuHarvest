@@ -233,7 +233,7 @@ static func _drawn(key: String) -> _B:
 		"storage": _storage(b)
 		"food_storage": _food_storage(b)
 		"training_camp": _training_camp(b)
-		"carpenter": _carpenter(b)
+		"carpenter": _carpenter(b, variant == 1)
 		"quarry": _quarry(b, PackedFloat32Array())
 		"boatyard": _boatyard(b)
 		"digpit": _digpit(b, PackedFloat32Array())
@@ -905,7 +905,12 @@ static func _training_camp(b: _B) -> void:
 ## the back wall inside); a workbench out front with a board and a mallet
 ## on it. Attached: sawn boards stacked on bearers beside the bench and a few
 ## leaning on the shop's side.
-static func _carpenter(b: _B) -> void:
+## `siege`: upgraded to the weapon workshop (the user, 2026-12-30) - the same
+## shop grown higher, under slate, a red banner at the yard's corner, a wheel
+## leaning on the shop, stones for a trebuchet heaped in front.
+static func _carpenter(b: _B, siege := false) -> void:
+	if siege:
+		b.rng.seed = hash("carpenter") # (as it stood: the same posts and boards)
 	var st: Resource = style("carpenter")
 	var w: float = st.width
 	var d: float = st.depth
@@ -918,7 +923,7 @@ static func _carpenter(b: _B) -> void:
 	# The shop: plank walls at the back and sides, open to the front.
 	var sw: float = w * st.shop_width
 	var sd: float = d * st.shop_depth
-	var wh: float = st.wall_height
+	var wh: float = float(st.wall_height) + (0.16 if siege else 0.0)
 	var z0 := zb + 0.05
 	var z1 := z0 + sd
 	var zc := (z0 + z1) * 0.5
@@ -938,7 +943,7 @@ static func _carpenter(b: _B) -> void:
 	# The roof: gable ends of planks, shingles over them.
 	var pitch: float = st.roof_pitch
 	_gable_fill(b, Vector3(0, 0, zc), sw, sd, g, g + wh, pitch, Mat.PLANKS)
-	b.tint = st.roof_tint
+	b.tint = SLATE if siege else st.roof_tint
 	_gable(b, Vector3(0, g + wh, zc), -xs - 0.1, xs + 0.1, sd, pitch, 0.13, Mat.SHINGLES, Mat.TIMBER, 0.05)
 	b.tint = Color.WHITE
 	# The workbench out front: a thick top on four legs. (Well clear of the eave: whoever works there is
@@ -982,8 +987,23 @@ static func _carpenter(b: _B) -> void:
 			Vector3(-xs - 0.09, 0.0, z))
 		b.box(Vector3(0, 0.25, 0), Vector3(0.017, 0.5, 0.085), Mat.PLANKS)
 	b.xf = Transform3D.IDENTITY
+	if siege:
+		_siege_yard(b, Vector3(xs + 0.07, 0, zc + 0.02), Vector3(w * 0.5 - 0.02, 0, zf - 0.06), Vector3(-w * 0.5 + 0.02, 0, zf - 0.02))
 	b.attached = false
 	b.footprint = Vector2(w + 0.2, d + 0.15)
+
+
+## The weapon workshop's yard: a wheel leaning on the shop's side at `wheel`,
+## stones heaped at `heap`, a pole at `sign` with the banner.
+static func _siege_yard(b: _B, wheel: Vector3, heap: Vector3, sign: Vector3) -> void:
+	var save := b.xf
+	b.xf = save * Transform3D(Basis(Vector3.BACK, 0.22), wheel)
+	b.beam(Vector3(-0.02, 0.17, 0), Vector3(0.02, 0.17, 0), 0.17, 12, Mat.TIMBER)
+	b.beam(Vector3(-0.026, 0.17, 0), Vector3(0.026, 0.17, 0), 0.14, 12, Mat.PLANKS)
+	b.beam(Vector3(-0.04, 0.17, 0), Vector3(0.04, 0.17, 0), 0.035, 6, Mat.METAL)
+	b.xf = save
+	_lumps(b, heap, 0.12, 0.11, 9, Vector3(0.08, 0.065, 0.07), Mat.STONE)
+	_banner(b, _post(b, sign, 1.35, 0.026, 0.02))
 
 
 ## Quarry: a pit going down into the pale rock in uneven rings; on its floor a bed of stone half taken away, where the
@@ -1953,6 +1973,11 @@ static func _arms_yard(b: _B, rack: Vector3, wide: float, wheel: Vector3, sign: 
 	# the usual view), an axe's head on its tip.
 	var top := _post(b, sign, 1.5, 0.026, 0.02)
 	_axe_head(b, top - Vector3(0, 0.03, 0), 0.1, 0.15)
+	_banner(b, top)
+
+
+## A red banner off the pole whose tip is `top`.
+static func _banner(b: _B, top: Vector3) -> void:
 	var way := Vector3(-0.8, 0, -0.6)
 	var arm := top + Vector3(0, -0.14, 0)
 	b.beam(arm - way * 0.04, arm + way * 0.36, 0.015, 4, Mat.TIMBER)

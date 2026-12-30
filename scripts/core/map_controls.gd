@@ -110,6 +110,16 @@ var _boat_cursor_memo := []
 ## The unit under the cursor: {kind: "spearman" / "villager" / "player",
 ## index, sprite}, or empty.
 var hover_unit := {}
+## The soldiers selected who take orders of their own: not those at a ram or a
+## trebuchet, which is ordered about as a whole.
+func _soldiers(all := false) -> Array[int]:
+	var sp := map.spearmen()
+	var out: Array[int] = []
+	out.assign((range(sp.count()) if all else Array(sp.selection())).filter(func(i: int) -> bool:
+		return sp.man(i) != null and sp.man(i).haul == null))
+	return out
+
+
 ## The player's own attacks (a right click on an enemy with him selected).
 var lord: LordStrike
 ## The outlaws (a level that has them: Chapter1), null if none.
@@ -174,6 +184,7 @@ func _process(delta: float) -> void:
 	_carry_prompt()
 	_climb_prompt()
 	_ram_prompt()
+	_trebuchet_prompt()
 
 
 ## What a right click at `pos` would do (PlayerControls shows it as the
@@ -195,6 +206,9 @@ func _cursor_at(pos: Vector2) -> StringName:
 		return &"hand"
 	if _enemy_at(pos) != null:
 		return &"attack"
+	var throws := _trebuchet_does(pos)
+	if throws != "":
+		return &"attack" if throws == "throw" else &"pointer" if throws == "short" else &"hand"
 	var ram_does := _ram_does(pos)
 	if ram_does != "":
 		return &"attack" if ram_does == "strike" else &"hand"
@@ -456,7 +470,7 @@ func _left_click(pos: Vector2, shift: bool) -> void:
 		"spearman":
 			map.set_selected_building(null)
 			map.drop_worker()
-			_clicked_man = sp.man(u["index"])
+			_clicked_man = sp.man(u["index"]) if sp.man(u["index"]).haul == null else null
 			if shift:
 				sp.toggle(u["index"])
 			else:
@@ -517,7 +531,7 @@ func _right_click(pos: Vector2, shift: bool) -> void:
 		return
 	if _attack_click(pos, shift):
 		return
-	if _ram_click(pos):
+	if _trebuchet_click(pos) or _ram_click(pos):
 		return
 	if _lead_at(pos, true) or _talks_at(pos, true):
 		sound.emit("plop_high")
@@ -545,7 +559,7 @@ func _right_click(pos: Vector2, shift: bool) -> void:
 		return
 	if not guarding:
 		var sp := map.spearmen()
-		for i in sp.selection():
+		for i in _soldiers():
 			sp.assign(i, player, true) # (a new order each time: off with him, whatever they fight)
 	ride_click(pos)
 	if not guarding: # (else _assign_click plopped)
@@ -615,9 +629,9 @@ func _boat_click(pos: Vector2) -> bool:
 		if at.is_finite() and hit != null and not map.generator.is_water(Vector2((hit as Vector3).x, (hit as Vector3).z), 0.05):
 			boats.lord_off(at)
 			return false # (on to ride_click: he rides there)
-		if map.spearmen().selection().is_empty():
+		if _soldiers().is_empty():
 			return true
-	var men := map.spearmen().selection()
+	var men := _soldiers()
 	if not men.is_empty() or player.selected:
 		var aboard := boats.lord_boat != null
 		boats = _boats_at(pos)
@@ -843,7 +857,7 @@ func _fallen_or_unit(pos: Vector2) -> Dictionary:
 func _carry_click(pos: Vector2, shift: bool) -> void:
 	var sp := map.spearmen()
 	var enemy := _enemy_at(pos)
-	for i: int in (range(sp.count()) if shift and enemy != null else sp.selection()):
+	for i in _soldiers(shift and enemy != null):
 		if enemy is Nests.Nest:
 			sp.assign(i, enemy)
 		elif enemy != null:
@@ -1051,7 +1065,21 @@ func pick_unit(p: Vector2, kinds: Array = UNIT_KINDS) -> Dictionary:
 		var c: Node3D = map.ox_carts.pick(p, rig.camera)
 		if c != null:
 			return {"kind": "cart", "index": -1, "sprite": c.sprite, "cart": c}
+	if i < 0 and kinds.has("spearman"):
+		return _engine_at(p)
 	return list[i] if i >= 0 else {}
+
+
+## The ram or trebuchet under screen point `p` that is manned, as the first of
+## its men (pick_unit; whoever picks one of them picks it); else empty.
+func _engine_at(p: Vector2) -> Dictionary:
+	var e: Object = trebuchets.pick(p, rig.camera) if trebuchets != null else null
+	if e == null and rams != null:
+		e = rams.pick(p, rig.camera)
+	if e == null or (e.men as Array).is_empty():
+		return {}
+	var m: Spearmen.Spearman = e.men[0]
+	return {"kind": "spearman", "index": map.spearmen().index_of(m), "sprite": m.sprite}
 
 
 ## The units of `kinds` that are out (shown): [{kind, index, sprite}].
@@ -1101,9 +1129,13 @@ func _update_outlines() -> void:
 			map.set_hovered_building(null)
 	var targets := []
 	var shown := {}
+	var engines := {} # (a ram or trebuchet, for the men at it: its node -> selected)
 	for i in sp.selection():
-		targets.append([sp.man(i).sprite, true])
 		shown[sp.man(i).sprite] = true
+		if sp.man(i).haul != null:
+			engines[sp.man(i).haul.node] = true
+			continue
+		targets.append([sp.man(i).sprite, true])
 	var w := map.picked_folk().worker(map.picked_folk().selected_worker())
 	if w and w.sprite.visible:
 		targets.append([w.sprite, true])
@@ -1120,7 +1152,11 @@ func _update_outlines() -> void:
 		shown[o.sprite] = true
 	if _dragging:
 		for i in spearmen_in(box.box()):
-			if not shown.has(sp.man(i).sprite):
+			if shown.has(sp.man(i).sprite):
+				continue
+			if sp.man(i).haul != null:
+				engines[sp.man(i).haul.node] = false
+			else:
 				targets.append([sp.man(i).sprite, false])
 		for u in units_of(["story"]):
 			if not shown.has(u.sprite) and in_box(u.sprite, box.box()):
@@ -1128,8 +1164,13 @@ func _update_outlines() -> void:
 		if not shown.has(player.sprite()) and in_box(player.sprite(), box.box()):
 			targets.append([player.sprite(), false])
 	elif not hover_unit.is_empty() and not shown.has(hover_unit.sprite):
-		targets.append([hover_unit.sprite, false])
+		var at := sp.man(hover_unit["index"]) if hover_unit.get("kind", "") == "spearman" else null
+		if at != null and at.haul != null:
+			engines[at.haul.node] = false
+		else:
+			targets.append([hover_unit.sprite, false])
 	view.set_sprite_outlines(targets)
+	view.set_engine_outlines(engines.keys().map(func(n: Node3D) -> Array: return [n, engines[n]]))
 	# A transport boat under the cursor (nothing else there): its outline.
 	for f in map.folks():
 		var boats := f.boats
@@ -1171,10 +1212,11 @@ func _cell_at(hit: Variant) -> Cell:
 func _send_click(pos: Vector2, all := false) -> bool:
 	var sp := map.spearmen()
 	var hit: Variant = ground_at(pos)
-	if sp.selection().is_empty() or hit == null:
+	var men := _soldiers(all)
+	if _soldiers().is_empty() or hit == null:
 		return false
 	var at := Vector2((hit as Vector3).x, (hit as Vector3).z)
-	sp.send(range(sp.count()) if all else Array(sp.selection()), at, true) # (held there: Spearman.hold)
+	sp.send(men, at, true) # (held there: Spearman.hold)
 	show_walk(hit)
 	sound.emit("plop_high")
 	return true
@@ -1186,14 +1228,13 @@ func _send_click(pos: Vector2, all := false) -> bool:
 ## was nothing to guard under the cursor (or no spearman selected).
 func _assign_click(screen_pos: Vector2, all := false) -> bool:
 	var sp := map.spearmen()
-	var chosen := sp.selection()
-	if chosen.is_empty():
+	if _soldiers().is_empty():
 		return false
 	var target := _guardable_at(screen_pos)
 	if target == null:
 		return false
 	var given := false
-	var men: Array = range(sp.count()) if all else Array(chosen)
+	var men: Array = _soldiers(all)
 	if target is Spearmen.HUGE_ROCK: # (room on top for few: the archers first)
 		men = men.filter(func(i: int) -> bool: return sp.man(i).archer) + men.filter(func(i: int) -> bool: return not sp.man(i).archer)
 	for i: int in men:
@@ -1213,6 +1254,8 @@ func _enemy_at(screen_pos: Vector2) -> Object:
 	if not player.selected and map.spearmen().selection().is_empty():
 		return null
 	var cam := rig.camera
+	if not player.selected and _soldiers().is_empty(): # (a ram or a trebuchet alone: only what stands still)
+		return map.nests().pick(cam.project_ray_origin(screen_pos), cam.project_ray_normal(screen_pos))
 	var m: Object = map.monsters().pick(screen_pos, cam)
 	if m != null:
 		return m
@@ -1233,15 +1276,18 @@ func _attack_click(screen_pos: Vector2, all := false) -> bool:
 	if enemy == null:
 		return false
 	var sp := map.spearmen()
-	for i: int in (range(sp.count()) if all else sp.selection()):
+	for i in _soldiers(all):
 		if enemy is Nests.Nest:
-			if sp.man(i).haul == null:
-				sp.assign(i, enemy)
+			sp.assign(i, enemy)
 		else:
 			sp.attack(i, enemy)
-	if enemy is Nests.Nest and rams != null: # (its bearers don't let go of a ram: they strike with it)
+	if enemy is Nests.Nest and rams != null:
 		for r in rams.of(Array(sp.selection())):
 			rams.ram_nest(r, enemy)
+	if enemy is Nests.Nest and trebuchets != null:
+		for e in trebuchets.of(Array(sp.selection())):
+			if e.men.size() == Trebuchets.MEN:
+				trebuchets.throw_at_nest(e, enemy)
 	if player.selected and not player.carries_person(): # (his hands are full)
 		storage_visit.end()
 		# (One attack at a time: the other's let go first, his pace with it.)
@@ -1343,20 +1389,40 @@ var rams: Rams
 var _ram_mark: Node3D
 
 
-## What a right click at `pos` does with a ram: "take" it up, lay it "down",
-## "few" (not six men selected), "strike" what is there - "" (nothing).
+## What a right click at `pos` does with a ram: "take" it up (or a free place
+## at it), lay it "down", "few" (too few men selected), "strike" what is there -
+## "" (nothing).
 func _ram_does(pos: Vector2) -> String:
 	if rams == null or rams.all.is_empty() or map.spearmen().selection().is_empty():
 		return ""
 	var sel := Array(map.spearmen().selection())
 	var r := rams.pick(pos, rig.camera)
 	if r != null:
-		if r.state != Rams.St.LYING:
-			return "down" if rams.of(sel).has(r) else ""
-		return "take" if rams.free_men(sel).size() >= Rams.MEN else "few"
+		return _crew_does(r, sel, Rams.MEN, Rams.LEAST, "down")
 	if rams.of(sel).is_empty():
 		return ""
 	return "strike" if rams.can_ram(pick_building(pos)) or _ram_wall_at(pos).is_finite() else ""
+
+
+## What a right click on `r` (a ram, a trebuchet) does with `sel` selected:
+## "take" the free places at it, "few", `off` for its own crew.
+func _crew_does(r: Object, sel: Array, men: int, least: int, off: String) -> String:
+	var at := (r.men as Array).size()
+	var free := rams.free_men(sel).size()
+	if at < men and free > 0:
+		return "take" if at + free >= least else "few"
+	return off if at > 0 and sel.any(func(i: int) -> bool: return map.spearmen().man(i).haul == r) else ""
+
+
+## The words for that: `what` they do, with how many of the `men` it takes.
+func _crew_words(r: Object, does: String, what: String, men: int, least: int) -> String:
+	if does == "few":
+		return "Takes %d men, better %d" % [least, men]
+	var at := (r.men as Array).size()
+	var all := mini(at + rams.free_men(Array(map.spearmen().selection())).size(), men)
+	if at > 0:
+		what = "Help at it"
+	return "[RMB] " + (what if all == men else "%s (%d of %d men)" % [what, all, men])
 
 
 func _ram_wall_at(pos: Vector2) -> Vector2:
@@ -1364,7 +1430,14 @@ func _ram_wall_at(pos: Vector2) -> Vector2:
 	return rams.wall_at(Vector2(hit.x, hit.z)) if hit != null else Vector2.INF
 
 
-## A right click with a ram in play: six selected take it up, its bearers lay
+## The ram or trebuchet `r` has its crew: it is what is selected now, alone.
+func _take_command(r: Object) -> void:
+	player.selected = false
+	story_selected.clear()
+	map.spearmen().select_crew(r)
+
+
+## A right click with a ram in play: those selected take it up, its bearers lay
 ## it down, carry it there or strike with it. The other soldiers selected
 ## come along beside it (and the lord, if he is).
 func _ram_click(pos: Vector2) -> bool:
@@ -1378,6 +1451,7 @@ func _ram_click(pos: Vector2) -> bool:
 		var r := rams.pick(pos, rig.camera)
 		if does == "take":
 			rams.take(r, sel)
+			_take_command(r)
 		else:
 			rams.set_down(r)
 		sound.emit("plop_high")
@@ -1423,8 +1497,8 @@ func _ram_prompt() -> void:
 		return
 	_make_prompts()
 	if does != "strike":
-		prompts.put("ram", {"take": "[RMB] Take it up", "down": "[RMB] Lay it down"}.get(does, "Takes %d men" % Rams.MEN),
-			rams.pick(_mouse_pos, rig.camera).mark, 1.4)
+		var r := rams.pick(_mouse_pos, rig.camera)
+		prompts.put("ram", "[RMB] Lay it down" if does == "down" else _crew_words(r, does, "Take it up", Rams.MEN, Rams.LEAST), r.mark, 1.4)
 		return
 	if _ram_mark == null:
 		_ram_mark = Node3D.new()
@@ -1437,6 +1511,121 @@ func _ram_prompt() -> void:
 		at = nest.pos
 	_ram_mark.position = Vector3(at.x, map.generator.surface_at(at), at.y)
 	prompts.put("ram", "[RMB] Ram it", _ram_mark, 2.6)
+
+
+## The trebuchets (Trebuchets; null: none on this map).
+var trebuchets: Trebuchets
+var _trebuchet_mark: Node3D
+
+
+## What a right click at `pos` does with a trebuchet: "take" it over (or a free
+## place at it), "leave" it, "few" (too few men selected), "throw" at what is
+## there, "short" (it lacks men to throw) - "" (nothing).
+func _trebuchet_does(pos: Vector2) -> String:
+	if trebuchets == null or trebuchets.all.is_empty() or map.spearmen().selection().is_empty():
+		return ""
+	var sel := Array(map.spearmen().selection())
+	var e := trebuchets.pick(pos, rig.camera)
+	if e != null:
+		return _crew_does(e, sel, Trebuchets.MEN, Trebuchets.LEAST, "leave")
+	if trebuchets.of(sel).is_empty() or not (rams.can_ram(pick_building(pos)) or _ram_wall_at(pos).is_finite()):
+		return ""
+	return "throw" if _can_throw(sel) else "short" if rams.of(sel).is_empty() else ""
+
+
+## One of the trebuchets of `sel` has all its men.
+func _can_throw(sel: Array) -> bool:
+	return trebuchets.of(sel).any(func(e: Trebuchets.Thrower) -> bool: return e.men.size() == Trebuchets.MEN)
+
+
+## A right click with a trebuchet in play: those selected take it over; its
+## crew leave it, roll it there or throw at what is there. The other soldiers
+## selected come along beside it.
+func _trebuchet_click(pos: Vector2) -> bool:
+	var does := _trebuchet_does(pos)
+	if does == "few" or does == "short":
+		return true # (the prompt says why)
+	var sp := map.spearmen()
+	var sel := Array(sp.selection())
+	if does == "take" or does == "leave":
+		var e := trebuchets.pick(pos, rig.camera)
+		if does == "take":
+			trebuchets.take(e, sel)
+			_take_command(e)
+		else:
+			trebuchets.leave(e)
+		sound.emit("plop_high")
+		return true
+	var mine: Array[Trebuchets.Thrower] = []
+	if trebuchets != null:
+		mine = trebuchets.of(sel)
+	if mine.is_empty():
+		return false
+	var hit: Variant = ground_at(pos)
+	if does == "" and (hit == null or trebuchets.pick(pos, rig.camera) != null or _ram_does(pos) != ""):
+		return false
+	var b := pick_building(pos)
+	for r in rams.of(sel): # (rams selected with it do the same)
+		if does == "":
+			rams.go(r, Vector2(hit.x, hit.z) + (Vector2(hit.x, hit.z) - r.pos).normalized().orthogonal() * -3.0)
+		elif rams.can_ram(b):
+			rams.ram_building(r, b)
+		else:
+			rams.ram_wall(r, _ram_wall_at(pos))
+	for e in mine:
+		if does == "throw" and e.men.size() < Trebuchets.MEN:
+			continue
+		if does == "throw" and rams.can_ram(b):
+			trebuchets.throw_at_building(e, b)
+		elif does == "throw":
+			trebuchets.throw_at_wall(e, _ram_wall_at(pos))
+		else:
+			trebuchets.go(e, Vector2(hit.x, hit.z))
+	var rest := sel.filter(func(i: int) -> bool: return sp.man(i).haul == null)
+	if does == "" and not rest.is_empty():
+		var to := Vector2(hit.x, hit.z)
+		sp.send(rest, to + (to - mine[0].pos).normalized().orthogonal() * 3.0, true)
+	if does == "" and player.selected:
+		ride_click(pos)
+	elif does == "" and hit != null:
+		show_walk(hit)
+	sound.emit("plop_high")
+	return true
+
+
+func _trebuchet_prompt() -> void:
+	var over := enabled and not _mouse_over_ui
+	var nest := _enemy_at(_mouse_pos) as Nests.Nest if over else null
+	var does := _trebuchet_does(_mouse_pos) if over and nest == null else ""
+	var mine: Array[Trebuchets.Thrower] = []
+	if trebuchets != null and not map.spearmen().selection().is_empty():
+		mine = trebuchets.of(Array(map.spearmen().selection()))
+	if trebuchets != null:
+		trebuchets.show_reach(mine[0] if enabled and mine.size() == 1 else null)
+	if nest != null and not mine.is_empty():
+		does = "throw" if _can_throw(Array(map.spearmen().selection())) else "short"
+	if does == "":
+		if prompts and prompts.has("trebuchet"):
+			prompts.remove("trebuchet")
+		return
+	_make_prompts()
+	if does not in ["throw", "short"]:
+		var e := trebuchets.pick(_mouse_pos, rig.camera)
+		prompts.put("trebuchet", "[RMB] Leave it" if does == "leave" else _crew_words(e, does, "Take it over", Trebuchets.MEN, Trebuchets.LEAST),
+			e.mark, 1.4)
+		return
+	if _trebuchet_mark == null:
+		_trebuchet_mark = Node3D.new()
+		map.add_child(_trebuchet_mark)
+	var b := pick_building(_mouse_pos)
+	var at := nest.pos if nest != null else Vector2(b.node.global_position.x, b.node.global_position.z) if rams.can_ram(b) \
+		else _ram_wall_at(_mouse_pos)
+	_trebuchet_mark.position = Vector3(at.x, map.generator.surface_at(at), at.y)
+	var words: String = {"closer": "[RMB] Roll closer, then throw", "back": "[RMB] Too near: roll back, then throw"}.get(
+		trebuchets.first(mine[0], at), "[RMB] Throw at it")
+	if does == "short":
+		words = "Throwing takes %d men" % Trebuchets.MEN
+	prompts.put("trebuchet", words, _trebuchet_mark, 2.6)
 
 
 ## "[RMB] Climb" over the huge rock under the cursor while soldiers are
@@ -1461,7 +1650,7 @@ func _climb_prompt() -> void:
 ## What a right click at the cursor would give the selected spearmen to
 ## guard (null: none selected, nothing there, or only the one it is).
 func _charge_at(screen_pos: Vector2) -> Object:
-	var chosen := map.spearmen().selection()
+	var chosen := _soldiers()
 	if chosen.is_empty():
 		return null
 	var target := _guardable_at(screen_pos)
@@ -1501,7 +1690,7 @@ func builder_picked() -> Dictionary:
 			if t.villagers == folk:
 				home = t
 		return {"key": str(folk.worker(i).get_instance_id()), "soldiers": false, "trades": trades, "town": home}
-	if map.spearmen().selection().is_empty():
+	if _soldiers().is_empty():
 		return {}
 	return {"key": "soldiers", "soldiers": true, "trades": [], "town": (get_parent() as Level).get("shown_town")}
 
@@ -1513,7 +1702,7 @@ func start_placing(b: String) -> void:
 	zones.placing = b if b == "" or build_bar.reason_of(b) == "" or zones.menu_reason(b) == "" else ""
 	_try_key = []
 	_hide_yield()
-	_crew_men.assign(map.spearmen().selection().map(map.spearmen().man) if zones.placing != "" and zones.soldiers else [])
+	_crew_men.assign(_soldiers().map(map.spearmen().man) if zones.placing != "" and zones.soldiers else [])
 	zones.preview(-1, "")
 	spots.invalidate_asked()
 	build_bar.chosen = zones.placing
