@@ -217,6 +217,9 @@ func regenerate() -> void:
 	stone_ground.spots.clear()
 	if not ruined:
 		stone_ground.spread(generator, _village, ward.has)
+	# A saved game: the cells, roads and buildings as they were then.
+	if SaveGame.loading != null:
+		SaveGame.loading.plan_land(self)
 	_terrain_mat.set_shader_parameter("holes", _village.terrain_holes())
 	economy.reset()
 	economy.stock.merge(settings.town_stock, true)
@@ -272,6 +275,8 @@ func regenerate() -> void:
 	snow_tracks.setup(self, player_paths.bounds(), [_terrain_mat, _grass.material])
 	_fog.build(generator, overlay, settings, _village.cells)
 	_build_shafts()
+	if SaveGame.loading != null:
+		SaveGame.loading.settle_land(self)
 	var t2 := Time.get_ticks_usec()
 
 	hovered = null
@@ -339,7 +344,9 @@ func join_place(i: int, spots := PackedVector2Array()) -> Settlement:
 	t.economy.left_out = economy.left_out
 	for r: String in Economy.START:
 		t.economy.stock[r] = int((pl.get("stock", {}) as Dictionary).get(r, 0)) if economy.in_play(r) else 0
-	Places.join(_village, pl, t.id)
+	if SaveGame.loading == null: # (else done while the map was made)
+		Places.join(_village, pl, t.id)
+	pl.joined = true
 	var at: Vector2 = pl.fire
 	var cell := generator.cell_at(at)
 	t.settle(at, pl.spawn, pl.center, cell)

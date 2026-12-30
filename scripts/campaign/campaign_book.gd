@@ -5,7 +5,8 @@ extends Control
 ## End of an Age"). An open one has Begin beside it (Play again, once
 ## finished); one not yet open is faded, with the padlock. Enter begins the
 ## chapter the player is at (Campaign.current). At the page's foot, under a
-## rule of their own, the free-play maps: always open, with Play.
+## rule of their own, the free-play maps: always open, with Play. Over them,
+## once a game was saved, the last one with Continue (SaveGame.latest).
 ##
 ## The game starts here (the main scene). Started with dev options though
 ## (anything after -- on the command line: the tools' shots, perf runs) it
@@ -24,6 +25,7 @@ const RULE_Y := 66
 const LIST := Rect2i(40, 84, 368, 0)
 const ROW := 32
 ## Free-play rows below their own rule at the foot of the page.
+## (one row higher with a game to continue).
 const SANDBOX_RULE_Y := 379
 const SANDBOX_Y := 388
 ## The width of a row's button (Begin, Play again, Play).
@@ -63,6 +65,7 @@ func _ready() -> void:
 		_leaving = true # (not built: no input in the frame before it goes)
 		Campaign.open(DEV_START, false)
 		return
+	var saved := SaveGame.latest()
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	PixelCursor.setup()
 	var bg := ColorRect.new()
@@ -80,7 +83,7 @@ func _ready() -> void:
 	_book.mouse_filter = MOUSE_FILTER_IGNORE
 	add_child(_book)
 	var art := TextureRect.new()
-	art.texture = ImageTexture.create_from_image(_book_image())
+	art.texture = ImageTexture.create_from_image(_book_image(SANDBOX_RULE_Y - (0 if saved == "" else ROW)))
 	art.mouse_filter = MOUSE_FILTER_IGNORE
 	_book.add_child(art)
 
@@ -90,6 +93,8 @@ func _ready() -> void:
 	var y := LIST.position.y
 	for i in Campaign.count():
 		y = _row(i, y)
+	if saved != "":
+		_continue_row(saved, SANDBOX_Y - ROW)
 	_sandbox_row(Campaign.SANDBOX, SANDBOX_Y)
 	_sandbox_row(Campaign.AREMOL, SANDBOX_Y + ROW)
 	_sandbox_row(Campaign.FREE_BOG, SANDBOX_Y + ROW * 2)
@@ -192,17 +197,37 @@ func _sandbox_row(map_entry: Dictionary, y: int) -> void:
 	_button("Play", y, play_sandbox.bind(map_entry))
 
 
+## The game saved last (SaveGame `slot`): its map and day, and Continue.
+func _continue_row(slot: String, y: int) -> void:
+	var h := SaveGame.head_of(slot)
+	var title := _label(Rect2i(LIST.position.x, y + 7, LIST.size.x - 110, 18),
+			INK_RED, HEADLINE, 16)
+	title.text = "%s, day %d" % [h.title, h.day]
+	var b := _button("Continue", y, Callable())
+	b.pressed.connect(_leave.bind(func() -> void:
+		if SaveGame.open(slot):
+			return
+		# (The file is damaged: back to the page.)
+		title.text = "Could not read the saved game"
+		title.add_theme_color_override("font_color", INK_FADED)
+		b.queue_free()
+		_leaving = false
+		create_tween().tween_property(_black, "modulate:a", 0.0, FADE)))
+
+
 ## A row's button at its right (row top `y`), centred in the row.
-func _button(text: String, y: int, on_pressed: Callable) -> void:
+func _button(text: String, y: int, on_pressed: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.focus_mode = FOCUS_NONE
 	b.mouse_default_cursor_shape = CURSOR_POINTING_HAND
 	b.custom_minimum_size = Vector2(BUTTON_W, 0)
-	b.pressed.connect(on_pressed)
+	if on_pressed.is_valid():
+		b.pressed.connect(on_pressed)
 	_book.add_child(b)
 	b.reset_size()
 	b.position = Vector2(LIST.end.x - b.size.x, y + roundi((ROW - b.size.y) / 2.0))
+	return b
 
 
 func _label(r: Rect2i, color: Color, font: Font, size: int) -> Label:
@@ -222,8 +247,8 @@ func _label(r: Rect2i, color: Color, font: Font, size: int) -> Label:
 
 ## The cover (its binding down the left), the stack of pages under the open
 ## one, the parchment (shaded toward the binding), the rule under the
-## heading and the one over the sandbox.
-static func _book_image() -> Image:
+## heading and the one over the sandbox (at `sandbox_rule`).
+static func _book_image(sandbox_rule: int) -> Image:
 	var img := Image.create_empty(SIZE.x, SIZE.y, false, Image.FORMAT_RGBA8)
 	var all := Rect2i(Vector2i.ZERO, SIZE)
 	img.fill_rect(all, P.INK)
@@ -243,7 +268,7 @@ static func _book_image() -> Image:
 		img.fill_rect(r.grow(-1), PAGE_DARK if k > 1 else PAGE_SHADE)
 	_parchment(img, PAGE)
 	_rule(img, RULE_Y)
-	_rule(img, SANDBOX_RULE_Y)
+	_rule(img, sandbox_rule)
 	return img
 
 

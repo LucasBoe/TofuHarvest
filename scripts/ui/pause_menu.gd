@@ -7,9 +7,10 @@ extends CanvasLayer
 ## in user://settings.cfg and applied again on the next start. Esc goes back from Settings, then
 ## resumes.
 ##
-## Nothing is saved yet: what would throw the running game away (Chronicle,
-## Quit, the levels' key for a new map) asks first, with what is lost
-## (`loses`, ask).
+## What would throw the running game away (Chronicle, Quit, the levels' key for
+## a new map) asks first, with what is lost (`loses`, ask) - unless the game was
+## just saved on the way out (free play: save_page, SaveGame), which adds Save
+## and Load to the menu too.
 
 const SAVE_PATH := "user://settings.cfg"
 const SECTION := "display"
@@ -30,6 +31,15 @@ var _from_play := false
 ## all, and since when now (-1: it runs).
 static var _stood := 0.0
 static var _stopped_at := -1.0
+
+## Free play: saves the game as he leaves (-> bool: it is safe), SaveKeeper.leave.
+var _keep: Callable
+var _level: Level
+var _save_button: Button
+var _slots_page: VBoxContainer
+var _slot_rows: VBoxContainer
+var _saving := false
+var _stay_button: Button
 
 var _main_page: VBoxContainer
 var _settings_page: VBoxContainer
@@ -68,8 +78,8 @@ func _init() -> void:
 	box.add_child(_main_page)
 	_add_button(_main_page, "Resume", close)
 	_add_button(_main_page, "Settings", _show_settings.bind(true))
-	_add_button(_main_page, "Chronicle", ask.bind("Chronicle", "Leave", Campaign.open_book))
-	_add_button(_main_page, "Quit", ask.bind("Quit", "Quit", func() -> void: get_tree().quit()))
+	_add_button(_main_page, "Chronicle", _leave.bind("Chronicle", "Leave", Campaign.open_book))
+	_add_button(_main_page, "Quit", _leave.bind("Quit", "Quit", func() -> void: get_tree().quit()))
 	_ask_page = VBoxContainer.new()
 	_ask_page.add_theme_constant_override("separation", 3)
 	box.add_child(_ask_page)
@@ -77,7 +87,14 @@ func _init() -> void:
 	_ask_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_ask_page.add_child(_ask_text)
 	_ask_yes = _add_button(_ask_page, "", func() -> void: _on_yes.call())
-	_add_button(_ask_page, "Stay", _stay)
+	_stay_button = _add_button(_ask_page, "Stay", _stay)
+	_slots_page = VBoxContainer.new()
+	_slots_page.add_theme_constant_override("separation", 3)
+	box.add_child(_slots_page)
+	_slot_rows = VBoxContainer.new()
+	_slot_rows.add_theme_constant_override("separation", 3)
+	_slots_page.add_child(_slot_rows)
+	_add_button(_slots_page, "Back", _show_settings.bind(false))
 	_settings_page = VBoxContainer.new()
 	_settings_page.add_theme_constant_override("separation", 3)
 	box.add_child(_settings_page)
@@ -121,12 +138,92 @@ func ask(title: String, yes_text: String, yes: Callable) -> void:
 	_from_play = not visible
 	if _from_play:
 		open()
+	_question(title, text, yes_text, yes)
+
+
+func _question(title: String, text: String, yes_text: String, yes: Callable) -> void:
+	_stay_button.visible = true
 	_ask_text.text = text
 	_ask_yes.text = yes_text
 	_on_yes = yes
 	_main_page.visible = false
+	_slots_page.visible = false
 	_ask_page.visible = true
 	_title.text = title
+
+
+## Something to know, with one button to go on.
+func tell(title: String, text: String) -> void:
+	_from_play = true
+	open()
+	_question(title, text, "Go on", close)
+	_stay_button.visible = false
+
+
+## Leaves the game for good, saved first where it can be: then nothing is lost
+## and nothing asked.
+func _leave(title: String, yes_text: String, yes: Callable) -> void:
+	if _keep.is_valid() and _keep.call():
+		yes.call()
+	else:
+		ask(title, yes_text, yes)
+
+
+# --- Save and Load (free play) -------------------------------------------------
+
+## The menu gets Save and Load for `level`; `keep` saves it as he leaves.
+func save_page(level: Level, keep: Callable) -> void:
+	_level = level
+	_keep = keep
+	_save_button = _add_button(_main_page, "Save", _show_slots.bind(true))
+	var load_button := _add_button(_main_page, "Load", _show_slots.bind(false))
+	_main_page.move_child(_save_button, 1)
+	_main_page.move_child(load_button, 2)
+
+
+func _show_slots(saving: bool) -> void:
+	_saving = saving
+	_main_page.visible = false
+	_ask_page.visible = false
+	_slots_page.visible = true
+	_title.text = "Save" if saving else "Load"
+	for c in _slot_rows.get_children():
+		_slot_rows.remove_child(c)
+		c.queue_free()
+	for slot in ([] if saving else [SaveGame.AUTO, SaveGame.AUTO_OLD]) + SaveGame.SLOTS:
+		var h := SaveGame.head_of(slot)
+		if h.is_empty() and not saving:
+			continue
+		var b := _add_button(_slot_rows, SaveGame.words(slot, h), _pick_slot.bind(slot, h))
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	if _slot_rows.get_child_count() == 0:
+		var none := Label.new()
+		none.text = "Nothing saved yet."
+		none.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_slot_rows.add_child(none)
+
+
+func _pick_slot(slot: String, h: Dictionary) -> void:
+	_from_play = false
+	if not _saving:
+		_question("Load", "What isn't saved will be lost.", "Load", _load_slot.bind(slot))
+	elif h.is_empty():
+		_save_to(slot)
+	else:
+		_question("Save", "Replace the game saved there?", "Replace", _save_to.bind(slot))
+
+
+func _save_to(slot: String) -> void:
+	var wrong := SaveGame.save(_level, slot)
+	_show_slots(true)
+	if wrong != "":
+		_title.text = wrong
+
+
+func _load_slot(slot: String) -> void:
+	if not SaveGame.open(slot):
+		_show_slots(false)
+		_title.text = "Could not read it"
 
 
 func _stay() -> void:
@@ -275,7 +372,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if k and k.pressed and not k.echo and k.physical_keycode == KEY_ESCAPE:
 		if _ask_page.visible:
 			_stay()
-		elif _settings_page.visible:
+		elif _settings_page.visible or _slots_page.visible:
 			_show_settings(false)
 		else:
 			close()
@@ -284,6 +381,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _show_settings(on: bool) -> void:
 	_ask_page.visible = false
+	_slots_page.visible = false
+	if _save_button and not on:
+		var no := SaveGame.why_not(_level)
+		_save_button.disabled = no != ""
+		_save_button.tooltip_text = no
 	_settings_page.visible = on
 	_dim.color = DIM
 	_main_page.visible = not on

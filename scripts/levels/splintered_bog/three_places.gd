@@ -803,6 +803,10 @@ func _refuge(pl: Dictionary) -> void:
 ## each.
 func _pitch(pl: Dictionary, tents: Array, off: Array) -> PackedVector2Array:
 	var spots := PackedVector2Array()
+	if SaveGame.loading != null: # (where they stood, whatever was built since)
+		for t: Array in SaveGame.loading.tents(pl.title):
+			spots.append(_pitch_at(pl, t[1], t[2]))
+		return spots
 	for t: Array in tents:
 		var p := _free_near(pl.center + t[0], 1.35, off)
 		if not p.is_finite() or not (_level_with(pl, p) or t.size() > 2 and t[2] == "low"):
@@ -811,12 +815,16 @@ func _pitch(pl: Dictionary, tents: Array, off: Array) -> PackedVector2Array:
 		if t.size() > 2 and t[2] == "low" and land.ward.radius > 0.0:
 			var d := land.ward.middle - p # (the bed side to the circle: a short run)
 			yaw = atan2(d.x, d.y)
-		var node := _thing("tent", p, yaw, 1.0, 0.95)
-		var bed := p + Village._turned(Vector2(0, 1), yaw) * 1.9
-		spots.append(bed)
-		_tents.append([node, bed, _solid[-1], pl.title])
-		_yard(p.lerp(bed, 0.6), 1.6)
+		spots.append(_pitch_at(pl, p, yaw))
 	return spots
+
+
+func _pitch_at(pl: Dictionary, p: Vector2, yaw: float) -> Vector2:
+	var node := _thing("tent", p, yaw, 1.0, 0.95)
+	var bed := p + Village._turned(Vector2(0, 1), yaw) * 1.9
+	_tents.append([node, bed, _solid[-1], pl.title])
+	_yard(p.lerp(bed, 0.6), 1.6)
+	return bed
 
 
 ## Not down a cliff from place `pl`.
@@ -834,7 +842,7 @@ func _lay_about(pl: Dictionary, things: Array, off: Array) -> void:
 
 ## Tents whose sleeper has a bed now come down.
 func _strike_tents() -> void:
-	if _tents.is_empty():
+	if _tents.is_empty() or SaveGame.loading != null: # (a saved game says which)
 		return
 	var beds := {} # title -> where those without a bed sleep
 	var hill := get_node_or_null("HillTents")
@@ -852,13 +860,17 @@ func _strike_tents() -> void:
 		var used := false
 		for b: Vector2 in beds[t[3]]:
 			used = used or b.distance_to(t[1]) < 1.6
-		if used:
-			continue
-		_tents.erase(t)
-		(t[0] as Node3D).queue_free()
-		land.village().deco_footprints.erase(t[2])
-		_foot(t[2], false)
-		land._refresh_paths(Rect2(t[1] - Vector2.ONE * 3.0, Vector2.ONE * 6.0))
+		if not used:
+			strike(t)
+
+
+## Tent `t` (of _tents) is taken away.
+func strike(t: Array) -> void:
+	_tents.erase(t)
+	(t[0] as Node3D).queue_free()
+	land.village().deco_footprints.erase(t[2])
+	_foot(t[2], false)
+	land._refresh_paths(Rect2(t[1] - Vector2.ONE * 3.0, Vector2.ONE * 6.0))
 
 
 func _process(delta: float) -> void:

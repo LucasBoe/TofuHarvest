@@ -173,8 +173,13 @@ func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
 	boulders.fader = fader
 	if not tree_removed.is_connected(_leaf_gone):
 		tree_removed.connect(_leaf_gone)
-	var task := WorkerThreadPool.add_group_task(_scatter_row, _side)
-	WorkerThreadPool.wait_for_group_task_completion(task)
+	if laid.is_empty():
+		var task := WorkerThreadPool.add_group_task(_scatter_row, _side)
+		WorkerThreadPool.wait_for_group_task_completion(task)
+	else:
+		_rows = [laid]
+	_regrowing.clear()
+	_scattered = _rows
 
 	# Bucket instances by chunk, then by model.
 	# Cheap models (bushes, rocks) go into one MultiMesh per model; only the
@@ -205,6 +210,9 @@ func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
 			if s.wild_finds and ROCKS_SMALL.has(path):
 				_lay_stones(cheap, xforms)
 				continue
+			if path.begins_with(STONE):
+				for xf: Transform3D in xforms:
+					stones.append(Vector2(xf.origin.x, xf.origin.z))
 			if not (TREES_LARGE.has(path) or TREES_SLIM.has(path)):
 				cheap.get_or_add(path, []).append_array(xforms)
 				continue
@@ -221,7 +229,8 @@ func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
 		var fxf: Transform3D = fir[1]
 		chunks.get_or_add(Vector2i(floori(fxf.origin.x / CHUNK), floori(fxf.origin.z / CHUNK)), {}).get_or_add(fir[0], []).append(fxf)
 		print("SOLO_FIR %.2f,%.2f scale %.2f" % [fxf.origin.x, fxf.origin.z, fxf.basis.get_scale().x])
-	_rows.clear()
+	_rows = []
+	laid = {}
 	for c in get_children():
 		c.queue_free()
 	_chunks.clear()
@@ -454,9 +463,89 @@ func pick_mushroom(pos: Vector2, kind := "mushroom") -> void:
 		fader.fade(mm, i, 0.0, InstanceFader.SINK)
 		if not REGROW.has(kind):
 			return
-		get_tree().create_timer(REGROW[kind], false).timeout.connect(func() -> void:
-			fader.restore(mm, i, xf))
+		_regrow_in(REGROW[kind], mm, i, xf)
 		return
+
+
+func _regrow_in(secs: float, mm: MultiMesh, i: int, xf: Transform3D) -> void:
+	var t := get_tree().create_timer(secs, false)
+	var it := [t, xf]
+	_regrowing.append(it)
+	t.timeout.connect(func() -> void:
+		_regrowing.erase(it)
+		fader.restore(mm, i, xf))
+
+
+# --- for a saved game (SaveLand) ---
+
+## Set before build(): lays exactly these (standing()'s) instead of scattering
+## anew; used up by it.
+var laid := {}
+## What the last build scattered (rows of model path -> transforms), and what
+## was picked and comes up again: [SceneTreeTimer, its transform].
+var _scattered: Array = []
+var _regrowing: Array = []
+
+
+## Everything that still stands or lies, as laid: model path -> transforms.
+## (What is picked and grows again is in it: regrowing().)
+func standing() -> Dictionary:
+	var gone := {}
+	var out := {}
+	var again := {}
+	for it: Array in _regrowing:
+		again[_spot(it[1])] = true
+	for f in timber._felled:
+		if not f.cut:
+			again[_spot(Transform3D(Basis(), Vector3(f.base.x, 0.0, f.base.y)))] = true
+	for node in find_children("*", "MultiMeshInstance3D", true, false):
+		var mm := (node as MultiMeshInstance3D).multimesh
+		if mm == null:
+			continue
+		var taken: Dictionary = fader._taken.get(mm, {}) if fader else {}
+		var loose: bool = mm.get_meta("kind", "") == "stone"
+		var kept: Array[Transform3D] = []
+		for i in mm.instance_count:
+			var xf := mm.get_instance_transform(i)
+			if taken.has(i) or xf.basis == InstanceFader.FLAT:
+				gone[_spot(xf)] = true
+			elif loose:
+				kept.append(xf)
+		if loose:
+			out[STONE + String(node.name).get_slice("_", 1)] = kept
+	for row: Dictionary in _scattered:
+		for path: String in row:
+			if _gen.settings.wild_finds and ROCKS_SMALL.has(path) or path.begins_with(STONE):
+				continue
+			var into: Array = out.get_or_add(path, [])
+			for xf: Transform3D in row[path]:
+				var at := _spot(xf)
+				if again.has(at) or not gone.has(at):
+					into.append(xf)
+	return out
+
+
+func _spot(xf: Transform3D) -> Vector2i:
+	return Vector2i(roundi(xf.origin.x * 200.0), roundi(xf.origin.z * 200.0))
+
+
+## [seconds left, transform] of each mushroom and herb coming up again.
+func regrowing() -> Array:
+	return _regrowing.map(func(it: Array) -> Array: return [(it[0] as SceneTreeTimer).time_left, it[1]])
+
+
+## Those are picked, to come up again (regrowing()'s).
+func regrow(list: Array) -> void:
+	for it: Array in list:
+		var at := Vector2((it[1] as Transform3D).origin.x, (it[1] as Transform3D).origin.z)
+		for found: Array in fader.scan(self, Rect2(at - Vector2.ONE * 0.05, Vector2.ONE * 0.1)):
+			var mm: MultiMesh = found[0]
+			if REGROW.has(mm.get_meta("kind", "")):
+				var xf := mm.get_instance_transform(found[1])
+				(fader._taken.get_or_add(mm, {}) as Dictionary)[found[1]] = true
+				mm.set_instance_transform(found[1], Transform3D(InstanceFader.FLAT, xf.origin))
+				_regrow_in(it[0], mm, found[1], xf)
+				break
 
 
 ## Props this close around a new site's footprint are cleared at once.

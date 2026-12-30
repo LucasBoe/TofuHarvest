@@ -177,6 +177,9 @@ func _frame_start() -> void:
 	rig.follow(player)
 
 
+const SAVE_KEEPER := preload("res://scripts/save/save_keeper.gd")
+
+
 func _level_ready() -> void:
 	# Planks are for the maps where they can be sawn (BuildingLimits "sawing").
 	Buildings.planks = limits().get("sawing", "yes") != LIMITS.NEVER
@@ -522,6 +525,7 @@ func _level_ready() -> void:
 	else:
 		marker.setup(self, PlayerPortrait.PORTRAIT)
 	add_child(marker)
+	SAVE_KEEPER.add_to(self)
 
 
 ## Trainers: recruits at a training camp drill while a veteran of their

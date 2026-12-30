@@ -3470,6 +3470,8 @@ const YardGen := preload("res://scripts/core/village/yard_gen.gd")
 
 ## Lays the yards still missing, one a call.
 func _lay_yards() -> void:
+	if SaveGame.loading != null:
+		return # (the save's own: SaveLife)
 	for b: PlacedBuilding in _yards.keys():
 		if not is_instance_valid(b.node):
 			_yards.erase(b)

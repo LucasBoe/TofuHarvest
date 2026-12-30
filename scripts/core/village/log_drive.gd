@@ -796,6 +796,15 @@ func mount(t: Trunk, w: Villagers.Worker, blade: Vector3, out: Vector3, fixed: b
 	# (The end that came first goes in first.)
 	var x := t.xf.basis.x.normalized()
 	t.lead = 1.0 if x.dot(t.out) >= 0.0 else -1.0
+	show_boards(t)
+	var time := _plan(t, w, bed, then)
+	_ease(t, _sawn_to(t), time, 0.0)
+	t.lifts = true
+	return time
+
+
+## What is sawn off `t` so far, nothing at first (a saved game: again).
+func show_boards(t: Trunk) -> void:
 	t.boards = MeshInstance3D.new()
 	t.boards.mesh = BuildingGen.mesh("mill_sawn")
 	# (No outline: they are stretched from next to nothing, it would swell over
@@ -806,10 +815,6 @@ func mount(t: Trunk, w: Villagers.Worker, blade: Vector3, out: Vector3, fixed: b
 	t.boards.material_override = _bare
 	t.boards.visible = false
 	add_child(t.boards)
-	var time := _plan(t, w, bed, then)
-	_ease(t, _sawn_to(t), time, 0.0)
-	t.lifts = true
-	return time
 
 
 ## The mill's own: on its carriage.

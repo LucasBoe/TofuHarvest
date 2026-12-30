@@ -3757,6 +3757,7 @@ func _place_item(key: String, mesh: ArrayMesh, p: Vector2, yaw: float, sc: float
 	mi.name = key
 	mi.mesh = _drape(mesh, xf)
 	mi.transform = xf
+	mi.set_meta("item", key) # (a saved game puts it down again)
 	add_child(mi)
 
 
@@ -3905,6 +3906,7 @@ func _place(path: String, p: Vector2, yaw: float, sc: float, placed: Array, radi
 	var mi := MeshInstance3D.new()
 	mi.name = path.trim_prefix("gen://").replace("/", "_") if path.begins_with("gen://") else path.get_file().get_basename()
 	mi.mesh = mesh
+	mi.set_meta("placed_path", path) # (a saved game puts it up again)
 	mi.transform = Transform3D(basis, Vector3(p.x, y - 0.05, p.y))
 	add_child(mi)
 	_last_node = mi

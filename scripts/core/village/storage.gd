@@ -475,6 +475,7 @@ func item_sprite(res: String, kind := "") -> Sprite3D:
 	var s := _sprite()
 	s.texture = _stack_texture(res, 1, [kind] if kind != "" else [])
 	s.offset = Vector2(-s.texture.get_width() * 0.5, 0)
+	s.set_meta("res", res)
 	add_child(s)
 	return s
 
