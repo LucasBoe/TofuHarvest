@@ -185,18 +185,19 @@ func _pick_step(delta: float) -> void:
 		return
 	var res: String = _pick[1]
 	var from: Vector3 = _pick[2]
+	var kind: String = _pick[3] if _pick.size() > 3 else ""
 	_pick = []
 	var n := mini(pile.available(res), PlayerRider.CARRY_MAX - _lord.carried() - _flying)
 	for k in maxi(n, 0):
-		if not _storage.withdraw(pile, res, 1, false, ACTIVITY):
+		if not _storage.withdraw(pile, res, 1, false, ACTIVITY, kind):
 			break
-		_fly_on(res, from, k * HAND_GAP)
+		_fly_on(res, from, k * HAND_GAP, _kind(_storage.taken))
 
 
 ## One item of `res` (out of the stock already) from `from` (world) onto the
 ## horse's back in an arc, after `delay` s; packed when it lands.
-func _fly_on(res: String, from: Vector3, delay: float) -> void:
-	var flyer := _storage.item_sprite(res)
+func _fly_on(res: String, from: Vector3, delay: float, kind := "") -> void:
+	var flyer := _storage.item_sprite(res, kind)
 	flyer.global_position = from
 	flyer.visible = false
 	_flying += 1
@@ -214,7 +215,12 @@ func _fly_on(res: String, from: Vector3, delay: float) -> void:
 		_flying -= 1
 		if is_instance_valid(flyer):
 			flyer.queue_free()
-			_lord.carry(res, 1))
+			_lord.carry(res, 1, kind))
+
+
+## Which food that was ("": none).
+static func _kind(taken: Array[String]) -> String:
+	return "" if taken.is_empty() else taken[0]
 
 
 ## The storage whose list is open (null: none).
@@ -271,7 +277,7 @@ func hand_over(res: String, n: int, to: Node3D) -> int:
 	var count := maxi(mini(n, to_give(res)), 0)
 	_leaving[res] = int(_leaving.get(res, 0)) + count
 	for k in count:
-		var flyer := _storage.item_sprite(res)
+		var flyer := _storage.item_sprite(res, _lord.next_food(k) if res == "food" else "")
 		flyer.visible = false
 		var from := {"at": Vector3.ZERO} # (set as it leaves)
 		var tw := create_tween()
@@ -355,13 +361,14 @@ const SET_DOWN := 1.2
 func _set_down(res: String) -> void:
 	var p := _lord.map_position()
 	var store: Storage = storage_near.call(p) if storage_near.is_valid() else _storage
+	var kind := _lord.next_food() if res == "food" else ""
 	if store == null or not _lord.unpack(res):
 		return
 	# (a step in front of the horse on the screen, not hidden under it)
 	var fwd := -_view_cam.global_basis.z if _view_cam else Vector3.FORWARD
 	var down := -Vector2(fwd.x, fwd.z).normalized()
 	var at := p + down * SET_DOWN + Vector2(randf_range(-0.2, 0.2), randf_range(-0.2, 0.2))
-	var flyer := store.item_sprite(res)
+	var flyer := store.item_sprite(res, kind)
 	var from := _lord.back_position()
 	var to := Vector3(at.x, _lord.global_position.y, at.y)
 	var tw := create_tween()
@@ -373,7 +380,14 @@ func _set_down(res: String) -> void:
 		if is_instance_valid(flyer):
 			flyer.queue_free()
 		if is_instance_valid(store):
-			store.deposit(res, 1, at, null, false, ACTIVITY))
+			store.deposit(res, 1, at, null, false, ACTIVITY, _kinds(kind)))
+
+
+static func _kinds(kind: String) -> Array[String]:
+	var out: Array[String] = []
+	if kind != "":
+		out.append(kind)
+	return out
 
 
 ## Storage b takes `res` and has room for one more (counting what is on its
@@ -391,9 +405,10 @@ func _put(res: String) -> void:
 
 ## (`store`: `into`'s own - he may be off to another place before it lands.)
 func _put_into(res: String, into: PlacedBuilding, store: Storage) -> void:
+	var kind := _lord.next_food() if res == "food" else ""
 	if into == null or not Buildings.storage_accepts(into.def_id, res) or not _lord.unpack(res):
 		return
-	var flyer := store.item_sprite(res)
+	var flyer := store.item_sprite(res, kind)
 	# A full storage: set down by its door instead (deposit: loose there).
 	var room := _fits(into, res, store)
 	_landing[into] = int(_landing.get(into, 0)) + (1 if room else 0)
@@ -418,7 +433,7 @@ func _put_into(res: String, into: PlacedBuilding, store: Storage) -> void:
 			return # (a new map)
 		var there := is_instance_valid(into.node) and store.storages().has(into)
 		store.deposit(res, 1, Storage.door(into) if there else _lord.map_position(),
-			into if there else null, false, ACTIVITY))
+			into if there else null, false, ACTIVITY, _kinds(kind)))
 
 
 ## What the bubble lists: per material its icon, count and name.
@@ -447,8 +462,9 @@ func _take(i: int) -> void:
 		if flyer:
 			flyer.queue_free()
 		return
+	var kind := _kind(_storage.taken)
 	if flyer == null:
-		_lord.carry(res, 1)
+		_lord.carry(res, 1, kind)
 		return
 	_flying += 1
 	# Off the deck in an arc, onto the horse's back wherever he is by then;
@@ -465,7 +481,7 @@ func _take(i: int) -> void:
 		_flying -= 1
 		if is_instance_valid(flyer):
 			flyer.queue_free()
-			_lord.carry(res, 1))
+			_lord.carry(res, 1, kind))
 
 
 ## The resource's icon (as the resource bar shows it), null if it has none.

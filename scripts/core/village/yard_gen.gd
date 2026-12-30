@@ -14,7 +14,7 @@ const LINE := 0.53 ## What hangs to dry hangs from here down.
 
 
 ## Buildings with one.
-const OF := ["woodcamp", "fishers", "reedcamp", "farm", "gatherers", "digpit", "quarry"]
+const OF := ["woodcamp", "fishers", "reedcamp", "farm", "quarry"]
 
 
 static func build(b: G._B, of: String) -> void:
@@ -34,26 +34,17 @@ static func build(b: G._B, of: String) -> void:
 		"reedcamp":
 			for x: float in [-0.5, -0.14]:
 				b.beam(Vector3(x, 0.02, -0.12), Vector3(x, 0.02, 0.12), 0.02, 4, M.TIMBER)
-			_rack(b, Vector3(0.36, 0, 0), 0.36, 0.3)
-			yard = {"heap": Vector3(-0.32, 0.04, 0), "stand": Vector3(0.36, 0, 0)}
-			b.footprint = Vector2(1.2, 0.4)
+			_leaning_rack(b, Vector3(0.42, 0, 0), 0.72)
+			yard = {"heap": Vector3(-0.32, 0.04, 0)}
+			for i in 3:
+				yard["stand%d" % i] = Vector3(0.42 + (i - 1) * 0.23, 0.03, 0)
+			b.footprint = Vector2(1.5, 0.4)
 		"farm":
 			b.tint = PALE
 			b.box(Vector3.ZERO, Vector3(0.7, 0.012, 0.56), M.PLANKS)
 			b.tint = Color.WHITE
 			yard = {"floor": Vector3(0, 0.012, 0)}
 			b.footprint = Vector2(0.75, 0.6)
-		"gatherers":
-			G._basket(b, Vector3(-0.3, 0, 0), 0.1, 0.09, Color(1.0, 0.92, 0.78))
-			G._basket(b, Vector3(-0.3, 0, -0.2), 0.08, 0.08, Color(0.7, 1.0, 0.55))
-			_rack(b, Vector3(0.32, 0, 0), 0.42)
-			yard = {"basket": Vector3(-0.3, 0.1, 0), "rack": Vector3(0.32, LINE - 0.02, 0)}
-			b.footprint = Vector2(1.2, 0.46)
-		"digpit":
-			for z: float in [-0.1, 0.1]:
-				b.box(Vector3(0, 0, z), Vector3(0.62, 0.03, 0.09), M.PLANKS)
-			yard = {"row": Vector3(0, 0.03, 0)}
-			b.footprint = Vector2(0.7, 0.35)
 		"quarry":
 			b.box(Vector3.ZERO, Vector3(0.36, 0.05, 0.26), M.STONE)
 			b.box(Vector3(0, 0.05, 0), Vector3(0.26, 0.13, 0.2), M.LOGS_H)
@@ -68,6 +59,22 @@ static func _table(b: G._B, at: Vector3, wide: float) -> void:
 		for z: float in [-0.08, 0.08]:
 			b.beam(at + Vector3(x, 0, z), at + Vector3(x, 0.2, z), 0.018, 4, M.TIMBER)
 	b.box(at + Vector3(0, 0.2, 0), Vector3(wide, 0.03, 0.22), M.PLANKS)
+
+
+## A long rack for bundles to stand in, `wide`: a plank along the ground to
+## keep them dry, forked posts at the ends and a pole along either side at
+## half their height that they lean on.
+static func _leaning_rack(b: G._B, at: Vector3, wide: float) -> void:
+	var was := b.tint
+	b.box(at, Vector3(wide * 0.94, 0.025, 0.1), M.PLANKS)
+	b.tint = Color(1.5, 1.35, 1.1)
+	for x: float in [-wide * 0.5, wide * 0.5]:
+		for z: float in [-0.11, 0.11]:
+			b.beam(at + Vector3(x, 0, z * 1.3), at + Vector3(x, 0.34, z * 0.75), 0.027, 4, M.TIMBER)
+		b.beam(at + Vector3(x, 0.17, -0.14), at + Vector3(x, 0.17, 0.14), 0.022, 4, M.TIMBER)
+	for z: float in [-0.1, 0.1]:
+		b.beam(at + Vector3(-wide * 0.5 - 0.06, 0.2, z), at + Vector3(wide * 0.5 + 0.06, 0.2 + z * 0.08, z), 0.024, 4, M.TIMBER)
+	b.tint = was
 
 
 ## Four posts and a pole along each side, `wide` square, `high`: whichever way

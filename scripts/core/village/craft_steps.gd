@@ -53,10 +53,6 @@ const ROUNDS := {
 	"fish": [5.4, [[0.6, "board", "knife", "Gutting the catch."], [1.0, "rack", "fhang", "Hanging the fish up to dry."]]],
 	"reed": [4.4, [[0.68, "heap", "tie", "Tying the reed into a bundle."], [1.0, "stand", "push", "Standing the bundle up to dry."]]],
 	"grain": [4.6, [[1.0, "floor", "flail", "Threshing the grain."]]],
-	"mushrooms": [4.8, [[0.45, "basket", "sort", "Sorting through the finds."], [1.0, "rack", "hang", "Threading the finds up to dry."]]],
-	"mud": [3.8, [[1.0, "row", "layb", "Shaping the mud into blocks."]]],
-	"turf": [3.8, [[1.0, "row", "layb", "Laying the peat out to dry."]]],
-	"ore": [3.8, [[1.0, "row", "layb", "Sorting the lumps of ore."]]],
 	"stone": [5.2, [[1.0, "banker", "chisel", "Squaring a block with mallet and chisel."]]],
 	"herbs": [4.0, [[1.0, "beam", "hang", "Hanging herbs up to dry."]]],
 	"brew": [9.0, [[0.7, "cauldron", "stir", "Stirring a brew of herbs."], [1.0, "door", "bowl", "Bringing the hurt a bowl."]]],
@@ -65,35 +61,18 @@ const ROUNDS := {
 	"clamp tend": [0.0, [[1.0, "dome", "pat", "Patching a smoking spot with turf."]]],
 	"clamp rake": [0.0, [[1.0, "heap", "rake", "Raking out the coal."]]],
 }
+## Pictures of what lies there that are drawn in Aseprite:
+## res://sprites/crafts/<round>_<place>.png, a strip of so many stages side by
+## side (README.md there). LYING names a stage by its number.
+const STRIP := "res://sprites/crafts/%s.png"
+const STAGES := {"wood_block": 4, "fish_board": 2, "fish_rack": 3, "reed_heap": 4, "reed_stand": 3, "grain_floor": 4}
 ## What lies there meanwhile: place -> its stages, [from this share on, drawn
 ## in PAINT].
 const LYING := {
-	"wood": {"block": [
-		[0.0, ["ssss", "oloo", "oloo", "oolo", "oolo"]], [0.096, ["ss..ss", "ol..oo", "ol..oo", "oo..lo", "oo..lo"]],
-		[0.2, ["ssss", "oolo", "oloo", "oloo", "oolo"]], [0.296, ["ss..ss", "oo..lo", "ol..oo", "ol..oo", "oo..lo"]],
-		[0.4, ["ssss", "oloo", "oloo", "oolo", "oolo"]], [0.496, ["ss..ss", "ol..oo", "ol..oo", "oo..lo", "oo..lo"]],
-		[0.6, ["ssss", "oolo", "oloo", "oloo", "oolo"]], [0.696, ["ss..ss", "oo..lo", "ol..oo", "ol..oo", "oo..lo"]],
-		[0.8, ["ssss", "oloo", "oloo", "oolo", "oolo"]], [0.896, ["ss..ss", "ol..oo", "ol..oo", "oo..lo", "oo..lo"]]]},
-	"fish": {"board": [
-		[0.0, ["f..fff.", "ffffffk", "f..www."]], [0.3, ["f..fff.", "ffeeefk", "f..www."]], [0.6, []]],
-		"rack": [[0.6, []], [0.72, ["..f", "..f", ".fw", ".fw", "..f", ".f.f"]],
-		[0.85, ["..f...f", "..f...f", ".fw..fw", ".fw..fw", "..f...f", ".f.ff.f"]],
-		[0.97, ["f...f...f", "f...f...f", "fw..fw..f", "fw..fw..f", "f...f...f", "f...f...f"]]]},
-	"reed": {"heap": [
-		[0.0, ["..r.t.r..t...", "rtrrtrrtrrtrt", ".trrtrrtrr.r."]], [0.3, [".rtrrtrrtrrt.", "rtrltrrtrrtrr", ".trltrrtrrt.."]],
-		[0.55, [".rtrrtrrtrrt.", "rtrltrrtrltrr", ".trltrrtrlt.."]], [0.68, []]],
-		"stand": [[0.68, ["r.t.r", "rtrtr", ".rtr.", ".rtr.", ".lll.", ".rtr.", ".rtr.", ".lll.", ".rtr.", "rtrtr"]]]},
-	"grain": {"floor": [
-		[0.0, ["....yy.yy.y..", "yyyyyyyyyyyyy", ".yytyytyytyy."]], [0.4, ["..y...y..y...", "yytyyytyytyyy", "tyytytyytytyt"]],
-		[0.75, [".....t.......", ".t.tt.ttt.t..", "tttttttttttt."]]]},
-	"mushrooms": {"rack": [[0.0, []], [0.6, ["n", "l", "n", "l"]], [0.75, ["n...n", "l...l", "n...n", "l...l", "n...n"]],
-		[0.92, ["n...n...n", "l...l...l", "n...n...n", "l...l...l", "n...n...n"]]]},
-	"mud": {"row": [[0.0, ["mmm.........", "mmm........."]], [0.3, ["mmm.mmm.....", "mmm.mmm....."]], [0.55, ["mmm.mmm.mmm.", "mmm.mmm.mmm."]],
-		[0.8, ["..mmm.mmm...", "..mmm.mmm...", "mmm.mmm.mmm.", "mmm.mmm.mmm."]]]},
-	"turf": {"row": [[0.0, ["kkk.........", "kkk........."]], [0.3, ["kkk.kkk.....", "kkk.kkk....."]], [0.55, ["kkk.kkk.kkk.", "kkk.kkk.kkk."]],
-		[0.8, ["..kkk.kkk...", "..kkk.kkk...", "kkk.kkk.kkk.", "kkk.kkk.kkk."]]]},
-	"ore": {"row": [[0.0, [".e..........", "eee........."]], [0.3, [".e...ee.....", "eee.eee....."]], [0.55, [".e...ee...e.", "eee.eee.eee."]],
-		[0.8, ["...ee.ee....", ".eeeeeeeeee.", "eeeeeeeeeeee"]]]},
+	"wood": {"block": [[0.0, 0], [0.096, 1], [0.2, 2], [0.296, 3], [0.4, 0], [0.496, 1], [0.6, 2], [0.696, 3], [0.8, 0], [0.896, 1]]},
+	"fish": {"board": [[0.0, 0], [0.3, 1], [0.6, []]], "rack": [[0.6, []], [0.72, 0], [0.85, 1], [0.97, 2]]},
+	"reed": {"heap": [[0.0, 0], [0.25, 1], [0.4, 2], [0.55, 3], [0.68, []]]}, # (then the rack: show_rack)
+	"grain": {"floor": [[0.0, 0], [0.35, 1], [0.7, 2], [0.88, 3]]},
 	"stone": {"banker": [
 		[0.0, ["..caa.c..", ".caaaaaa.", "caaaaaaac", "aaaaaaaaa", ".aaaaaaa."]], [0.35, ["..caaaccc", ".caaaaaac", "caaaaaaac", "aaaaaaaac", ".aaaaaaac"]],
 		[0.65, [".cccccccc", ".caaaaaac", "caaaaaaac", ".aaaaaaac", ".aaaaaaac"]], [0.88, ["cccccccc", "caaaaaac", "caaaaaac", "caaaaaac", "caaaaaac"]]]},
@@ -270,8 +249,9 @@ func show_bench(b: PlacedBuilding, good: String, begun: bool, share: float, read
 		if node.visible:
 			var c: Vector2 = lies[0]
 			var d: Vector2 = lies[1] * Rams.LENGTH * 0.35
-			var head := Vector3(c.x + d.x, gen.walk_at(c + d) + Rams.REST_Y, c.y + d.y)
-			var tail := Vector3(c.x - d.x, gen.walk_at(c - d) + Rams.REST_Y, c.y - d.y)
+			var ys := Rams.rest(gen, c, lies[1])
+			var head := Vector3(c.x + d.x, ys.x, c.y + d.y)
+			var tail := Vector3(c.x - d.x, ys.y, c.y - d.y)
 			node.look_at_from_position((head + tail) * 0.5, head + (head - tail), Vector3.UP, true)
 			Rams.show_making(node, share)
 		return
@@ -301,8 +281,8 @@ const TOUCH := {
 	"axe": [8.0, 6.0], "saw": [9.0, 5.5], "shave": [6.0, 5.0], "bmallet": [9.0, 5.5], "btie": [7.0, 5.5],
 	"mallet": [8.0, 3.5], "tie": [7.0, 1.5], "brush": [7.0, 5.0], "push": [5.0, 6.5],
 	"split": [7.0, 4.5], "chisel": [10.0, 5.5], "stir": [7.0, 4.5], "hang": [5.0, 7.5], "fhang": [5.0, 7.5], "knife": [6.0, 4.5],
-	"flail": [8.0, 1.5], "rake": [8.0, 1.5], "pat": [9.0, 3.5], "lay": [6.0, 2.5], "layb": [6.0, 2.5], "dip": [6.0, 2.5],
-	"light": [7.0, 3.5], "bowl": [6.0, 6.5], "sort": [5.0, 2.5], "pick": [5.0, 2.5], "pickaxe": [8.0, 5.5], "spade": [5.0, 1.0],
+	"flail": [8.0, 1.5], "rake": [8.0, 1.5], "pat": [9.0, 3.5], "lay": [6.0, 2.5], "dip": [6.0, 2.5],
+	"light": [7.0, 3.5], "bowl": [6.0, 6.5], "pick": [5.0, 2.5], "pickaxe": [8.0, 5.5], "spade": [5.0, 1.0],
 	"spear": [10.0, 6.5],
 }
 ## How far the tip goes into the piece's edge (pixels).
@@ -318,6 +298,15 @@ static func stand(hit: Vector3, kind: String, side: float, floor_y: float, cam: 
 	var k := (float(touch[1]) * PX - (hit.y - floor_y) * cam.y.y) / maxf(out.dot(cam.y), 0.1)
 	var p := hit - cam.x * side * float(touch[0]) * PX - out * k
 	return Vector3(p.x, floor_y, p.z)
+
+
+## The same on uneven ground: on it where they stand, not where the piece is.
+static func stand_on(hit: Vector3, kind: String, side: float, gen: LandGenerator, cam: Basis) -> Vector3:
+	var at := Vector3(hit.x, gen.walk_at(Vector2(hit.x, hit.z)), hit.z)
+	for i in 3:
+		at = stand(hit, kind, side, at.y, cam)
+		at.y = gen.walk_at(Vector2(at.x, at.z))
+	return stand(hit, kind, side, at.y, cam)
 
 
 ## A spot as spot_of's, for a stroke at `hit` from `at`. `lift`: moved so far
@@ -380,25 +369,43 @@ static func mate_spot(b: PlacedBuilding, kind: String, floor_y: float, cam: Basi
 ## At a ram being made (its trunk at `at`, the head to `along`): bough or bar
 ## number `n`, or its head.
 static func ram_spot(step: String, n: int, at: Vector2, along: Vector2, kind: String, gen: LandGenerator, cam: Basis) -> Dictionary:
-	var right := Vector2(cam.x.x, cam.x.z)
-	var z := Rams.LENGTH * 0.5 - 0.08
-	var side := 1.0
-	match step:
-		"head":
-			side = -1.0 if along.dot(right) >= 0.0 else 1.0 # (beyond its end, looking back at it)
-		"trunk":
-			z = Rams.BOUGHS[n][0]
-		_:
-			z = Rams.ALONG[n]
-	if step != "head" and z * along.dot(right) < 0.0:
-		side = -1.0 # (from the middle outward: past its ends there is no room to count on)
-	var p := at + along * z
-	var hit := Vector3(p.x, gen.walk_at(p) + Rams.REST_Y + 0.12, p.y)
-	var s := stand(hit, kind, side, gen.walk_at(p), cam)
-	s.y = gen.walk_at(Vector2(s.x, s.z))
-	var spot := _spot(s, hit, side, kind, cam)
-	spot["trunk"] = [at, along]
-	return spot
+	var end := Rams.LENGTH * 0.5
+	var z: float = end - 0.12
+	if step == "trunk":
+		z = Rams.BOUGHS[n][0]
+	elif step != "head":
+		z = Rams.ALONG[n]
+	# Tried: either side, a little up or down the trunk, bent to it or upright,
+	# on its flanks and its back - and only where they stand clear of the wood.
+	var ys := Rams.rest(gen, at, along)
+	var best := {}
+	var least := INF
+	for off: float in ([0.0, -0.1, -0.2] if step == "head" else [0.0, 0.15, -0.15, 0.3, -0.3, 0.45, -0.45]):
+		var p := at + along * (z + off)
+		var line := lerpf(ys.y, ys.x, (z + off) / (Rams.LENGTH * 0.7) + 0.5)
+		for turn: float in [0.0, 0.5, -0.5, 1.0, -1.0]: # (round the trunk from its top)
+			var flank := along.orthogonal() * sin(turn) * Rams.RADIUS
+			var hit := Vector3(p.x + flank.x, line + cos(turn) * Rams.RADIUS, p.y + flank.y)
+			for work: String in RAM_WAYS.get(kind, [kind]):
+				for side: float in [1.0, -1.0]:
+					var s := stand_on(hit, work, side, gen, cam)
+					var feet := Vector2(s.x, s.z) - at
+					var beyond := maxf(absf(feet.dot(along)) - end, 0.0)
+					var clear := Vector2(beyond, feet.dot(along.orthogonal())).length()
+					# (Behind it the trunk hides their feet, before it nothing.)
+					var cost := absf(off) * 0.6 + maxf(RAM_CLEAR - clear, 0.0) * 20.0 + maxf(clear - 0.9, 0.0) \
+						+ (0.15 if (s - hit).dot(cam.z) < 0.0 else 0.0) + absf(turn) * 0.05 + (0.0 if work == kind else 0.1)
+					if cost < least:
+						least = cost
+						best = _spot(s, hit, side, work, cam)
+	best["trunk"] = [at, along]
+	return best
+
+
+## How far from the trunk's middle line a worker stands at least: its half
+## width and theirs. And the motions that do for one another there.
+const RAM_CLEAR := 0.5
+const RAM_WAYS := {"axe": ["axe", "split"], "bmallet": ["bmallet", "mallet"], "shave": ["shave", "btie"]}
 
 
 ## Round the trunk `lies` ([at, along]) where the straight way from `a` to `b`
@@ -438,9 +445,9 @@ static func pier_spot(b: PlacedBuilding, step: String, works: Array, kind: Strin
 	if step == "push": # (after the boat, along the pier by its stern as it slides out)
 		at += out * (hull.origin - out * float(full.get_meta("length")) * 0.36 * boats.model_scale() - at).dot(out)
 	var mesh := full if slide > 0.0 else BoatGen.build_stage(model, stage)
-	var best := {}
-	var least := INF
-	for q in _points("%s/%d" % [model, 0 if slide > 0.0 else stage], mesh):
+	var tries := []
+	var shape := "%s/%d" % [model, 0 if slide > 0.0 else stage]
+	for q in _points(shape, mesh):
 		var hit := hull * q
 		var near := absf((hit - at).dot(out))
 		if near > (1.1 if step == "push" else 1.4) or (hit - hull.origin).dot(to) < -0.05:
@@ -456,12 +463,25 @@ static func pier_spot(b: PlacedBuilding, step: String, works: Array, kind: Strin
 				var gap := hit - at - out * a
 				var off := Vector2(gap.dot(cam.x) - side * float(touch[0] - 1.0) * PX, gap.dot(cam.y) - float(touch[1]) * PX).length() / PX
 				var cost := off * 1.5 + absf(a) * 0.8 - (hit - hull.origin).dot(to) * 0.6
-				if cost < least:
-					least = cost
-					best = _spot(at + out * a, hit, side, work, cam)
-					best["off"] = off
-	if best.is_empty():
+				if cost < 6.0:
+					tries.append([cost, at + out * a, hit, side, work, off])
+	if tries.is_empty():
 		return spot
+	# The cheapest where no part of the hull (its high stem, a flaring side)
+	# comes before their head, as the camera sees it.
+	tries.sort_custom(func(p: Array, r: Array) -> bool: return p[0] < r[0])
+	var best := {}
+	var least := INF
+	for i in mini(tries.size(), head_tries):
+		var t: Array = tries[i]
+		if t[0] >= least:
+			break
+		var s := _spot(t[1], t[2], t[3], t[4], cam)
+		var cost: float = t[0] + head_hidden((s.at as Vector3) + (s.lift as Vector3), hull, shape, mesh, cam) * 0.6
+		if cost < least:
+			least = cost
+			best = s
+			best["off"] = t[5]
 	if step == "push" and float(best.off) > 2.0:
 		# (It is afloat, out of their hands: they watch it go.)
 		best["kind"] = REST
@@ -469,6 +489,26 @@ static func pier_spot(b: PlacedBuilding, step: String, works: Array, kind: Strin
 	best["bank"] = spot.bank
 	_spots[b] = [key, best]
 	return best
+
+
+static var head_tries := 240
+static var _shapes := {}
+
+
+## How many of nine points of the head of someone standing at `at` lie behind
+## the hull `mesh` (`shape`: its name in _shapes) at `hull`.
+static func head_hidden(at: Vector3, hull: Transform3D, shape: String, mesh: Mesh, cam: Basis) -> int:
+	if not _shapes.has(shape):
+		_shapes[shape] = mesh.generate_triangle_mesh()
+	var tris: TriangleMesh = _shapes[shape]
+	var into := hull.affine_inverse()
+	var look := (into.basis * cam.z).normalized()
+	var n := 0
+	for x: float in [-3.0, 0.0, 3.0]:
+		for y: float in [8.0, 11.0, 14.0]:
+			if not tris.intersect_ray(into * (at + (cam.x * x + cam.y * y) * PX), look).is_empty():
+				n += 1
+	return n
 
 
 ## Hands off: standing there looking on.
@@ -522,9 +562,9 @@ func show_lying(b: PlacedBuilding, round: String, share: float, at: Callable, ti
 		var s: Sprite3D = there[place]
 		var stages: Array = LYING[round][place]
 		var n := stages.filter(func(p: Array) -> bool: return share >= float(p[0])).size() - 1
-		s.visible = n >= 0 and not (stages[n][1] as Array).is_empty()
+		s.visible = n >= 0 and (stages[n][1] is int or not (stages[n][1] as Array).is_empty())
 		if s.visible:
-			var tex := _drawn("%s/%s/%d" % [round, place, n], stages[n][1])
+			var tex := _strip("%s_%s" % [round, place], stages[n][1]) if stages[n][1] is int else _drawn("%s/%s/%d" % [round, place, n], stages[n][1])
 			var hangs := place == "rack" or place == "beam"
 			_stand(s, tex, on, tint if round != "iron" else Color.WHITE)
 			s.offset.y = -tex.get_height() if hangs else 0
@@ -533,12 +573,40 @@ func show_lying(b: PlacedBuilding, round: String, share: float, at: Callable, ti
 ## Off `b`'s yard with it: carried on (what hangs up stays, till the next).
 func clear_lying(b: PlacedBuilding, all := false) -> void:
 	for place: String in _lying.get(b, {}):
-		if all or place not in ["rack", "stand", "row"]:
+		if all or (place != "rack" and not place.begins_with("stand")):
 			(_lying[b][place] as Sprite3D).visible = false
 	if all:
 		for s: Node in _lying.get(b, {}).values():
 			s.queue_free()
 		_lying.erase(b)
+
+
+## The reed bundles standing on `b`'s rack: per place the stage of
+## reed_stand.png (-1: none there), `at`: place -> where (world).
+func show_rack(b: PlacedBuilding, cells: Array, at: Callable, tint: Color) -> void:
+	if not _lying.has(b):
+		_lying[b] = {}
+	var there: Dictionary = _lying[b]
+	for i in cells.size():
+		var key := "stand%d" % i
+		var on: Vector3 = at.call(i)
+		if not there.has(key):
+			there[key] = _sprite()
+			add_child(there[key])
+		var s: Sprite3D = there[key]
+		s.visible = int(cells[i]) >= 0 and on.is_finite()
+		if s.visible:
+			_stand(s, _strip("reed_stand", cells[i]), on, tint)
+
+
+## Stage `n` of the strip `name` (STAGES), outlined.
+static func _strip(name: String, n: int) -> Texture2D:
+	var key := "%s#%d" % [name, n]
+	if not _pieces.has(key):
+		var img := Villagers.rgba(load(STRIP % name))
+		var wide := img.get_width() / int(STAGES[name])
+		_pieces[key] = ImageTexture.create_from_image(Storage.outlined(img.get_region(Rect2i(n * wide, 0, wide, img.get_height()))))
+	return _pieces[key]
 
 
 static func _drawn(key: String, rows: Array) -> Texture2D:

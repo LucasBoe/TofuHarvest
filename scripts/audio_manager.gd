@@ -307,7 +307,11 @@ func _on_struck(kind: String, pos: Vector2) -> void:
 
 ## A smith's hammer on the anvil at map position pos (Chapter I's smithy,
 ## Smithy): the swords' clash cut to CLANG_LEN and pitched up - a short,
-## bright clang. Its own small pool, made on the first.
+## bright clang. Its own small pool, made on the first. Recordings of a real
+## one take its place as they are: audio/anvil1.wav, anvil2.wav, ... (CLANG_OWN
+## of them at most, played by turns, whole).
+const CLANG_OWN := 6
+var _clang_own := 0
 const CLANG_POOL := 3
 const CLANG_LEN := 0.2
 const CLANG_DB := -13.0
@@ -319,19 +323,23 @@ func clang(pos: Vector2) -> void:
 	if map == null:
 		return
 	if _clangs.is_empty():
-		for i in CLANG_POOL:
+		while _clang_own < CLANG_OWN and ResourceLoader.exists(DIR + "anvil%d.wav" % (_clang_own + 1)):
+			_clang_own += 1
+		for i in maxi(CLANG_POOL, _clang_own):
 			var p := AudioStreamPlayer3D.new()
 			p.name = "Clang%d" % i
-			p.stream = load(DIR + "swords_clash%d.wav" % (1 + i % 2))
+			p.stream = load(DIR + ("anvil%d.wav" % (1 + i % _clang_own) if _clang_own > 0 else "swords_clash%d.wav" % (1 + i % 2)))
 			map.add_child(p)
 			register_3d(p)
 			_clangs.append(p)
 	_clang_n += 1
 	var p := _clangs[_clang_n % _clangs.size()]
 	p.global_position = Vector3(pos.x, map.generator.surface_at(pos) + 0.5, pos.y)
-	p.pitch_scale = randf_range(1.5, 1.75)
+	p.pitch_scale = randf_range(0.95, 1.06) if _clang_own > 0 else randf_range(1.5, 1.75)
 	p.volume_db = CLANG_DB + randf_range(-1.5, 1.0)
 	p.play()
+	if _clang_own > 0:
+		return
 	var n := _clang_n
 	p.set_meta("clang", n)
 	get_tree().create_timer(CLANG_LEN, false).timeout.connect(func() -> void:

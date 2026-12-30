@@ -22,6 +22,13 @@ const CAPACITY := 100
 const HAUL_LOAD := 2
 const ICON := "res://sprites/icons/icon_%s.png"
 const ICON_FILE := {"reed": "grain"}
+## Food in the world always looks like what it is (the user, 2026-12-30: "the
+## general food icon is ONLY for the UI"): its kinds and their pictures. The
+## stock counts them all as food; what lies where is remembered by kind
+## (food_in), whatever nobody named is bread.
+const FOOD := {"bread": "res://sprites/icons/icon_bread.png", "fish": "res://sprites/icons/icon_fish.png",
+	"mushrooms": Vegetation.MUSHROOM_TEXTURE, "grain": "res://sprites/crafts/grain_sack.png"}
+const PLAIN_FOOD := "bread"
 ## Units per icon, and the most icons one stack shows (loose piles grow more
 ## stacks instead).
 const PER_ICON := 4
@@ -59,6 +66,8 @@ class Pile:
 	var items := {} # resource -> units
 	## Units promised to haulers on their way (resource -> units).
 	var reserved := {}
+	## The kind of each unit of food there (FOOD).
+	var food: Array[String] = []
 
 	func available(res: String) -> int:
 		return int(items.get(res, 0)) - int(reserved.get(res, 0))
@@ -81,6 +90,10 @@ var in_hands: Callable
 ## Storage building -> {resource: units}
 var _held := {}
 var _piles: Array[Pile] = []
+## Storage building -> the kind of each unit of food in it (as Pile.food).
+var _food := {}
+## The kinds of the food last taken out (withdraw, pick_up).
+var taken: Array[String] = []
 ## Storage building -> units haulers are bringing (room promised to them).
 var _incoming := {}
 ## Icon stacks, reused on every refresh (extra ones hidden).
@@ -109,6 +122,7 @@ func setup(p_village: Village, p_economy: Economy, p_gen: LandGenerator, p_town:
 	economy = p_economy
 	gen = p_gen
 	_held.clear()
+	_food.clear()
 	_piles.clear()
 	_incoming.clear()
 	_gap.clear()
@@ -132,11 +146,13 @@ func clear_out(b: PlacedBuilding) -> void:
 	if not _held.has(b):
 		return
 	var held: Dictionary = _held[b]
+	var kinds := food_in(b)
 	_held.erase(b)
+	_food.erase(b)
 	_incoming.erase(b)
 	for r: String in held:
 		if int(held[r]) > 0:
-			drop_loose(r, int(held[r]), door(b))
+			drop_loose(r, int(held[r]), door(b), kinds)
 	_dirty = true
 
 
@@ -268,23 +284,74 @@ static func door(b: PlacedBuilding) -> Vector2:
 	return Villagers._door(b)
 
 
+## The kind of each unit of food in `place` (a storage or a Pile): as many as
+## are counted there.
+func food_in(place: Variant) -> Array[String]:
+	var n := 0
+	var kinds: Array[String] = []
+	if place is Pile:
+		n = int((place as Pile).items.get("food", 0))
+		kinds = (place as Pile).food
+	else:
+		n = int((_held.get(place, {}) as Dictionary).get("food", 0))
+		if not _food.has(place):
+			_food[place] = kinds
+		kinds = _food[place]
+	while kinds.size() < n:
+		kinds.append(PLAIN_FOOD)
+	if kinds.size() > n:
+		kinds.resize(n)
+	return kinds
+
+
+## `n` units of `res` more in `place`, food of `kinds` (fewer: the rest plain).
+func _put_in(place: Variant, res: String, n: int, kinds: Array[String]) -> void:
+	var items: Dictionary = (place as Pile).items if place is Pile else _held[place]
+	if res == "food":
+		var there := food_in(place)
+		for i in n:
+			there.append(kinds[i] if i < kinds.size() else PLAIN_FOOD)
+	items[res] = int(items.get(res, 0)) + n
+
+
+## `n` units of `res` out of `place` (`taken`: the food's kinds; `kind` first
+## of all, else of what there is most of).
+func _take_out(place: Variant, res: String, n: int, kind := "") -> void:
+	var items: Dictionary = (place as Pile).items if place is Pile else _held[place]
+	taken = []
+	if res == "food":
+		var there := food_in(place)
+		for i in n:
+			var pick := kind
+			if not there.has(pick):
+				pick = PLAIN_FOOD
+				for k: String in FOOD:
+					if there.count(k) > there.count(pick):
+						pick = k
+			there.erase(pick)
+			taken.append(pick)
+	items[res] = int(items.get(res, 0)) - n
+	if int(items[res]) <= 0:
+		items.erase(res)
+
+
 ## `n` units of `res` arrive at `at`: into storage `into` as far as it has
 ## room, the rest set down loose there (joining a pile close by).
-## `building`: a load coming back from a building site (Economy.add).
+## `building`: a load coming back from a building site (Economy.add); `kinds`:
+## of the food (FOOD).
 func deposit(res: String, n: int, at: Vector2, into: PlacedBuilding = null, building := false,
-		activity := "") -> void:
+		activity := "", kinds: Array[String] = []) -> void:
 	if n <= 0:
 		return
 	economy.add(res, n, building, activity)
 	if into != null and _held.has(into) and Buildings.storage_accepts(into.def_id, res):
 		var k := mini(n, room(into))
 		if k > 0:
-			var held: Dictionary = _held[into]
-			held[res] = int(held.get(res, 0)) + k
+			_put_in(into, res, k, kinds)
 			n -= k
+			kinds = kinds.slice(k)
 	if n > 0:
-		var pile := _pile_at(at)
-		pile.items[res] = int(pile.items.get(res, 0)) + n
+		_put_in(_pile_at(at), res, n, kinds)
 	_dirty = true
 
 
@@ -358,7 +425,7 @@ func source(res: String, from: Vector2, to: Vector2, n := 1) -> Array:
 ## Takes `n` units of `res` from `place` (a storage or a Pile, from source());
 ## false (and nothing taken) if it does not hold that many any more.
 ## `building`: material for a building site (Economy.take).
-func withdraw(place: Variant, res: String, n := 1, building := false, activity := "") -> bool:
+func withdraw(place: Variant, res: String, n := 1, building := false, activity := "", kind := "") -> bool:
 	var items: Dictionary
 	if place is Pile:
 		if not _piles.has(place) or (place as Pile).available(res) < n:
@@ -370,9 +437,7 @@ func withdraw(place: Variant, res: String, n := 1, building := false, activity :
 		return false
 	if int(items.get(res, 0)) < n or not economy.take(res, n, building, activity):
 		return false
-	items[res] = int(items[res]) - n
-	if int(items[res]) <= 0:
-		items.erase(res)
+	_take_out(place, res, n, kind)
 	if place is Pile and (place as Pile).total() <= 0:
 		_piles.erase(place)
 	_dirty = true
@@ -389,7 +454,7 @@ func lift_item(b: PlacedBuilding, res: String) -> Sprite3D:
 		return null
 	var deck: Vector3 = (b.node as MeshInstance3D).mesh.get_meta("deck", Vector3(1.7, 0.15, 1.15))
 	var s := _sprite()
-	s.texture = _stack_texture(res, 1)
+	s.texture = _stack_texture(res, 1, [_most(food_in(b))] if res == "food" else [])
 	s.offset = Vector2(-s.texture.get_width() * 0.5, 0)
 	var position_on_deck: Vector3 = (b.node as MeshInstance3D).mesh.get_meta("food_landing") if b.def_id == "food_storage" else _slots(held.size(), deck)[k]
 	s.position = _rest_transform(b) * position_on_deck
@@ -406,9 +471,9 @@ func lift_item(b: PlacedBuilding, res: String) -> Sprite3D:
 ## One item of `res` as the storages draw it (an icon, its position the
 ## bottom middle), added here: the caller moves it and frees it (the lord
 ## putting an item back, StorageVisit).
-func item_sprite(res: String) -> Sprite3D:
+func item_sprite(res: String, kind := "") -> Sprite3D:
 	var s := _sprite()
-	s.texture = _stack_texture(res, 1)
+	s.texture = _stack_texture(res, 1, [kind] if kind != "" else [])
 	s.offset = Vector2(-s.texture.get_width() * 0.5, 0)
 	add_child(s)
 	return s
@@ -416,7 +481,7 @@ func item_sprite(res: String) -> Sprite3D:
 
 ## The loose pile's stack under screen point `screen` (window pixels, seen
 ## through `cam`; within `slack` px of its icons): [Pile, resource, where
-## the stack stands (world)] - [] if none, or none of it is free (haulers
+## the stack stands (world), of which food (FOOD; "")] - [] if none, or none of it is free (haulers
 ## have it all promised). The lord picks it up (StorageVisit.pick_up).
 func pile_stack_at(screen: Vector2, cam: Camera3D, slack := 4.0) -> Array:
 	if _dirty:
@@ -432,7 +497,7 @@ func pile_stack_at(screen: Vector2, cam: Camera3D, slack := 4.0) -> Array:
 	var res: String = _pile_stacks[i][2]
 	if not _piles.has(pile) or pile.available(res) <= 0:
 		return []
-	return [pile, res, (sprites[i] as Sprite3D).global_position]
+	return [pile, res, (sprites[i] as Sprite3D).global_position, _pile_stacks[i][3]]
 
 
 ## Whether `pile` still lies (a loose pile, not picked up or hauled away).
@@ -519,9 +584,7 @@ func pick_up(pile: Pile, res: String, n: int) -> bool:
 	var k := mini(n, int(pile.items.get(res, 0)))
 	if k < n:
 		return false
-	pile.items[res] = int(pile.items[res]) - n
-	if int(pile.items[res]) <= 0:
-		pile.items.erase(res)
+	_take_out(pile, res, n)
 	if pile.total() <= 0:
 		_piles.erase(pile)
 	_dirty = true
@@ -530,15 +593,13 @@ func pick_up(pile: Pile, res: String, n: int) -> bool:
 
 ## The hauler sets the goods down at storage `into` (anything it has no room
 ## for after all lies loose at `at`).
-func put_away(into: PlacedBuilding, res: String, n: int, at: Vector2) -> void:
+func put_away(into: PlacedBuilding, res: String, n: int, at: Vector2, kinds: Array[String] = []) -> void:
 	_incoming[into] = maxi(int(_incoming.get(into, 0)) - n, 0)
 	var k := mini(n, room(into)) if _held.has(into) and Buildings.storage_accepts(into.def_id, res) else 0
 	if k > 0:
-		var held: Dictionary = _held[into]
-		held[res] = int(held.get(res, 0)) + k
+		_put_in(into, res, k, kinds)
 	if n - k > 0:
-		var pile := _pile_at(at)
-		pile.items[res] = int(pile.items.get(res, 0)) + n - k
+		_put_in(_pile_at(at), res, n - k, kinds.slice(k))
 	_dirty = true
 
 
@@ -578,9 +639,8 @@ func stow_loose(res := "") -> int:
 				if into == null:
 					break
 				var n := mini(pile.available(r), free_room(into))
-				pile.items[r] = int(pile.items[r]) - n
-				var held: Dictionary = _held[into]
-				held[r] = int(held.get(r, 0)) + n
+				_take_out(pile, r, n)
+				_put_in(into, r, n, taken)
 				moved += n
 			if int(pile.items.get(r, 0)) <= 0:
 				pile.items.erase(r)
@@ -591,9 +651,8 @@ func stow_loose(res := "") -> int:
 
 
 ## Goods a villager had in hand set down loose at `at` (still in the stock).
-func drop_loose(res: String, n: int, at: Vector2) -> void:
-	var pile := _pile_at(at)
-	pile.items[res] = int(pile.items.get(res, 0)) + n
+func drop_loose(res: String, n: int, at: Vector2, kinds: Array[String] = []) -> void:
+	_put_in(_pile_at(at), res, n, kinds)
 	_dirty = true
 
 
@@ -709,7 +768,7 @@ func _refresh() -> void:
 		var k := 0
 		for r: String in held:
 			var n := clampi(ceili(float(held[r]) / PER_DECK_ICON), 1, MAX_STACK)
-			_place_stack(used, r, n, xf * slots[k])
+			_place_stack(used, r, n, xf * slots[k], food_in(b) if r == "food" else [])
 			used += 1
 			k += 1
 	_pile_stacks.clear()
@@ -718,28 +777,31 @@ func _refresh() -> void:
 		# the pile's spot: the biggest share in the middle.
 		var stacks := []
 		for r: String in Buildings.STORED:
-			var icons := ceili(float(pile.items.get(r, 0)) / PER_ICON)
-			while icons > 0:
-				stacks.append([r, mini(icons, MAX_STACK)])
-				icons -= MAX_STACK
+			var kinds: Array = FOOD.keys() if r == "food" else [""]
+			for kind: String in kinds: # (each food in stacks of its own)
+				var n: int = food_in(pile).count(kind) if kind != "" else int(pile.items.get(r, 0))
+				var icons := ceili(float(n) / PER_ICON)
+				while icons > 0:
+					stacks.append([r, mini(icons, MAX_STACK), kind])
+					icons -= MAX_STACK
 		for j in stacks.size():
 			var p := pile.pos + _pile_offset(j, pile.pos)
-			_place_stack(used, stacks[j][0], stacks[j][1], Vector3(p.x, gen.surface_at(p), p.y))
-			_pile_stacks.append([used, pile, stacks[j][0]])
+			_place_stack(used, stacks[j][0], stacks[j][1], Vector3(p.x, gen.surface_at(p), p.y), [stacks[j][2]])
+			_pile_stacks.append([used, pile, stacks[j][0], stacks[j][2]])
 			used += 1
 	for i in range(used, _sprites.size()):
 		_sprites[i].visible = false
 
 
 ## Stack `i` of the pool, showing `count` icons of `res` at `at` (world).
-func _place_stack(i: int, res: String, count: int, at: Vector3) -> void:
+func _place_stack(i: int, res: String, count: int, at: Vector3, kinds: Array = []) -> void:
 	while _sprites.size() <= i:
 		var s := _sprite()
 		add_child(s)
 		_sprites.append(s)
 	var s := _sprites[i]
 	s.visible = true
-	s.texture = _stack_texture(res, count)
+	s.texture = _stack_texture(res, count, kinds)
 	s.offset = Vector2(-s.texture.get_width() * 0.5, 0)
 	s.position = at
 
@@ -797,20 +859,36 @@ func _sprite() -> Sprite3D:
 
 ## A pile of `count` icons of `res`, bottom up, each outlined (the outline of
 ## one over the icon below keeps them apart).
-static func _stack_texture(res: String, count: int) -> Texture2D:
+## `kinds`: of the food in it (FOOD, a unit each): so many icons of each as is
+## its share, the most at the bottom.
+static func _stack_texture(res: String, count: int, kinds: Array = []) -> Texture2D:
 	var layers: Array[String] = []
+	if res == "food" and not kinds.is_empty():
+		kinds = kinds.duplicate()
+		kinds.sort_custom(func(a: String, b: String) -> bool:
+			return kinds.count(a) > kinds.count(b) if kinds.count(a) != kinds.count(b) else a < b)
 	for k in count:
-		layers.append(res)
+		layers.append(res if res != "food" or kinds.is_empty() else "food:" + kinds[(2 * k + 1) * kinds.size() / (2 * count)])
 	return _layers_texture(layers)
+
+
+## The kind there is most of in `kinds` ("": none).
+static func _most(kinds: Array) -> String:
+	var best := ""
+	for k: String in kinds:
+		if best == "" or kinds.count(k) > kinds.count(best):
+			best = k
+	return best
 
 
 ## What the lord carries ({resource: units}) as one pile on his horse's back:
 ## an icon per item (in display order), PACK_STEP apart.
-static func pack_texture(cargo: Dictionary) -> Texture2D:
+## `food`: the kind of each unit of food among it.
+static func pack_texture(cargo: Dictionary, food: Array[String] = []) -> Texture2D:
 	var layers: Array[String] = []
 	for r: String in Buildings.STORED:
 		for k in int(cargo.get(r, 0)):
-			layers.append(r)
+			layers.append("food:" + food[k] if r == "food" and k < food.size() else r)
 	return _layers_texture(layers, PACK_STEP)
 
 
@@ -841,7 +919,9 @@ static func _layers_texture(layers: Array[String], step := STEP) -> Texture2D:
 static func _icon(res: String) -> Image:
 	if _icons.has(res):
 		return _icons[res]
-	var path := ICON % ICON_FILE.get(res, res)
+	var path: String = ICON % ICON_FILE.get(res, res)
+	if res.begins_with("food"):
+		path = FOOD[res.trim_prefix("food:") if res != "food" else PLAIN_FOOD]
 	var src: Image
 	if ResourceLoader.exists(path):
 		src = Villagers.rgba(load(path))

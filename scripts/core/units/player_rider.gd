@@ -216,6 +216,8 @@ var _home := Vector2.ZERO
 ## What he carries ({resource: units}, taken out of storages), and its pile
 ## on the horse's back.
 var cargo := {}
+## The kind of each unit of food among it (Storage.FOOD).
+var food: Array[String] = []
 var _pack: Sprite3D
 var _art_w := 24
 var _shadow: MeshInstance3D
@@ -290,6 +292,7 @@ func setup(p_ground: LevelGround, start: Vector2) -> void:
 	_home = start
 	health = MAX_HEALTH
 	cargo = {}
+	food = []
 	_pack.visible = false
 	carry_person(null)
 	cargo_changed.emit()
@@ -1050,14 +1053,22 @@ func carried() -> int:
 
 
 ## Packs `n` units of `res` onto the horse's back (taken out of a storage).
-func carry(res: String, n: int) -> void:
+func carry(res: String, n: int, kind := "") -> void:
 	wake()
+	if res == "food":
+		for i in n:
+			food.append(kind if kind != "" else Storage.PLAIN_FOOD)
 	cargo[res] = int(cargo.get(res, 0)) + n
-	_pack.texture = Storage.pack_texture(cargo)
+	_pack.texture = Storage.pack_texture(cargo, food)
 	_pack.offset = Vector2(-floorf(_pack.texture.get_width() * 0.5), 0)
 	_pack.position = _pack_offset()
 	_pack.visible = true
 	cargo_changed.emit()
+
+
+## Which food comes off the horse next (unpack), or `k` after that.
+func next_food(k := 0) -> String:
+	return food[-1 - k] if k < food.size() else ""
 
 
 ## Takes one unit of `res` off the horse's back (to put it back into a
@@ -1066,12 +1077,14 @@ func unpack(res: String) -> bool:
 	if int(cargo.get(res, 0)) <= 0:
 		return false
 	wake()
+	if res == "food":
+		food.pop_back()
 	cargo[res] = int(cargo[res]) - 1
 	if int(cargo[res]) <= 0:
 		cargo.erase(res)
 	_pack.visible = not cargo.is_empty()
 	if _pack.visible:
-		_pack.texture = Storage.pack_texture(cargo)
+		_pack.texture = Storage.pack_texture(cargo, food)
 		_pack.offset = Vector2(-floorf(_pack.texture.get_width() * 0.5), 0)
 		_pack.position = _pack_offset()
 	cargo_changed.emit()

@@ -650,35 +650,69 @@ func lay_ram(by: Vector2, at := Vector2.INF, along := Vector2.ZERO) -> void:
 	audio.play("plop_high")
 
 
-## Open ground for a ram by the workshop at `by`, [place, way].
+## Open ground for a ram by the workshop at `by`, [place, way]: nothing standing
+## or lying where the trunk goes, nor beside it, where the carpenter works.
 func _ram_spot(by: Vector2) -> Array[Vector2]:
 	var right := rig.camera.global_basis.x
 	var dir := Vector2(right.x, right.z).normalized()
 	var fire := Vector2(map.fire_position().x, map.fire_position().z)
 	var best := map.player_paths.walkable_position(by)
-	var most := -1
+	var least := INF
 	var best_dir := dir
-	for n in 144:
-		# (Near first; across the view, else turned.)
-		var ring: float = [2.5, 4.0, 5.5][n / 48]
-		var along := dir.rotated([0.0, 0.5, -0.5, PI * 0.5][n / 12 % 4])
-		var at := by + Vector2.from_angle(n % 12 * TAU / 12.0) * ring
-		var free := 0
-		var ends := [map.generator.walk_at(at - along * 1.6), map.generator.walk_at(at + along * 1.6)]
-		for q in range(-3, 4): # (both ends clear, off other rams, on even ground)
-			var p := at + along * q * 0.8
-			if map.player_paths.walkable_position(p).distance_to(p) < 0.4 \
-					and p.distance_to(fire) > 2.0 \
-					and absf(map.generator.walk_at(p) - lerpf(ends[0], ends[1], (q * 0.8 + 1.6) / 3.2)) < 0.12 \
-					and rams.all.all(func(r: Rams.Ram) -> bool: return r.pos.distance_to(p) > 2.0):
-				free += 1
-		if free > most:
-			most = free
-			best = at
-			best_dir = along
-		if most == 7:
-			break
+	var far := RAM_RINGS[-1] + Rams.LENGTH
+	var solid: Array[PackedVector2Array] = []
+	for b in map.village().buildings:
+		solid.append(b.footprint)
+	for f: PackedVector2Array in map.village().deco_footprints:
+		solid.append(f)
+	solid = solid.filter(func(f: PackedVector2Array) -> bool: return not f.is_empty() and f[0].distance_to(by) < far + 4.0)
+	for ring in RAM_RINGS: # (near first)
+		for turn: float in [0.0, 0.5, -0.5, PI * 0.5]: # (across the view, else turned)
+			var along := dir.rotated(turn)
+			for n in 16:
+				var at := by + Vector2.from_angle(n * TAU / 16.0) * ring
+				var cost := _ram_cost(at, along, fire, solid)
+				if cost < least:
+					least = cost
+					best = at
+					best_dir = along
+				if cost == 0.0:
+					return [best, best_dir]
 	return [best, best_dir]
+
+
+const RAM_RINGS: Array[float] = [2.5, 4.0, 5.5, 7.0, 9.0]
+## Room kept beside the trunk, and past its ends (someone works there too).
+const RAM_BESIDE := 0.9
+const RAM_ENDS := 1.4
+
+
+## What stands in a ram's way at `at` (0: nothing).
+func _ram_cost(at: Vector2, along: Vector2, fire: Vector2, solid: Array[PackedVector2Array]) -> float:
+	var half := along * (Rams.LENGTH * 0.5 + RAM_ENDS)
+	var side := along.orthogonal() * (Rams.RADIUS + RAM_BESIDE)
+	var strip := PackedVector2Array([at - half - side, at + half - side, at + half + side, at - half + side])
+	var cost := 0.0
+	for f in solid:
+		if not Geometry2D.intersect_polygons(strip, f).is_empty():
+			cost += 10.0
+	for pile: Storage.Pile in storage._piles:
+		cost += 5.0 * float(Geometry2D.is_point_in_polygon(pile.pos, strip))
+	if Geometry2D.get_closest_point_to_segment(fire, at - half, at + half).distance_to(fire) < 2.0:
+		cost += 10.0
+	for r in rams.all:
+		if Geometry2D.get_closest_point_to_segment(r.pos, at - half, at + half).distance_to(r.pos) < 2.0:
+			cost += 10.0
+	var ends := [map.generator.walk_at(at - along * 1.6), map.generator.walk_at(at + along * 1.6)]
+	for q in range(-3, 4): # (dry, open, even ground)
+		var p := at + along * q * 0.8
+		if absf(map.generator.walk_at(p) - lerpf(ends[0], ends[1], (q * 0.8 + 1.6) / 3.2)) > 0.12:
+			cost += 1.0
+		for e: float in [-0.8, 0.0, 0.8]:
+			var o := p + along.orthogonal() * e
+			if map.player_paths.walkable_position(o).distance_to(o) > 0.3:
+				cost += 1.0
+	return cost
 
 
 ## Dev: a ram at map point `at` - ours, lying there, six spearmen by it; or
@@ -2139,6 +2173,9 @@ func wire_town(t: Settlement) -> void:
 		storage.deposit(res, 1, at, null, true)
 	# Woodcutters fell the trees around their camp, gatherers pick mushrooms.
 	folk.prop_finder = map.find_props
+	folk.by_nest = func(p: Vector2) -> bool: # (its beasts dive at who comes near)
+		return map.monsters().nests != null and map.monsters().nests.list().any(func(n: Nests.Nest) -> bool:
+			return n.alive and n.pos.distance_to(p) < Villagers.YARD_FROM_NEST)
 	folk.tree_feller = map.fell_tree_at
 	folk.mushroom_picker = map.pick_mushroom_at
 	# Trees where a site goes are felled first - only felled: they stay

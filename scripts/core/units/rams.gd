@@ -1021,6 +1021,19 @@ func _raised(r: Ram) -> Vector2:
 	return ends * (HELD - REST_Y)
 
 
+## How high the middle line of a trunk lying at `mid`, its head to `dir`, is
+## at 0.35 of its length ahead (x) and behind (y): on the highest bump under
+## it, never sunk into one.
+static func rest(gen: LandGenerator, mid: Vector2, dir: Vector2) -> Vector2:
+	var half := dir * LENGTH * 0.35
+	var ys := Vector2(gen.walk_at(mid + half), gen.walk_at(mid - half))
+	var over := 0.0
+	for i in 13:
+		var t := -1.35 + 0.225 * i # (from past the tail to past the head)
+		over = maxf(over, gen.walk_at(mid + half * t) - lerpf(ys.y, ys.x, t * 0.5 + 0.5))
+	return ys + Vector2.ONE * (REST_Y + over)
+
+
 func _place(r: Ram, delta: float) -> void:
 	if r.up():
 		r.lift = move_toward(r.lift, 1.0, delta / LIFT)
@@ -1056,8 +1069,9 @@ func _place(r: Ram, delta: float) -> void:
 	var mid := r.pos + r.dir * r.swing + side * sway
 	var head := mid + r.dir * LENGTH * 0.35
 	var tail := mid - r.dir * LENGTH * 0.35
-	var a := Vector3(head.x, gen.walk_at(head) + REST_Y + ends.x, head.y)
-	var b := Vector3(tail.x, gen.walk_at(tail) + REST_Y + ends.y, tail.y)
+	var ys := rest(gen, mid, r.dir)
+	var a := Vector3(head.x, lerpf(ys.x, gen.walk_at(head) + REST_Y, clampf(ends.x / (HELD - REST_Y), 0.0, 1.0)) + ends.x, head.y)
+	var b := Vector3(tail.x, lerpf(ys.y, gen.walk_at(tail) + REST_Y, clampf(ends.y / (HELD - REST_Y), 0.0, 1.0)) + ends.y, tail.y)
 	var c := (a + b) * 0.5
 	r.mark.position = c
 	var cam := get_viewport().get_camera_3d()

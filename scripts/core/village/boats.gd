@@ -154,6 +154,7 @@ class Boat:
 	var captain: Object
 	var order := {}
 	var cargo := {}
+	var food: Array[String] = [] # (the kind of each unit of food in it: Storage.FOOD)
 	var riders: Array = []
 	var landed := Vector2.INF
 	var deck: Array[Sprite3D] = []
@@ -1056,7 +1057,7 @@ func refresh_deck(b: Boat) -> void:
 		if n <= 0:
 			continue
 		var sp := Sprite3D.new()
-		sp.texture = Storage._stack_texture(r, clampi(ceili(n / 4.0), 1, 4))
+		sp.texture = Storage._stack_texture(r, clampi(ceili(n / 4.0), 1, 4), b.food if r == "food" else [])
 		sp.pixel_size = CameraController.SPRITE_PIXEL
 		sp.centered = false
 		sp.offset = Vector2(-sp.texture.get_width() * 0.5, 0)

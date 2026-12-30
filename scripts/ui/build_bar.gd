@@ -590,7 +590,10 @@ func _make_button(id: String, reason: String) -> Button:
 	b.mouse_exited.connect(func() -> void:
 		if _hovered == id:
 			_hovered = ""
-			_line())
+			# (Not at once: it takes the cost row's pieces away, and the
+			# pointer may be landing on one of them this very moment - Godot
+			# then keeps a freed one as hovered and crashes on the next move.)
+			_line.call_deferred())
 	b.pressed.connect(func() -> void: picked.emit("" if id == chosen else id))
 	_buttons[id] = b
 	_reasons[id] = reason

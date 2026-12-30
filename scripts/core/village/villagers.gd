@@ -208,11 +208,15 @@ const FRAME_W := 20
 const PAD_TOP := 9
 ## Resources workers carry (icon names).
 const CARRIED := ["wood", "grain", "water", "planks", "food", "reed", "mud", "stone", "turf", "fish", "mushrooms",
-	"tools", "ore", "coal", "herbs", "bows", "shields", "battle_axes"]
+	"tools", "ore", "coal", "herbs", "bows", "shields", "battle_axes", "loose reed", "cut grain"]
 ## Carried goods drawn with another resource's icon (or an image path): food
 ## as a loaf (icon_food shows all of bread, fish and mushrooms), mushrooms as
-## the one that grows in the woods.
-const CARRY_ICON := {"reed": "grain", "food": "bread", "mushrooms": Vegetation.MUSHROOM_TEXTURE}
+## the one that grows in the woods. "loose reed", "cut grain": as they come
+## from the bank and the field, not yet worked on in the yard (RAW).
+const CARRY_ICON := {"reed": "grain", "food": "bread", "mushrooms": Vegetation.MUSHROOM_TEXTURE,
+	"grain": "res://sprites/crafts/grain_sack.png", "loose reed": "res://sprites/crafts/reed_loose.png",
+	"cut grain": "res://sprites/crafts/grain_cut.png"}
+const RAW := {"reed": "loose reed", "grain": "cut grain"}
 
 ## HELPER: a free villager (a bed but no job). Helpers first fell the
 ## trees standing where a site goes (FELL), then fetch its building material
@@ -373,9 +377,6 @@ const WORK := {
 	"lay": [ # a billet in both hands, down, laid, up without it
 		[2, 0, Vector2i(8, 4), Vector2i(1, 0), "billet"], [1, 1, Vector2i(8, 6), Vector2i(1, 0), "billet"],
 		[1, 2, Vector2i(9, 7), Vector2i(1, 0), "billet"], [1, 1, Vector2i(8, 6), Vector2i.ZERO, ""]],
-	"layb": [ # (a block)
-		[2, 0, Vector2i(8, 4), Vector2i(1, 0), "block"], [1, 1, Vector2i(8, 6), Vector2i(1, 0), "block"],
-		[1, 2, Vector2i(9, 7), Vector2i(1, 0), "block"], [1, 1, Vector2i(8, 6), Vector2i.ZERO, ""]],
 	"dip": [ # the hot iron over the tub, in, held, out
 		[2, 0, Vector2i(8, 4), Vector2i(2, 1), "hot"], [1, 1, Vector2i(8, 6), Vector2i(2, 0), "hot"],
 		[1, 1, Vector2i(8, 6), Vector2i(2, 1), ""], [2, 0, Vector2i(8, 4), Vector2i(2, 1), ""]],
@@ -385,16 +386,13 @@ const WORK := {
 	"bowl": [ # a bowl in both hands, held out, taken back
 		[2, 0, Vector2i(8, 4), Vector2i(1, 0), "bowl"], [2, 0, Vector2i(8, 4), Vector2i(1, 0), "bowl"],
 		[2, 3, Vector2i(9, 3), Vector2i(1, 0), "bowl"], [2, 3, Vector2i(9, 3), Vector2i(1, 0), "bowl"]],
-	"sort": [ # into the basket, turned over, one held up, back
-		[1, 1, Vector2i(8, 7), Vector2i.ZERO, ""], [1, 2, Vector2i(9, 7), Vector2i.ZERO, ""],
-		[1, 2, Vector2i(9, 7), Vector2i.ZERO, "mushroom"], [2, 0, Vector2i(8, 4), Vector2i.ZERO, "mushroom"]],
 	"push": [ # both hands to it: leaning in, shoving, a step after it
 		[1, 1, Vector2i(8, 6), Vector2i.ZERO, ""], [2, 3, Vector2i(9, 3), Vector2i.ZERO, ""],
 		[2, 3, Vector2i(9, 3), Vector2i.ZERO, ""], [1, 1, Vector2i(8, 6), Vector2i.ZERO, ""]],
 }
 const WORK_KINDS := ["axe", "hoe", "pick", "rod", "sickle", "spade", "spear", "pickaxe", "bow",
 	"saw", "shave", "mallet", "tie", "brush", "push", "bmallet", "btie",
-	"split", "chisel", "stir", "hang", "fhang", "knife", "flail", "rake", "pat", "lay", "layb", "dip", "light", "bowl", "sort"]
+	"split", "chisel", "stir", "hang", "fhang", "knife", "flail", "rake", "pat", "lay", "dip", "light", "bowl"]
 ## Seconds per frame of each kind and the frame its strike lands on ("rod"
 ## is played by the bite instead, see _work_frame).
 const WORK_TIMES := {
@@ -410,8 +408,8 @@ const WORK_TIMES := {
 	"split": [[0.3, 0.07, 0.24, 0.16], 2], "chisel": [[0.18, 0.06, 0.14, 0.1], 2], "stir": [[0.26, 0.26, 0.26, 0.26], 2],
 	"hang": [[0.24, 0.18, 0.34, 0.14], 2], "fhang": [[0.24, 0.18, 0.34, 0.14], 2], "knife": [[0.16, 0.16, 0.22, 0.14], 2],
 	"flail": [[0.3, 0.07, 0.22, 0.18], 2], "rake": [[0.2, 0.2, 0.3, 0.16], 1], "pat": [[0.3, 0.22, 0.24, 0.18], 2],
-	"lay": [[0.24, 0.18, 0.26, 0.2], 2], "layb": [[0.24, 0.18, 0.26, 0.2], 2], "dip": [[0.24, 0.2, 0.5, 0.3], 2],
-	"light": [[0.3, 0.24, 0.5, 0.24], 2], "bowl": [[0.4, 0.4, 0.6, 0.5], 2], "sort": [[0.24, 0.24, 0.26, 0.3], 2],
+	"lay": [[0.24, 0.18, 0.26, 0.2], 2], "dip": [[0.24, 0.2, 0.5, 0.3], 2],
+	"light": [[0.3, 0.24, 0.5, 0.24], 2], "bowl": [[0.4, 0.4, 0.6, 0.5], 2],
 }
 const JOB_WORK := {
 	Job.WOODCUTTER: "axe", Job.FARMER: "hoe", Job.GATHERER: "pick", Job.FISHER: "rod",
@@ -872,6 +870,9 @@ var tools := ToolWear.new()
 ## from) felling a tree away from `from` (Land.fell_tree_at) and
 ## Callable(pos) picking the mushroom there (Land.pick_mushroom_at).
 var prop_finder: Callable
+## Callable(pos) -> bool: within YARD_FROM_NEST of a living monster nest.
+var by_nest: Callable
+const YARD_FROM_NEST := 12.0
 var tree_feller: Callable
 var mushroom_picker: Callable
 ## Felled trees lying, their logs (set by Main: Land.timber).
@@ -1097,6 +1098,8 @@ class Worker:
 	## loose pile (`from`) into storage `into`.
 	var haul := false
 	var haul_n := 0
+	## Of a load of food: the kind of each unit (Storage.FOOD).
+	var kinds: Array[String] = []
 	## Woodcutters / gatherers: the tree / mushroom they work at (claimed).
 	var prop := Vector2.INF
 	## A farmer's load from fresh soil: this much more than YIELD's.
@@ -1270,6 +1273,8 @@ class Worker:
 	## now), and whether this load has been through it.
 	var round := ""
 	var rounded := false
+	## The place on the reed rack they stand their bundle in (_drying).
+	var slot := 0
 	## Seconds the ways to and about the yard cost them, taken off the next
 	## gathering (_owed_off).
 	var owed := 0.0
@@ -2367,7 +2372,7 @@ func _drop_task(w: Worker) -> void:
 		if storage:
 			storage.cancel_haul(w.from if w.carry == "" else null, w.res, w.haul_n, w.into)
 			if w.carry != "":
-				storage.drop_loose(w.carry, w.haul_n, w.pos)
+				storage.drop_loose(w.carry, w.haul_n, w.pos, w.kinds)
 				w.carry = ""
 		w.haul = false
 		w.haul_n = 0
@@ -2414,6 +2419,10 @@ func _process(delta: float) -> void:
 	_upkeep(days)
 	tools.tick(days)
 	_meetings(delta)
+	for b: PlacedBuilding in _shunned.keys():
+		_shunned[b] -= days
+		if _shunned[b] <= 0.0:
+			_shunned.erase(b)
 	_dawn(days)
 	_rescues()
 	_lord_errand()
@@ -3093,7 +3102,7 @@ func _round_off(w: Worker) -> float:
 ## The round (CraftSteps.ROUNDS) the load `w` gathers goes through in their
 ## yard ("": none, or no yard there).
 func _round_for(w: Worker) -> String:
-	if w.workplace == null or w.job not in [Job.WOODCUTTER, Job.FARMER, Job.GATHERER, Job.FISHER, Job.REEDCUTTER, Job.DIGGER, Job.MASON, Job.HEALER]:
+	if w.workplace == null or _shunned.has(w.workplace) or w.job not in [Job.WOODCUTTER, Job.FARMER, Job.GATHERER, Job.FISHER, Job.REEDCUTTER, Job.DIGGER, Job.MASON, Job.HEALER]:
 		return ""
 	var key: String = _yield(w)[0]
 	if not CraftSteps.ROUNDS.has(key) or (key == "stone" and w.job != Job.MASON):
@@ -3123,6 +3132,8 @@ func _take_round(w: Worker) -> bool:
 
 func _go_round(w: Worker, key: String) -> void:
 	w.round = key
+	if key == "reed":
+		w.slot = _rack_slot(w)
 	var on := _yard_at(w.workplace, CraftSteps.ROUNDS[key][1][0][1])
 	if key != "brew":
 		# (All the way by the yard counts, _think, less the straight way they
@@ -3140,6 +3151,56 @@ func _go_round(w: Worker, key: String) -> void:
 	_go(w, St.TO_SOURCE, _paths.walkable_position(Vector2(on.x, on.z)), true)
 
 
+## Where the bundles stand to dry by each reed cutters' hut: building -> when
+## each place on the rack was filled (a running number; 0: empty). A new one
+## goes to an empty place, else to the oldest one's, which is dry and goes to
+## the store instead: a bundle stands there for as long as it takes to tie
+## the next ones.
+const RACK_SLOTS := 3
+## Of the time at the rack: the dry one is out, the new one stands (share).
+const RACK_OUT := 0.72
+const RACK_IN := 0.86
+var _drying := {}
+var _bundles := 0
+
+
+func _rack_slot(w: Worker) -> int:
+	if not _drying.has(w.workplace):
+		var empty: Array[int] = []
+		empty.resize(RACK_SLOTS)
+		empty.fill(0)
+		_drying[w.workplace] = empty
+	var rack: Array[int] = _drying[w.workplace]
+	var best := 0
+	var least := INF
+	for i in RACK_SLOTS:
+		var taken := _workers.any(func(o: Worker) -> bool: return o != w and o.workplace == w.workplace and o.round == "reed" and o.slot == i)
+		var when := rack[i] + (1e9 if taken else 0.0)
+		if when < least:
+			least = when
+			best = i
+	return best
+
+
+## The bundles on the racks, greenest first cut (CraftSteps.show_rack).
+func _update_racks() -> void:
+	for b: PlacedBuilding in _drying.keys():
+		if not is_instance_valid(b.node):
+			_drying.erase(b)
+			continue
+		var rack: Array[int] = _drying[b]
+		var cells := []
+		for i in RACK_SLOTS:
+			var newer := rack.filter(func(n: int) -> bool: return n > rack[i]).size()
+			cells.append(mini(newer, 2) if rack[i] > 0 else -1)
+		for w in _workers:
+			if w.workplace == b and w.round == "reed" and w.state == St.GATHER:
+				var share := 1.0 - w.timer / maxf(w.span, 0.01)
+				if share >= RACK_OUT:
+					cells[w.slot] = 0 if share >= RACK_IN else -1
+		_pieces.show_rack(b, cells, func(i: int) -> Vector3: return _yard_at(b, "stand%d" % i), storage._tint if storage else Color.WHITE)
+
+
 func _start_round(w: Worker) -> void:
 	w.state = St.GATHER
 	w.timer = float(CraftSteps.ROUNDS[w.round][0]) / _work_speed(w)
@@ -3151,6 +3212,9 @@ func _start_round(w: Worker) -> void:
 ## The yards laid out by the workplaces (YardGen): building -> its node (null:
 ## no room for one).
 var _yards := {}
+## Yards someone was driven off by an attack: left alone for so many days yet.
+const SHUN_DAYS := 0.8
+var _shunned := {}
 const YardGen := preload("res://scripts/core/village/yard_gen.gd")
 
 
@@ -3172,7 +3236,7 @@ func _lay_yards() -> void:
 		for off: float in [1.9, 1.0, 0.9]: # (0.9: on uneven ground too)
 			var before := front * (6.0 if off > 1.0 else 0.0)
 			_yards[b] = village.lay_yard(b, "yard_" + b.def_id, door, func(p: Vector2) -> bool:
-				return _dry(p) and _paths.walkable_position(p).distance_to(p) < 0.5 \
+				return _dry(p) and (off < 1.0 or not by_nest.is_valid() or not by_nest.call(p)) and _paths.walkable_position(p).distance_to(p) < 0.5 \
 					and gen.road_distance(p) > 0.9 and trees.all(func(t: Vector2) -> bool: return Geometry2D.get_closest_point_to_segment(t, p, p + before).distance_to(t) > off), off < 1.0)
 			if _yards[b] != null:
 				break
@@ -3234,7 +3298,7 @@ func _task_of(w: Worker, cam: Basis) -> Array:
 			return []
 		var share := clampf(1.0 - who.timer / maxf(who.span, 0.01), 0.0, 1.0)
 		var step := CraftSteps.round_step(round, share)
-		hit = _yard_at(b, step[1])
+		hit = _yard_at(b, step[1] if step[1] != "stand" else "stand%d" % who.slot)
 		if not hit.is_finite():
 			return []
 		kind = step[2]
@@ -3255,6 +3319,7 @@ func _task_of(w: Worker, cam: Basis) -> Array:
 			"stand":
 				hit += cam.y * 5.0 * CraftSteps.PX
 				bite = -1.5
+				key += str(who.slot)
 			"pile":
 				bite = -3.0
 			"dome":
@@ -3266,10 +3331,6 @@ func _task_of(w: Worker, cam: Basis) -> Array:
 			"rack", "beam":
 				var n := clampi(int(share * 6.0), 0, 5) if round != "herbs" else int(share * 3.0) + 2
 				hit += cam.x * (n - 3.5) * 2.0 * CraftSteps.PX - Vector3(0, 0.05, 0)
-				key += str(n)
-			"row":
-				var n := clampi(int(share * 4.0), 0, 3)
-				hit += cam.x * ([-4.5, -0.5, 3.5, 0.0][n]) * CraftSteps.PX + cam.y * (3.0 if n == 3 else 1.0) * CraftSteps.PX
 				key += str(n)
 	elif who.state == St.FELL and who.tree != Vector2.INF:
 		kind = "axe"
@@ -3423,7 +3484,7 @@ func _drop_held(w: Worker) -> void:
 	var res: String = _yield(w)[1]
 	var activity := _workplace_activity(w)
 	if Buildings.STORED.has(res) and storage:
-		storage.deposit(res, w.held, w.pos, null, false, activity)
+		storage.deposit(res, w.held, w.pos, null, false, activity, _all_of(_yield(w)[0], w.held))
 	else:
 		economy.add(res, w.held, false, activity)
 	w.held = 0
@@ -3630,7 +3691,7 @@ func _set_down(w: Worker) -> void:
 		if w.into != null and not Buildings.is_storage(w.into.def_id):
 			_hand_in(w) # (at the workshop that needed it)
 		else:
-			storage.put_away(w.into, w.carry, w.haul_n, w.pos)
+			storage.put_away(w.into, w.carry, w.haul_n, w.pos, w.kinds)
 		w.into = null
 	elif _carries(w):
 		if construction.alive(w.site):
@@ -3678,13 +3739,37 @@ func _set_down(w: Worker) -> void:
 			pass
 		elif Buildings.STORED.has(res) and storage:
 			# Into the storage as far as it has room, else loose right here.
-			storage.deposit(res, n, w.pos, w.into, false, activity)
+			storage.deposit(res, n, w.pos, w.into, false, activity, _all_of(w.carry, n))
 		else:
 			economy.add(res, n, false, activity)
 		w.into = null
 		if n > 0:
 			delivered.emit(res, n, w.pos)
 	w.carry = ""
+
+
+## `n` units of food of the kind `what` is (Storage.FOOD; none: no food).
+static func _all_of(what: String, n: int) -> Array[String]:
+	var out: Array[String] = []
+	if Storage.FOOD.has(what):
+		out.resize(n)
+		out.fill(what)
+	return out
+
+
+## What `w` is seen carrying (CARRIED; "": nothing): reed and grain on the way
+## to the yard still as they were cut, a load of food as the kind it is.
+func _carried_look(w: Worker) -> String:
+	if w.running and w.job in [Job.CARPENTER, Job.MASON] and w.pile != null and w.pile.res != "":
+		return w.pile.res # (setting stakes: the wood for them on the shoulder)
+	if w.round != "" and w.held > 0 and w.state == St.TO_SOURCE:
+		var raw: String = _yield(w)[0]
+		return RAW.get(raw, raw)
+	if w.carry == "food" and not w.kinds.is_empty():
+		return Storage._most(w.kinds)
+	if RAW.has(w.carry) and not w.rounded and w.job in [Job.FARMER, Job.REEDCUTTER]:
+		return RAW[w.carry]
+	return w.carry
 
 
 static func _workplace_activity(w: Worker) -> String:
@@ -3881,6 +3966,7 @@ func _haul_arrive(w: Worker) -> void:
 	match w.state:
 		St.TO_SOURCE:
 			if storage.pick_up(w.from, w.res, w.haul_n):
+				w.kinds = storage.taken
 				w.carry = w.res
 				w.from = null
 				_go(w, St.TO_DROP, _paths.walkable_position(Storage.door(w.into)))
@@ -4266,6 +4352,7 @@ func _update_pieces() -> void:
 	_pieces.sweep()
 	_lay_yards()
 	_update_lying()
+	_update_racks()
 	for b: PlacedBuilding in boat_orders:
 		if _standing(b) and town.owns(b):
 			_pieces.show_hull(b, _front_kind(boat_orders[b]), float(boat_orders[b].get("work", 0.0)), boats)
@@ -4541,6 +4628,7 @@ func _captain_arrive(w: Worker) -> void:
 			var res := w.res
 			var n := w.helm_n
 			if res != "" and storage and storage.withdraw(w.helm_from, res, n, false, "Loading a boat"):
+				w.kinds = storage.taken
 				w.carry = res
 				w.helm_step = "stow"
 				_go(w, St.TO_SOURCE, _paths.walkable_position(boats.landing_of(b)), true)
@@ -4549,6 +4637,8 @@ func _captain_arrive(w: Worker) -> void:
 		"stow":
 			if w.carry != "":
 				b.cargo[w.carry] = int(b.cargo.get(w.carry, 0)) + w.helm_n
+				if w.carry == "food":
+					b.food.append_array(w.kinds)
 				boats.refresh_deck(b)
 			w.carry = ""
 			w.helm_n = 0
@@ -4556,7 +4646,7 @@ func _captain_arrive(w: Worker) -> void:
 		"drop":
 			if w.carry != "":
 				if storage:
-					storage.deposit(w.carry, w.helm_n, w.pos, null, false, "Unloading a boat")
+					storage.deposit(w.carry, w.helm_n, w.pos, null, false, "Unloading a boat", w.kinds)
 				else:
 					economy.add(w.carry, w.helm_n, false, "Unloading a boat")
 			w.carry = ""
@@ -4733,6 +4823,9 @@ func _unload_next(w: Worker) -> void:
 		b.cargo[r] = n - k
 		if int(b.cargo[r]) <= 0:
 			b.cargo.erase(r)
+		if r == "food":
+			w.kinds = b.food.slice(0, k)
+			b.food = b.food.slice(k)
 		boats.refresh_deck(b)
 		w.carry = r
 		w.helm_n = k
@@ -6312,6 +6405,9 @@ func _done_working(w: Worker) -> void:
 				return
 			if w.round != "":
 				var brew := w.round == "brew"
+				if w.round == "reed":
+					_bundles += 1
+					_drying[w.workplace][w.slot] = _bundles
 				w.round = ""
 				if brew:
 					_next_cycle(w)
@@ -6496,9 +6592,7 @@ func _animate(w: Worker, delta: float, cam: Camera3D) -> void:
 	if not w.sprite.visible:
 		return
 	w.sprite.modulate = Color.WHITE if is_same(_look(w), _folk) else SPEC_LIGHT
-	# (Setting stakes: the wood for them on the shoulder.)
-	var at_wall := w.running and w.job in [Job.CARPENTER, Job.MASON] and w.pile != null and w.pile.res != ""
-	var key: String = (w.pile.res if at_wall else w.carry if w.carry != "" else _yield(w)[0] if w.round != "" and w.held > 0 and w.state == St.TO_SOURCE else "") + ("+t" if _torch_on() else "")
+	var key := _carried_look(w) + ("+t" if _torch_on() else "")
 	var sheets := w.sheets if not w.sheets.is_empty() else _sheets
 	var asleep := _asleep(w)
 	_update_sleep_mark(w, asleep, cam)
@@ -6668,8 +6762,8 @@ func _task_hit(w: Worker, kind: String) -> bool:
 			_burst_at(hit, BIT_CHIPS, 4)
 		"spear":
 			_burst_at(hit, BIT_REED, 3)
-		"pick", "sort":
-			_burst_at(hit, BIT_DIRT, 1 if kind == "sort" else 2)
+		"pick":
+			_burst_at(hit, BIT_DIRT, 2)
 		"pickaxe" when w.job != Job.SMITH:
 			_burst_at(hit, BIT_STONE, 4)
 		"chisel":
@@ -6677,7 +6771,7 @@ func _task_hit(w: Worker, kind: String) -> bool:
 			_burst_at(hit, BIT_STONE, 2)
 		"flail", "tie":
 			_burst_at(hit, CORD, 3 if kind == "flail" else 1)
-		"rake", "layb", "pat":
+		"rake", "pat":
 			_burst_at(hit, BIT_PEAT if w.peat or w.job == Job.BURNER and kind == "rake" else BIT_DIRT, 2)
 		"dip":
 			_burst_at(hit, BIT_SPLASH, 6)
@@ -7119,6 +7213,8 @@ func flee_home(w: Worker) -> void:
 	if w.fleeing or w.resting or not w.sprite.visible or w.aboard or w.cart != null \
 			or (w.trip != null and w.trip_step != TRIP_WALK) or w.state in [St.TO_STORY, St.STORY]:
 		return
+	if w.round != "" and w.round != "brew":
+		_shunned[w.workplace] = SHUN_DAYS
 	_end_rescue(w)
 	_drop_load(w)
 	w.idle = false
@@ -9066,7 +9162,7 @@ static func _draw_tool(img: Image, kind: String, hand: Vector2i, tip: Vector2i, 
 				if c.a > 0.5:
 					px.call(hand + Vector2i(x, y) - Vector2i.ONE * BOW_GRIP, c)
 		return
-	if kind in ["hang", "fhang", "lay", "layb", "bowl", "sort"]:
+	if kind in ["hang", "fhang", "lay", "bowl"]:
 		# (Bare hands, and what is in them.)
 		var at := hand + tip
 		var in_hand: Dictionary = {"herb": [["pp", "hh", "hh"], 0], "onefish": [["f", "f", "w", "f"], 0], "billet": [["ooo", "ll."], 0],
@@ -9536,7 +9632,8 @@ const JOB_TITLES := {
 }
 ## What a load of each good is called in the descriptions.
 const LOADS := {
-	"wood": "an armful of wood", "reed": "a bundle of reed", "grain": "a sheaf of grain",
+	"wood": "an armful of wood", "reed": "a bundle of reed", "grain": "a sack of grain",
+	"loose reed": "an armful of loose reed", "cut grain": "a sheaf of grain",
 	"food": "a basket of food", "mud": "a load of mud", "water": "a bucket of water",
 	"planks": "a stack of planks", "stone": "a load of stone", "turf": "a stack of peat",
 	"fish": "a string of fish", "mushrooms": "a basket of mushrooms",
@@ -9902,7 +9999,7 @@ func _story(w: Worker, v: int) -> String:
 	var fallen := _fallen_line(w, v)
 	if fallen != "":
 		return fallen + _love_note(w)
-	var load: String = LOADS.get(w.carry if w.carry != "" else w.res, "a load")
+	var load: String = LOADS.get(_carried_look(w) if w.carry != "" else w.res, "a load")
 	var logs := w.job == Job.WOODCUTTER and w.felled != null # a tree's three phases
 	if logs and w.carry == "wood":
 		load = "a log"
@@ -9911,7 +10008,7 @@ func _story(w: Worker, v: int) -> String:
 	var line := ""
 	if w.round != "" and w.state in [St.TO_SOURCE, St.GATHER]:
 		if w.state == St.TO_SOURCE:
-			return "Off to see to the hurt." if w.round == "brew" else "Bringing %s in to work on." % LOADS.get(_yield(w)[0], "a load")
+			return "Off to see to the hurt." if w.round == "brew" else "Bringing %s in to work on." % LOADS.get(_carried_look(w), "a load")
 		return CraftSteps.round_step(w.round, clampf(1.0 - w.timer / maxf(w.span, 0.01), 0.0, 1.0))[3]
 	if w.pile != null and w.mend == null and w.job != Job.CARPENTER: # (_raise_own, _take_unit)
 		if w.site != null and w.site.wall:
