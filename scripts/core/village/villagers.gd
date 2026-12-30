@@ -2402,7 +2402,7 @@ func _drop_task(w: Worker) -> void:
 		w.boat = false
 	if w.job == Job.TRAINEE and w.state == St.CRAFT:
 		w.drill_left = w.timer # (drilling goes on from there next time)
-	if (w.smith or w.burner) and w.carry != "":
+	if (w.smith or w.burner) and (w.carry != "" or w.burner and not w.load.is_empty()):
 		_smith_drop(w)
 		w.carry = ""
 	if w.bow and w.carry != "":
@@ -5414,6 +5414,7 @@ const CLAMP_WOOD := 4
 const CLAMP_COAL := 3
 const CLAMP_BURN := 50.0
 const CLAMP_ROUND := 55.0
+const CLAMP_DAY := 2 ## (stacks lit a working day, at the most)
 ## (The share of the round that goes slower with a slow hand, _work_speed.)
 const CLAMP_HANDS := 11.0
 const CLAMP_CAP := 12
@@ -5471,10 +5472,13 @@ func _clamp_wood_to_hand() -> bool:
 ## yet), "" (wood for a new one, or nothing).
 func _burn_kind(y: CharcoalYard) -> String:
 	var on := y.in_making()
-	if on != null:
-		return "tend" if on.clad >= CharcoalYard.Gen.COVER and y.due > 1.0 else "stack"
+	var waits := on != null and on.clad >= CharcoalYard.Gen.COVER and not y.may_light(CLAMP_DAY)
+	if on != null and not waits:
+		return "stack"
 	if y.to_rake() != null:
 		return "rake"
+	if waits:
+		return "tend"
 	if y.free_ring() != null and not _coal_enough(y) and _clamp_wood_to_hand():
 		return ""
 	return "tend" if y.burning() != null else ""
@@ -5568,7 +5572,7 @@ func _burn_act(w: Worker) -> void:
 				w.act = "heft" if w.billets <= 0 else "lay" if r.logs < CharcoalYard.Gen.HEART else "prop"
 			elif r.clad < CharcoalYard.Gen.COVER:
 				w.act = "pat" if r.clad < CharcoalYard.Gen.COVER / 2 else "clad"
-			elif y.due <= 1.0:
+			elif y.may_light(CLAMP_DAY):
 				w.act = "light"
 		"tend" when r != null and was == "":
 			w.act = "pat"
@@ -5638,6 +5642,7 @@ func _burn_stroke(w: Worker) -> void:
 			r.clad += 1
 		"light":
 			y.light(r, CLAMP_BURN)
+			y.lit += 1
 			y.due = clampf(y.due, -25.0, 0.0) + CLAMP_ROUND + CLAMP_HANDS / maxf(_work_speed(w), 0.2) - CLAMP_HANDS
 		"rake":
 			r.raked += 1
@@ -5744,6 +5749,8 @@ func _update_clamps(delta: float) -> void:
 			_close_clamp(b, y)
 			continue
 		var m := _master_of(b)
+		if m != null and not _working_hours(m):
+			y.lit = 0 # (the next day's to come)
 		if y.due > 0.0 and m != null and _working_hours(m) or y.due <= 0.0 and y.due > -25.0 and y.in_making() != null:
 			y.due -= delta
 		y.update(delta, CLAMP_BURN, ForgeFire.smoke_tint(night))

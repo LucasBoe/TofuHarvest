@@ -52,6 +52,8 @@ var rings: Array[Ring] = []
 ## Seconds of a working day till the next stack is due to be lit: two a day,
 ## as many as ever (Villagers.CLAMP_ROUND).
 var due := 0.0
+## Stacks lit since work began today.
+var lit := 0
 var made := 0
 ## Where the billets lie (world).
 var pile := Vector3.ZERO
@@ -159,6 +161,11 @@ func feed() -> void:
 	if r != null:
 		r.fed = true
 		_last = rings.find(r)
+
+
+## Time to light the next, no more than `a_day` of them?
+func may_light(a_day: int) -> bool:
+	return due <= 1.0 and lit < a_day
 
 
 func light(r: Ring, burn: float) -> void:
