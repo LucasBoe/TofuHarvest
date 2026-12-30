@@ -141,6 +141,7 @@ func _hear_folk(folk: Villagers) -> void:
 	folk.knocked.connect(_on_hammer)
 	folk.dug.connect(_on_dug)
 	folk.forged.connect(clang) # (the smith's strokes at the anvil)
+	folk.sawed.connect(_on_sawed)
 	folk.damaged.connect(func(pos: Vector2) -> void: _on_damage("npc_hit", pos))
 
 
@@ -346,6 +347,44 @@ func clang(pos: Vector2) -> void:
 		# (unless it rang again since, or the level is gone meanwhile)
 		if is_instance_valid(p) and int(p.get_meta("clang", -1)) == n:
 			p.stop())
+
+
+## A saw's stroke at map position pos: the woodcutter's at the trestle
+## (audio/saw_camp1.wav ...) or the river mill's (saw_mill1.wav ...), any but
+## the last one again. They are single strokes cut from the user's two
+## recordings, each a little shorter than the saw takes for one. Too many at
+## once (several saws, the game sped up): left out.
+const SAW_SOUNDS := 8
+const SAW_POOL := 4
+const SAW_DB := {"saw_camp": -10.0, "saw_mill": -8.0}
+var _saws: Dictionary = {} # (name -> its players)
+var _saw_last: Dictionary = {}
+
+
+func _on_sawed(pos: Vector2, mill: bool) -> void:
+	if map == null:
+		return
+	var sound := "saw_mill" if mill else "saw_camp"
+	if not _saws.has(sound):
+		var made: Array[AudioStreamPlayer3D] = []
+		for i in SAW_POOL:
+			var p := AudioStreamPlayer3D.new()
+			p.name = "%s%d" % [sound, i]
+			map.add_child(p)
+			register_3d(p)
+			made.append(p)
+		_saws[sound] = made
+	for p: AudioStreamPlayer3D in _saws[sound]:
+		if p.playing:
+			continue
+		var k: int = (int(_saw_last.get(sound, 0)) + randi_range(1, SAW_SOUNDS - 1)) % SAW_SOUNDS
+		_saw_last[sound] = k
+		p.stream = load(DIR + "%s%d.wav" % [sound, k + 1])
+		p.global_position = Vector3(pos.x, map.generator.surface_at(pos) + 0.5, pos.y)
+		p.pitch_scale = randf_range(0.96, 1.04)
+		p.volume_db = float(SAW_DB[sound]) + randf_range(-1.0, 1.0)
+		p.play()
+		return
 
 
 ## One short knock (the chop cut to HAMMER_LEN) at map position pos.

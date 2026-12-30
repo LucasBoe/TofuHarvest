@@ -131,6 +131,9 @@ signal knocked(at: Vector2)
 ## A smith's hammer lands on the anvil of a forge at map position `at`
 ## (sparks fly there: the clang's cue, AudioManager.clang).
 signal forged(at: Vector2)
+## A saw goes through a trunk at map position `at`, once a stroke: pushed by a
+## woodcutter at the trestle, or the river mill's coming down (`mill`).
+signal sawed(at: Vector2, mill: bool)
 ## A recruit finished training at `camp` and left the villagers at `pos`, to
 ## be a spearman named `person` (Spearmen.enlist); their bed is free.
 ## `arm`: what they were trained with (KITS).
@@ -7942,6 +7945,8 @@ func _work_hit(w: Worker, kind: String) -> void:
 			_burst(w.pos + dir * 0.4, 0.1, BIT_REED, 3)
 		"trestle", "carriage":
 			_burst(w.face, 0.3, BIT_CHIPS, 2)
+			if kind == "trestle" and w.heave == Heave.NONE:
+				sawed.emit(w.face, false)
 		"pick" when w.heals:
 			_burst(w.pos + dir * minf(to.length(), 0.6), 0.3, BIT_HERB, 3)
 		"pick":

@@ -870,7 +870,10 @@ func _process(delta: float) -> void:
 		var cuts := _all.any(func(t: Trunk) -> bool:
 			return t.at == At.SAW and not t.fixed and t.done > 0.0 and t.done < 1.0 and _sawyer(t) != null and _sawyer(t).workplace == m.b)
 		if cuts:
+			var was := m.stroke
 			m.stroke = fposmod(m.stroke + delta * STROKES * TAU, TAU)
+			if fposmod(m.stroke - PI * 0.5, TAU) < fposmod(was - PI * 0.5, TAU): # (from the top, down again)
+				folk.sawed.emit(_flat(m.gate.global_position), true)
 		m.gate.position = Vector3(0, sin(m.stroke) * 0.09, 0)
 		_sway(m)
 	for t: Trunk in _all.duplicate():
