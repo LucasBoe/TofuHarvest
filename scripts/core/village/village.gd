@@ -1271,6 +1271,11 @@ func slots_ready(c: Cell, type: int, deadline: int) -> bool:
 	return done
 
 
+## Whether cell c's slots of `type` were worked out already.
+func knows_slots(c: Cell, type: int) -> bool:
+	return _slot_cache.has(c.id * 16 + type)
+
+
 ## The cell's ground changed (a huge rock): its slots are searched anew.
 func forget_slots(c: Cell) -> void:
 	for type: int in Buildings.SLOTS:

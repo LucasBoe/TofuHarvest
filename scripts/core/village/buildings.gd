@@ -78,7 +78,8 @@ const DEFS := {
 ## id -> {type: the cell type the cell becomes, needs: terrain tags, any one
 ## of which must hold}. Tags: "meadow" (meadow, wildflowers, golden field),
 ## "swamp", "forest" (dark or lush), "shore" (cell at a water's edge), "iron
-## shore" (one whose water shows iron: the user, 2026-12-29), "any".
+## shore" (one whose water shows iron: the user, 2026-12-29), "bare rock"
+## (where rock comes up, Cell.stone_at - and only on the peg there), "any".
 ## `avoid` (optional): tags none of which may hold (e.g. no swamp).
 ## The folk build as many of it as fit the cell's slots. `cost`: what helpers
 ## carry from the stock to the site, one unit per trip, per building.
@@ -98,7 +99,7 @@ const PLACEABLE := {
 	"boatyard": {"type": CellType.SHORE, "needs": ["shore"], "cost": {"wood": 10, "reed": 2}},
 	"woodcamp": {"type": CellType.WOODLAND, "needs": ["forest"], "cost": {"wood": 6}},
 	"digpit": {"type": CellType.SETTLEMENT, "needs": ["swamp", "iron shore"], "cost": {"wood": 4}},
-	"quarry": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 8, "reed": 2}},
+	"quarry": {"type": CellType.SETTLEMENT, "needs": ["bare rock"], "cost": {"wood": 8, "reed": 2}},
 	"ox_station": {"type": CellType.SETTLEMENT, "needs": ["any"], "avoid": ["swamp"], "cost": {"wood": 10, "reed": 4}},
 	"stone_tower": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"stone": 8, "wood": 6}},
 	"lookout": {"type": CellType.SETTLEMENT, "needs": ["any"], "cost": {"wood": 10, "reed": 2}},
@@ -221,6 +222,7 @@ static func storage_accepts(id: String, res: String) -> bool:
 ## Display names of the terrain tags (for "Needs meadow or swamp").
 const NEED_NAMES := {
 	"meadow": "meadow", "swamp": "swamp", "forest": "forest", "shore": "a water's edge", "iron shore": "a shore with iron",
+	"bare rock": "a spot with bare rock",
 }
 
 ## Which surface of each building model is its roof.

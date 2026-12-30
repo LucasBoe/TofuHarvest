@@ -5,7 +5,7 @@ extends BuildingStyle
 ## pale rock in rings (the terrain is cut away there, as for the digpit), its
 ## rim white with stone dust, shear legs with a block on the rope, squared
 ## blocks stacked beside it and a little reed-roofed shelter. The stone comes
-## out of here. Never on swamp (Buildings.PLACEABLE).
+## out of here. Only where bare rock shows (stone_ground.gd).
 
 ## The yard, square.
 @export_range(1.6, 3.2, 0.01) var width := 2.6

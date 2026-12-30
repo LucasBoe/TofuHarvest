@@ -104,6 +104,9 @@ const Ward := preload("res://scripts/core/land/ward.gd")
 const BEAST_WALL_COST := 25.0
 ## Open ground counts so much more for an ox cart than for walkers.
 const CART_DEAR := 1.6
+const STONE_GROUND := preload("res://scripts/core/land/stone_ground.gd")
+## Where the rock comes up: the spots for a quarry.
+var stone_ground: STONE_GROUND
 var _nests: Nests
 var _spearmen: Spearmen
 const WORN_GROUND := preload("res://scripts/core/land/worn_ground.gd")
@@ -209,6 +212,11 @@ func regenerate() -> void:
 	_village.plan_road_in_wagon(_nests)
 	for n in _nests.list():
 		_village.clear_spots.append([n.pos, Nests.CLEAR])
+	# Bare rock, where a quarry can be dug (once every clearing is known). None
+	# in Chapter I's story, which has no quarry (BuildingLimits).
+	stone_ground.spots.clear()
+	if not ruined:
+		stone_ground.spread(generator, _village, ward.has)
 	_terrain_mat.set_shader_parameter("holes", _village.terrain_holes())
 	economy.reset()
 	economy.stock.merge(settings.town_stock, true)
@@ -241,6 +249,7 @@ func regenerate() -> void:
 	_props.clear_spots = _village.clear_spots
 	_props.open_spots = _village.open_spots
 	_props.build(generator, overlay)
+	stone_ground.build(_props.boulders)
 	# (The villagers' ways were laid before the boulders lay there.)
 	for f in folks():
 		for box in _props.boulders.boxes_in(f._paths.bounds()):
@@ -580,6 +589,7 @@ func site_started(b: PlacedBuilding) -> void:
 	_props.clear_spots = _village.clear_spots
 	_fell[b] = _props.plan_site(b, area)
 	_grass.plan_site(b, area)
+	stone_ground.site_started(b)
 	if _palisades.touches(b.cell_id):
 		_palisades.relayout() # (the wall goes round the site)
 
@@ -656,6 +666,7 @@ func building_added(b: PlacedBuilding) -> void:
 	var grown := Geometry2D.offset_polygon(b.footprint, 0.3)
 	_timber.clear_in(grown[0] if not grown.is_empty() else b.footprint)
 	_grass.clear_building(b, area)
+	stone_ground.building_added(b)
 	_slips.flood(b)
 	_terrain_mat.set_shader_parameter("holes", _village.terrain_holes())
 	if _palisades.touches(b.cell_id):
@@ -668,6 +679,7 @@ func building_added(b: PlacedBuilding) -> void:
 ## for it stays cleared.)
 func building_removed(b: PlacedBuilding) -> void:
 	_slips.fill(b)
+	stone_ground.building_removed(b)
 	_terrain_mat.set_shader_parameter("holes", _village.terrain_holes())
 	if _palisades.touches(b.cell_id):
 		_palisades.relayout()
@@ -1191,6 +1203,10 @@ func _ensure_nodes() -> void:
 	_props.fader = _fader
 	_fader.went.connect(_on_boulder_went)
 	_grass.fader = _fader
+	stone_ground = STONE_GROUND.new()
+	stone_ground.name = "StoneGround"
+	stone_ground.fader = _fader
+	add_child(stone_ground)
 	_timber = Timber.new()
 	_timber.name = "Timber"
 	_timber.fader = _fader
