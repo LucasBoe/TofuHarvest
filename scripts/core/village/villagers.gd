@@ -388,13 +388,24 @@ const WORK := {
 	"sort": [ # into the basket, turned over, one held up, back
 		[1, 1, Vector2i(8, 7), Vector2i.ZERO, ""], [1, 2, Vector2i(9, 7), Vector2i.ZERO, ""],
 		[1, 2, Vector2i(9, 7), Vector2i.ZERO, "mushroom"], [2, 0, Vector2i(8, 4), Vector2i.ZERO, "mushroom"]],
+	# The charburner's, in the yard (_burn_act):
+	"heft": [ # down to the pile, billets taken, up with them
+		[1, 1, Vector2i(8, 6), Vector2i.ZERO, ""], [1, 2, Vector2i(9, 7), Vector2i(1, 0), ""],
+		[1, 2, Vector2i(9, 7), Vector2i(1, 0), "billet"], [2, 0, Vector2i(8, 4), Vector2i(1, 0), "billet"]],
+	"prop": [ # a long one: held across, raised, leaned on the stack, let go
+		[2, 0, Vector2i(8, 4), Vector2i.ZERO, "long0"], [2, 1, Vector2i(8, 2), Vector2i(0, 1), "long1"],
+		[2, 3, Vector2i(9, 3), Vector2i.ZERO, "long2"], [2, 3, Vector2i(9, 3), Vector2i.ZERO, ""]],
+	"clad": [ # turf on the spade, up, patted on high, back
+		[1, 2, Vector2i(8, 8), Vector2i(3, 0), "dirt"], [2, 0, Vector2i(8, 4), Vector2i(3, -1), "dirt"],
+		[2, 1, Vector2i(8, 2), Vector2i(3, -1), ""], [2, 0, Vector2i(8, 4), Vector2i(3, -1), ""]],
 	"push": [ # both hands to it: leaning in, shoving, a step after it
 		[1, 1, Vector2i(8, 6), Vector2i.ZERO, ""], [2, 3, Vector2i(9, 3), Vector2i.ZERO, ""],
 		[2, 3, Vector2i(9, 3), Vector2i.ZERO, ""], [1, 1, Vector2i(8, 6), Vector2i.ZERO, ""]],
 }
 const WORK_KINDS := ["axe", "hoe", "pick", "rod", "sickle", "spade", "spear", "pickaxe", "bow",
 	"saw", "shave", "mallet", "tie", "brush", "push", "bmallet", "btie",
-	"split", "chisel", "stir", "hang", "fhang", "knife", "flail", "rake", "pat", "lay", "layb", "dip", "light", "bowl", "sort"]
+	"split", "chisel", "stir", "hang", "fhang", "knife", "flail", "rake", "pat", "lay", "layb", "dip", "light", "bowl", "sort",
+	"heft", "prop", "clad"]
 ## Seconds per frame of each kind and the frame its strike lands on ("rod"
 ## is played by the bite instead, see _work_frame).
 const WORK_TIMES := {
@@ -412,6 +423,7 @@ const WORK_TIMES := {
 	"flail": [[0.3, 0.07, 0.22, 0.18], 2], "rake": [[0.2, 0.2, 0.3, 0.16], 1], "pat": [[0.3, 0.22, 0.24, 0.18], 2],
 	"lay": [[0.24, 0.18, 0.26, 0.2], 2], "layb": [[0.24, 0.18, 0.26, 0.2], 2], "dip": [[0.24, 0.2, 0.5, 0.3], 2],
 	"light": [[0.3, 0.24, 0.5, 0.24], 2], "bowl": [[0.4, 0.4, 0.6, 0.5], 2], "sort": [[0.24, 0.24, 0.26, 0.3], 2],
+	"heft": [[0.16, 0.2, 0.22, 0.2], 2], "prop": [[0.22, 0.2, 0.22, 0.16], 2], "clad": [[0.26, 0.2, 0.24, 0.16], 2],
 }
 const JOB_WORK := {
 	Job.WOODCUTTER: "axe", Job.FARMER: "hoe", Job.GATHERER: "pick", Job.FISHER: "rod",
@@ -529,7 +541,7 @@ const YIELD := {
 	Job.DIGGER: ["mud", "mud", 1, "hall", 5.0],
 	Job.WATER: ["water", "water", 1, "hall", 3.0],
 	Job.MASON: ["stone", "stone", 1, "camp", 6.5],
-	Job.BURNER: ["coal", "coal", CLAMP_COAL, "camp", CLAMP_RAKE], # (its own round: _burn_task)
+	Job.BURNER: ["coal", "coal", CLAMP_COAL, "camp", CLAMP_ROUND], # (its own round: _burn_task)
 	Job.HEALER: ["herbs", "herbs", 1, "hall", 7.0],
 }
 ## Whoever makes a good carries CARRY_LOAD of it a trip (the user,
@@ -900,11 +912,8 @@ var train_orders: Dictionary = {}
 ## brought in for the next tool, work: seconds struck at it, made: tools
 ## made there}.
 var forges: Dictionary = {}
-## Each coal clamp's burn (_clamp): PlacedBuilding -> {wood: laid in, left:
-## seconds it still smoulders (0: out), ready: coal in it, made}; the smoke
-## off those burning: PlacedBuilding -> its columns.
+## Each charburner's yard as it stands (_clamp): PlacedBuilding -> CharcoalYard.
 var clamps: Dictionary = {}
-var _clamp_smoke: Dictionary = {}
 ## What each bog pit digs (PlacedBuilding -> a DIGS key; unset: mud).
 var digs: Dictionary = {}
 ## What each gatherers' hut gathers (PlacedBuilding -> a FORAGES key; unset:
@@ -1156,9 +1165,20 @@ class Worker:
 	var bout := 0
 	var breath := 0.0
 	var load := {}
-	## Charburners: on the clamp's round (_burn_task); `yard` the work there
-	## ("stack", "tend", "rake"), the wood or coal in hand in `load`.
+	## Charburners: on the yard's round (_burn_task); `yard` the work there
+	## ("unload", "stack", "tend", "rake"), the wood or coal in hand in `load`.
 	var burner := false
+	## The charburner's step in the yard (_burn_act: a WORK kind), the strokes
+	## it still takes, the seconds till the last of them is through, the ring
+	## it is at (null: the pile) and the billets in their arms.
+	var act := ""
+	var strokes := 0
+	var follow := 0.0
+	var ring: CharcoalYard.Ring
+	var billets := 0
+	## How far up the stack was clad as this step began (they stay where they
+	## are till the stroke is through).
+	var clad := 0
 	## Professions: their craft (a Buildings.CRAFTS id, "" for Folk), rank
 	## (RANK_MASTER / RANK_APPRENTICE, "" for Folk) and the days of work an
 	## apprentice has learned (a master keeps the full course).
@@ -1316,8 +1336,7 @@ func build(p_gen: LandGenerator, p_village: Village, p_economy: Economy, overlay
 		return true
 	train_orders.clear()
 	forges.clear()
-	clamps.clear()
-	_clamp_smoke.clear() # (its nodes went with the children)
+	clamps.clear() # (their nodes went with the children)
 	digs.clear()
 	forages.clear()
 	_herbs_due = 0.0
@@ -2392,6 +2411,7 @@ func _drop_task(w: Worker) -> void:
 	w.smith = false
 	w.burner = false
 	w.yard = ""
+	_burn_let_go(w)
 	w.round = ""
 	w.breath = 0.0
 	w.load = {}
@@ -2543,8 +2563,11 @@ func _think(w: Worker, delta: float) -> void:
 					_task_tick(w, delta)
 				_yard_tick(w, delta) # (the forge's yard: bellows, anvil, coals)
 				return
+			if w.burner and w.state == St.GATHER:
+				_burn_tick(w, delta)
+				return
 			if w.state in [St.GATHER, St.CRAFT, St.LEARN] and not w.bow and not w.boat and w.job not in [Job.SMITH, Job.CARPENTER, Job.BOATWRIGHT]:
-				if not _task_tick(w, delta) and (w.round != "" or w.burner):
+				if not _task_tick(w, delta) and w.round != "":
 					w.owed += delta
 					return # (between two places in the yard: no work done)
 			if w.bow and w.state == St.CRAFT:
@@ -3223,12 +3246,14 @@ func _task_of(w: Worker, cam: Basis) -> Array:
 			if Vector2(o.craft_spot.at.x, o.craft_spot.at.z).distance_to(p) < 0.5:
 				bad += 1.5
 		return bad
+	if who.burner:
+		return _burn_spot(who, side, cam)
 	var b := who.workplace
 	var hit := Vector3.INF
 	var kind := ""
 	var bite := 1.0
 	var key := ""
-	var round := who.round if who.round != "" else "clamp " + who.yard if who.burner else ""
+	var round := who.round
 	if round != "":
 		if who.state != St.GATHER or not CraftSteps.ROUNDS.has(round):
 			return []
@@ -3255,14 +3280,6 @@ func _task_of(w: Worker, cam: Basis) -> Array:
 			"stand":
 				hit += cam.y * 5.0 * CraftSteps.PX
 				bite = -1.5
-			"pile":
-				bite = -3.0
-			"dome":
-				bite = -float((b.node as MeshInstance3D).mesh.get_meta("dome")) * b.node.global_basis.get_scale().x / CraftSteps.PX + 1.0
-				if kind == "pat" and share > 0.6:
-					key += "2" # (round to its other side)
-					if not w.craft_name.ends_with("2"):
-						side = -side
 			"rack", "beam":
 				var n := clampi(int(share * 6.0), 0, 5) if round != "herbs" else int(share * 3.0) + 2
 				hit += cam.x * (n - 3.5) * 2.0 * CraftSteps.PX - Vector3(0, 0.05, 0)
@@ -3345,6 +3362,8 @@ func _task_tick(w: Worker, delta: float) -> bool:
 		return true
 	w.task_t -= delta
 	var key := "%s%s%s%s%d" % [w.state, w.round, w.yard, w.felled, int((1.0 - w.timer / maxf(w.span, 0.01)) * 12.0)]
+	if w.burner:
+		key = _burn_key(w)
 	if w.task_t > 0.0 and key == w.task_key and w.craft_good == "task":
 		_craft_at(w, delta)
 		return w.craft_way.is_empty()
@@ -4174,7 +4193,7 @@ func _craft_to(w: Worker, good: String, step_name: String, spot: Dictionary, wor
 		# (The piece got shorter, or the camera turned: after it.)
 		if w.craft_way.is_empty():
 			if w.craft_kind not in ["push", CraftSteps.REST]: # (that one goes along with it)
-				w.craft_way = PackedVector3Array([spot.at])
+				w.craft_way = _craft_route(w, spot) if spot.has("yard") else PackedVector3Array([spot.at])
 		else:
 			w.craft_way[w.craft_way.size() - 1] = spot.at
 		w.craft_spot = spot
@@ -4225,6 +4244,10 @@ func _craft_route(w: Worker, spot: Dictionary) -> PackedVector3Array:
 	var there := Vector2(spot.at.x, spot.at.z)
 	if spot.has("trunk"):
 		var by := CraftSteps.round_trunk(spot.trunk, here, there)
+		for i in by.size():
+			way.insert(i, Vector3(by[i].x, gen.walk_at(by[i]), by[i].y))
+	elif spot.has("yard"): # (round the charburner's rings)
+		var by := (spot.yard as CharcoalYard).way_round(here, there)
 		for i in by.size():
 			way.insert(i, Vector3(by[i].x, gen.walk_at(by[i]), by[i].y))
 	elif spot.has("round") and w.craft_spot.has("round") and here.distance_to(there) > 0.8:
@@ -4291,10 +4314,10 @@ func _update_lying() -> void:
 			var all := float(_forge_good(b).work)
 			var done := float(_forge(b).work)
 			at[b] = ["iron", 2.0 if all - done <= CraftSteps.QUENCH else done / all] # (2: off to the tub)
-		elif w.state == St.GATHER and (w.round != "" or w.burner):
+		elif w.state == St.GATHER and w.round != "":
 			var share := clampf(1.0 - w.timer / maxf(w.span, 0.01), 0.0, 1.0)
 			if not at.has(b) or float(at[b][1]) < share:
-				at[b] = [w.round if w.round != "" else "clamp " + w.yard, share]
+				at[b] = [w.round, share]
 	for b: PlacedBuilding in at:
 		_pieces.show_lying(b, at[b][0], at[b][1], func(place: String) -> Vector3: return _yard_at(b, place),
 			storage._tint if storage else Color.WHITE)
@@ -5375,66 +5398,103 @@ func _smith_idle_line(w: Worker, v: int) -> String:
 
 
 # ---------------------------------------------------------------------------
-# The coal clamp: the charburner makes coal of wood
+# The charburner's yard: coal of wood
 # ---------------------------------------------------------------------------
 
-## A charburner (the user, 2026-12-27: "Charburner to create coal!") lays
-## CLAMP_WOOD wood in the clamp and covers it (CLAMP_STACK s), it smoulders
-## CLAMP_BURN s - by night too, whoever is there - tended meanwhile, then
-## CLAMP_COAL coal is raked out (CLAMP_RAKE s) and carried to the store, which
-## holds CLAMP_CAP before they rest. (All first guesses.)
+## A charburner (the user, 2026-12-27: "Charburner to create coal!") has up to
+## three stacks going (the user, 2026-12-30; CharcoalYard): fetches CLAMP_WOOD
+## wood, sets it up billet by billet in an empty ring, clads it in turf and
+## lights it. It burns CLAMP_BURN s - by night too, whoever is there - while
+## they build the next; then it is broken open and CLAMP_COAL coal raked out
+## and carried to the store, which holds CLAMP_CAP before they rest.
+## CLAMP_ROUND: working seconds from one lighting to the next, so that two
+## stacks a day are lit - as much coal as the single clamp made before; what
+## they are quicker they tend the one that burns.
 const CLAMP_WOOD := 4
 const CLAMP_COAL := 3
-const CLAMP_BURN := 45.0
-const CLAMP_STACK := 6.0
-const CLAMP_TEND := 5.0
-const CLAMP_RAKE := 5.0
+const CLAMP_BURN := 50.0
+const CLAMP_ROUND := 55.0
+## (The share of the round that goes slower with a slow hand, _work_speed.)
+const CLAMP_HANDS := 11.0
 const CLAMP_CAP := 12
 ## Wood left in the store for the fires.
 const CLAMP_LEAVES := 6
+## Strokes a step takes; billets carried from the pile at once.
+const BURN_STROKES := {"heft": 1, "lay": 1, "prop": 1, "pat": 2, "clad": 2, "light": 2, "rake": 2, "spade": 2}
+const BURN_ARMFUL := 5
+const BURN_TEND := 4 ## (pats in a bout of tending)
 
 
-func _clamp(b: PlacedBuilding) -> Dictionary:
-	return clamps.get_or_add(b, {"wood": 0, "left": 0.0, "ready": 0, "made": 0})
+func _clamp(b: PlacedBuilding) -> CharcoalYard:
+	if not clamps.has(b) or not is_instance_valid(clamps[b]):
+		var y := CharcoalYard.new()
+		y.name = "CharcoalYard%d" % b.cell_id
+		add_child(y)
+		y.setup(b, gen)
+		clamps[b] = y
+	return clamps[b]
 
 
-## Coal clamp `b` for its panel: _clamp's, and `waiting`: "wood", "full" or "".
+## Yard `b` for its panel: {burning: how far the one longest lit is (-1: none
+## burns), building: how far the one going up is (-1), ready: how many are out,
+## waiting: "wood", "full" or ""}.
 func clamp_info(b: PlacedBuilding) -> Dictionary:
-	var info := _clamp(b).duplicate()
-	info["waiting"] = ""
-	if float(info.left) <= 0.0 and int(info.ready) == 0:
-		if economy.amount("coal") >= CLAMP_CAP:
+	var info := {"burning": -1.0, "building": -1.0, "ready": 0, "waiting": ""}
+	if not _standing(b):
+		return info
+	var y := _clamp(b)
+	for r in y.rings:
+		if r.left > 0.0:
+			info.burning = maxf(info.burning, 1.0 - r.left / CLAMP_BURN)
+		elif r.ready:
+			info.ready += 1
+		elif r.building():
+			info.building = float(r.logs + r.clad) / float(CharcoalYard.Gen.LOGS + CharcoalYard.Gen.COVER)
+	if info.building < 0.0 and info.ready == 0:
+		if _coal_enough(y):
 			info.waiting = "full"
-		elif int(info.wood) < CLAMP_WOOD and not _clamp_wood_to_hand(int(info.wood)):
+		elif not _clamp_wood_to_hand():
 			info.waiting = "wood"
 	return info
 
 
-func _clamp_wood_to_hand(has: int) -> bool:
-	return spare_wood() >= CLAMP_WOOD - has + CLAMP_LEAVES
+func _coal_enough(y: CharcoalYard) -> bool:
+	return economy.amount("coal") + y.to_come(CLAMP_COAL) >= CLAMP_CAP
+
+
+func _clamp_wood_to_hand() -> bool:
+	return spare_wood() >= CLAMP_WOOD + CLAMP_LEAVES
+
+
+## What the yard needs next: "stack" (one is going up), "rake" (one is out),
+## "tend" (one burns and nothing else is to do, or the next is not to be lit
+## yet), "" (wood for a new one, or nothing).
+func _burn_kind(y: CharcoalYard) -> String:
+	var on := y.in_making()
+	if on != null:
+		return "tend" if on.clad >= CharcoalYard.Gen.COVER and y.due > 1.0 else "stack"
+	if y.to_rake() != null:
+		return "rake"
+	if y.free_ring() != null and not _coal_enough(y) and _clamp_wood_to_hand():
+		return ""
+	return "tend" if y.burning() != null else ""
 
 
 ## The next piece of a charburner's round. False: nothing to do.
 func _burn_task(w: Worker) -> bool:
-	var k := _clamp(w.workplace)
-	var kind := ""
-	if int(k.ready) > 0:
-		kind = "rake"
-	elif float(k.left) > 0.0:
-		kind = "tend"
-	elif economy.amount("coal") >= CLAMP_CAP:
-		return false
-	elif int(k.wood) >= CLAMP_WOOD:
-		kind = "stack"
+	var y := _clamp(w.workplace)
+	var kind := _burn_kind(y)
 	if kind != "":
 		w.burner = true
 		w.yard = kind
-		_go(w, St.TO_WORKSHOP, _pick(w.spots, w.work), true)
+		if w.craft_spot.get("yard") == y:
+			_burn_begin(w) # (in the yard already)
+		else:
+			_go(w, St.TO_WORKSHOP, _pick(w.spots, w.work), true)
 		return true
-	var need := CLAMP_WOOD - int(k.wood)
-	if not _clamp_wood_to_hand(int(k.wood)):
+	if y.free_ring() == null or _coal_enough(y) or not _clamp_wood_to_hand():
 		return false
-	var src: Array = storage.source("wood", w.pos, w.work, need) if storage else []
+	var src: Array = storage.source("wood", w.pos, w.work, CLAMP_WOOD) if storage else []
 	if src.is_empty() and storage != null:
 		return false
 	w.burner = true
@@ -5452,10 +5512,9 @@ func _burn_arrive(w: Worker) -> void:
 		return
 	match w.state:
 		St.TO_SOURCE:
-			var need := CLAMP_WOOD - int(_clamp(w.workplace).wood)
 			var activity := _workplace_activity(w)
-			var ok := storage.withdraw(w.from, "wood", need, false, activity) if storage and w.from != null \
-				else economy.take("wood", need, false, activity)
+			var ok := storage.withdraw(w.from, "wood", CLAMP_WOOD, false, activity) if storage and w.from != null \
+				else economy.take("wood", CLAMP_WOOD, false, activity)
 			w.res = ""
 			w.from = null
 			if not ok: # (taken first by someone else)
@@ -5464,43 +5523,144 @@ func _burn_arrive(w: Worker) -> void:
 				w.timer = 2.0
 				return
 			w.carry = "wood"
-			w.load = {"wood": need}
+			w.load = {"wood": CLAMP_WOOD}
 			_go(w, St.TO_WORKSHOP, w.work)
-		St.TO_WORKSHOP when w.carry == "":
-			var span: float = {"stack": CLAMP_STACK, "rake": CLAMP_RAKE}.get(w.yard, CLAMP_TEND)
-			w.state = St.GATHER
-			w.timer = span * _rng.randf_range(0.85, 1.15) / _work_speed(w)
-			w.span = w.timer
-			w.anim = 0.0
-			w.beat = -1
-			w.face = Vector2(w.workplace.node.position.x, w.workplace.node.position.z)
-			_turn_to(w, w.face)
+		St.TO_WORKSHOP:
+			if w.carry == "wood":
+				w.yard = "unload"
+			_burn_begin(w)
 		_:
-			_put(w, Vector2(w.workplace.node.position.x, w.workplace.node.position.z) if w.carry == "wood" else null)
+			_put(w)
 
 
-## Done at the clamp: covered and lit, tended a while, or the coal raked out.
+## At it in the yard: `yard` says what.
+func _burn_begin(w: Worker) -> void:
+	w.state = St.GATHER
+	w.timer = 1.0
+	w.span = 1.0
+	w.billets = 0
+	w.task_key = ""
+	var y := _clamp(w.workplace)
+	match w.yard:
+		"stack":
+			w.ring = y.in_making()
+		"rake":
+			w.ring = y.to_rake()
+		"tend":
+			w.ring = y.burning() if y.burning() != null else y.in_making()
+		_:
+			w.ring = null
+	_burn_act(w)
+
+
+## Their next step at it (`act`, with the strokes it takes); "": through.
+func _burn_act(w: Worker) -> void:
+	var y := _clamp(w.workplace)
+	var r := w.ring
+	var was := w.act
+	w.act = ""
+	w.clad = r.clad if r != null else 0
+	match w.yard:
+		"unload":
+			w.act = "lay" if was != "lay" else ""
+		"stack" when r != null and r.building():
+			if r.logs < CharcoalYard.Gen.LOGS:
+				w.act = "heft" if w.billets <= 0 else "lay" if r.logs < CharcoalYard.Gen.HEART else "prop"
+			elif r.clad < CharcoalYard.Gen.COVER:
+				w.act = "pat" if r.clad < CharcoalYard.Gen.COVER / 2 else "clad"
+			elif y.due <= 1.0:
+				w.act = "light"
+		"tend" when r != null and was == "":
+			w.act = "pat"
+		"rake" when r != null and r.ready:
+			w.act = "rake" if r.raked < CharcoalYard.Gen.OPEN else "spade"
+	w.strokes = BURN_TEND if w.yard == "tend" else int(BURN_STROKES.get(w.act, 0))
+	w.follow = 0.0
+
+
+## Nothing of the yard's in hand any more (billets go back on the pile: they
+## count there till they are set).
+func _burn_let_go(w: Worker) -> void:
+	w.act = ""
+	w.strokes = 0
+	w.follow = 0.0
+	w.ring = null
+	w.billets = 0
+
+
+func _burn_tick(w: Worker, delta: float) -> void:
+	if w.workplace == null or not _standing(w.workplace):
+		_drop_task(w)
+		_next_cycle(w)
+		return
+	if w.act == "":
+		_burn_done(w)
+		return
+	if not _task_tick(w, delta) or w.strokes > 0:
+		return
+	w.follow -= delta
+	if w.follow <= 0.0:
+		_burn_act(w)
+		if w.act == "":
+			_burn_done(w)
+
+
+## A stroke has landed: what it does to the stack.
+func _burn_stroke(w: Worker) -> void:
+	if w.strokes <= 0 or w.workplace == null:
+		return
+	w.strokes -= 1
+	if w.strokes > 0:
+		return
+	# (The rest of the motion, then on.)
+	var times: Array = WORK_TIMES[w.act][0]
+	for f in range(int(WORK_TIMES[w.act][1]), FRAMES):
+		w.follow += float(times[f])
+	var y := _clamp(w.workplace)
+	var r := w.ring
+	match w.act:
+		"heft":
+			w.billets = mini(BURN_ARMFUL, CharcoalYard.Gen.LOGS - r.logs)
+			if r.logs < CharcoalYard.Gen.HEART: # (the short ones first)
+				w.billets = CharcoalYard.Gen.HEART - r.logs
+		"lay" when w.yard == "unload":
+			y.feed()
+			w.carry = ""
+			w.load = {}
+		"lay": # (a course at a time)
+			var n := mini(2 - r.logs % 2, w.billets)
+			r.logs += n
+			w.billets -= n
+		"prop":
+			r.logs += 1
+			w.billets -= 1
+		"pat", "clad" when w.yard == "stack":
+			r.clad += 1
+		"light":
+			y.light(r, CLAMP_BURN)
+			y.due = clampf(y.due, -25.0, 0.0) + CLAMP_ROUND + CLAMP_HANDS / maxf(_work_speed(w), 0.2) - CLAMP_HANDS
+		"rake":
+			r.raked += 1
+		"spade":
+			y.emptied(r)
+			y.made += CLAMP_COAL
+			w.load = {"coal": CLAMP_COAL}
+
+
+## Through with it in the yard: off with the coal, or on to the next.
 func _burn_done(w: Worker) -> void:
-	var kind := w.yard
+	var coal := w.load.has("coal")
 	w.yard = ""
+	_burn_let_go(w)
+	if coal:
+		w.carry = "coal"
+		_go(w, St.TO_DROP, _drop_point(w, "coal", w.work))
+		return
 	w.burner = false
-	if w.workplace != null:
-		var k := _clamp(w.workplace)
-		if kind == "stack" and int(k.wood) >= CLAMP_WOOD:
-			k.wood = int(k.wood) - CLAMP_WOOD
-			k.left = CLAMP_BURN
-		elif kind == "rake" and int(k.ready) > 0:
-			var n := int(k.ready)
-			k.ready = 0
-			k.made = int(k.made) + n
-			w.burner = true
-			w.carry = "coal"
-			w.load = {"coal": n}
-			_go(w, St.TO_DROP, _drop_point(w, "coal", w.work))
-			return
 	_next_cycle(w)
 
 
+## Coal handed in (or what they carried laid down, their yard gone).
 func _burn_set_down(w: Worker) -> void:
 	if w.carry == "coal":
 		var n := int(w.load.get("coal", 0))
@@ -5509,9 +5669,6 @@ func _burn_set_down(w: Worker) -> void:
 		else:
 			economy.add("coal", n, false, _workplace_activity(w))
 		delivered.emit("coal", n, w.pos)
-	elif w.workplace != null:
-		var k := _clamp(w.workplace)
-		k.wood = int(k.wood) + int(w.load.get("wood", 0))
 	else:
 		_smith_drop(w)
 	w.into = null
@@ -5520,49 +5677,112 @@ func _burn_set_down(w: Worker) -> void:
 	w.burner = false
 
 
-## The clamps smoulder on, smoking (their models' "smoke" points).
+## On their shoulder from place to place in the yard.
+func _burn_load(w: Worker) -> String:
+	return "" if w.craft_way.is_empty() else "wood" if w.billets > 0 else w.carry
+
+
+## Changes with every step that has another place or motion.
+func _burn_key(w: Worker) -> String:
+	return "%s/%s/%d" % [w.yard, w.act, w.clad]
+
+
+## Where the charburner `who` stands for their step and with what motion, from
+## `side` of it if there is room: as _task_of's.
+func _burn_spot(who: Worker, side: float, cam: Basis) -> Array:
+	if who.act == "" or who.workplace == null or not is_instance_valid(who.workplace.node):
+		return []
+	var y := _clamp(who.workplace)
+	var r := who.ring
+	var at_pile := r == null or who.act == "heft"
+	if not at_pile and who.act in ["pat", "clad"] and who.yard == "stack" and who.clad == CharcoalYard.Gen.COVER / 2 and not who.craft_name.ends_with(str(who.clad)):
+		side = -side # (round to its other side)
+	# How high they reach (model units), how far from its middle that is (m).
+	var up := 0.08
+	var out := 0.0
+	match who.act:
+		"heft", "lay" when at_pile:
+			out = 0.13 * y.size
+		"lay":
+			up = 0.13
+			out = CharcoalYard.Gen.RING_R * 0.6 * y.size
+		"prop":
+			up = 0.42
+			out = y.thick(up)
+		"pat", "clad":
+			up = (who.clad + 0.5) / CharcoalYard.Gen.COVER * CharcoalYard.Gen.CLAD if who.yard == "stack" else 0.24
+			out = y.thick(up)
+		"light":
+			out = y.thick(up)
+		"rake", "spade":
+			out = CharcoalYard.Gen.RING_R * 0.55 * y.size
+	var mid := y.pile if at_pile else r.at
+	var hit := mid + Vector3(0, up * y.size, 0)
+	var foot := who.workplace.footprint
+	var room := func(at: Vector3) -> float:
+		var p := Vector2(at.x, at.z)
+		var bad := y.crowded(p, null if at_pile else r) + (0.0 if _dry(p) else 3.0)
+		if not Geometry2D.is_point_in_polygon(p, foot):
+			bad += maxf(_paths.walkable_position(p).distance_to(p) - 0.4, 0.0)
+		return bad
+	var spot := CraftSteps.at_work(hit, who.act, side, gen.walk_at(Vector2(hit.x, hit.z)), room, cam, (0.0 if who.act == "lay" else 2.0) - out / CraftSteps.PX)
+	var at: Vector3 = spot.at
+	at.y = gen.walk_at(Vector2(at.x, at.z))
+	spot["at"] = at
+	spot["yard"] = y
+	return ["%s%d%s%d" % [who.act, y.rings.find(r), who.yard, who.clad], spot]
+
+
+## The yards burn on, smoking, with nobody there too.
 func _update_clamps(delta: float) -> void:
+	for b in town.buildings():
+		if b.def_id == "charcoal" and not clamps.has(b) and _standing(b):
+			_clamp(b)
 	for b: PlacedBuilding in clamps.keys():
-		var k: Dictionary = clamps[b]
-		var there := is_instance_valid(b.node) and town.owns(b)
-		if there and float(k.left) > 0.0:
-			k.left = float(k.left) - delta
-			if float(k.left) <= 0.0:
-				k.left = 0.0
-				k.ready = CLAMP_COAL
-		if there and not _clamp_smoke.has(b):
-			var columns := []
-			for q: Vector3 in (b.node as MeshInstance3D).mesh.get_meta("smoke", []):
-				var c := ForgeFire.smoke_column(0.6, 12)
-				c.emitting = false
-				add_child(c)
-				c.global_position = b.node.global_transform * q
-				columns.append(c)
-			_clamp_smoke[b] = columns
-		for c: CPUParticles3D in _clamp_smoke.get(b, []):
-			c.emitting = there and float(k.left) > 0.0
-			c.color = ForgeFire.smoke_tint(night)
-			if not there:
-				c.queue_free()
-		if not there:
-			clamps.erase(b)
-			_clamp_smoke.erase(b)
+		var y: CharcoalYard = clamps[b]
+		if not is_instance_valid(b.node) or not town.owns(b) or (construction != null and construction.coming_down(b)):
+			_close_clamp(b, y)
+			continue
+		var m := _master_of(b)
+		if y.due > 0.0 and m != null and _working_hours(m) or y.due <= 0.0 and y.due > -25.0 and y.in_making() != null:
+			y.due -= delta
+		y.update(delta, CLAMP_BURN, ForgeFire.smoke_tint(night))
+
+
+## Taken down: the wood not burned yet and the coal in the rings lie there.
+func _close_clamp(b: PlacedBuilding, y: CharcoalYard) -> void:
+	clamps.erase(b)
+	if not is_instance_valid(y):
+		return
+	for r in y.rings:
+		if storage != null and (r.ready or r.building()):
+			storage.drop_loose("coal" if r.ready else "wood", CLAMP_COAL if r.ready else CLAMP_WOOD, _paths.walkable_position(Vector2(r.at.x, r.at.z)))
+	y.close()
 
 
 ## What a charburner on their round is up to.
 func _burn_line(w: Worker, v: int, line: String) -> String:
 	match w.state:
 		St.TO_SOURCE:
-			return "Off to fetch wood for the coal clamp."
+			return "Off to fetch wood for a stack."
 		St.TO_WORKSHOP:
-			return "Carrying wood to the coal clamp." if w.carry != "" else "Going to the coal clamp."
+			return "Carrying wood to the stacks." if w.carry != "" else "Going to the stacks."
 		St.TO_DROP:
 			return "Carrying coal to %s." % _drop_place(w)
 		St.GATHER:
-			match w.yard:
-				"stack", "rake":
-					return CraftSteps.round_step("clamp " + w.yard, clampf(1.0 - w.timer / maxf(w.span, 0.01), 0.0, 1.0))[3]
-			return _variant(WORK_LINES[Job.BURNER], v)
+			match [w.yard, w.act]:
+				["tend", _]:
+					return _variant(WORK_LINES[Job.BURNER], v)
+				["stack", "pat"], ["stack", "clad"]:
+					return "Covering the stack with turf and earth."
+				["stack", "light"]:
+					return "Lighting the stack."
+				["stack", _]:
+					return "Stacking billets in the ring, one by one."
+				["rake", _]:
+					return "Raking out the coal."
+				_:
+					return "Setting down wood for a stack."
 	return line
 
 
@@ -6307,9 +6527,6 @@ func _done_working(w: Worker) -> void:
 		St.WAIT, St.LEARN:
 			_next_cycle(w)
 		St.GATHER:
-			if w.burner:
-				_burn_done(w)
-				return
 			if w.round != "":
 				var brew := w.round == "brew"
 				w.round = ""
@@ -6383,8 +6600,13 @@ func _go(w: Worker, state: int, to: Vector2, exact := false) -> void:
 			here = Vector2(from.x, from.z)
 			w.pos = here
 			by = CraftSteps.round_trunk(w.craft_spot.trunk, here, w.target) if w.craft_spot.has("trunk") else by
+			if w.craft_spot.has("yard") and is_instance_valid(w.craft_spot.yard):
+				# (Out of the charburner's yard on the side they are bound for.)
+				var out := _paths.walkable_position(here + (w.target - here).limit_length(2.6))
+				by = (w.craft_spot.yard as CharcoalYard).way_round(here, out)
+				by.append(out)
 		_craft_leave(w)
-	w.path = _way(here if by.is_empty() else by[1], w.target)
+	w.path = _way(here if by.is_empty() else by[by.size() - 1], w.target)
 	if not by.is_empty():
 		by.append_array(w.path)
 		w.path = by
@@ -6498,7 +6720,7 @@ func _animate(w: Worker, delta: float, cam: Camera3D) -> void:
 	w.sprite.modulate = Color.WHITE if is_same(_look(w), _folk) else SPEC_LIGHT
 	# (Setting stakes: the wood for them on the shoulder.)
 	var at_wall := w.running and w.job in [Job.CARPENTER, Job.MASON] and w.pile != null and w.pile.res != ""
-	var key: String = (w.pile.res if at_wall else w.carry if w.carry != "" else _yield(w)[0] if w.round != "" and w.held > 0 and w.state == St.TO_SOURCE else "") + ("+t" if _torch_on() else "")
+	var key: String = (w.pile.res if at_wall else w.carry if w.carry != "" and not (w.burner and w.state == St.GATHER) else _burn_load(w) if w.burner and w.state == St.GATHER else _yield(w)[0] if w.round != "" and w.held > 0 and w.state == St.TO_SOURCE else "") + ("+t" if _torch_on() else "")
 	var sheets := w.sheets if not w.sheets.is_empty() else _sheets
 	var asleep := _asleep(w)
 	_update_sleep_mark(w, asleep, cam)
@@ -6660,6 +6882,8 @@ func _work_frame(w: Worker, kind: String, delta: float) -> int:
 func _task_hit(w: Worker, kind: String) -> bool:
 	var hit: Vector3 = w.craft_spot.hit + (w.craft_spot.lift as Vector3)
 	var at := Vector2(hit.x, hit.z)
+	if w.burner and w.state == St.GATHER:
+		_burn_stroke(w)
 	match kind:
 		"axe" when w.job == Job.TRAINEE:
 			_burst_at(hit, BIT_REED, 3)
@@ -6677,11 +6901,11 @@ func _task_hit(w: Worker, kind: String) -> bool:
 			_burst_at(hit, BIT_STONE, 2)
 		"flail", "tie":
 			_burst_at(hit, CORD, 3 if kind == "flail" else 1)
-		"rake", "layb", "pat":
+		"rake", "layb", "pat", "clad":
 			_burst_at(hit, BIT_PEAT if w.peat or w.job == Job.BURNER and kind == "rake" else BIT_DIRT, 2)
 		"dip":
 			_burst_at(hit, BIT_SPLASH, 6)
-		"hang", "fhang", "knife", "stir", "bowl", "light", "lay", "push":
+		"hang", "fhang", "knife", "stir", "bowl", "light", "lay", "push", "heft", "prop":
 			pass
 		_:
 			return false
@@ -9066,7 +9290,17 @@ static func _draw_tool(img: Image, kind: String, hand: Vector2i, tip: Vector2i, 
 				if c.a > 0.5:
 					px.call(hand + Vector2i(x, y) - Vector2i.ONE * BOW_GRIP, c)
 		return
-	if kind in ["hang", "fhang", "lay", "layb", "bowl", "sort"]:
+	if kind == "prop":
+		# (sprites/crafts/billet_long.png: a frame for each, the hand at (2, 6).)
+		if extra != "":
+			var long := rgba(load("res://sprites/crafts/billet_long.png"))
+			for y in long.get_height():
+				for x in long.get_width() / 3:
+					var c := long.get_pixel(int(extra.right(1)) * (long.get_width() / 3) + x, y)
+					if c.a > 0.5:
+						px.call(hand + tip + Vector2i(x - 2, y - 6), c)
+		return
+	if kind in ["hang", "fhang", "lay", "layb", "bowl", "sort", "heft"]:
 		# (Bare hands, and what is in them.)
 		var at := hand + tip
 		var in_hand: Dictionary = {"herb": [["pp", "hh", "hh"], 0], "onefish": [["f", "f", "w", "f"], 0], "billet": [["ooo", "ll."], 0],
@@ -9100,7 +9334,7 @@ static func _draw_tool(img: Image, kind: String, hand: Vector2i, tip: Vector2i, 
 			head.assign([end + sx, end + Vector2i(0, s.y), end + s] if diag else [end + s, end + s - f])
 		"hoe":
 			head.assign([end + sx, end + s] if diag else [end + s, end + s * 2])
-		"spade", "pat":
+		"spade", "pat", "clad":
 			if diag:
 				for i in [1, 2]:
 					for j in [1, 2]:
@@ -10801,6 +11035,7 @@ func _idle(w: Worker) -> void:
 	w.smith = false
 	w.burner = false
 	w.yard = ""
+	_burn_let_go(w)
 	if w.workplace != null:
 		var a := _rng.randf() * TAU
 		_go(w, St.TO_SOURCE, _paths.walkable_position(w.work + Vector2(cos(a), sin(a)) * _rng.randf_range(0.6, 1.6)))

@@ -29,6 +29,10 @@ func _init(p_def: String, p_cell: int, p_node: Node3D, box: AABB, p_footprint: P
 		# (Not the posts' ends in the ground, BuildingGen.DECK_LEGS: a click
 		# before it would hit them.)
 		box = AABB(Vector3(box.position.x, 0.0, box.position.z), Vector3(box.size.x, box.end.y, box.size.z))
+	elif p_def == "charcoal":
+		# (The whole yard with the stacks in its rings: its own model is little
+		# more than the barrel.)
+		box = AABB(Vector3(-0.92, 0.0, -0.86), Vector3(1.84, 0.85, 1.66))
 	local_box = box
 	footprint = p_footprint
 

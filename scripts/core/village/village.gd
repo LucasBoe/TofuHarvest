@@ -1946,7 +1946,7 @@ func _place_beside(c: Cell, area: PackedVector2Array, b: String, at: Vector2, to
 		# Ground huts on dry ground (the stilted ones are 2 and up).
 		if b == "hut" and not _platform_hut(c, b) and int(vp.get_slice("/", vp.get_slice_count("/") - 1)) >= 2:
 			continue
-		paths.append(vp)
+		paths.append(vp + "/1" if b == "charcoal" else vp) # (with stacks of its own: nobody of ours builds them there)
 	if paths.size() > 1:
 		# The rolled one first, then the smaller ones.
 		var roll := rng.randi_range(0, paths.size() - 1)

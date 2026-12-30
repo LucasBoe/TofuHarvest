@@ -778,9 +778,11 @@ static func _takes(cost: Dictionary) -> String:
 func _clamp_spec(out: Array, seats: Dictionary) -> void:
 	var ci := map.folk_at(_building).clamp_info(_building)
 	out.append(["row", "Makes", "Coal", "coal", "{wood}%d wood smoulder to\n{coal}%d coal" % [Villagers.CLAMP_WOOD, Villagers.CLAMP_COAL]])
-	if float(ci.left) > 0.0:
-		out.append(["row", "Smouldering", "%d%%" % (roundi((1.0 - float(ci.left) / Villagers.CLAMP_BURN) * 20.0) * 5), ""])
-	elif int(ci.ready) > 0:
+	if float(ci.burning) >= 0.0:
+		out.append(["row", "Burning", "%d%%" % (roundi(float(ci.burning) * 20.0) * 5), ""])
+	if float(ci.building) >= 0.0:
+		out.append(["row", "Going up", "%d%%" % (roundi(float(ci.building) * 20.0) * 5), ""])
+	if int(ci.ready) > 0:
 		out.append(["status", "Coal ready to rake out."])
 	elif not (seats.get("master", []) as Array).is_empty():
 		match String(ci.waiting):

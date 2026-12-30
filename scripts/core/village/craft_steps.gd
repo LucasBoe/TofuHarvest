@@ -60,10 +60,6 @@ const ROUNDS := {
 	"stone": [5.2, [[1.0, "banker", "chisel", "Squaring a block with mallet and chisel."]]],
 	"herbs": [4.0, [[1.0, "beam", "hang", "Hanging herbs up to dry."]]],
 	"brew": [9.0, [[0.7, "cauldron", "stir", "Stirring a brew of herbs."], [1.0, "door", "bowl", "Bringing the hurt a bowl."]]],
-	"clamp stack": [0.0, [[0.4, "pile", "lay", "Stacking the billets close."], [0.85, "dome", "pat", "Covering the wood with turf and earth."],
-		[1.0, "dome", "light", "Lighting the clamp."]]],
-	"clamp tend": [0.0, [[1.0, "dome", "pat", "Patching a smoking spot with turf."]]],
-	"clamp rake": [0.0, [[1.0, "heap", "rake", "Raking out the coal."]]],
 }
 ## What lies there meanwhile: place -> its stages, [from this share on, drawn
 ## in PAINT].
@@ -97,10 +93,6 @@ const LYING := {
 	"stone": {"banker": [
 		[0.0, ["..caa.c..", ".caaaaaa.", "caaaaaaac", "aaaaaaaaa", ".aaaaaaa."]], [0.35, ["..caaaccc", ".caaaaaac", "caaaaaaac", "aaaaaaaac", ".aaaaaaac"]],
 		[0.65, [".cccccccc", ".caaaaaac", "caaaaaaac", ".aaaaaaac", ".aaaaaaac"]], [0.88, ["cccccccc", "caaaaaac", "caaaaaac", "caaaaaac", "caaaaaac"]]]},
-	"clamp rake": {"heap": [[0.0, []], [0.25, ["..k..k..", ".kkgkkk."]], [0.55, ["...kk...", ".kkkgkk.", "kkgkkkkk"]],
-		[0.8, ["...kg...", "..kkkk..", ".kkkgkkk", "kkgkkkkgk"]]]},
-	"clamp stack": {"pile": [[0.0, ["..ooo.ooo...", "..olo.olo...", "ooo.ooo.ooo.", "olo.olo.olo."]], [0.15, ["ooo.ooo.ooo.", "olo.olo.olo."]],
-		[0.28, ["ooo.ooo.", "olo.olo."]], [0.4, []]]},
 	# (The iron on the anvil, by the share of the tool done: hot, drawn out, bent
 	# to shape.)
 	"iron": {"anvil": [[0.0, ["YYYYY", "RYYYR"]], [0.3, ["YYYYYYY", "RRYYYRR"]], [0.6, ["RYYYYYYYR"]], [0.8, ["RYYR.....", "RYYYYYYYR"]], [2.0, []]],
@@ -303,7 +295,7 @@ const TOUCH := {
 	"split": [7.0, 4.5], "chisel": [10.0, 5.5], "stir": [7.0, 4.5], "hang": [5.0, 7.5], "fhang": [5.0, 7.5], "knife": [6.0, 4.5],
 	"flail": [8.0, 1.5], "rake": [8.0, 1.5], "pat": [9.0, 3.5], "lay": [6.0, 2.5], "layb": [6.0, 2.5], "dip": [6.0, 2.5],
 	"light": [7.0, 3.5], "bowl": [6.0, 6.5], "sort": [5.0, 2.5], "pick": [5.0, 2.5], "pickaxe": [8.0, 5.5], "spade": [5.0, 1.0],
-	"spear": [10.0, 6.5],
+	"spear": [10.0, 6.5], "heft": [6.0, 2.5], "prop": [6.0, 6.5], "clad": [9.0, 8.5],
 }
 ## How far the tip goes into the piece's edge (pixels).
 const BITE := {"saw": 3.0, "shave": 2.0, "bmallet": 1.0, "btie": 1.0}
