@@ -54,12 +54,14 @@ const HERB := "sprite://herb"
 const HERB_TEXTURE := "res://sprites/herb.png"
 const HERB_REGROW := 300.0
 ## Loose stones to gather (LandSettings.wild_finds): there the small rocks lie
-## as round fieldstones instead, as big as a stone good and in its colours,
-## outlined like it, the grass low round them (STONE_BARE, m: Grass.stones).
-const STONE := "sprite://stone_"
-const STONE_TEXTURE := "res://sprites/stone_%s.png"
+## as fieldstones about as big as a stone good and in its colours, shaped like
+## the bog's boulders (HIGHLAND_ROCKS.mesh), a little sunk in (m), the grass
+## low round them (STONE_BARE, m: Grass.stones).
+const STONE := "gen://loose_stone/"
+const STONE_SHADER := preload("res://shaders/loose_stone.gdshader")
 const STONE_KINDS := 3
-const STONE_BARE := 1.0
+const STONE_SUNK := 0.08
+const STONE_BARE := 0.8
 
 ## Model scale relative to cell_size / 6 (models are authored ~1 unit per tile).
 const SCALE_TREE_LARGE := 0.6
@@ -255,9 +257,9 @@ func build(gen: LandGenerator, overlay: VegetationMasks) -> void:
 			add_child(he)
 			continue
 		if path.begins_with(STONE):
-			var lie := _mmi(stone_mesh(int(path.trim_prefix(STONE))), cheap[path], [])
+			var lie := _mmi(HIGHLAND_ROCKS.mesh(int(path.trim_prefix(STONE))), cheap[path], [])
 			lie.multimesh.set_meta("kind", "stone")
-			lie.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			lie.material_override = _stone_material()
 			lie.name = "Stones_" + path.trim_prefix(STONE)
 			add_child(lie)
 			continue
@@ -692,6 +694,7 @@ static func _mmi(mesh: Mesh, xforms: Array, colors: Array, customs: Array = []) 
 
 
 static var _lo_mat: ShaderMaterial
+static var _loose_mat: ShaderMaterial
 
 
 static func _lo_material() -> ShaderMaterial:
@@ -1349,23 +1352,26 @@ func _lay_stones(out: Dictionary, xforms: Array) -> void:
 				p += Vector2.from_angle(h * 26.0 + i * 2.3) * (0.7 + 0.12 * i)
 				if _gen.is_water(p) or _gen.on_deck(p) or _gen.surface_at(p) < _gen.settings.water_level + 0.05:
 					continue
-			_add(out, STONE + str(1 + (int(h * 600.0) + i) % STONE_KINDS), Basis(), Vector3(p.x, _gen.surface_at(p) - 0.05, p.y), 1.0)
+			var k := lerpf(0.82, 1.0, _keep_hash(Vector3(p.x, 0.0, p.y)))
+			var lies := Basis(Vector3.UP, h * 50.0 + i * 1.9).scaled_local(Vector3(k, k * 1.15, k))
+			out.get_or_add(STONE + str((int(h * 600.0) + i) % STONE_KINDS), []).append(
+				Transform3D(lies, Vector3(p.x, _gen.surface_at(p) - STONE_SUNK, p.y)))
 			stones.append(p)
 
 
-## Loose stone `kind` (1 .. STONE_KINDS).
-static func stone_mesh(kind: int) -> Mesh:
-	return _sprite_mesh(STONE + str(kind), STONE_TEXTURE % kind, true)
+static func _stone_material() -> ShaderMaterial:
+	if _loose_mat == null:
+		_loose_mat = ShaderMaterial.new()
+		_loose_mat.shader = STONE_SHADER
+		_loose_mat.set_shader_parameter("fbm_tex", FbmTexture.texture())
+		_loose_mat.set_shader_parameter("sunk", STONE_SUNK)
+	return _loose_mat
 
 
-static func _sprite_mesh(key: String, texture: String, outline := false) -> Mesh:
+static func _sprite_mesh(key: String, texture: String) -> Mesh:
 	if _mesh_cache.has(key):
 		return _mesh_cache[key]
 	var tex: Texture2D = load(texture)
-	if outline:
-		var img := tex.get_image()
-		img.convert(Image.FORMAT_RGBA8)
-		tex = ImageTexture.create_from_image(Storage.outlined(img))
 	var size := Vector2(tex.get_width(), tex.get_height()) * CameraController.SPRITE_PIXEL
 	var q := QuadMesh.new()
 	q.size = size
@@ -1388,7 +1394,7 @@ static func _sprite_mesh(key: String, texture: String, outline := false) -> Mesh
 ## (`night` 0..1, set by Main every frame).
 static func set_night(night: float) -> void:
 	var t := Storage.DAY_TINT.lerp(Storage.NIGHT_TINT, night)
-	for mesh: Mesh in [mushroom_mesh(), herb_mesh(), stone_mesh(1), stone_mesh(2), stone_mesh(3)]:
+	for mesh: Mesh in [mushroom_mesh(), herb_mesh()]:
 		var m := (mesh as QuadMesh).material as StandardMaterial3D
 		if not t.is_equal_approx(m.albedo_color):
 			m.albedo_color = t
