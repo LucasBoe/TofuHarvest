@@ -1526,7 +1526,13 @@ func _add_built(s: Site, work: float) -> void:
 	if s.model != "":
 		_finish_upgrade(s)
 		return
+	if s.timeline: # (what lies round it is laid to its true size, not mid-bounce)
+		if s.bounce_tween:
+			s.bounce_tween.kill()
+		s.building.node.scale = Vector3.ONE * s.scale
 	village.finish_site(s.building)
+	if s.timeline:
+		_bounce(s, 0.03)
 	site_finished.emit(s.building)
 	if not has_sites(s.cell):
 		cell_finished.emit(s.cell)
