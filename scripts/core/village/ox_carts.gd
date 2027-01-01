@@ -1385,7 +1385,7 @@ func _draw(c: Cart, cam: Camera3D) -> void:
 	c.sprite.frame_coords = Vector2i(int(c.stride * 2.6) % 4 if c.moving else 0, row)
 	if c.bar.visible:
 		c.bar.texture = Villagers.health_bar_texture(c.health, OX_HEALTH)
-		c.bar.global_position = c.sprite.global_position + cam.global_basis.y * (19.0 * CameraController.SPRITE_PIXEL)
+		c.bar.global_position = c.sprite.global_position + CameraController.upright(cam) * (19.0 * CameraController.SPRITE_PIXEL)
 
 
 ## The cart's place: from the shafts' front back to the axle, as the ground lies.

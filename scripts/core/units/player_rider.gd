@@ -851,7 +851,7 @@ func _process(delta: float) -> void:
 	if is_asleep(): # (as drawn, on the sprite's own plane: right on its stick)
 		var view := get_viewport().get_camera_3d()
 		if view:
-			_hand.position = view.global_basis.x * _hand.position.x + view.global_basis.y * _hand.position.y + view.global_basis.z * 0.05
+			_hand.position = view.global_basis.x * _hand.position.x + CameraController.upright(view) * _hand.position.y + view.global_basis.z * 0.05
 	_light.light_energy = (lerpf(1.4, 3.4, night) + 0.35 * _flicker.get_noise_1d(_t * 12.0)) * flare \
 		* lerpf(1.0, LOW_LIGHT, _torch_low)
 	_light.omni_range = lerpf(12.0, 16.0, night) * lerpf(1.0, LOW_RANGE, _torch_low)
@@ -875,7 +875,7 @@ func _process(delta: float) -> void:
 		var cam := get_viewport().get_camera_3d()
 		var up := 1.0 if _foot_frames > 0 and _sprite.frame < _foot_frames and _sprite.frame % 2 == 1 else 0.0
 		_held.position = _sprite.position + (cam.global_basis.z * 0.05 if cam else Vector3.ZERO) \
-			+ (cam.global_basis.y if cam else Vector3.UP) * up * CameraController.SPRITE_PIXEL
+			+ (CameraController.upright(cam) if cam else Vector3.UP) * up * CameraController.SPRITE_PIXEL
 
 
 ## Awake at once and up as ever (every order to him, and a blow, does this);
@@ -1110,8 +1110,8 @@ func _pack_offset() -> Vector3:
 	var b := cam.global_basis
 	if aloft: # (it stays on the horse)
 		x = (at.x - _art_w * 0.5) * (-1.0 if _steed.flip_h else 1.0)
-		return _steed.global_position - global_position + (b.x * x + b.y * y) * texel - b.z * PACK_BEHIND
-	return _sprite.position + (b.x * x + b.y * y) * texel - b.z * PACK_BEHIND
+		return _steed.global_position - global_position + (b.x * x + CameraController.upright(cam) * y) * texel - b.z * PACK_BEHIND
+	return _sprite.position + (b.x * x + CameraController.upright(cam) * y) * texel - b.z * PACK_BEHIND
 
 
 ## Where whom he carries lies (carry_person; the frame's bottom middle, from
@@ -1124,9 +1124,9 @@ func _person_offset() -> Vector3:
 	var texel := CameraController.SPRITE_PIXEL
 	var b := cam.global_basis
 	if _foot_frames > 0:
-		return _sprite.position + b.y * roundf(_figure_px.x * 0.55) * texel + b.z * 0.05
+		return _sprite.position + CameraController.upright(cam) * roundf(_figure_px.x * 0.55) * texel + b.z * 0.05
 	var lift := float(_pack.texture.get_height()) - 1.0 if _pack.visible and _pack.texture else 0.0
-	return _pack_offset() + b.y * lift * texel
+	return _pack_offset() + CameraController.upright(cam) * lift * texel
 
 
 ## The health bar over his head while hurt (bobbing with the sprite).
@@ -1136,7 +1136,7 @@ func _update_bar() -> void:
 	if not _bar.visible:
 		return
 	_bar.texture = Villagers.health_bar_texture(health, MAX_HEALTH)
-	_bar.position = _sprite.position + cam.global_basis.y * _lift() * CameraController.SPRITE_PIXEL
+	_bar.position = _sprite.position + CameraController.upright(cam) * _lift() * CameraController.SPRITE_PIXEL
 
 
 ## How high over his feet the bar and the arrow go (pixels): lower over him
@@ -1154,7 +1154,7 @@ func _update_marker() -> void:
 		return
 	var bob := roundf(sin(Time.get_ticks_msec() * 0.006))
 	var lift := _lift() + (Villagers.BAR_H + 2.0 if _bar.visible else 2.0)
-	_marker.position = _sprite.position + cam.global_basis.y * (lift + bob) * CameraController.SPRITE_PIXEL
+	_marker.position = _sprite.position + CameraController.upright(cam) * (lift + bob) * CameraController.SPRITE_PIXEL
 
 
 ## Flip the sprite so it faces the screen direction it rides in.

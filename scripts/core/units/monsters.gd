@@ -556,6 +556,7 @@ func _new_monster(at: Vector2) -> Monster:
 	m.lit = Villagers.lit(m.sprite)
 	m.root.add_child(m.sprite)
 	m.eyes = _sprite(_eyes["fly"], false)
+	Villagers.flat(m.eyes)
 	m.root.add_child(m.eyes)
 	m.shadow = Villagers.blob_shadow(1.0)
 	m.root.add_child(m.shadow)
@@ -1567,8 +1568,8 @@ func _place(m: Monster, p: Vector2) -> void:
 ## to normal.
 func _flash(m: Monster, on: bool) -> void:
 	m.sprite.shaded = not on
-	m.sprite.material_override = null if on else m.lit # (unshaded: the sprite's own material)
 	m.sprite.texture = (_white if on else _tex)[m.anim]
+	m.sprite.material_override = Villagers.flat_material(m.sprite.texture) if on else m.lit
 	m.eyes.visible = not on
 
 
@@ -1577,6 +1578,8 @@ func _play(m: Monster, anim: String) -> void:
 	m.anim_t = 0.0
 	for s: Sprite3D in [m.sprite, m.eyes]:
 		s.texture = (_tex if s == m.sprite else _eyes)[anim]
+		if s == m.sprite and s.material_override != m.lit: # (struck white just now)
+			s.material_override = Villagers.flat_material(s.texture)
 		s.hframes = _frames[anim]
 		s.frame = 0
 

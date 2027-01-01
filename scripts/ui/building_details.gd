@@ -303,7 +303,7 @@ func _show_rows(spec: Array) -> void:
 			"action": _add_action(r[1], r[2], r[3], r[4], r[5])
 			"choice": _add_choice(r[1], r[2])
 			"pick": _add_pick(r[1], r[2])
-			"yield": _add_yield(r[1], r[2])
+			"yield": _add_yield(r[1], r[2], r[3])
 			"upgrade": _add_upgrade(r[1], r[2], r[3], r[4], r[5], r[6])
 			"needs": _add_needs(r[1], r[2], r[3], r[4] if r.size() > 4 else [])
 			"cost": _add_cost(r[1], r[2])
@@ -316,7 +316,7 @@ func _show_rows(spec: Array) -> void:
 ## after value may be left off), ["fold", list, label, value, people],
 ## ["seat", [who, name], role, tip], ["status", text], ["note", text],
 ## ["warn", text, go, hidden], ["pick", label, [[icon, what, picked,
-## enabled, tip], ...]], ["yield", 1..3, words], ["needs", label, have,
+## enabled, tip], ...]], ["yield", 0..3, words, label], ["needs", label, have,
 ## need, button], ["cost", label, goods], ["grid", [[resource, n], ...]],
 ## ["trip", place, [resource, ...]], ["bar", value, max],
 ## ["action", label, button text, tooltip, enabled, what] (_add_action),
@@ -363,7 +363,7 @@ func _spec() -> Array:
 		out.append(["fold", "crew", _plural(info.job), count, info.crew])
 		var y := v.camp_yield(_building)
 		if not y.is_empty():
-			out.append(["yield", y[0], y[1]])
+			out.append(["yield", y[0], y[1], "Iron" if _building.def_id == "digpit" else "Yield"])
 	if _building.def_id == "farm":
 		_farm_spec(out)
 	if _building.def_id == "boatyard":
@@ -376,7 +376,7 @@ func _spec() -> Array:
 			if not seats.is_empty() and (seats.master as Array).is_empty() and not seats.get("stand_in", false):
 				out.append(["warn", "No boatwright here: the boats wait."])
 			elif not bi.crafting and String(bi.waiting) != "":
-				out.append(["status", "Waiting for rope: a ropemaker makes it." if bi.waiting == "rope" else "Waiting for %s." % bi.waiting])
+				out.append(["status", "Waiting for %s: a ropemaker's work." % bi.waiting if bi.waiting in ["rope", "nets"] else "Waiting for %s." % bi.waiting])
 	if _building.def_id == "ox_station" and map.ox_carts != null:
 		map.ox_carts.spec(out, _building)
 	if _building.def_id == "lookout" and map.watch != null:
@@ -710,9 +710,6 @@ func _bow_spec(out: Array) -> void:
 		out.append(["status", "Waiting for %s." % Villagers.stuff_name(bi.waiting)])
 
 
-## So few lumps left in a pit's reach: its panel says so.
-const IRON_LOW := 15
-
 ## A bog pit: what it digs, mud or bog ore (bog ore once a smith is about);
 ## peat comes along with either.
 func _dig_spec(out: Array) -> void:
@@ -723,9 +720,7 @@ func _dig_spec(out: Array) -> void:
 		var why := v.dig_reason(d[0], _building)
 		opts.append([d[1], "dig:" + String(d[0]), dig == d[0], why == "", "{%s}%s" % [d[1], d[2]] + ("" if why == "" else "\n%s." % why)])
 	out.append(["pick", "Dig for:", opts])
-	if dig == "ore" and v.iron_left(_building) <= IRON_LOW:
-		out.append(["status", "The iron here is nearly dug out."])
-	elif v.iron_dug_out(_building):
+	if v.iron_dug_out(_building):
 		out.append(["status", "The iron here is dug out."])
 	if v.economy.in_play(Economy.PEAT):
 		out.append(["note", "One load in %d is peat." % Villagers.PEAT_EVERY])
@@ -830,13 +825,20 @@ func _clamp_spec(out: Array, seats: Dictionary) -> void:
 ## A ropewalk: how far its rope is, and what it waits for.
 func _rope_spec(out: Array, seats: Dictionary) -> void:
 	var ri := map.folk_at(_building).ropewalk_info(_building)
-	out.append(["row", "Makes", "Rope", "rope", "{reed}%d reed twisted into\n{rope}%d rope, for a big boat" % [Villagers.ROPE_REED, Villagers.ROPE_MAKES]])
+	var opts: Array = []
+	for item: String in Villagers.ROPE_GOODS:
+		var n := int(Villagers.ROPE_GOODS[item][0])
+		opts.append([item, "ropewalk:" + item, ri.makes == item, true, "{%s}%s\n{reed}%d reed make %d.\n%s" % [item, GoodTip.title(item), Villagers.ROPE_REED, n,
+			"For big boats and trebuchets." if item == "rope" else "Every small boat needs one."]])
+	out.append(["pick", "Makes:", opts])
+	if float(ri.work) > 0.0 and ri.item != ri.makes:
+		out.append(["status", "Finishing the %s first." % ("net" if ri.item == "nets" else "rope")])
 	if float(ri.work) > 0.0:
 		out.append(["row", "In the making", "%d%%" % (roundi(float(ri.progress) * 20.0) * 5), ""])
 	elif not (seats.get("master", []) as Array).is_empty():
 		match String(ri.waiting):
 			"full":
-				out.append(["status", "Enough rope in store: the ropemaker rests."])
+				out.append(["status", "Enough %s in store: the ropemaker rests." % ri.makes])
 			"reed":
 				out.append(["status", "Waiting for reed: some is left for the roofs."])
 
@@ -1300,12 +1302,12 @@ func _add_pick(label: String, opts: Array) -> void:
 	_rows.add_child(row)
 
 
-## How well a camp gathers there: three pips, `n` lit, and in words.
-func _add_yield(n: int, words: String) -> void:
+## How well a camp gathers there, or how much is left: three pips, `n` lit, and in words.
+func _add_yield(n: int, words: String, label: String) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 4)
 	var l := Label.new()
-	l.text = "Yield"
+	l.text = label
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(l)
 	var rows: Array = []
@@ -1730,6 +1732,11 @@ func _seat_action(what: String) -> void:
 			construction.start_upgrade(_building)
 		else:
 			construction.drop_upgrade(_building)
+		_shown = []
+		_timer = 0.0
+		return
+	if what.begins_with("ropewalk:"):
+		map.folk_at(_building).set_ropewalk(_building, what.trim_prefix("ropewalk:"))
 		_shown = []
 		_timer = 0.0
 		return

@@ -53,13 +53,15 @@ static func redness(c: Cell) -> float:
 	return lerpf(0.35, 1.0, float(c.iron) / maxi(c.iron_full, 1)) if seen(c) else 0.0
 
 
-static func left(gen: LandGenerator, id: int) -> int:
+## The lumps in reach of a pit on cell `id`; `in_sight`: only what shows.
+static func left(gen: LandGenerator, id: int, in_sight := false) -> int:
 	if id < 0 or id >= gen.cells.size():
 		return 0
 	var c := gen.cells[id]
-	var n := c.iron
+	var n := c.iron if not in_sight or seen(c) else 0
 	for nb in c.neighbors:
-		n += gen.cells[nb].iron
+		if not in_sight or seen(gen.cells[nb]):
+			n += gen.cells[nb].iron
 	return n
 
 

@@ -766,7 +766,7 @@ func dev_ram(at: Vector2, theirs := false) -> void:
 
 
 ## Dev (--siege, with --build=carpenter): the weapon workshop stands, selected,
-## its carpenter, the planks and ore for a few trebuchets and four spearmen are there:
+## its carpenter, the planks, ore and rope for a few trebuchets and four spearmen are there:
 ## only what it makes is left to choose.
 func _dev_siege() -> void:
 	var shop: PlacedBuilding
@@ -782,7 +782,7 @@ func _dev_siege() -> void:
 	var folk := map.folk_at(shop)
 	var at := Vector2(shop.node.global_position.x, shop.node.global_position.z)
 	folk.arm_workshop(shop)
-	for good: String in ["wood", "planks", "ore", "food"]:
+	for good: String in ["wood", "planks", "ore", "rope", "food"]:
 		folk.storage.deposit(good, 60, map.village_center(), null, true)
 	folk.join("Hanno", "carpenter", "master", map.player_paths.walkable_position(at + Vector2(2.5, 2.5)))
 	var sp := map.spearmen()
@@ -1960,9 +1960,11 @@ func _limit_town(t: Settlement) -> void:
 	t.villagers.sawing = not held_back("sawing")
 	for b: String in LIMITS.GOODS:
 		if held_back(b):
-			t.villagers.leave_out(LIMITS.GOODS[b])
+			for good: String in LIMITS.GOODS[b]:
+				t.villagers.leave_out(good)
 		else:
-			t.economy.bring_in(LIMITS.GOODS[b])
+			for good: String in LIMITS.GOODS[b]:
+				t.economy.bring_in(good)
 
 
 ## Dev (--palisade=n): a palisade round the hearth cell and the n-1 cells

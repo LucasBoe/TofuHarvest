@@ -1946,6 +1946,7 @@ func _new_beast(at: Vector2, size: String) -> Beast:
 	Villagers.lit(b.sprite)
 	b.motion = FightMotion.new(b.sprite)
 	b.eyes = _sprite(_sheets[size][1], false, b.k.frame)
+	Villagers.flat(b.eyes)
 	b.bar = Villagers.health_bar()
 	b.zz = Villagers.sleep_mark()
 	b.mark = _sprite(_mark("?"), false, Vector2i.ZERO)
@@ -2061,12 +2062,12 @@ func _draw(b: Beast, delta: float, cam: Camera3D) -> void:
 	b.mark.visible = b.mark_t > 0.0 or b.state == St.STIR or (b.state == St.POTTER and b.unrest > 0.0)
 	if b.mark.visible:
 		b.mark.texture = _mark("?" if b.state in [St.STIR, St.POTTER] else "!")
-		b.mark.position = cam.global_basis.y * float(b.k.mark) * px + cam.global_basis.z * 0.06 \
+		b.mark.position = CameraController.upright(cam) * float(b.k.mark) * px + cam.global_basis.z * 0.06 \
 			+ cam.global_basis.x * (-1.0 if b.sprite.flip_h else 1.0) * float(b.k.frame.x) * 0.3 * px
 	b.bar.visible = b.health < float(b.k.health)
 	if b.bar.visible:
 		b.bar.texture = Villagers.health_bar_texture(b.health, b.k.health, true)
-		b.bar.position = cam.global_basis.y * float(b.k.bar) * px
+		b.bar.position = CameraController.upright(cam) * float(b.k.bar) * px
 
 
 ## The colony's ground: its holes in thrown-up earth, scrapes, and the tracks

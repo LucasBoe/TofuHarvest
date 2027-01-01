@@ -14,7 +14,8 @@ const LINE := 0.53 ## What hangs to dry hangs from here down.
 
 
 ## Buildings with one.
-const OF := ["woodcamp", "fishers", "reedcamp", "farm", "quarry"]
+## (A quarry's bench stands by its crane, QuarryGen; "yard_quarry": older saves'.)
+const OF := ["woodcamp", "fishers", "reedcamp", "farm"]
 
 
 static func build(b: G._B, of: String) -> void:

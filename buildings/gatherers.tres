@@ -29,7 +29,5 @@ chance = 0.4
 
 [resource]
 script = ExtResource("2_u21t4")
-wall_height = 0.7
-roof_height = 0.2
 yaw = 0.3
 deco = Array[ExtResource("1_00ke2")]([SubResource("Resource_mh1jw"), SubResource("Resource_5vuaf"), SubResource("Resource_ebuq0"), SubResource("Resource_a61x4"), SubResource("Resource_g6pg8")])

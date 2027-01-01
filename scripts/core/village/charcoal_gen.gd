@@ -1,6 +1,7 @@
 extends RefCounted
-## The charburner's yard (BuildingGen "charcoal"): RINGS rings of stones round
-## scorched ground, billets stacked in the middle of them, sods and a rake to
+## The charburner's yard (BuildingGen "charcoal"): their pointed hut of wood and
+## clay, RINGS low rings of clay round scorched ground (it is paid in wood and
+## clay, no stone: the user, 2027-01-01), billets stacked in the middle of them, sods and a rake to
 ## hand - and, in each ring, the stack as it stands (BuildingGen
 ## "charcoal_stack/<stage>", put there by CharcoalYard): set up billet by
 ## billet, clad in turf from the foot up, lit, sinking as it burns, broken
@@ -10,8 +11,14 @@ const G := preload("res://scripts/core/village/building_gen.gd")
 const M := G.Mat
 
 ## The rings' middles (model units, x/z), how wide they are.
-const RINGS := [Vector2(-0.6, 0.26), Vector2(0.6, 0.26), Vector2(0.0, -0.54)]
+const RINGS := [Vector2(-0.6, 0.26), Vector2(0.6, 0.26), Vector2(0.18, -0.52)]
 const RING_R := 0.3
+## The hut: its middle, how wide and high it is (model units). CharcoalYard
+## keeps the charburner off it.
+const HUT := Vector2(-0.6, -0.5)
+const HUT_R := 0.36
+const HUT_H := 1.0
+const CLAY := Color(1.0, 0.97, 0.92)
 ## The billets for the next stack: the middle of their pile.
 const PILE := Vector3(0.0, 0.0, 0.14)
 const PILE_LOGS := 9 ## (as many as it is drawn with, whole)
@@ -62,21 +69,23 @@ static func yard(b: G._B, still := false) -> void:
 	# Sods cut for the cladding, the last of the coal.
 	b.stage = -1
 	b.tint = Color(0.9, 0.88, 0.7)
-	for q: Vector3 in [Vector3(-0.66, 0, -0.36), Vector3(-0.52, 0, -0.44), Vector3(-0.6, 0.06, -0.4)]:
+	for q: Vector3 in [Vector3(0.28, 0, 0.64), Vector3(0.41, 0, 0.7), Vector3(0.34, 0.06, 0.67)]:
 		b.box(q, Vector3(0.15, 0.06, 0.12) * b.rng.randf_range(0.9, 1.1), M.TURF)
 	b.tint = Color.WHITE
-	G._lumps(b, Vector3(0.64, 0, -0.42), 0.13, 0.09, 20, Vector3(0.04, 0.03, 0.035), M.DARK)
+	G._lumps(b, Vector3(0.7, 0, -0.32), 0.12, 0.09, 20, Vector3(0.04, 0.03, 0.035), M.DARK)
 	if still:
 		for i in STILL.size():
 			stack(b, STILL[i], Vector3(RINGS[i].x, 0, RINGS[i].y))
 		b.meta["smoke"] = [Vector3(RINGS[1].x, CLAD, RINGS[1].y)]
 	b.attached = false
+	_hut(b)
+	b.stage = -1
 	# A barrel to quench with, and two stakes the billets lie between.
 	b.box(BARREL + Vector3(0, -0.12, 0), Vector3(0.12, 0.13, 0.12), M.TIMBER)
 	G._barrel(b, BARREL, 0.085, 0.19)
 	for s: float in [-1.0, 1.0]:
-		b.beam(PILE + Vector3(0.2 * s, -0.12, 0.02), PILE + Vector3(0.22 * s, 0.26, 0), 0.018, 4, M.TIMBER)
-	b.footprint = Vector2(1.85, 1.65)
+		b.beam(PILE + Vector3(0.2 * s, -0.12, 0.02), PILE + Vector3(0.22 * s, 0.26, 0), 0.02, 4, M.LOGS_V)
+	b.footprint = Vector2(1.95, 1.75)
 
 
 ## The billets still on the pile: `n` of PILE_LOGS, a pyramid.
@@ -101,16 +110,44 @@ static func pile(b: G._B, n: int) -> void:
 static func _ring(b: G._B, c: Vector2) -> void:
 	b.tint = Color(0.42, 0.38, 0.35)
 	b.prism(Vector3(c.x, 0.018, c.y), RING_R * 0.9, 0.014, 10, M.SOIL)
-	var n := 11
+	var n := 14
 	for i in n:
-		var a := TAU * i / n + b.rng.randf_range(-0.12, 0.12)
+		var a := TAU * i / n
 		var save := b.xf
-		b.xf = save * Transform3D(Basis(Vector3.UP, -a + b.rng.randf_range(-0.3, 0.3)), Vector3(c.x + cos(a) * RING_R, -0.02, c.y + sin(a) * RING_R))
-		b.tint = Color.WHITE * b.rng.randf_range(0.8, 1.0)
+		b.xf = save * Transform3D(Basis(Vector3.UP, -a), Vector3(c.x + cos(a) * (RING_R + 0.02), -0.02, c.y + sin(a) * (RING_R + 0.02)))
+		b.tint = CLAY * b.rng.randf_range(0.9, 1.0)
 		b.tint.a = 1.0
-		b.box(Vector3.ZERO, Vector3(b.rng.randf_range(0.09, 0.12), b.rng.randf_range(0.08, 0.13), b.rng.randf_range(0.11, 0.15)), M.STONE)
+		var h := 0.13 * b.rng.randf_range(0.9, 1.08)
+		b.box(Vector3.ZERO, Vector3(0.11, h * 0.7, 0.175), M.DAUB)
+		b.box(Vector3(0, h * 0.7, 0), Vector3(0.08, h * 0.3, 0.175), M.DAUB)
 		b.xf = save
 	b.tint = Color.WHITE
+
+
+## The charburner's hut: poles leaned together, boarded, clay up to the waist,
+## its door toward the rings.
+static func _hut(b: G._B) -> void:
+	var c := Vector3(HUT.x, 0, HUT.y)
+	var r := HUT_R
+	var tip := c + Vector3(0.04, HUT_H, 0)
+	b.stage = 1
+	for i in 6:
+		var a := TAU * i / 6.0 + 0.35
+		var foot := c + Vector3(cos(a), 0, sin(a)) * r * 1.08
+		b.beam(foot + Vector3(0, -0.1, 0), tip + (tip - foot).normalized() * b.rng.randf_range(0.08, 0.22), 0.03, 5, M.LOGS_V, M.LOG_END)
+	var was := b.xf
+	b.xf = was * Transform3D(Basis(Vector3.UP, 0.75), c)
+	for s: float in [-1.0, 1.0]:
+		b.beam(Vector3(0.13 * s, -0.1, r * 1.1), Vector3(0.1 * s, 0.4, r * 0.84), 0.03, 4, M.LOGS_V)
+	b.beam(Vector3(-0.15, 0.39, r * 0.86), Vector3(0.15, 0.39, r * 0.86), 0.03, 4, M.LOGS_V)
+	b.stage = 2
+	b.box(Vector3(0, -0.05, r * 0.82), Vector3(0.2, 0.4, 0.14), M.DARK)
+	b.xf = was
+	b.tint = CLAY
+	b.frustum(c + Vector3(0, -0.1, 0), r * 1.1, r * 0.7, 0.5, 10, M.DAUB)
+	b.tint = Color.WHITE
+	b.stage = 3
+	b.frustum(c + Vector3(0, 0.2, 0), r * 0.8, 0.05, HUT_H - 0.24, 10, M.PLANKS)
 
 
 ## The stack at `stage`, its middle at the origin. The same billets at each.

@@ -299,7 +299,7 @@ func add_mill(b: PlacedBuilding) -> void:
 	b.node.add_child(m.wheel)
 	# (Its foot in the river, however high the bank.)
 	var level := _level(_flat(hub))
-	m.wheel.position = mesh.get_meta("wheel") + Vector3(0, minf((level - hub.y) / sc + GEN.WHEEL_R * 0.72, 0.12), 0)
+	m.wheel.position = mesh.get_meta("wheel") + Vector3(0, minf((level - hub.y) / sc + GEN.WHEEL_R * 0.8, GEN.WHEEL_UP), 0)
 	m.gate = _part(b, "mill_gate")
 	if m.river >= 0:
 		var path := gen.river_paths[m.river]
@@ -1221,10 +1221,16 @@ func _float(t: Trunk, to: Vector2, dir: Vector2, delta: float, speed: float) -> 
 		Vector3(p.x, _rest_y(t, p) + sin(_time * 1.1 + t.length * 20.0) * 0.015, p.y))
 
 
-## Where camp `b`'s trunks lie: past the end of its shed away from the trestle.
+## Where camp `b`'s trunks lie: past the end of its log heap.
 func _pile(b: PlacedBuilding) -> Vector2:
 	var x := b.node.global_transform.basis.x
-	return _flat(b.node.global_position) + Vector2(x.x, x.z) * 1.35
+	return _flat(b.node.global_position) + Vector2(x.x, x.z) * 2.15
+
+
+## Whether a trunk lies on camp `b`'s trestle.
+func on_trestle(b: PlacedBuilding) -> bool:
+	return folk._workers.any(func(w: Villagers.Worker) -> bool:
+		return w.saws and w.workplace == b and w.log.get("to") == "trestle")
 
 
 static func _flat(v: Vector3) -> Vector2:

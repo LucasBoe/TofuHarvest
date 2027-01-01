@@ -116,6 +116,9 @@ static func material() -> ShaderMaterial:
 		_material.set_shader_parameter("town_slate", Vector3(1.3, 1.54, 1.515))
 		_material.set_shader_parameter("thatch", Color(0.635, 0.455, 0.29))
 		_material.set_shader_parameter("timber", Color(0.35, 0.26, 0.195))
+		# Rich red-brown boards and logs (the user's pick, 2026-12-31; a fifth darker was "too dark").
+		_material.set_shader_parameter("planks", Color(0.508, 0.258, 0.166))
+		_material.set_shader_parameter("logs", Color(0.479, 0.233, 0.14))
 		if _material.next_pass:
 			var line := _material.next_pass.duplicate() as ShaderMaterial
 			line.set_shader_parameter("thickness", 0.75)

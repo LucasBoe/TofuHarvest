@@ -194,6 +194,31 @@ static func pit_mesh(rim: PackedFloat32Array, key := "digpit") -> ArrayMesh:
 	return m
 
 
+## A quarry's site on the ground `rim` tells of: all of it but the pit, its
+## crane with boom and bench (meta "parts": the dust round it).
+static func quarry_site(rim: PackedFloat32Array) -> ArrayMesh:
+	var b := _B.new()
+	b.rng.seed = hash("quarry")
+	_quarry(b, rim, "site")
+	var m := b.commit(material())
+	m.set_meta("parts", b.commit(material(), true))
+	m.set_meta("rim", rim)
+	return m
+
+
+## How wide a quarry's pit is open (of its whole width), dug `share` of the way.
+static func pit_open(share: float) -> float:
+	return minf(0.45 + share * 1.1, 1.0)
+
+
+## Its pit alone, dug `share` (0..1) of the way down.
+static func quarry_pit(rim: PackedFloat32Array, share: float) -> ArrayMesh:
+	var b := _B.new()
+	b.rng.seed = hash("quarry")
+	_quarry(b, rim, "pit", share)
+	return b.commit(material())
+
+
 static func pit_drawn(rim: PackedFloat32Array, key: String) -> _B:
 	var b := _B.new()
 	b.rng.seed = hash(key)
@@ -227,19 +252,19 @@ static func _drawn(key: String) -> _B:
 		"hut": _hut(b, variant)
 		"reedcamp": _reedcamp(b)
 		"farm": _farm(b, variant == 1)
-		"gatherers": _gatherers(b)
+		"gatherers": load("res://scripts/core/village/gatherers_gen.gd").build(b)
 		"fishers": _fishers(b, variant)
-		"woodcamp": _woodcamp(b, variant == 1)
+		"woodcamp": load("res://scripts/core/village/woodcamp_gen.gd").build(b)
 		"storage": _storage(b)
 		"food_storage": _food_storage(b)
 		"training_camp": _training_camp(b)
-		"carpenter": _carpenter(b, variant == 1)
+		"carpenter": load("res://scripts/core/village/carpenter_gen.gd").build(b, variant == 1)
 		"quarry": _quarry(b, PackedFloat32Array())
-		"boatyard": _boatyard(b)
+		"boatyard": load("res://scripts/core/village/boatyard_gen.gd").build(b)
 		"digpit": _digpit(b, PackedFloat32Array())
 		"campfire": _campfire(b)
 		"bridge": _bridge_yard(b)
-		"forge": _forge(b, variant == 1)
+		"forge": load("res://scripts/core/village/forge_gen.gd").build(b, variant == 1)
 		"charcoal": load("res://scripts/core/village/charcoal_gen.gd").yard(b, variant == 1)
 		"charcoal_stack": load("res://scripts/core/village/charcoal_gen.gd").stack(b, variant)
 		"charcoal_pile": load("res://scripts/core/village/charcoal_gen.gd").pile(b, variant)
@@ -251,6 +276,10 @@ static func _drawn(key: String) -> _B:
 		"rope_wheel": load("res://scripts/core/village/ropewalk_gen.gd").wheel(b)
 		"town_house": load("res://scripts/core/village/town_house_gen.gd").build(b, variant)
 		"sawmill": load("res://scripts/core/village/sawmill_gen.gd").build(b, variant == 1)
+		"quarry_boom": load("res://scripts/core/village/quarry_gen.gd").draw_boom(b)
+		"quarry_bench": load("res://scripts/core/village/quarry_gen.gd").draw_bench(b)
+		"quarry_rope": load("res://scripts/core/village/quarry_gen.gd").rope(b)
+		"quarry_hook": load("res://scripts/core/village/quarry_gen.gd").hook(b)
 		"mill_wheel": load("res://scripts/core/village/sawmill_gen.gd").wheel(b)
 		"mill_gate": load("res://scripts/core/village/sawmill_gen.gd").gate(b)
 		"mill_float": load("res://scripts/core/village/sawmill_gen.gd").float_link(b)
@@ -268,8 +297,8 @@ static func _drawn(key: String) -> _B:
 # ---------------------------------------------------------------------------
 # Rough and exaggerated: big roofs, long crossed ridge horns, chunky leaning
 # posts. Each type keeps its own materials: slate-grey split shingles and a
-# stone platform (clan hall), reed thatch (huts, camps, farm), wooden
-# shingles (gatherers), rough boards (woodcamp), dug soil (digpit).
+# stone platform (clan hall), reed thatch (huts, camps, farm), reed over logs
+# (gatherers), rough boards (woodcamp), dug soil (digpit).
 # Parts fixed to a building but not its shape (awnings, pools under stilts,
 # winches, boats at the pier ...) are drawn with `b.attached = true`: a
 # separate mesh placed with it. Free-standing deco is no part of a building:
@@ -550,41 +579,6 @@ static func _farm(b: _B, small := false) -> void:
 	b.footprint = Vector2(w + 0.42, d + 0.5) if small else Vector2(w + 0.58, d + 0.62)
 
 
-## Gatherers Hut: a small round hut of woven wattle under a low, flat cone of
-## wooden shingles with a wooden cap. Attached: a canvas awning on two poles
-## over the door, herbs hanging under the eaves.
-static func _gatherers(b: _B) -> void:
-	var st: Resource = style("gatherers")
-	var r: float = st.wall_radius
-	var wh: float = st.wall_height
-	b.prism(Vector3.ZERO, r + 0.05, 0.05, 12, Mat.STONE)
-	b.frustum(Vector3(0, 0.05, 0), r, r * 0.97, wh, 12, Mat.WATTLE)
-	var ry := 0.05 + wh
-	var top: float = ry - 0.05 + st.roof_height
-	b.tint = st.roof_tint
-	b.frustum(Vector3(0, ry - 0.05, 0), r + st.roof_overhang, 0.06, st.roof_height, 14, Mat.SHINGLES)
-	b.tint = Color.WHITE
-	b.stage = STAGE_DETAILS # the cap and its stick crown the finished roof
-	b.prism(Vector3(0, top - 0.02, 0), 0.08, 0.06, 8, Mat.TIMBER)
-	b.beam(Vector3(0, top + 0.04, 0), Vector3(0.02, top + 0.18, 0.01), 0.022, 5, Mat.TIMBER, Mat.LOG_END)
-	b.stage = -1
-	_rect_on(b, Vector3(0, 0.05, r * 0.98 + 0.012), Vector3.RIGHT, Vector3.BACK, 0.22, 0.36, Mat.DOOR)
-	b.attached = true
-	var az := r + 0.38
-	for x: float in [-0.25, 0.25]:
-		b.beam(Vector3(x, 0, az), Vector3(x, 0.44, az), 0.016, 4, Mat.TIMBER)
-	_sheet_quad(b, [Vector3(-0.3, 0.42, az + 0.05), Vector3(0.3, 0.42, az + 0.05),
-		Vector3(0.27, ry - 0.04, r * 0.85), Vector3(-0.27, ry - 0.04, r * 0.85)], Mat.CLOTH)
-	for i in 7:
-		var a := PI * 0.5 + (i - 3) * 0.32
-		var p: Vector3 = Vector3(cos(a), 0, sin(a)) * (r + float(st.roof_overhang) * 0.55) + Vector3(0, ry - 0.19, 0)
-		b.tint = Color(0.7, 1.0, 0.55) if i % 2 == 0 else Color(1.0, 0.9, 0.7)
-		b.box(p, Vector3(0.04, 0.12, 0.04), Mat.TURF if i % 2 == 0 else Mat.THATCH)
-	b.tint = Color.WHITE
-	b.attached = false
-	b.footprint = Vector2((r + 0.12) * 2.0, (r + 0.12) * 2.0 + 0.5)
-
-
 ## Fishers Hut: built lengthwise out into the water - a long open shed under
 ## a curved thatch vault on a plank deck on stilts, the land end closed by a
 ## plank wall, and beside it (on its right; variant 1: left) a narrow pier
@@ -693,60 +687,6 @@ static func _fishers(b: _B, variant := 0) -> void:
 	b.footprint = Vector2(ww + 0.8, z1 - z0 + 0.1)
 
 
-## Woodcamp: an open shed of rough boards on leaning posts (one long sloping
-## roof with loose boards askew), a back wall of logs on a trodden floor.
-## Attached: split firewood stacked inside. `saws`: upgraded (Villagers.saw_camp)
-## - a trestle by its side (meta "trestle"; the door is where the wood
-## piles up) and sawn boards on the other.
-static func _woodcamp(b: _B, saws := false) -> void:
-	var st: Resource = style("woodcamp")
-	var w: float = st.width
-	var d: float = st.depth
-	var hb: float = st.back_height
-	var hf: float = minf(st.front_height, hb)
-	var zb := -d * 0.5
-	var zf := d * 0.5
-	b.tint = Color(0.85, 0.75, 0.62)
-	b.box(Vector3.ZERO, Vector3(w + 0.12, 0.03, d + 0.12), Mat.SOIL)
-	b.tint = Color.WHITE
-	_sheet(b, Vector3(0, 0.03, zb), Vector3.RIGHT, Vector3.BACK, w, hb * 0.62, Mat.LOGS_H)
-	for x: float in [-w * 0.5, 0.0, w * 0.5]:
-		_post(b, Vector3(x, 0, zf), hf, 0.04, 0.03)
-		_post(b, Vector3(x, 0, zb), hb, 0.04, 0.015)
-	var yh := hb + 0.08
-	var yl := hf - 0.08
-	var zh := zb - 0.14
-	var zl := zf + 0.26
-	_lean(b, -w * 0.5 - 0.18, w * 0.5 + 0.18, zh, yh, zl, yl, Mat.PLANKS, Mat.TIMBER, 0.05)
-	var slope := atan2(yh - yl, zl - zh)
-	for i in int(st.loose_boards):
-		var t := b.rng.randf_range(0.25, 0.7)
-		var p := Vector3(b.rng.randf_range(-w * 0.42, w * 0.42), lerpf(yh, yl, t) + 0.035, lerpf(zh, zl, t))
-		b.xf = Transform3D(Basis.from_euler(Vector3(slope, b.rng.randf_range(-0.4, 0.4), 0)), p)
-		b.box(Vector3.ZERO, Vector3(0.11, 0.025, 0.52), Mat.PLANKS)
-	b.xf = Transform3D.IDENTITY
-	b.attached = true
-	_log_pile(b, Vector3(-0.3, 0.03, zb + 0.2), Vector3.BACK, 0.28, 0.042, 4)
-	_log_pile(b, Vector3(0.14, 0.03, zb + 0.2), Vector3.BACK, 0.28, 0.042, 3)
-	if saws:
-		var at := Vector3(-w * 0.5 - 0.42, 0.0, zf - 0.1)
-		b.xf = Transform3D(Basis(Vector3.UP, 1.25), at)
-		for x: float in [-0.2, 0.2]:
-			b.beam(Vector3(x, 0, -0.11), Vector3(x, 0.27, 0.05), 0.02, 4, Mat.TIMBER)
-			b.beam(Vector3(x, 0, 0.11), Vector3(x, 0.27, -0.05), 0.02, 4, Mat.TIMBER)
-		b.meta["trestle"] = b.xf * Transform3D(Basis.IDENTITY, Vector3(0, 0.23, 0))
-		var planks: GDScript = load("res://scripts/core/village/sawmill_gen.gd")
-		for i in 4:
-			b.xf = Transform3D(Basis(Vector3.UP, b.rng.randf_range(-0.08, 0.08)), Vector3(w * 0.5 + 0.3, 0.02 + i * 0.045, 0.0))
-			for k in 3:
-				b.tint = planks.PALE if (i + k) % 2 == 1 else planks.BROWN
-				b.box(Vector3((k - 1) * 0.11, 0, 0), Vector3(0.095, 0.035, 0.6), Mat.SAWN)
-		b.tint = Color.WHITE
-		b.xf = Transform3D.IDENTITY
-	b.attached = false
-	b.footprint = Vector2(w + 0.5, d + 0.62)
-
-
 ## Storage: a plain platform of planks on short leaning posts, raised off the
 ## wet ground on two log bearers, with a step at the front - where the clan
 ## keeps its building materials. The deck stays bare: Storage stacks
@@ -794,11 +734,9 @@ static func _food_storage(b: _B) -> void:
 		_post(b, Vector3(cos(a) * r * 0.76, -DECK_LEGS, sin(a) * r * 0.76), h - 0.065 + DECK_LEGS, pr, 0.012)
 	for z: float in [-r * 0.5, r * 0.5]:
 		b.beam(Vector3(-r * 0.84, h - 0.07, z), Vector3(r * 0.84, h - 0.07, z), pr, 6, Mat.LOGS_H, Mat.LOG_END)
-	# Individual planks clipped to a circular outline.
-	for i in 15:
-		var x := (i - 7) * (r * 2.0 / 15.0)
-		var half_z := sqrt(maxf(r * r - pow(absf(x) + r / 15.0, 2.0), 0.01))
-		b.box(Vector3(x, h - 0.045, 0), Vector3(r * 2.0 / 15.0 - 0.008, 0.045, half_z * 2.0), Mat.PLANKS)
+	# One round deck: single boards would each get their own dark outline, a
+	# checker at the game's pixel size.
+	b.prism(Vector3(0, h - 0.045, 0), r, 0.045, 16, Mat.PLANKS)
 	# Leave a front doorway; the vertical posts frame each woven panel.
 	for i in 12:
 		if i in [2, 3]:
@@ -900,119 +838,13 @@ static func _training_camp(b: _B) -> void:
 	b.footprint = Vector2(w + 0.1, d + 0.1)
 
 
-## Carpenter: a small plank workshop at the back of a trodden yard, under a
-## steep shingled gable, its long front open on three posts (tools hang on
-## the back wall inside); a workbench out front with a board and a mallet
-## on it. Attached: sawn boards stacked on bearers beside the bench and a few
-## leaning on the shop's side.
-## `siege`: upgraded to the weapon workshop (the user, 2026-12-30) - the same
-## shop grown higher, under slate, a red banner at the yard's corner, a wheel
-## leaning on the shop, stones for a trebuchet heaped in front.
-static func _carpenter(b: _B, siege := false) -> void:
-	if siege:
-		b.rng.seed = hash("carpenter") # (as it stood: the same posts and boards)
-	var st: Resource = style("carpenter")
-	var w: float = st.width
-	var d: float = st.depth
-	var zb := -d * 0.5
-	var zf := d * 0.5
-	var g := 0.03
-	b.tint = Color(0.85, 0.75, 0.62)
-	b.box(Vector3.ZERO, Vector3(w + 0.1, g, d + 0.1), Mat.SOIL)
-	b.tint = Color.WHITE
-	# The shop: plank walls at the back and sides, open to the front.
-	var sw: float = w * st.shop_width
-	var sd: float = d * st.shop_depth
-	var wh: float = float(st.wall_height) + (0.16 if siege else 0.0)
-	var z0 := zb + 0.05
-	var z1 := z0 + sd
-	var zc := (z0 + z1) * 0.5
-	var xs := sw * 0.5
-	_sheet(b, Vector3(0, g, z0), Vector3.RIGHT, Vector3.BACK, sw, wh, Mat.PLANKS)
-	for s: float in [-1.0, 1.0]:
-		_sheet(b, Vector3(xs * s, g, zc), Vector3.BACK, Vector3.RIGHT * s, sd, wh, Mat.PLANKS)
-	for x: float in [-xs, 0.0, xs]:
-		_post(b, Vector3(x, 0, z1), g + wh, 0.026, 0.004)
-		b.beam(Vector3(x, 0, z0), Vector3(x, g + wh, z0), 0.022, 4, Mat.TIMBER)
-	b.beam(Vector3(-xs - 0.03, g + wh, z1), Vector3(xs + 0.03, g + wh, z1), 0.022, 4, Mat.TIMBER)
-	# Inside: the shadowed back wall with a saw and an adze hanging on it.
-	_rect_on(b, Vector3(0, g, z0 + 0.01), Vector3.RIGHT, Vector3.BACK, sw - 0.04, wh - 0.02, Mat.DARK)
-	b.box(Vector3(-xs * 0.4, g + wh * 0.55, z0 + 0.02), Vector3(0.2, 0.05, 0.01), Mat.METAL)
-	b.beam(Vector3(xs * 0.35, g + wh * 0.3, z0 + 0.025), Vector3(xs * 0.4, g + wh * 0.72, z0 + 0.025), 0.01, 4, Mat.TIMBER)
-	b.box(Vector3(xs * 0.4, g + wh * 0.7, z0 + 0.03), Vector3(0.06, 0.025, 0.02), Mat.METAL)
-	# The roof: gable ends of planks, shingles over them.
-	var pitch: float = st.roof_pitch
-	_gable_fill(b, Vector3(0, 0, zc), sw, sd, g, g + wh, pitch, Mat.PLANKS)
-	b.tint = SLATE if siege else st.roof_tint
-	_gable(b, Vector3(0, g + wh, zc), -xs - 0.1, xs + 0.1, sd, pitch, 0.13, Mat.SHINGLES, Mat.TIMBER, 0.05)
-	b.tint = Color.WHITE
-	# The workbench out front: a thick top on four legs. (Well clear of the eave: whoever works there is
-	# seen, and so is what lies on it.)
-	var bz := zf - 0.03
-	var bx := -0.2
-	var bh := 0.2
-	var bw := 0.6
-	var bd := 0.15
-	b.begin_piece()
-	for x: float in [bx - bw * 0.42, bx + bw * 0.42]:
-		for z: float in [bz - bd * 0.36, bz + bd * 0.36]:
-			b.beam(Vector3(x, 0, z), Vector3(x, bh, z), 0.014, 4, Mat.TIMBER)
-	b.box(Vector3(bx, bh, bz), Vector3(bw, 0.035, bd), Mat.PLANKS)
-	b.end_piece()
-	b.meta["shop"] = Vector2(xs + 0.12, z1 + 0.12)
-	# What they make lies on the bench, finished ones by the shop's corner post
-	# (CraftSteps, which finds the places to stand at round it).
-	# (No store for them: put down round the corner, not before the bench.)
-	b.meta["heap"] = Vector3(-w * 0.5 - 0.5, 0, z1 - 0.1)
-	b.meta["bench"] = Vector3(bx, bh + 0.04, bz)
-	b.meta["stack"] = Vector3(w * 0.5 - 0.08, 0.13, z1 + 0.3)
-	b.meta["ready"] = Vector3(-xs - 0.02, g, z1 + 0.05)
-	b.attached = true
-	# Sawn boards stacked crosswise on two bearers, beside the bench.
-	var px := w * 0.5 - 0.2
-	var pz := z1 + 0.22
-	for z: float in [pz - 0.12, pz + 0.12]:
-		b.beam(Vector3(px - 0.16, g + 0.015, z), Vector3(px + 0.16, g + 0.015, z), 0.015, 4, Mat.TIMBER)
-	var n: int = st.stacked_boards
-	for i in n:
-		var y := g + 0.03 + i * 0.019
-		var jx := b.rng.randf_range(-0.015, 0.015)
-		var jz := b.rng.randf_range(-0.02, 0.02)
-		b.box(Vector3(px - 0.06 + jx, y, pz + jz), Vector3(0.085, 0.017, 0.42), Mat.PLANKS)
-		b.box(Vector3(px + 0.05 - jx, y, pz - jz), Vector3(0.085, 0.017, 0.42), Mat.PLANKS)
-	# A few boards leaning on the shop's side.
-	for i in int(st.leaning_boards):
-		var z := z0 + 0.08 + i * 0.11 + b.rng.randf_range(-0.02, 0.02)
-		b.xf = Transform3D(Basis.from_euler(Vector3(0, 0, -0.28 + b.rng.randf_range(-0.05, 0.05))),
-			Vector3(-xs - 0.09, 0.0, z))
-		b.box(Vector3(0, 0.25, 0), Vector3(0.017, 0.5, 0.085), Mat.PLANKS)
-	b.xf = Transform3D.IDENTITY
-	if siege:
-		_siege_yard(b, Vector3(xs + 0.07, 0, zc + 0.02), Vector3(w * 0.5 - 0.02, 0, zf - 0.06), Vector3(-w * 0.5 + 0.02, 0, zf - 0.02))
-	b.attached = false
-	b.footprint = Vector2(w + 0.2, d + 0.15)
-
-
-## The weapon workshop's yard: a wheel leaning on the shop's side at `wheel`,
-## stones heaped at `heap`, a pole at `sign` with the banner.
-static func _siege_yard(b: _B, wheel: Vector3, heap: Vector3, sign: Vector3) -> void:
-	var save := b.xf
-	b.xf = save * Transform3D(Basis(Vector3.BACK, 0.22), wheel)
-	b.beam(Vector3(-0.02, 0.17, 0), Vector3(0.02, 0.17, 0), 0.17, 12, Mat.TIMBER)
-	b.beam(Vector3(-0.026, 0.17, 0), Vector3(0.026, 0.17, 0), 0.14, 12, Mat.PLANKS)
-	b.beam(Vector3(-0.04, 0.17, 0), Vector3(0.04, 0.17, 0), 0.035, 6, Mat.METAL)
-	b.xf = save
-	_lumps(b, heap, 0.12, 0.11, 9, Vector3(0.08, 0.065, 0.07), Mat.STONE)
-	_banner(b, _post(b, sign, 1.35, 0.026, 0.02))
-
-
 ## Quarry: a pit going down into the pale rock in uneven rings; on its floor a bed of stone half taken away, where the
 ## mason breaks the blocks. `rim`: the ground round it, as for the digpit,
 ## then its outline there (pit_uneven).
-## Round it shear legs with a block on their rope at the back, a small reed
-## roof over a bench at the back right, squared blocks stacked at the front
-## right; attached (it lies on the ground): the trodden rim of stone dust.
-static func _quarry(b: _B, rim: PackedFloat32Array) -> void:
+## Round it the crane, its bench and a reed roof (QuarryGen); attached (it lies on the ground): the trodden rim of stone dust.
+## `part`: "" all of it, "site" all but the pit, "pit" that alone, dug `share` of
+## the way down (QuarryDig): a ledge not reached yet lies under its floor.
+static func _quarry(b: _B, rim: PackedFloat32Array, part := "", share := 1.0) -> void:
 	var st: Resource = style("quarry")
 	var w: float = st.width
 	var r0: float = st.radius
@@ -1039,11 +871,15 @@ static func _quarry(b: _B, rim: PackedFloat32Array) -> void:
 			var by_steps := smoothstep(0.75, 0.97, Vector2(cos(a), sin(a)).dot(Vector2(out.x, out.z)))
 			var wave := (sin(a * 2.0 + p1) * 0.6 + sin(a * 3.0 + p2) * 0.4) * (1.0 - by_steps)
 			var in_ := (r0 - float(st.ledge) * (rings - 1)) * (1.0 + 0.1 * sin(a * 3.0 + p2) + 0.05 * sin(a * 5.0 + p1))
-			var share := float(k) / maxi(rings - 1, 1)
+			var inward := float(k) / maxi(rings - 1, 1)
 			if k > 0 and k < rings - 1:
-				share = clampf(share + wave * 0.36 + shape.randf_range(-0.05, 0.05), 0.12, 0.88)
-			rr.append(lerpf(top, in_, share))
-			yy.append(-drop * (k + 1) + (0.0 if k == rings - 1 else wave * 0.05 + shape.randf_range(-0.012, 0.012)))
+				inward = clampf(inward + wave * 0.36 + shape.randf_range(-0.05, 0.05), 0.12, 0.88)
+			rr.append(minf(lerpf(top, in_, inward), top * pit_open(share)))
+			var y := -drop * (k + 1) + (0.0 if k == rings - 1 else wave * 0.05 + shape.randf_range(-0.012, 0.012))
+			if share < 1.0: # (the floor as far as it is dug, under the ground's edge everywhere)
+				var bed := -float(st.depth) * share
+				y = maxf(y, lerpf(minf(bed, (rim[i] if fits else 0.0) * pit_open(share) - 0.04), bed, float(k) / maxi(rings - 1, 1)))
+			yy.append(y)
 		edge.append(rr)
 		level.append(yy)
 	var around := func(of: PackedFloat32Array, dir: Vector3) -> float:
@@ -1052,13 +888,13 @@ static func _quarry(b: _B, rim: PackedFloat32Array) -> void:
 	# (One piece, the last: a site shows nothing of what lies under the ground.)
 	b.stage = STAGE_DETAILS
 	b.begin_piece()
-	for k in rings:
+	for k in (0 if part == "site" else rings):
 		for i in n:
 			var j := (i + 1) % n
 			var d0 := Vector3(cos(TAU * i / n), 0, sin(TAU * i / n))
 			var d1 := Vector3(cos(TAU * j / n), 0, sin(TAU * j / n))
-			var t0: float = level[k - 1][i] if k > 0 else (rim[i] if fits else 0.0) + 0.02
-			var t1: float = level[k - 1][j] if k > 0 else (rim[j] if fits else 0.0) + 0.02
+			var t0: float = level[k - 1][i] if k > 0 else (rim[i] if fits else 0.0) * pit_open(share) + 0.02
+			var t1: float = level[k - 1][j] if k > 0 else (rim[j] if fits else 0.0) * pit_open(share) + 0.02
 			var y0 := level[k][i]
 			var y1 := level[k][j]
 			var a0 := d0 * edge[k][i]
@@ -1082,16 +918,16 @@ static func _quarry(b: _B, rim: PackedFloat32Array) -> void:
 			continue
 		var k := shape.randi() % rings
 		var size := shape.randf_range(0.06, 0.15)
+		if part == "site" or -drop * (k + 1) < -float(st.depth) * share - 0.001:
+			continue
 		b.xf = Transform3D(Basis.from_euler(Vector3(shape.randf_range(-0.35, 0.35), shape.randf() * TAU, shape.randf_range(-0.35, 0.35))),
 			dir * (float(around.call(edge[k], dir)) - size * 0.6) + Vector3(0, float(around.call(level[k], dir)) - size * 0.12, 0))
 		b.box(Vector3.ZERO, Vector3(size, size * shape.randf_range(0.5, 0.8), size * shape.randf_range(0.6, 0.9)), Mat.ROCK)
 	b.xf = Transform3D.IDENTITY
 	# The bed on the floor, one end taken off in blocks already.
 	var fl := -float(st.depth)
-	_block(b, -0.3, 0.14, -0.22, 0.08, fl, fl + BED, Color.WHITE, Color.WHITE, Mat.ROCK)
-	b.xf = Transform3D(Basis(Vector3.UP, 0.35), Vector3(0.36, fl, -0.14))
-	b.box(Vector3.ZERO, BLOCK, Mat.ROCK)
-	b.xf = Transform3D.IDENTITY
+	if part != "site" and share >= 1.0:
+		_block(b, -0.3, 0.14, -0.22, 0.08, fl, fl + BED, Color.WHITE, Color.WHITE, Mat.ROCK)
 	# Steps down, ledge by ledge, at the back left.
 	var via: Array[Vector3] = [out * (float(around.call(edge[0], out)) - 0.03) + Vector3(0, 0.05, 0)]
 	for k in rings:
@@ -1101,7 +937,8 @@ static func _quarry(b: _B, rim: PackedFloat32Array) -> void:
 		var rise := (above - y) * 0.5
 		var step := out * (r - 0.075) + Vector3(0, y, 0)
 		b.xf = Transform3D(Basis(Vector3.UP, atan2(out.x, out.z)), step)
-		b.box(Vector3.ZERO, Vector3(0.3, rise, 0.15), Mat.ROCK)
+		if part != "site" and rise > 0.02:
+			b.box(Vector3.ZERO, Vector3(0.3, rise, 0.15), Mat.ROCK)
 		b.xf = Transform3D.IDENTITY
 		via.append(step + Vector3(0, rise, 0))
 		via.append(step - out * 0.12)
@@ -1109,55 +946,17 @@ static func _quarry(b: _B, rim: PackedFloat32Array) -> void:
 			via.append(out * float(around.call(edge[k + 1], out)) + Vector3(0, y, 0))
 	b.end_piece()
 	b.stage = -1
+	if part == "pit":
+		return
 	b.attached = true
 	_dust_ring(b, r0, w * 0.5 + 0.22, func(a: float) -> float:
 		return around.call(edge[0], Vector3(cos(a), 0, sin(a))) - 0.02)
 	b.attached = false # (what stands there goes up with the site)
-	# The shelter beside it.
-	var sw: float = st.shelter_width
-	var sh: float = st.shelter_height
-	var sdp := 0.32
-	var sx := w * 0.5 - sw * 0.5 - 0.02
-	var sz := -w * 0.5 + 0.02 + sdp * 0.5
-	for x: float in [sx - sw * 0.5, sx + sw * 0.5]:
-		for z: float in [sz - sdp * 0.5, sz + sdp * 0.5]:
-			_post(b, Vector3(x, 0, z), sh, 0.022, 0.008)
-	var pitch := deg_to_rad(38.0)
-	_gable(b, Vector3(sx, sh, sz), -sw * 0.5 - 0.07, sw * 0.5 + 0.07, sdp, pitch, 0.07, Mat.THATCH, Mat.THATCH, 0.07)
-	for e: float in [-1.0, 1.0]:
-		_horns(b, Vector3(sx, sh, sz), (sw * 0.5 + 0.09) * e, sdp, pitch, 0.3, 0.32, 0.018)
-	b.box(Vector3(sx, 0.0, sz), Vector3(0.17, 0.12, 0.12), Mat.ROCK)
-	if st.shear_legs:
-		# Leaning out over the edge from the back, a rope back to a stake.
-		var away := Vector3(0.16, 0, -0.99).normalized()
-		var along := Vector3(away.z, 0, -away.x)
-		var apex := away * (r0 - 0.4) + Vector3(0, 0.92, 0)
-		for s: float in [-1.0, 1.0]:
-			var foot := away * (r0 + 0.17) + along * 0.24 * s
-			b.beam(foot, apex + (apex - foot).normalized() * 0.09, 0.03, 4, Mat.PLANKS, Mat.LOG_END)
-		b.beam(apex, away * (r0 + 0.4) + Vector3(0, 0.02, 0), 0.01, 3, Mat.DARK)
-		var hang := Vector3(apex.x, 0.2, apex.z)
-		b.beam(apex, hang, 0.01, 3, Mat.DARK)
-		b.xf = Transform3D(Basis(Vector3.UP, 0.3), hang + Vector3(0, -BLOCK.y, 0))
-		b.box(Vector3.ZERO, BLOCK, Mat.ROCK)
-		b.xf = Transform3D.IDENTITY
-	# Squared blocks stacked in the front corner.
-	var bx := w * 0.5 - 0.3
-	var bz := w * 0.5 - 0.1
-	var k := 0
-	for row in 3:
-		for i in 3 - row:
-			if k >= int(st.stacked_blocks):
-				break
-			k += 1
-			b.xf = Transform3D(Basis(Vector3.UP, b.rng.randf_range(-0.07, 0.07)),
-				Vector3(bx + (i - (2 - row) * 0.5) * (BLOCK.x + 0.012), 0.02 + row * BLOCK.y, bz + b.rng.randf_range(-0.012, 0.012)))
-			b.box(Vector3.ZERO, BLOCK, Mat.ROCK)
-	b.xf = Transform3D.IDENTITY
+	load("res://scripts/core/village/quarry_gen.gd").build(b, st, func(dir: Vector3) -> float: return around.call(edge[0], dir), float(st.depth), not fits or part == "site")
 	b.footprint = Vector2(w + 0.2, w + 0.2)
 	# (The bed to break, and the way down to it: Villagers.)
 	b.meta["pit"] = {"floor": Vector3(0, fl, 0), "via": via, "bank": out * (float(around.call(edge[0], out)) + 0.18) + Vector3(0, 0.02, 0)}
-	b.meta["yard"] = {"cut0": Vector3(-0.2, fl + BED, 0.0), "cut1": Vector3(0.05, fl + BED, 0.0)}
+	(b.meta["yard"] as Dictionary).merge({"cut0": Vector3(-0.2, fl + BED, 0.0), "cut1": Vector3(0.05, fl + BED, 0.0)})
 
 
 ## A squared block of stone (the quarry's).
@@ -1189,233 +988,6 @@ static func _dust_ring(b: _B, r0: float, r1: float, from: Callable) -> void:
 			var q := [at.call(r, i), at.call(r + 1, i), at.call(r + 1, i + 1), at.call(r, i + 1)]
 			b.quad(q, q.map(uv), Vector3.UP, Vector2.ONE * half * 2.0, Mat.DUST)
 	b.end_piece()
-
-
-## Boatyard: a reed-boat yard standing in its own shallow slip of water.
-## A U of plank piers on lashed posts round the open slip: the left arm
-## carries a long open shed under a thatched gable (posts, a reed screen at
-## the back, a workbench, a lantern, baskets, a coil of rope on a post) and
-## goes on as a narrow gangway out to the front; the right arm holds piles of
-## reed bundles, a mallet, a sickle and a sawhorse; the back pier runs along
-## the bank. In the slip lashed post-and-crossbar trestles, for the hull being
-## built (CraftSteps shows it). Behind: a strip of trodden bank with a bench, a rack of reed
-## bundles and coiled rope; the water, lily pads, reeds round the rim. All in
-## the base shape, nothing attached: attached parts are draped onto the
-## terrain, and the slip's water must stay level with the decks (Village
-## seats the yard at the highest ground under it; an earthen base and long
-## posts reach down where the bank falls away).
-static func _boatyard(b: _B) -> void:
-	var st: Resource = style("boatyard")
-	var dh: float = st.deck_height
-	var aw: float = st.shed_width
-	var rw: float = st.arm_width
-	var bay: float = st.build_bay
-	var fw: float = st.finger_width
-	var ew: float = st.berth_width
-	var bp := 0.14 # back pier, across
-	var w := aw + bay + fw + ew + rw
-	var d := float(st.bank_depth) + bp + float(st.berth_length) + float(st.gangway_length)
-	var x0 := -w * 0.5
-	var x1 := w * 0.5
-	var zb := -d * 0.5
-	var zf := d * 0.5
-	var zl := zb + float(st.bank_depth) # the bank's edge: water from here
-	var zg := zf - float(st.gangway_length) # the arms' front ends: the slip's mouth
-	var zr := zg # the right arm's front end
-	var zi := zl - 0.04 + bp # the slip's inner end (the back pier's water side)
-	# Across: the shed arm, the building bay (the hull on its trestles), the
-	# finger pier, the berth (finished boats), the right arm.
-	var bx0 := x0 + aw
-	var fx0 := bx0 + bay
-	var ex0 := fx0 + fw
-	var ex1 := ex0 + ew
-	var top := dh # deck top
-	# Drawn with the bank at -z, then turned round: the bank (and the door)
-	# at +z on the shore, the slip and piers out over the water at -z.
-	var base := Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO)
-	b.xf = base
-	# The bank's earthen base: Village seats the yard at the bank's height
-	# (_yard_spot, _place); its muddy sides reach down where the ground falls
-	# away toward the water.
-	b.stage = 0
-	_mud_base(b, Vector3(0, -0.012, (zb + zl) * 0.5 + 0.02), w * 0.5 + 0.08, (zl - zb) * 0.5 + 0.07, YARD_SINK)
-	# The bank: trodden earth.
-	b.tint = Color(0.95, 0.9, 0.84)
-	_patch(b, Vector3(0, 0.003, (zb + zl) * 0.5 + 0.03), w * 0.5 + 0.05, (zl - zb) * 0.5 + 0.09, 14, 4.0, Mat.SOIL)
-	b.tint = Color.WHITE
-	b.stage = -1
-	# The piers: decks of planks on posts standing in the water, lashed.
-	var lx := x0 + aw * 0.5 # left arm's middle
-	var rx := x1 - rw * 0.5
-	_deck(b, Vector3(lx, top, (zl - 0.04 + zg) * 0.5), Vector2(aw, zg - zl + 0.04), 0.45)
-	_deck(b, Vector3(rx, top - 0.01, (zl - 0.04 + zr) * 0.5), Vector2(rw, zr - zl + 0.04), 0.45)
-	_deck(b, Vector3((x0 + aw + x1 - rw) * 0.5, top - 0.005, zl - 0.04 + bp * 0.5), Vector2(x1 - rw - x0 - aw + 0.02, bp), 0.5)
-	# The finger pier between the bays, a little short of the mouth.
-	var fz1 := zg - 0.18
-	_deck(b, Vector3(fx0 + fw * 0.5, top - 0.015, (zi - 0.02 + fz1) * 0.5), Vector2(fw, fz1 - zi + 0.02), 0.5)
-	# The gangway: narrower, a step lower, out to the front.
-	var gx := lx - 0.03
-	var gw := 0.2
-	if zf - zg > 0.05:
-		_deck(b, Vector3(gx, top - 0.025, (zg + zf) * 0.5 + 0.01), Vector2(gw, zf - zg + 0.02), 0.26)
-		for s: float in [-1.0, 1.0]:
-			_lashed_post(b, Vector3(gx + s * (gw * 0.5 + 0.015), -YARD_SINK, zf - 0.02), top + 0.1 + YARD_SINK, 0.022)
-	# Mooring posts at the arms' ends, up past the decks.
-	for p: Vector3 in [Vector3(ex1 - 0.01, 0, zr - 0.01), Vector3(x1 + 0.01, 0, zr - 0.01),
-			Vector3(fx0 - 0.01, 0, fz1 - 0.01), Vector3(ex0 + 0.01, 0, fz1 - 0.01),
-			Vector3(bx0 + 0.01, 0, zg - 0.01), Vector3(ex1 - 0.01, 0, (zi + zr) * 0.5)]:
-		_lashed_post(b, p + Vector3(0, -YARD_SINK, 0), top + 0.12 + YARD_SINK + b.rng.randf_range(-0.02, 0.03), 0.024)
-	# --- The shed down the left arm ---
-	var ph: float = st.post_height
-	var s0 := zl + 0.01 # shed's back
-	var s1 := minf(zg - 0.17, s0 + float(st.shed_length)) # shed's front
-	var sl := s1 - s0
-	var sm := (s0 + s1) * 0.5
-	var pxo := x0 + 0.04 # outer posts
-	var pxi := x0 + aw - 0.04 # slip side
-	var rows := maxi(2, roundi(sl / 0.3))
-	for i in rows + 1:
-		var z := lerpf(s0 + 0.02, s1 - 0.02, float(i) / rows)
-		for x: float in [pxo, pxi]:
-			_lashed_post(b, Vector3(x, top, z), ph, 0.022, 0.012)
-	# Eave plates along both sides.
-	for x: float in [pxo, pxi]:
-		b.beam(Vector3(x, top + ph - 0.01, s0 - 0.04), Vector3(x, top + ph - 0.01, s1 + 0.04), 0.016, 4, Mat.TIMBER, Mat.LOG_END)
-	# A reed screen across the back, a low one down the outer side.
-	b.tint = Color(0.92, 0.84, 0.66)
-	_sheet(b, Vector3(lx, top, s0 + 0.005), Vector3.RIGHT, Vector3.BACK, aw - 0.06, ph * 0.9, Mat.WATTLE)
-	_sheet(b, Vector3(pxo + 0.008, top, sm - sl * 0.15), Vector3.BACK, Vector3.RIGHT, sl * 0.6, ph * 0.42, Mat.WATTLE)
-	b.tint = Color.WHITE
-	# The roof: a long thatched gable along the arm, ridge pole and horns.
-	var pitch := deg_to_rad(float(st.roof_pitch))
-	b.xf = base * Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(lx, 0, sm))
-	var ry := _gable(b, Vector3(0, top + ph, 0), -sl * 0.5 - 0.08, sl * 0.5 + 0.08, aw - 0.04, pitch, 0.1,
-		Mat.THATCH, Mat.THATCH, 0.07)
-	b.beam(Vector3(-sl * 0.5 - 0.12, ry + 0.012, 0), Vector3(sl * 0.5 + 0.12, ry + 0.012, 0), 0.02, 5, Mat.TIMBER, Mat.LOG_END)
-	for e: float in [-1.0, 1.0]:
-		_horns(b, Vector3(0, top + ph, 0), (sl * 0.5 + 0.1) * e, aw - 0.04, pitch, 0.25, 0.3, 0.016)
-	b.xf = base
-	# Under it: a workbench along the outer side with a board and a knife.
-	var wz := sm + sl * 0.12
-	var wx := pxo + 0.1
-	b.begin_piece()
-	for z: float in [wz - 0.13, wz + 0.13]:
-		for x: float in [wx - 0.045, wx + 0.045]:
-			b.beam(Vector3(x, top, z), Vector3(x, top + 0.15, z), 0.009, 4, Mat.TIMBER)
-	b.box(Vector3(wx, top + 0.15, wz), Vector3(0.13, 0.025, 0.34), Mat.PLANKS)
-	b.end_piece()
-	b.box(Vector3(wx + 0.01, top + 0.175, wz + 0.05), Vector3(0.06, 0.01, 0.13), Mat.BOARD)
-	b.box(Vector3(wx - 0.02, top + 0.175, wz - 0.08), Vector3(0.012, 0.01, 0.07), Mat.METAL)
-	# A stool at the back, baskets by the slip side, rope on a post.
-	b.prism(Vector3(pxi - 0.07, top, s0 + 0.12), 0.035, 0.1, 6, Mat.LOGS_H)
-	_basket(b, Vector3(pxi - 0.06, top, s1 - 0.08), 0.05, 0.06, Color(0.72, 0.6, 0.42))
-	_basket(b, Vector3(pxi - 0.1, top, wz - 0.22), 0.04, 0.05, Color(0.8, 0.86, 0.9))
-	b.tint = BURLAP
-	b.beam(Vector3(pxo + 0.02, top + ph * 0.62, s0 + sl * 0.3 - 0.01), Vector3(pxo + 0.04, top + ph * 0.62, s0 + sl * 0.3 - 0.01),
-		0.04, 8, Mat.CLOTH)
-	b.tint = Color.WHITE
-	# The lantern hangs under the eave on the slip side.
-	_lantern(b, Vector3(pxi - 0.02, top + ph - 0.22, sm - sl * 0.08))
-	# Bundles of reed stood against the back screen.
-	for i in 3:
-		_bundle(b, Vector3(x0 + 0.1 + i * 0.08, top, s0 + 0.05), 0.03, b.rng.randf_range(0.26, 0.32))
-	# The open front of the arm: a coil of rope, a bucket of pitch.
-	_rope_coil(b, Vector3(lx + 0.04, top, (s1 + zg) * 0.5 + 0.02), 0.055)
-	# --- The right arm: reed piles and tools ---
-	var rt := top - 0.01
-	var pile_l := minf((zr - zl) * 0.46, 0.5)
-	_reed_pile(b, Vector3(rx, rt, zl + 0.04 + pile_l * 0.5), pile_l, 0.045, 3)
-	_reed_pile(b, Vector3(rx + 0.02, rt, zl + 0.16 + pile_l * 1.4), pile_l * 0.8, 0.042, 2)
-	# A tall bundle stood up at the back corner.
-	for i in 2:
-		_bundle(b, Vector3(x1 - 0.05 - i * 0.07, rt, zl + 0.01), 0.032, 0.38 - i * 0.06)
-	# Tools at the front: a mallet, a little sawhorse, a basket.
-	var tz := zr - 0.1
-	b.beam(Vector3(rx - 0.07, rt + 0.012, tz - 0.06), Vector3(rx + 0.0, rt + 0.012, tz + 0.04), 0.008, 4, Mat.TIMBER)
-	b.beam(Vector3(rx - 0.11, rt + 0.03, tz - 0.05), Vector3(rx - 0.04, rt + 0.03, tz - 0.1), 0.028, 6, Mat.LOGS_H, Mat.LOG_END)
-	var hz := zr - 0.33
-	b.begin_piece()
-	for z: float in [hz - 0.07, hz + 0.07]:
-		b.beam(Vector3(rx - 0.05, rt, z), Vector3(rx, rt + 0.11, z), 0.008, 4, Mat.TIMBER)
-		b.beam(Vector3(rx + 0.05, rt, z), Vector3(rx, rt + 0.11, z), 0.008, 4, Mat.TIMBER)
-	b.beam(Vector3(rx, rt + 0.125, hz - 0.12), Vector3(rx, rt + 0.125, hz + 0.12), 0.02, 5, Mat.LOGS_H, Mat.LOG_END)
-	b.end_piece()
-	_basket(b, Vector3(rx + 0.07, rt, hz + 0.16), 0.045, 0.05, Color(0.85, 0.75, 0.5))
-	# --- The slip: the reed hull on its trestles ---
-	var cx := (bx0 + fx0) * 0.5
-	var hl: float = st.hull_length
-	var hb: float = st.hull_beam
-	var cz := zi + 0.12 + hl * 0.5
-	var ky := top + 0.02 # the hull's bottom: over the decks (a big boat is wider than the bay)
-	for f: float in [-0.34, 0.0, 0.34]:
-		var z := cz + hl * f
-		var hw := hb * 0.5 + 0.035
-		for s: float in [-1.0, 1.0]:
-			_post(b, Vector3(cx + hw * s, -YARD_SINK, z), ky + YARD_SINK + b.rng.randf_range(-0.01, 0.02), 0.018, 0.008)
-		b.beam(Vector3(cx - hw - 0.03, ky - 0.012, z), Vector3(cx + hw + 0.03, ky - 0.012, z), 0.012, 4, Mat.TIMBER)
-	b.rng.randf() # (the hull that lay here: the reeds below stay where they were)
-	# The stocks, as placed: where the hull's stern lies and the bay's mouth
-	# (CraftSteps shows it growing there), and the boatwright's places round it:
-	# along the finger pier, by its stern to push it out.
-	b.meta["stocks"] = {"inner": base * Vector3(cx, ky, zi + 0.02), "mouth": base * Vector3(cx, ky, zg)}
-	var py := top - 0.015
-	var px := fx0 + fw * 0.62
-	var pier := {"bank": base * Vector3(px, 0.0, zl - 0.1), "via": [base * Vector3(px, py, zl + bp * 0.5)]}
-	var craft := {}
-	for spot: Array in [["keel", 0.35], ["ribs", 0.62], ["wall", 0.88], ["seal", 0.6], ["mate", 1.2]]:
-		var z: float = zi + float(spot[1])
-		craft[spot[0]] = {"at": base * Vector3(px, py, z), "face": base * Vector3(cx, py, z)}.merged(pier)
-	craft["push"] = {"at": base * Vector3(fx0 + fw * 0.3, py, zi + 0.3), "face": base * Vector3(fx0 + fw * 0.3, py, zg)}.merged(pier)
-	b.meta["craft"] = craft
-	# --- The bank behind ---
-	# A log bench at the left, coiled rope, a rack of reed bundles at the right.
-	var bz := zb + 0.12
-	b.begin_piece()
-	for x: float in [x0 + 0.12, x0 + 0.34]:
-		b.prism(Vector3(x, 0, bz), 0.03, 0.07, 6, Mat.LOGS_H)
-	b.beam(Vector3(x0 + 0.06, 0.09, bz), Vector3(x0 + 0.4, 0.09, bz), 0.028, 6, Mat.LOGS_H, Mat.LOG_END)
-	b.end_piece()
-	_rope_coil(b, Vector3(x0 + 0.52, 0, bz + 0.02), 0.06)
-	var kx0 := x1 - 0.58
-	var kx1 := x1 - 0.12
-	var kz := zb + 0.13
-	for x: float in [kx0, kx1]:
-		for s: float in [-1.0, 1.0]:
-			b.beam(Vector3(x, 0, kz + 0.09 * s), Vector3(x, 0.27, kz - 0.03 * s), 0.012, 4, Mat.TIMBER)
-	for i in 4:
-		var y := 0.2 + (0.04 if i == 3 else 0.0)
-		var z := kz - 0.06 + (i % 3) * 0.055 + (0.03 if i == 3 else 0.0)
-		_lying_bundle(b, Vector3(kx0 - 0.08, y, z), Vector3(kx1 + 0.08, y, z), 0.03)
-	# Reeds round the rim, standing up out of the water below the decks (the
-	# slip is the lake itself).
-	var wzc := (zl - 0.06 + zf - 0.03) * 0.5
-	var wrx := w * 0.5 + 0.08
-	var wrz := (zf - 0.03 - zl + 0.06) * 0.5
-	for i in int(st.reeds):
-		# Round the rim, mostly at the sides and front corners, none in the gangway.
-		var a := b.rng.randf() * TAU
-		var ca := cos(a)
-		var sa := sin(a)
-		var k := pow(pow(absf(ca), 3.6) + pow(absf(sa), 3.6), -1.0 / 3.6) * b.rng.randf_range(0.94, 1.08)
-		var p := Vector3(ca * wrx * k, 0.0, wzc + sa * wrz * k)
-		if absf(p.x - gx) < gw and p.z > zg - 0.05:
-			continue
-		if p.z < zl - 0.02:
-			continue # (the bank keeps its own things)
-		_reed_tuft(b, p + Vector3(0, -0.25, 0), b.rng.randf_range(0.18, 0.32) + 0.25)
-	b.xf = Transform3D.IDENTITY
-	b.footprint = Vector2(w + 0.16, d + 0.06)
-	# For Village's shore search (turned round, as placed): the bank's middle
-	# (+z) and depth, and the far end of the piers out over the water (-z).
-	b.meta["shore"] = Vector3(-((zb + zl) * 0.5), zl - zb, -zf)
-	# The berth for finished boats (Boats), as placed: its middle line x, its
-	# inner end z (by the back pier), its mouth z, its width; the decks along
-	# it (finger pier, right arm) at the yard's floor + "deck" high.
-	b.meta["berth"] = Vector4(-(ex0 + ex1) * 0.5, -zi, -zr, ew)
-	b.meta["deck"] = dh
-	# The water between the piers, as placed (YardSlip digs it where the yard
-	# stands on a bank): x from and to (both bays), inner end z, mouth z.
-	b.meta["basin"] = Vector4(-ex1, -bx0, -zi, -zg)
 
 
 ## How far the boatyard's base, posts and stilts reach below its floor
@@ -1732,250 +1304,6 @@ static func _bridge_yard(b: _B) -> void:
 	b.footprint = Vector2(1.3, 0.8)
 
 
-## Smithy (forge): a poor bog-iron smithy (other folks', Village.add_outpost),
-## open toward the camera. Back left the forge itself: a waist-high hearth of
-## rough stones stacked dry, the coals glowing in a clay rim on it, and off
-## its back a chimney of the same stones, course on course, a little askew
-## and leaning, a clay pot on top, standing well over everything else; the
-## bellows on the hearth's left (two boards and a leather on a trestle, a
-## lever on a post to work them). Back right a low wattle shed under sooty
-## thatch, open to the front, its stock in the dark inside. Out in front, in
-## the open, the anvil on its stump with the quench tub and tongs: nothing
-## tall behind the smith as the camera sees him. The yard is a rough patch
-## of trodden earth (no square), cinders trodden in darker round the hearth
-## and the anvil. Attached: a heap of charcoal at the yard's front left, one
-## of bog ore (rusty lumps, a bloom or two) at its front right, finished work
-## by the tub.
-## Mesh meta (Vector3, model units; on the ground unless said): "anvil" (its
-## face), "smith" (where the smith stands at it), "hearth" (the coals),
-## "chimney" (its mouth: smoke), "bellows" (the lever's end), "blower"
-## (where the bellows are worked from), "coal" (the charcoal heap),
-## "coaler" (where it is shovelled from), "stoker" (where the coals are
-## fed from, in front of the hearth).
-## `arms`: upgraded to the weapon smithy (the user, 2026-12-27) - the same forge,
-## its chimney taller and wider, its shed grown higher, of stone under slate, and
-## in the yard a rack of axes, a grindstone and a red banner on a pole.
-static func _forge(b: _B, arms := false) -> void:
-	if arms:
-		b.rng.seed = hash("forge") # (as it stood: the same stones and posts)
-	var st: Resource = style("forge")
-	var w: float = st.width
-	var d: float = st.depth
-	var soot: Color = st.soot
-	var xs := w * 0.5
-	var zb := -d * 0.5
-	var zf := d * 0.5
-	var g := 0.012
-	# Where things stand: the hearth back left, the anvil out in front.
-	var hh: float = st.hearth_height
-	var hw := 0.36
-	var hd := 0.34
-	var hx := -xs + 0.55
-	var hz := zb + 0.28
-	var ax := 0.1
-	var az := zf - 0.36
-	# The yard: trodden earth, cinders darker before the hearth (not behind
-	# the smith: he stands out against the plain earth).
-	b.tint = st.yard_tint
-	_patch(b, Vector3(0, g, 0), xs + 0.04, zf + 0.04, 22, 3.0, Mat.SOIL)
-	b.tint = Color(soot.r * 0.9, soot.g * 1.0, soot.b * 1.25)
-	_patch(b, Vector3(hx - 0.12, g + 0.006, hz + hd * 0.5 + 0.08), 0.34, 0.2, 12, 2.2, Mat.SOIL)
-	# The hearth: a waist-high block of clay daubed over stones - light, so
-	# the dark smith stands out against it - a few sooty stones bare at its
-	# foot.
-	b.tint = st.clay_tint
-	_stone_stack(b, Vector3(hx, 0, hz), Vector2(hw, hd), Vector2(hw * 0.94, hd * 0.94), hh, 0.08, Vector2.ZERO, Mat.DAUB)
-	b.tint = soot
-	for i in 4:
-		b.box(Vector3(hx + b.rng.randf_range(-hw * 0.4, hw * 0.4), 0.0, hz + hd * 0.5 - 0.012),
-			Vector3(0.07, b.rng.randf_range(0.04, 0.07), 0.04) * b.rng.randf_range(0.85, 1.2), Mat.STONE)
-	# The chimney off its back, from the ground up: clay daubed thick,
-	# lumpy, narrowing and leaning, black with soot at the top; the dark
-	# flue mouth over the coals.
-	var top: float = float(st.chimney_height) * (1.28 if arms else 1.0)
-	var cd := 0.17
-	var cw: float = float(st.chimney_width) * (1.2 if arms else 1.0)
-	var cz := hz - hd * 0.5 + cd * 0.5 - 0.03
-	var bed_z0 := cz + cd * 0.5
-	var lean := Vector2(b.rng.randf_range(0.6, 1.0), -b.rng.randf_range(0.0, 0.5)) * float(st.chimney_lean)
-	var crown := 0.1
-	b.tint = st.clay_tint
-	var neck := _stone_stack(b, Vector3(hx, 0, cz), Vector2(cw, cd), Vector2(cw * 0.66, cd * 0.76), top - crown, 0.09,
-		lean, Mat.DAUB)
-	b.tint = Color(soot.r * 0.62, soot.g * 0.6, soot.b * 0.6)
-	var head := _stone_stack(b, neck, Vector2(cw * 0.68, cd * 0.78), Vector2(cw * 0.62, cd * 0.72), crown, 0.05,
-		Vector2(lean.x, lean.y) * crown / top, Mat.DAUB)
-	b.tint = Color.WHITE
-	b.prism(head + Vector3(0, -0.004, 0), cw * 0.22, 0.008, 6, Mat.DARK)
-	b.box(Vector3(hx, hh, bed_z0 - 0.02), Vector3(cw * 0.56, 0.1, 0.034), Mat.DARK)
-	# The coals in a sooty clay rim on the hearth, before the flue mouth.
-	var rim := 0.032
-	var bed_z1 := hz + hd * 0.5
-	var bz := (bed_z0 + bed_z1) * 0.5
-	var bd := bed_z1 - bed_z0
-	b.tint = Color(soot.r * 0.7, soot.g * 0.68, soot.b * 0.66)
-	b.box(Vector3(hx, hh, bed_z1 - rim * 0.5), Vector3(hw, 0.024, rim), Mat.DAUB)
-	for s: float in [-1.0, 1.0]:
-		b.box(Vector3(hx + (hw * 0.5 - rim * 0.5) * s, hh, bz - rim * 0.5), Vector3(rim, 0.024, bd - rim), Mat.DAUB)
-	b.tint = Color.WHITE
-	b.box(Vector3(hx, hh, bz - rim * 0.5 - 0.01), Vector3(hw - rim * 2.0, 0.012, bd - rim + 0.02), Mat.FLAME)
-	for i in 4:
-		b.box(Vector3(hx + b.rng.randf_range(-hw * 0.32, hw * 0.32), hh + 0.008, bz + b.rng.randf_range(-bd * 0.3, bd * 0.2)),
-			Vector3(0.03, 0.018, 0.028) * b.rng.randf_range(0.8, 1.3), Mat.DARK)
-	# The bellows on a trestle at the hearth's left, the nose in the coals;
-	# the lever on a post to work them.
-	var bl := 0.3
-	var bx := hx - hw * 0.5 - bl * 0.5 - 0.04
-	var by := 0.1
-	var bz2 := hz + 0.02
-	for x: float in [bx - bl * 0.3, bx + bl * 0.25]:
-		for s: float in [-1.0, 1.0]:
-			b.beam(Vector3(x, 0, bz2 + 0.06 * s), Vector3(x, by, bz2), 0.011, 4, Mat.TIMBER)
-	var tail := Vector3(bx - bl * 0.5, by, bz2)
-	var nose := Vector3(bx + bl * 0.5, by + 0.025, bz2)
-	var wide := 0.1
-	var thin := 0.03
-	var lid := 0.09
-	b.begin_piece()
-	for y: float in [0.0, lid]:
-		b.poly([tail + Vector3(0, y, -wide), nose + Vector3(0, y * 0.35, -thin), nose + Vector3(0, y * 0.35, thin),
-			tail + Vector3(0, y, wide)],
-			[Vector2(0, 0), Vector2(bl, 0.07), Vector2(bl, 0.13), Vector2(0, 0.2)], Vector3.UP, Vector2(bl, 0.2), Mat.PLANKS)
-	b.tint = st.leather_tint
-	for s: float in [-1.0, 1.0]:
-		b.quad([tail + Vector3(0, 0, wide * s), nose + Vector3(0, 0, thin * s), nose + Vector3(0, lid * 0.35, thin * s),
-			tail + Vector3(0, lid, wide * s)],
-			[Vector2(0, 0), Vector2(bl, 0), Vector2(bl, 0.03), Vector2(0, lid)], Vector3(0, 0, s), Vector2(bl, lid), Mat.CLOTH)
-	b.quad([tail + Vector3(0, 0, -wide), tail + Vector3(0, 0, wide), tail + Vector3(0, lid, wide), tail + Vector3(0, lid, -wide)],
-		[Vector2(0, 0), Vector2(0.2, 0), Vector2(0.2, lid), Vector2(0, lid)], Vector3.LEFT, Vector2(0.2, lid), Mat.CLOTH)
-	b.tint = Color.WHITE
-	b.end_piece()
-	b.beam(nose + Vector3(-0.01, 0.012, 0), Vector3(hx - hw * 0.5 + 0.02, hh - 0.05, bz2), 0.014, 5, Mat.METAL)
-	var post := _post(b, Vector3(bx - 0.04, 0, bz2 - 0.16), 0.42, 0.018, 0.01)
-	var grip := Vector3(bx - 0.16, 0.34, bz2 + 0.17)
-	var lift := Vector3(bx + 0.02, by + lid + 0.01, bz2)
-	b.beam(lift, post + (post - lift) * 0.05, 0.009, 4, Mat.TIMBER)
-	b.beam(post + Vector3(0.06, -0.03, 0.02), grip, 0.013, 4, Mat.TIMBER)
-	# The shed, back right: wattle at the back and sides, open to the front.
-	var sx0 := hx + hw * 0.5 + 0.12
-	var sx1 := xs - 0.06 + (0.12 if arms else 0.0)
-	var scx := (sx0 + sx1) * 0.5
-	var sw := sx1 - sx0
-	var sd: float = d * st.shed_depth
-	var wh: float = float(st.wall_height) + (0.16 if arms else 0.0)
-	var z0 := zb + 0.05
-	var z1 := z0 + sd
-	var zc := (z0 + z1) * 0.5
-	if arms:
-		# Walls of stone, thick as an arm is long.
-		b.box(Vector3(scx, 0, z0), Vector3(sw + 0.09, g + wh, 0.1), Mat.ASHLAR)
-		for s: float in [-1.0, 1.0]:
-			b.box(Vector3(scx + sw * 0.5 * s, 0, zc), Vector3(0.1, g + wh, sd), Mat.ASHLAR)
-	else:
-		_sheet(b, Vector3(scx, g, z0), Vector3.RIGHT, Vector3.BACK, sw, wh, Mat.WATTLE)
-		for s: float in [-1.0, 1.0]:
-			_sheet(b, Vector3(scx + sw * 0.5 * s, g, zc), Vector3.BACK, Vector3.RIGHT * s, sd, wh, Mat.WATTLE)
-	_rect_on(b, Vector3(scx, g, z0 + (0.056 if arms else 0.012)), Vector3.RIGHT, Vector3.BACK, sw - 0.04, wh - 0.02, Mat.DARK)
-	# Daub smeared on the sides, half of it fallen off.
-	b.tint = Color(0.86, 0.8, 0.72)
-	for s: float in [-1.0, 1.0]:
-		for i in (0 if arms else 2):
-			var z := zc + b.rng.randf_range(-sd * 0.25, sd * 0.25)
-			_rect_on(b, Vector3(scx + (sw * 0.5 + 0.008) * s, g + b.rng.randf_range(0.02, wh * 0.4), z), Vector3.BACK * s,
-				Vector3.RIGHT * s, b.rng.randf_range(0.08, 0.16), b.rng.randf_range(0.07, 0.14), Mat.DAUB)
-	b.tint = Color.WHITE
-	for x: float in [sx0, scx + sw * 0.08, sx1]:
-		_post(b, Vector3(x, 0, z1), g + wh, 0.024, 0.02)
-	b.beam(Vector3(sx0 - 0.03, g + wh, z1), Vector3(sx1 + 0.03, g + wh, z1 + 0.01), 0.02, 4, Mat.TIMBER)
-	# Its roof turned gable end to the yard (as the huts stand) and steep:
-	# wattle in the gables, crossed horns over both.
-	var pitch: float = st.roof_pitch
-	var save := b.xf
-	b.xf = save * Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(scx, 0, zc)) # local -x: the front
-	_gable_fill(b, Vector3.ZERO, sd, sw, g, g + wh, pitch, Mat.WATTLE)
-	b.tint = SLATE if arms else st.roof_tint
-	var roof := Mat.SHINGLES if arms else Mat.THATCH
-	_gable(b, Vector3(0, g + wh, 0), -sd * 0.5 - (0.18 if arms else 0.12), sd * 0.5 + 0.06, sw, pitch, 0.1, roof, roof, 0.055)
-	b.tint = Color.WHITE
-	for x: float in [-sd * 0.5 - 0.13, sd * 0.5 + 0.07]:
-		_horns(b, Vector3(0, g + wh, 0), x, sw, pitch, 0.2, 0.32, 0.02)
-	b.xf = save
-	# Its stock under the eave: charcoal in baskets, bars of iron.
-	for i in 2:
-		_basket(b, Vector3(sx0 + 0.12 + i * 0.13, 0, z1 - 0.1 + i * 0.02), 0.055, 0.07, Color(0.32, 0.3, 0.3))
-	for i in 3:
-		b.box(Vector3(sx1 - 0.16 + i * 0.012, 0.01 + i * 0.014, z1 - 0.12), Vector3(0.012, 0.014, 0.16), Mat.METAL)
-	# Out in front: the anvil on its stump, the quench tub, tongs.
-	b.prism(Vector3(ax, 0, az), 0.085, 0.16, 7, Mat.LOGS_V)
-	b.prism(Vector3(ax, 0.16, az), 0.08, 0.006, 7, Mat.LOG_END)
-	b.box(Vector3(ax, 0.165, az), Vector3(0.1, 0.032, 0.066), Mat.METAL)
-	b.box(Vector3(ax, 0.197, az), Vector3(0.18, 0.04, 0.082), Mat.METAL)
-	b.beam(Vector3(ax + 0.085, 0.217, az), Vector3(ax + 0.16, 0.224, az), 0.017, 5, Mat.METAL)
-	var tub := Vector3(ax + 0.31, 0, az - 0.07)
-	_barrel(b, tub, 0.11, 0.13)
-	b.tint = Color(1.7, 1.8, 1.9) # (seen from above among the dark tools)
-	b.prism(tub + Vector3(0, 0.124, 0), 0.095, 0.008, 8, Mat.WATER)
-	b.tint = Color.WHITE
-	for k in 2:
-		b.beam(Vector3(ax - 0.03 + k * 0.025, 0.0, az + 0.09), Vector3(ax - 0.035 + k * 0.012, 0.16, az + 0.075), 0.006, 4, Mat.METAL)
-	b.attached = true
-	# Charcoal heaped at the yard's front left, by the bellows.
-	var coal := Vector3(-xs + 0.18, 0, zf - 0.17)
-	b.tint = Color.WHITE
-	_lumps(b, coal, 0.15, 0.1, int(st.charcoal_lumps), Vector3(0.04, 0.03, 0.034), Mat.DARK)
-	# Bog ore at the yard's front right: rusty lumps, a dark bloom or two.
-	var ore := Vector3(xs - 0.18, 0, zf - 0.17)
-	b.tint = st.ore_tint
-	_lumps(b, ore, 0.14, 0.09, int(st.ore_lumps), Vector3(0.055, 0.04, 0.05), Mat.STONE)
-	b.tint = Color(0.7, 0.66, 0.62)
-	for i in 2:
-		b.box(ore + Vector3(b.rng.randf_range(-0.05, 0.05), 0.07, b.rng.randf_range(-0.04, 0.04)), Vector3(0.06, 0.035, 0.05), Mat.METAL)
-	b.tint = Color.WHITE
-	# Finished work by the tub: a hoe blade, an axe head.
-	b.box(tub + Vector3(-0.02, 0.0, 0.16), Vector3(0.08, 0.014, 0.045), Mat.METAL)
-	b.box(tub + Vector3(0.09, 0.0, 0.14), Vector3(0.055, 0.018, 0.034), Mat.METAL)
-	b.attached = false
-	if arms:
-		_arms_yard(b, Vector3(scx, 0, z1 + 0.09), sw, Vector3(xs - 0.1, 0, 0.14), Vector3(xs + 0.02, 0, zf - 0.02))
-	b.footprint = Vector2(w + 0.1, d + 0.1)
-	b.meta["anvil"] = Vector3(ax, 0.237, az)
-	b.meta["smith"] = Vector3(ax - 0.19, 0, az + 0.03)
-	b.meta["hearth"] = Vector3(hx, hh + 0.02, bz)
-	b.meta["chimney"] = head + Vector3(0, 0.05, 0)
-	b.meta["yard"] = {"anvil": Vector3(ax, 0.237, az), "tub": tub + Vector3(0, 0.13, 0)}
-	b.meta["bellows"] = grip
-	b.meta["blower"] = Vector3(bx - 0.2, 0, bz2 + 0.22)
-	b.meta["coal"] = coal
-	b.meta["coaler"] = coal + Vector3(0.26, 0, 0.02)
-	b.meta["stoker"] = Vector3(hx + 0.08, 0, bed_z1 + 0.13)
-
-
-## The weapon smithy's yard: axes standing in a rack at `rack` (`wide`), a
-## grindstone at `wheel`, a pole at `sign` with the banner.
-static func _arms_yard(b: _B, rack: Vector3, wide: float, wheel: Vector3, sign: Vector3) -> void:
-	for s: float in [-1.0, 1.0]:
-		b.beam(rack + Vector3(wide * 0.5 * s, -0.03, 0), rack + Vector3(wide * 0.5 * s, 0.36, -0.02), 0.02, 5, Mat.TIMBER)
-	for y: float in [0.1, 0.31]:
-		b.beam(rack + Vector3(-wide * 0.55, y, 0), rack + Vector3(wide * 0.55, y, 0), 0.015, 4, Mat.TIMBER)
-	for k in 4:
-		var x := lerpf(-wide * 0.38, wide * 0.38, k / 3.0)
-		var head := rack + Vector3(x + b.rng.randf_range(-0.015, 0.015), 0.5 + b.rng.randf_range(-0.02, 0.03), 0.03)
-		b.beam(rack + Vector3(x, 0.0, 0.07), head, 0.013, 4, Mat.TIMBER)
-		_axe_head(b, head - Vector3(0, 0.09, 0), 0.075, 0.11)
-	# The grindstone in its trestle, its crank.
-	for s: float in [-1.0, 1.0]:
-		for t: float in [-1.0, 1.0]:
-			b.beam(wheel + Vector3(0.05 * s, 0, 0.11 * t), wheel + Vector3(0.05 * s, 0.19, 0), 0.013, 4, Mat.TIMBER)
-	b.beam(wheel + Vector3(-0.028, 0.19, 0), wheel + Vector3(0.028, 0.19, 0), 0.13, 10, Mat.STONE)
-	b.beam(wheel + Vector3(-0.1, 0.19, 0), wheel + Vector3(0.1, 0.19, 0), 0.01, 4, Mat.METAL)
-	b.beam(wheel + Vector3(-0.1, 0.19, 0), wheel + Vector3(-0.1, 0.11, 0.03), 0.01, 4, Mat.METAL)
-	# A tall pole with a red banner, across the yard's corner (never edge-on to
-	# the usual view), an axe's head on its tip.
-	var top := _post(b, sign, 1.5, 0.026, 0.02)
-	_axe_head(b, top - Vector3(0, 0.03, 0), 0.1, 0.15)
-	_banner(b, top)
-
-
 ## A red banner off the pole whose tip is `top`.
 static func _banner(b: _B, top: Vector3) -> void:
 	var way := Vector3(-0.8, 0, -0.6)
@@ -1990,14 +1318,6 @@ static func _banner(b: _B, top: Vector3) -> void:
 			[Vector2(0, 0), Vector2(0.3, 0), Vector2(0.3, 0.56), Vector2(0.15, 0.44), Vector2(0, 0.6)],
 			Vector3(0.6, 0, -0.8) * s, Vector2(0.3, 0.6), Mat.CLOTH)
 	b.tint = Color.WHITE
-
-
-## A double-bitted axe's head on its haft at `at` (its foot): `wide` each way,
-## `high` at the edges.
-static func _axe_head(b: _B, at: Vector3, wide: float, high: float) -> void:
-	b.box(at + Vector3(0, high * 0.25, 0), Vector3(wide * 0.8, high * 0.5, 0.03), Mat.METAL)
-	for s: float in [-1.0, 1.0]:
-		b.box(at + Vector3(wide * 0.62 * s, 0, 0), Vector3(wide * 0.5, high, 0.022), Mat.METAL)
 
 
 ## A heap of small lumps (charcoal, ore): `n` blocks of about `size`, turned
@@ -2035,45 +1355,6 @@ static func _patch(b: _B, c: Vector3, rx: float, rz: float, n: int, sq: float, m
 		b.tri(c, p0, p1, uc, uc + Vector2(p0.x - c.x, p0.z - c.z), uc + Vector2(p1.x - c.x, p1.z - c.z),
 			Vector3.UP, size, mat)
 	b.end_piece()
-
-
-## Rough stones (or lumps of clay: `mat`) stacked course on course from
-## `at` up `h`: `foot` (x, z across) at the bottom narrowing to `head` at
-## the top, each course about `course` high, set on a little askew and off
-## line, the whole leaning `lean` (x, z) by the top; the odd one juts out of
-## a face. Returns the top's middle.
-static func _stone_stack(b: _B, at: Vector3, foot: Vector2, head: Vector2, h: float, course: float,
-		lean: Vector2, mat := Mat.STONE) -> Vector3:
-	var save := b.xf
-	var n := maxi(1, roundi(h / course))
-	var hs: Array[float] = []
-	var sum := 0.0
-	for i in n:
-		hs.append(b.rng.randf_range(0.8, 1.2))
-		sum += hs[i]
-	var faces: Array[Vector3] = [Vector3.RIGHT, Vector3.LEFT, Vector3.BACK, Vector3.FORWARD]
-	var y := 0.0
-	b.begin_piece()
-	for i in n:
-		var ch := hs[i] / sum * h
-		var t := (y + ch * 0.5) / h
-		var s := foot.lerp(head, t) * Vector2(b.rng.randf_range(0.92, 1.06), b.rng.randf_range(0.92, 1.06))
-		var j := course * 0.16
-		var mid := at + Vector3(lean.x * t + b.rng.randf_range(-j, j), y, lean.y * t + b.rng.randf_range(-j, j))
-		b.xf = save * Transform3D(Basis(Vector3.UP, b.rng.randf_range(-0.12, 0.12)), mid)
-		b.box(Vector3.ZERO, Vector3(s.x, ch + 0.004, s.y), mat)
-		if b.rng.randf() < 0.45:
-			var k := b.rng.randi_range(0, 3)
-			var out: Vector3 = faces[k]
-			var half := s.x * 0.5 if k < 2 else s.y * 0.5
-			var span := s.y if k < 2 else s.x
-			var along := Vector3(out.z, 0, -out.x) * b.rng.randf_range(-0.3, 0.3) * span
-			b.box(out * (half - 0.012) + along + Vector3(0, ch * 0.08, 0),
-				Vector3(0.06, ch * 0.75, 0.06) * b.rng.randf_range(0.8, 1.2), mat)
-		y += ch
-	b.end_piece()
-	b.xf = save
-	return at + Vector3(lean.x, h, lean.y)
 
 
 ## A split-log bench on two stumps.
@@ -2350,6 +1631,10 @@ static func item(key: String) -> ArrayMesh:
 		"leader_bed": _i_leader_bed(b)
 		"spike": _i_spike(b)
 		"grave": _i_grave(b)
+		"saw_trestle": load("res://scripts/core/village/woodcamp_gen.gd").trestle(b)
+		"saw_rack": load("res://scripts/core/village/woodcamp_gen.gd").rack(b)
+		"saw_idle": load("res://scripts/core/village/woodcamp_gen.gd").saw(b)
+		_ when key.begins_with("saw_boards"): load("res://scripts/core/village/woodcamp_gen.gd").boards(b, int(key.trim_prefix("saw_boards")))
 		_ when key.begins_with("yard_"): load("res://scripts/core/village/yard_gen.gd").build(b, key.trim_prefix("yard_"))
 		_: _i_barrel(b)
 	var m := b.commit(material())

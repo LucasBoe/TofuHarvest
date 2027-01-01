@@ -60,7 +60,7 @@ const ROUNDS := {
 	"fish": [5.4, [[0.6, "board", "knife", "Gutting the catch."], [1.0, "rack", "fhang", "Hanging the fish up to dry."]]],
 	"reed": [4.4, [[0.68, "heap", "tie", "Tying the reed into a bundle."], [1.0, "stand", "push", "Standing the bundle up to dry."]]],
 	"grain": [4.6, [[1.0, "floor", "flail", "Threshing the grain."]]],
-	"stone": [5.2, [[1.0, "banker", "chisel", "Squaring a block with mallet and chisel."]]],
+	"stone": [10.2, [[0.5, "crane", "haul", "Hauling a block up with the crane."], [1.0, "banker", "chisel", "Squaring a block with mallet and chisel."]]],
 	"herbs": [4.0, [[1.0, "beam", "hang", "Hanging herbs up to dry."]]],
 	"brew": [9.0, [[0.7, "cauldron", "stir", "Stirring a brew of herbs."], [1.0, "door", "bowl", "Bringing the hurt a bowl."]]],
 }
@@ -82,7 +82,8 @@ const LYING := {
 	# (Each bundle a kind of Vegetation.HERB_KINDS, head down.)
 	"herbs": {"beam": [[0.0, []], [0.3, [BUNDLE % "sage"]], [0.62, [BUNDLE % "sage", BUNDLE % "tansy"]],
 		[0.95, [BUNDLE % "sage", BUNDLE % "tansy", BUNDLE % "yarrow"]]]},
-	"stone": {"banker": [[0.0, 0], [0.35, 1], [0.65, 2], [0.88, 3]]},
+	# (On the crane's hook, then on the bench: the same block.)
+	"stone": {"hook": [[0.0, 0], [0.5, []]], "banker": [[0.0, []], [0.5, 0], [0.67, 1], [0.82, 2], [0.94, 3]]},
 	# (The iron on the anvil, by the share of the tool done: hot, drawn out, bent
 	# to shape.)
 	"iron": {"anvil": [[0.0, ["YYYYY", "RYYYR"]], [0.3, ["YYYYYYY", "RRYYYRR"]], [0.6, ["RYYYYYYYR"]], [0.8, ["RYYR.....", "RYYYYYYYR"]], [2.0, []]],
@@ -288,7 +289,7 @@ const TOUCH := {
 	"split": [7.0, 4.5], "chisel": [10.0, 5.5], "stir": [7.0, 4.5], "hang": [5.0, 7.5], "fhang": [5.0, 7.5], "knife": [6.0, 4.5],
 	"flail": [8.0, 1.5], "rake": [8.0, 1.5], "pat": [9.0, 3.5], "lay": [6.0, 2.5], "dip": [6.0, 2.5],
 	"light": [7.0, 3.5], "bowl": [6.0, 6.5], "pick": [5.0, 2.5], "pickaxe": [8.0, 5.5], "spade": [5.0, 1.0],
-	"spear": [10.0, 6.5], "heft": [6.0, 2.5], "prop": [6.0, 6.5], "clad": [9.0, 8.5],
+	"spear": [10.0, 6.5], "heft": [6.0, 2.5], "prop": [6.0, 6.5], "clad": [9.0, 8.5], "haul": [4.0, 5.5],
 }
 ## How far the tip goes into the piece's edge (pixels).
 const BITE := {"saw": 3.0, "shave": 2.0, "bmallet": 1.0, "btie": 1.0}
@@ -589,7 +590,7 @@ func show_lying(b: PlacedBuilding, round: String, share: float, at: Callable, ti
 		var n := stages.filter(func(p: Array) -> bool: return share >= float(p[0])).size() - 1
 		s.visible = n >= 0 and (stages[n][1] is int or not (stages[n][1] as Array).is_empty())
 		if s.visible:
-			var tex := _strip("%s_%s" % [round, place], stages[n][1]) if stages[n][1] is int else _drawn("%s/%s/%d" % [round, place, n], stages[n][1])
+			var tex := _strip("%s_%s" % [round, "banker" if place == "hook" else place], stages[n][1]) if stages[n][1] is int else _drawn("%s/%s/%d" % [round, place, n], stages[n][1])
 			var hangs := place == "rack" or place == "beam"
 			_stand(s, tex, on, tint if round != "iron" else Color.WHITE)
 			s.offset.y = -tex.get_height() if hangs else 0
@@ -725,6 +726,7 @@ func _sprite() -> Sprite3D:
 	s.shaded = false
 	s.double_sided = true
 	s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	Villagers.flat(s)
 	return s
 
 

@@ -260,7 +260,7 @@ static func craft_name(craft: String) -> String:
 ## that, loose piles hold stock near the clan hall. Water stays at the hall.
 ## Tools too (ToolWear: worn ones are replaced from the nearest), and the
 ## bog ore the smith makes them from. Display order on the storage deck.
-const STORED := ["wood", "planks", "reed", "rope", "stone", "turf", "mud", "ore", "coal", "herbs", "tools", "bows", "shields", "battle_axes", "food"]
+const STORED := ["wood", "planks", "reed", "rope", "nets", "stone", "turf", "mud", "ore", "coal", "herbs", "tools", "bows", "shields", "battle_axes", "food"]
 ## Storage categories share placement rules but keep their goods separate.
 static func is_storage(id: String) -> bool:
 	return id in ["storage", "food_storage"]

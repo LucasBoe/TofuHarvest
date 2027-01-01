@@ -1,11 +1,13 @@
 extends Node3D
 ## Renders the ropewalk at every step of a rope, at the game's pixel size, from
 ## the game's camera angle - to judge the strands against the ropemaker's hands.
-##   godot --path . res://tools/ropewalk_look.tscn -- --out=/path/file.png [--turn=25]
+##   godot --path . res://tools/ropewalk_look.tscn -- --out=/path/file.png [--turn=25] [--nets]
 
 const WALKS := preload("res://scripts/core/village/rope_walks.gd")
 ## Seconds into the rope (RopeWalks.STEPS).
 const MOMENTS := [0.0, 3.0, 6.4, 11.0, 18.5, 21.5, 24.0, 27.0, 27.9]
+## Into a net (--nets).
+const NET_MOMENTS := [0.0, 3.0, 11.0, 20.5, 23.0, 26.0, 30.0, 32.0, 34.5]
 const CELL := Vector2(7.0, 6.0)
 const SC := 9.8 / 6.0 * 1.1
 const SHEET := "res://sprites/characters/specialist_ropemaker_spritesheet.png"
@@ -15,6 +17,7 @@ func _ready() -> void:
 	get_tree().create_timer(20.0).timeout.connect(get_tree().quit) # (an error below: no hanging)
 	var out := "user://ropewalk.png"
 	var turn := 0.0
+	var item := "nets" if "--nets" in OS.get_cmdline_user_args() else "rope"
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--out="):
 			out = a.trim_prefix("--out=")
@@ -68,9 +71,9 @@ func _ready() -> void:
 		extra.mesh = BuildingGen.attached("ropewalk")
 		mi.add_child(extra)
 		var b := PlacedBuilding.new("ropewalk", 0, mi, mi.mesh.get_aabb(), PackedVector2Array())
-		var work: float = MOMENTS[i]
+		var work: float = (NET_MOMENTS if item == "nets" else MOMENTS)[i]
 		var lane := WALKS.lane(b)
-		var now := WALKS.at(work)
+		var now := WALKS.at(work, item)
 		var at: Vector3 = (lane[0] as Vector3).lerp(lane[1], now.at)
 		var s := Sprite3D.new()
 		s.texture = load(SHEET)
@@ -82,11 +85,11 @@ func _ready() -> void:
 		s.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		s.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 		s.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
-		s.flip_h = now.kind != "coil"
+		s.flip_h = now.kind not in ["coil", "roll"]
 		s.position = at
 		s.visible = work > 0.0
 		vp.add_child(s)
-		walks.show_walk(b, work, work > 0.0, at, 0.1, cam)
+		walks.show_walk(b, work, item, work > 0.0, at, 0.1, cam)
 	for i in 6:
 		await get_tree().process_frame
 	var img := vp.get_texture().get_image()

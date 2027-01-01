@@ -17,6 +17,19 @@ const STEPS := [
 	["spin", 5.5, 0.0, 1.0], ["lay", 5.0, 1.0, 0.0],
 	["coil", 3.5, 0.0, 1.0],
 ]
+## A net (the user, 2026-12-31): spun likewise, then knotted along the line back to
+## the hooks, hanging from it, and rolled up.
+const NET_STEPS := [
+	["spin", 5.5, 0.0, 1.0], ["back", 1.8, 1.0, 0.0],
+	["spin", 5.5, 0.0, 1.0], ["back", 1.8, 1.0, 0.0],
+	["spin", 5.5, 0.0, 1.0], ["knot", 11.0, 1.0, 0.0],
+	["roll", 4.0, 0.0, 1.0],
+]
+## Its meshes (m) and how many half ones hang below one another; its thread
+## (texels).
+const MESH := 0.32
+const HALVES := 3
+const THREAD := 0.95
 const STRANDS := 3
 ## Drawn like the climbers' ropes (ClimbRopes), in texels: a strand, the laid
 ## rope, the dark line round it; the pieces of light and dark along it (m).
@@ -39,20 +52,25 @@ const HAND := Vector2(0.48, 0.2)
 var _shown := {}
 
 
-static func total() -> float:
+static func steps(item: String) -> Array:
+	return NET_STEPS if item == "nets" else STEPS
+
+
+static func total(item := "rope") -> float:
 	var t := 0.0
-	for s: Array in STEPS:
+	for s: Array in steps(item):
 		t += float(s[1])
 	return t
 
 
 ## Where a batch is after `work` seconds: {step, kind, share (of the step),
 ## at (on the lane, 0..1), pace (of the lane a second), strands (done)}.
-static func at(work: float) -> Dictionary:
-	var t := clampf(work, 0.0, total() - 0.001)
+static func at(work: float, item := "rope") -> Dictionary:
+	var t := clampf(work, 0.0, total(item) - 0.001)
+	var all := steps(item)
 	var strands := 0
-	for i in STEPS.size():
-		var s: Array = STEPS[i]
+	for i in all.size():
+		var s: Array = all[i]
 		if t < float(s[1]):
 			var share := t / float(s[1])
 			return {"step": i, "kind": s[0], "share": share, "at": lerpf(s[2], s[3], share), "pace": 1.0 / float(s[1]), "strands": strands}
@@ -88,9 +106,9 @@ static func _mesh(b: PlacedBuilding) -> Mesh:
 	return mi.mesh if mi != null and mi.mesh != null and mi.mesh.has_meta("lane") else null
 
 
-## Shows ropewalk `b` with its batch `work` seconds in (0: an empty lane);
+## Shows ropewalk `b` with its batch of `item` `work` seconds in (0: an empty lane);
 ## `turning`: someone is at it now, `hands`: where they stand (world).
-func show_walk(b: PlacedBuilding, work: float, turning: bool, hands: Vector3, delta: float, cam: Camera3D) -> void:
+func show_walk(b: PlacedBuilding, work: float, item: String, turning: bool, hands: Vector3, delta: float, cam: Camera3D) -> void:
 	var mesh := _mesh(b)
 	if mesh == null or cam == null:
 		clear(b)
@@ -105,7 +123,7 @@ func show_walk(b: PlacedBuilding, work: float, turning: bool, hands: Vector3, de
 		b.node.add_child(e.wheel)
 		e.wheel.position = mesh.get_meta("wheel")
 		_shown[b] = e
-	var now := at(work)
+	var now := at(work, item)
 	if turning:
 		e.phase = float(e.phase) + delta
 		if now.kind in ["spin", "lay"]:
@@ -131,7 +149,7 @@ func show_walk(b: PlacedBuilding, work: float, turning: bool, hands: Vector3, de
 	to_hook = to_hook.normalized()
 	var hold := lerpf(0.0, 1.0, float(now.at))
 	var on_line := (xf * hook).lerp(xf * peg, clampf(hold, 0.06, 1.0))
-	var held := hands + Vector3.UP * HAND.x + to_hook * (HAND.y if now.kind in ["spin", "lay"] else -HAND.y) if turning else on_line
+	var held := hands + Vector3.UP * HAND.x + to_hook * (HAND.y if now.kind in ["spin", "lay", "knot"] else -HAND.y) if turning else on_line
 	if turning and now.kind == "lay": # (it runs through their hands: behind them, not over them)
 		held -= to_hook * HAND.y + cam.global_basis.z * 0.3
 	for k in STRANDS:
@@ -146,7 +164,13 @@ func show_walk(b: PlacedBuilding, work: float, turning: bool, hands: Vector3, de
 					_line(st, a, held, STRAND, REED, REED_DARK, run, cam)
 			"lay":
 				_line(st, a, held, STRAND, REED, REED_DARK, run, cam)
-	if now.kind == "lay":
+	if now.kind == "knot" or now.kind == "roll":
+		var mid_a := xf * hook
+		var mid_z := xf * peg
+		if now.kind == "knot":
+			_line(st, mid_a, mid_z, STRAND, REED, REED_DARK, 0.0, cam)
+		_net(st, held if turning else on_line, mid_z, cam)
+	elif now.kind == "lay":
 		_line(st, held, xf * peg, ROPE, ClimbRopes.HEMP, ClimbRopes.HEMP_DARK, run, cam)
 	elif now.kind == "coil":
 		_line(st, held, xf * peg, ROPE, ClimbRopes.HEMP, ClimbRopes.HEMP_DARK, 0.0, cam)
@@ -189,6 +213,31 @@ func _line(st: SurfaceTool, a: Vector3, z: Vector3, thick: float, light: Color, 
 			for v: Vector3 in [p - side, q + side, p + side, p - side, q - side, q + side]:
 				st.set_normal(Vector3.UP)
 				st.add_vertex(v)
+
+
+## The net made so far, hanging from `a` to `z` (its meshes counted from `z`, so
+## that they stay where they were knotted).
+func _net(st: SurfaceTool, a: Vector3, z: Vector3, cam: Camera3D) -> void:
+	a.y = z.y
+	var long := a.distance_to(z)
+	if long < MESH * 0.5:
+		return
+	var on := (a - z) / long
+	var eye := cam.global_basis.z
+	var n := int(long / (MESH * 0.5))
+	for coat in 2:
+		var half := (THREAD + (EDGE * 0.6 if coat == 0 else 0.0)) * CameraController.SPRITE_PIXEL * 0.5
+		var off := eye * (0.05 + 0.03 * coat)
+		st.set_color(ClimbRopes.EDGE if coat == 0 else ClimbRopes.HEMP)
+		for row in HALVES:
+			for i in n:
+				var up := (i + row) % 2 == 0
+				var p := z + on * (i * MESH * 0.5) + Vector3.DOWN * MESH * 0.5 * (row + (0 if up else 1)) + off
+				var q := z + on * ((i + 1) * MESH * 0.5) + Vector3.DOWN * MESH * 0.5 * (row + (1 if up else 0)) + off
+				var side := (q - p).cross(eye).normalized() * half
+				for v: Vector3 in [p - side, q + side, p + side, p - side, q - side, q + side]:
+					st.set_normal(Vector3.UP)
+					st.add_vertex(v)
 
 
 ## The wheel that turns the hooks: a rim, spokes and a handle (its axle along

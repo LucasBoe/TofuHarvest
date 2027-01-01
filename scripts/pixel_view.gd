@@ -359,6 +359,7 @@ func _sync_sprite_outlines() -> void:
 		if not copy.visible:
 			continue
 		copy.texture = _white(src.texture)
+		copy.material_override = Villagers.flat_material(copy.texture) # (layered as its figure)
 		copy.hframes = src.hframes
 		copy.vframes = src.vframes
 		copy.frame = src.frame

@@ -49,6 +49,8 @@ var buildings: Array[PlacedBuilding] = []
 ## Holes cut into the terrain (dig pits): x, z, radius in world units, and 0
 ## for a round one or the phase of an uneven one (BuildingGen.pit_uneven).
 var holes := PackedVector4Array()
+## Site `b`'s pit (null: that of a building that stands) was opened or closed.
+signal holes_changed(b: PlacedBuilding, open: bool)
 ## Footprints of the placed deco items (grass and paths keep clear of them).
 var deco_footprints: Array[PackedVector2Array] = []
 ## The boulders walkers go round too (Vegetation's; building clears them).
@@ -349,8 +351,8 @@ const CAMP_FROM_HOME := 3.4
 const ALONE_TOWNS := 2
 const ALONE_CAMPS := 1
 ## The crafts they teach (Buildings.CRAFTS); no boatwright on a map without
-## water.
-const CRAFTS_TAUGHT: Array[String] = ["smith", "mason", "boatwright", "charburner"]
+## water. (The ropemaker: the user, 2026-12-31 - trebuchets need rope, small boats nets.)
+const CRAFTS_TAUGHT: Array[String] = ["smith", "mason", "boatwright", "charburner", "ropemaker"]
 ## None nearer to a home than this, nor to another (cells; less only where
 ## the map has no room for that).
 const CRAFT_FROM_HOME := 4.0
@@ -3576,8 +3578,8 @@ const MILL_FLOOR := Vector2(0.3, 1.0)
 
 
 ## [position, yaw, footprint with margin] on the river nearest `at` (INF:
-## anywhere in the cell), [] if it fits nowhere. Best with the wheel toward the
-## camera.
+## anywhere in the cell), [] if it fits nowhere. Best with the wheel behind it as
+## the camera sees it: in front it would hide the saw.
 func _mill_spot(c: Cell, sc: float, placed: Array, at := Vector3.INF) -> Array:
 	var found := []
 	var peg := Vector2(at.x, at.y)
@@ -3596,7 +3598,7 @@ func _mill_spot(c: Cell, sc: float, placed: Array, at := Vector3.INF) -> Array:
 				var p := q + n * (e + half - MILL_OVER)
 				if e < 0.6 or e >= 5.0 or gen.cell_at(p) != c.id:
 					continue
-				var s := -n.dot(Vector2(0.5, 0.866)) * 0.8
+				var s := n.dot(Vector2(0.5, 0.866)) * 0.8
 				if at != Vector3.INF:
 					if p.distance_to(peg) > MILL_NEAR:
 						continue
@@ -3637,6 +3639,8 @@ func _fits_mill(c: Cell, p: Vector2, sc: float, out: Vector2, placed: Array) -> 
 	var rear := _rect(p + out * size.y * 0.27, Vector2(size.x, size.y * 0.42), yaw, 0.0)
 	if not _dry(rear) or not _free_poly(_shape(SAWMILL, p, sc, yaw, 0.35), placed):
 		return false
+	if _on_bridge(_shape(SAWMILL, p, sc, yaw, 0.6)):
+		return false
 	var level := river_level(p + out * SAWMILL_GEN.WHEEL_Z * sc)
 	for v in rear:
 		var id := gen.cell_at(v)
@@ -3646,6 +3650,15 @@ func _fits_mill(c: Cell, p: Vector2, sc: float, out: Vector2, placed: Array) -> 
 		if not Geometry2D.intersect_polygons(rear, h).is_empty():
 			return false
 	return true
+
+
+## Whether a footbridge runs through `poly` or ends in it (its boards lie over
+## the bank a good way).
+func _on_bridge(poly: PackedVector2Array) -> bool:
+	for d in gen.bridge_decks:
+		if not Geometry2D.intersect_polyline_with_polygon(PackedVector2Array(d.pts), poly).is_empty():
+			return true
+	return false
 
 
 func _mill_height(p: Vector2, yaw: float, sc: float) -> float:
@@ -3920,6 +3933,12 @@ const MAX_HOLES := 24
 ## A pit (`id`, PITS) is a real hole: its walls follow the ground around the rim, and
 ## the terrain is cut away above it (`holes`, passed to the terrain shader).
 func _fit_pit(node: MeshInstance3D, id: String) -> void:
+	node.mesh = BuildingGen.pit_mesh(pit_rim(node, id), id)
+	open_pit(node, id, true)
+
+
+## The ground round pit `id` at `node` (BuildingGen.pit_mesh).
+func pit_rim(node: MeshInstance3D, id: String) -> PackedFloat32Array:
 	var t := node.transform
 	var sc := t.basis.get_scale().x
 	var st: Resource = BuildingGen.style(id)
@@ -3927,7 +3946,7 @@ func _fit_pit(node: MeshInstance3D, id: String) -> void:
 	var r: float = st.radius
 	var rim := PackedFloat32Array()
 	# (The quarry's: no two alike.)
-	var phase := 0.0 if id == "digpit" else 0.1 + fposmod(t.origin.x * 1.7 + t.origin.z * 2.9, 6.0)
+	var phase := _pit_phase(id, t.origin)
 	var outline := PackedFloat32Array()
 	for i in n:
 		var a := TAU * i / n
@@ -3939,9 +3958,26 @@ func _fit_pit(node: MeshInstance3D, id: String) -> void:
 			w = t * (Vector3(cos(a), 0, sin(a)) * r * f)
 		rim.append((gen.surface_at(Vector2(w.x, w.z)) - t.origin.y) / sc)
 	rim.append_array(outline)
-	node.mesh = BuildingGen.pit_mesh(rim, id)
-	# (Inside the walls all the way between their corners.)
-	holes.append(Vector4(t.origin.x, t.origin.z, r * sc * cos(PI / n) - (0.02 if id == "digpit" else 0.09), phase))
+	return rim
+
+
+static func _pit_phase(id: String, at: Vector3) -> float:
+	return 0.0 if id == "digpit" else 0.1 + fposmod(at.x * 1.7 + at.z * 2.9, 6.0)
+
+
+## The ground over pit `id` at `node` cut away, or (not `open`) closed again.
+## `site`: that of an unfinished one, `wide` of its width open yet (QuarryDig).
+func open_pit(node: Node3D, id: String, open: bool, site: PlacedBuilding = null, wide := 1.0) -> void:
+	var at := node.position
+	for i in range(holes.size() - 1, -1, -1):
+		if Vector2(holes[i].x, holes[i].y).distance_to(Vector2(at.x, at.z)) < 0.05:
+			holes.remove_at(i)
+	if open:
+		var st: Resource = BuildingGen.style(id)
+		# (Inside the walls all the way between their corners.)
+		holes.append(Vector4(at.x, at.z, float(st.radius) * wide * node.transform.basis.get_scale().x * cos(PI / int(st.sides))
+			- (0.02 if id == "digpit" else 0.09), _pit_phase(id, at)))
+	holes_changed.emit(site, open)
 
 
 ## Holes for the terrain shader's fixed array (unused ones zero).
@@ -3958,6 +3994,9 @@ func terrain_holes() -> PackedVector4Array:
 func _add_attached(path: String, node: MeshInstance3D, afloat := false) -> void:
 	if not path.begins_with("gen://"):
 		return
+	if path == "gen://quarry":
+		QuarryCrane.raise(node, gen)
+		QuarryDig.raise(node, self)
 	var am: ArrayMesh = node.mesh.get_meta("parts", null) if node.mesh.has_meta("parts") else BuildingGen.attached(path.trim_prefix("gen://"))
 	if am == null:
 		return
@@ -4044,17 +4083,100 @@ func lay_yard(b: PlacedBuilding, key: String, by: Vector2, ok: Callable, loose :
 			even = even and absf(gen.walk_at(q) - h) < (0.45 if loose else 0.3) and ok.call(q)
 		if not even or not ok.call(p):
 			continue
-		_place_item(key, mesh, p, yaw, sc)
-		var mi := get_child(get_child_count() - 1) as MeshInstance3D
+		var mi := _put_by(node, key, p, yaw, rect)
 		mi.mesh.set_meta("yard", mesh.get_meta("yard"))
-		mi.set_meta("deco_rect", rect)
-		_solid.append(rect)
-		deco_footprints.append(rect)
-		var own: Array = node.get_meta("deco", [])
-		own.append([mi, rect])
-		node.set_meta("deco", own)
 		return mi
 	return null
+
+
+## Item `key` set down at `p` taking up `rect`, `node`'s building's: it goes with it.
+func _put_by(node: Node3D, key: String, p: Vector2, yaw: float, rect: PackedVector2Array) -> MeshInstance3D:
+	_place_item(key, BuildingGen.item(key), p, yaw, gen.settings.cell_size / 6.0 * SCALE)
+	var mi := get_child(get_child_count() - 1) as MeshInstance3D
+	mi.set_meta("deco_rect", rect)
+	_solid.append(rect)
+	deco_footprints.append(rect)
+	var own: Array = node.get_meta("deco", [])
+	own.append([mi, rect])
+	node.set_meta("deco", own)
+	return mi
+
+
+const SAW := preload("res://scripts/core/village/woodcamp_gen.gd")
+## How high the ground may differ under a saw place, and how far from the
+## camp's middle it may lie (m).
+const SAW_EVEN: Array[float] = [0.35, 0.35, 0.6, 0.9]
+const SAW_FAR: Array[float] = [3.4, 4.0, 4.8, 5.8]
+
+
+## The saw's place of woodcamp `b` (WoodcampGen): beside it or before it, in
+## sight, or else behind it. `trees` stand near: clear of them, and of any
+## before it as the camera looks, if it can be; else they make way - what it
+## returns is the ground to clear. So do the odds and ends lying round the
+## camp. There is always a place: in the end the nearest one.
+func lay_saw(b: PlacedBuilding, trees: Array, ok: Callable) -> PackedVector2Array:
+	var node := b.node as MeshInstance3D
+	var sc := gen.settings.cell_size / 6.0 * SCALE
+	var yaw := node.rotation.y
+	var c := Vector2(node.position.x, node.position.z)
+	var cam := get_viewport().get_camera_3d()
+	var front := Vector2(cam.global_basis.z.x, cam.global_basis.z.z).normalized() if cam else Vector2.from_angle(PI * 0.5 - yaw)
+	var shape := func(p: Vector2, r: Rect2, grow: float) -> PackedVector2Array:
+		return _rect(p + (r.get_center() * sc).rotated(-yaw), r.size * sc, yaw, grow)
+	var own: Array = node.get_meta("deco", [])
+	var odds := own.filter(func(it: Array) -> bool:
+		return is_instance_valid(it[0]) and not String((it[0] as Node).get_meta("item", "yard_")).begins_with("yard_"))
+	var solid: Array[PackedVector2Array] = _solid.duplicate()
+	for it: Array in odds:
+		solid.erase(it[1])
+	# (Its roof hides what is behind it.)
+	var hidden := b.footprint.duplicate()
+	for q in b.footprint:
+		hidden.append(q - front * 2.0)
+	hidden = Geometry2D.convex_hull(hidden)
+	var best := c + Vector2(-SAW_FAR[0], 0.0).rotated(-yaw)
+	var found := false
+	for strict in 4: # (0: nothing before it, 1: clear of trees, 2: whatever grows there, 3: out of sight too)
+		for n in 64:
+			# (From the left and the right side on round to the front, last behind.)
+			var k := (n % 16) >> 1
+			var turn := (k if k <= 4 else 4 - k) * TAU / 16.0
+			var a := PI - turn if n % 2 == 0 else turn
+			var p := c + (Vector2(cos(a), sin(a)) * SAW_FAR[n >> 4]).rotated(-yaw)
+			var room: PackedVector2Array = shape.call(p, SAW.ROOM, 0.0)
+			if not _dry(room) or not _free_poly(room, solid):
+				continue
+			if strict < 3 and not Geometry2D.intersect_polygons(shape.call(p, SAW.TRESTLE_GROUND, 0.0), hidden).is_empty():
+				continue
+			var h := gen.walk_at(p)
+			if not Array(room).all(func(q: Vector2) -> bool: return absf(gen.walk_at(q) - h) < SAW_EVEN[strict] and ok.call(q)):
+				continue
+			if strict < 2:
+				var wide: PackedVector2Array = shape.call(p, SAW.ROOM, 1.5 if strict == 0 else 0.35) # (1.5: out of their branches)
+				if strict == 0: # (and a strip before it)
+					var all := wide.duplicate()
+					for q in wide:
+						all.append(q + front * 3.5)
+					wide = Geometry2D.convex_hull(all)
+				if trees.any(func(t: Vector2) -> bool: return Geometry2D.is_point_in_polygon(t, wide)):
+					continue
+			best = p
+			found = true
+			break
+		if found:
+			break
+	var taken: PackedVector2Array = shape.call(best, SAW.ROOM, 0.0)
+	for it: Array in odds:
+		if Geometry2D.intersect_polygons(taken, it[1]).is_empty():
+			continue
+		(it[0] as Node).queue_free()
+		_solid.erase(it[1])
+		deco_footprints.erase(it[1])
+		own.erase(it)
+	node.set_meta("deco", own)
+	_put_by(node, "saw_trestle", best, yaw, shape.call(best, SAW.TRESTLE_GROUND, 0.0))
+	_put_by(node, "saw_rack", best, yaw, shape.call(best, SAW.RACK_GROUND, 0.0))
+	return shape.call(best, SAW.ROOM, 0.35)
 
 
 ## A deco item (BuildingGen.item `key`) set down by a story at `p`, turned
@@ -4343,6 +4465,9 @@ func _site_frame(cell_id: int, b: String) -> Array:
 	var path: String = _variants_by_size(b, _platform_hut(c, b))[0]
 	var bsc := gen.settings.cell_size / 6.0 * SCALE * _style_scale(b)
 	var placed := _placed_shapes()
+	for o in outposts: # (a neutral town's clamp stands outside its wall)
+		for q: PlacedBuilding in o.buildings:
+			placed.append(q.footprint)
 	placed.append_array(gen.cliff_footprints.get(cell_id, []))
 	placed.append_array(_way_feet(c))
 	return [type, path, bsc, placed, area]
@@ -4420,6 +4545,8 @@ func add_site(cell_id: int, b: String, at := Vector3.INF) -> PlacedBuilding:
 			cells[cell_id] = true # no trees in the cell (like the starting village)
 	var wb := PlacedBuilding.new(b, cell_id, node, node.mesh.get_aabb(), shape)
 	wb.node.set_meta("site_path", path)
+	if b == "quarry":
+		QuarryDig.raise(node, self, wb)
 	return wb
 
 
@@ -5464,10 +5591,7 @@ func remove_building(wb: PlacedBuilding) -> void:
 			_solid.erase(d[1])
 			deco_footprints.erase(d[1])
 		if PITS.has(wb.def_id):
-			var at := wb.node.position
-			for i in range(holes.size() - 1, -1, -1):
-				if Vector2(holes[i].x, holes[i].y).distance_to(Vector2(at.x, at.z)) < 0.05:
-					holes.remove_at(i)
+			open_pit(wb.node, wb.def_id, false)
 	var c := gen.cells[wb.cell_id]
 	c.buildings.erase(wb.def_id)
 	if c.buildings.is_empty() and not buildings.any(func(o: PlacedBuilding) -> bool: return o.cell_id == wb.cell_id):
@@ -5479,6 +5603,8 @@ func remove_building(wb: PlacedBuilding) -> void:
 
 ## Removes an unfinished site (its plan was cancelled).
 func remove_site(wb: PlacedBuilding) -> void:
+	if PITS.has(wb.def_id) and is_instance_valid(wb.node):
+		open_pit(wb.node, wb.def_id, false, wb)
 	_site_shapes.erase(wb.footprint)
 	var c := gen.cells[wb.cell_id]
 	c.buildings.erase(wb.def_id)

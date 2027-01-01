@@ -176,6 +176,7 @@ const OUT := {
 	"turf": ["tools", "the forge goes cold"],
 	"coal": ["battle_axes", "no new battle-axes"],
 	"rope": ["big_boat", "no new big boats"],
+	"nets": ["big_boat", "no new small boats"],
 	"bows": ["bows", "no new archers"],
 	"shields": ["shields", "no new shield-bearers"],
 	"battle_axes": ["battle_axes", "no new axemen"],

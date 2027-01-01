@@ -3,7 +3,6 @@ class_name QuarryStyle
 extends BuildingStyle
 ## Quarry: the mason's (Buildings.CRAFTS) - a broad round pit cut down into the
 ## pale rock in rings (the terrain is cut away there, as for the digpit), its
-## rim white with stone dust, shear legs with a block on the rope, squared
 ## blocks stacked beside it and a little reed-roofed shelter. The stone comes
 ## out of here. Only where bare rock shows (stone_ground.gd).
 
@@ -19,8 +18,6 @@ extends BuildingStyle
 @export_group("Blocks")
 ## Cut blocks stacked in the yard (a pyramid, the bottom row three long).
 @export_range(0, 6) var stacked_blocks := 6
-## Shear legs over the pit's edge, a block hanging on their rope.
-@export var shear_legs := true
 @export_group("Shelter")
-@export_range(0.25, 0.6, 0.01) var shelter_width := 0.36
-@export_range(0.25, 0.6, 0.01) var shelter_height := 0.36
+@export_range(0.25, 0.6, 0.01) var shelter_width := 0.42
+@export_range(0.25, 0.6, 0.01) var shelter_height := 0.38

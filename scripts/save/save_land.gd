@@ -230,6 +230,8 @@ func _put(r: Dictionary) -> PlacedBuilding:
 	var b := PlacedBuilding.new(r.def, r.cell, node, node.mesh.get_aabb(), r.ground)
 	if r.kind == "site":
 		v._site_shapes.append(r.ground)
+		if r.def == "quarry":
+			QuarryDig.raise(node, v, b)
 		return b
 	if Village.PITS.has(r.def):
 		v._fit_pit(node, r.def)

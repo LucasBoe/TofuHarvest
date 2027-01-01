@@ -17,6 +17,8 @@ const G := preload("res://scripts/core/village/building_gen.gd")
 
 ## One keeps this far (m) off a ring's middle walking by.
 const CLEAR := 0.78
+## ... and this far off the foot of the hut's wall.
+const HUT_CLEAR := 0.16
 ## Smoke: up to its full thickness and away again in so many seconds; what is
 ## left of it late in the burn; the last of it is out before the burn is over.
 const RISE := 7.0
@@ -55,8 +57,9 @@ var due := 0.0
 ## Stacks lit since work began today.
 var lit := 0
 var made := 0
-## Where the billets lie (world).
+## Where the billets lie (world), where the hut stands.
 var pile := Vector3.ZERO
+var hut := Vector3.ZERO
 var size := 1.0 ## (m per model unit)
 var _pile_node: MeshInstance3D
 var _t := 0.0
@@ -83,6 +86,7 @@ func setup(b: PlacedBuilding, gen: LandGenerator) -> void:
 			r.embers.append(_ember(r.at, i, xf.basis.get_euler().y))
 		rings.append(r)
 	pile = ground.call(Gen.PILE)
+	hut = ground.call(Vector3(Gen.HUT.x, 0, Gen.HUT.y))
 	_pile_node = _model(xf.basis, pile)
 
 
@@ -265,7 +269,7 @@ func close() -> void:
 # Where to work, how to get there
 # ---------------------------------------------------------------------------
 
-## The way from `a` to `b` round the rings and the pile: the points between
+## The way from `a` to `b` round the rings, the pile and the hut: the points between
 ## them (none: straight on).
 func way_round(a: Vector2, b: Vector2, skip := -1, deep := 0) -> PackedVector2Array:
 	var out := PackedVector2Array()
@@ -273,9 +277,9 @@ func way_round(a: Vector2, b: Vector2, skip := -1, deep := 0) -> PackedVector2Ar
 		return out
 	var best := -1
 	var near := INF
-	for i in rings.size() + 1:
+	for i in rings.size() + 2:
 		var c := _middle(i)
-		var keep := CLEAR if i < rings.size() else 0.42
+		var keep := _keep(i)
 		if i == skip or a.distance_to(c) < keep or b.distance_to(c) < keep:
 			continue
 		var q := Geometry2D.get_closest_point_to_segment(c, a, b)
@@ -287,7 +291,10 @@ func way_round(a: Vector2, b: Vector2, skip := -1, deep := 0) -> PackedVector2Ar
 	var c := _middle(best)
 	var q := Geometry2D.get_closest_point_to_segment(c, a, b)
 	var side := (q - c).normalized() if q.distance_to(c) > 0.02 else (b - a).orthogonal().normalized()
-	var by := c + side * ((CLEAR if best < rings.size() else 0.42) + 0.12)
+	var by := c + side * (_keep(best) + 0.12)
+	var hut_i := rings.size() + 1
+	if best != hut_i and by.distance_to(_middle(hut_i)) < _keep(hut_i): # (the other way round: no room between it and the hut)
+		by = c - side * (_keep(best) + 0.12)
 	out.append_array(way_round(a, by, best, deep + 1))
 	out.append(by)
 	out.append_array(way_round(by, b, best, deep + 1))
@@ -295,17 +302,21 @@ func way_round(a: Vector2, b: Vector2, skip := -1, deep := 0) -> PackedVector2Ar
 
 
 func _middle(i: int) -> Vector2:
-	var p := rings[i].at if i < rings.size() else pile
+	var p := rings[i].at if i < rings.size() else pile if i == rings.size() else hut
 	return Vector2(p.x, p.z)
+
+
+func _keep(i: int) -> float:
+	return CLEAR if i < rings.size() else 0.42 if i == rings.size() else Gen.HUT_R * 1.1 * size + HUT_CLEAR
 
 
 ## How bad it is to stand at `p` working at ring `at` (null: the pile).
 func crowded(p: Vector2, at: Ring) -> float:
 	var bad := 0.0
-	for i in rings.size() + 1:
+	for i in rings.size() + 2:
 		if (i < rings.size() and rings[i] == at) or (i == rings.size() and at == null):
 			continue
-		bad += maxf((0.86 if i < rings.size() else 0.45) - _middle(i).distance_to(p), 0.0) * 4.0
+		bad += maxf((_keep(i) + (0.08 if i < rings.size() else 0.03)) - _middle(i).distance_to(p), 0.0) * 4.0
 	return bad
 
 

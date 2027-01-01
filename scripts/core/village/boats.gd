@@ -31,16 +31,16 @@ const BOAT_GEN := "res://scripts/core/village/boat_gen.gd"
 ## boat turn speed"), and a line for its panel.
 ## Costs rise with the size, mostly reed (the user, 2026-12-16). The big boat
 ## takes rope (the user, 2026-12-30: "reed -> rope -> ships"): as much reed in
-## all as before, two for each rope; the small one none, so that fishing never
-## waits for a ropemaker. (Where there is no rope at all: Villagers.boat_cost.)
+## all as before, two for each rope; the small one a net (the
+## user, 2026-12-31: "Nets on boats"). (Where there are none: Villagers.boat_cost.)
 ## Two kinds (the user, 2026-12-17): small boats - a shared pool the
 ## fishers and reedcutters take out (BoatGen's fishing boat, always alike) -
 ## and big boats for transport and fighting: a captain, goods, spearmen
 ## (BoatGen's cargo boat). "model": the BoatGen hull each is built as.
 const SPECS := {
-	&"small": {"name": "Small boat", "model": &"fisher", "cost": {"wood": 2, "reed": 5}, "craft": 14.0, "length": 7.9,
+	&"small": {"name": "Small boat", "model": &"fisher", "cost": {"wood": 2, "reed": 5, "nets": 1}, "craft": 14.0, "length": 7.9,
 		"speed": 2.2, "turn": 0.6,
-		"tip": "Fishers row it out onto the open lake, reedcutters to the reed beds: far more each trip than from the bank. Moors at a fishers hut's pier, or pulled up on the bank by a reed camp."},
+		"tip": "With a net aboard fishers row it out onto the open lake, reedcutters to the reed beds: far more each trip than from the bank. Moors at a fishers hut's pier, or pulled up on the bank by a reed camp."},
 	&"big": {"name": "Big boat", "model": &"cargo", "cost": {"wood": 4, "reed": 3, "rope": 3}, "craft": 26.0, "length": 9.9,
 		"speed": 2.0, "turn": 0.4,
 		"tip": "A captain steers it where you send it: stock across the water, and spearmen to where they must fight. Moors at the boatyard."},
@@ -1068,6 +1068,7 @@ func refresh_deck(b: Boat) -> void:
 		sp.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 		sp.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
 		sp.double_sided = true
+		Villagers.flat(sp)
 		add_child(sp)
 		b.deck.append(sp)
 
@@ -1481,8 +1482,8 @@ func water_y(p: Vector2) -> float:
 # ---------------------------------------------------------------------------
 
 ## Open water out from `from` to fish at: well off the shore, `near`..`far`
-## away, reachable. INF if there is none.
-func open_water_spot(from: Vector2, near := 8.0, far := 26.0) -> Vector2:
+## away, reachable, with `room` m of water all round. INF if there is none.
+func open_water_spot(from: Vector2, near := 8.0, far := 26.0, room := 2.5) -> Vector2:
 	_ensure_nav()
 	# (From deep in a slip or a narrow inlet: out from the nearest open water.)
 	if _nearest_open(_cell(from), 6).x == -99999:
@@ -1492,7 +1493,7 @@ func open_water_spot(from: Vector2, near := 8.0, far := 26.0) -> Vector2:
 	for tries in 40:
 		var a := _rng.randf() * TAU
 		var p := from + Vector2.from_angle(a) * _rng.randf_range(near, far)
-		if _deep(p, 2.5) and not water_path(from, p).is_empty():
+		if _deep(p, room) and not water_path(from, p).is_empty():
 			return p
 	return Vector2.INF
 

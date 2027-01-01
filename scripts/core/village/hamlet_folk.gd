@@ -1074,7 +1074,7 @@ func _loaded_sheet(f: Folk, what: String) -> Texture2D:
 	var key := "%d:%s" % [f.plain.get_rid().get_id(), what]
 	if _loaded.has(key):
 		return _loaded[key]
-	var path := "res://sprites/icons/icon_%s.png" % what
+	var path := "res://sprites/icons/icon_%s.png" % Villagers.CARRY_ICON.get(what, what) if what == "planks" else "res://sprites/icons/icon_%s.png" % what
 	if not ResourceLoader.exists(path):
 		return f.plain
 	var img := f.plain.get_image()

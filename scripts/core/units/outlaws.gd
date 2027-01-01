@@ -1588,7 +1588,7 @@ func _update_torch(o: Outlaw, cam: Camera3D) -> void:
 	var y := float(int(sh[4]) - int(sh[6]) - tip.y) - 0.5
 	var b := cam.global_basis
 	var p := o.sprite.position + b.x * x * px + b.y * y * px + b.z * 0.08
-	o.flame.position = p
+	o.flame.position = p + (CameraController.upright(cam) - b.y) * y * px
 	o.light.position = p + Vector3(0, 0.2, 0)
 	o.light.light_energy = lerpf(0.6, 1.6, clampf((night - Villagers.TORCH_ON) / 0.5, 0.0, 1.0))
 
@@ -1600,7 +1600,7 @@ func _update_bar(o: Outlaw, cam: Camera3D) -> void:
 		return
 	o.bar.texture = Villagers.health_bar_texture(o.health, o.max_health, true)
 	var lift := 6.0 if o.state == St.SLEEP else o.bar_lift
-	o.bar.position = o.sprite.position + cam.global_basis.y * lift * CameraController.SPRITE_PIXEL
+	o.bar.position = o.sprite.position + CameraController.upright(cam) * lift * CameraController.SPRITE_PIXEL
 
 
 ## The sheet in `tunic` and `hair` (cached): Folk's (Villagers.folk_sheet)
@@ -1680,7 +1680,7 @@ func _update_marker(cam: Camera3D) -> void:
 	if on:
 		var bob := roundf(sin(Time.get_ticks_msec() * 0.006))
 		var lift := (8.0 if _sel.state in [St.SLEEP, St.DOWN] else _sel.bar_lift + Villagers.BAR_H + 1.0) + bob
-		_marker.position = _sel.sprite.position + cam.global_basis.y * lift * CameraController.SPRITE_PIXEL
+		_marker.position = _sel.sprite.position + CameraController.upright(cam) * lift * CameraController.SPRITE_PIXEL
 
 
 ## Name, title and what he is doing, for the HUD (NpcDetails).

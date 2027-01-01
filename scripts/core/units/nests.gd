@@ -258,7 +258,7 @@ func _process(delta: float) -> void:
 			# Eyes just in front of the body (toward the camera), so the depth
 			# test keeps them on top; the bar over its top on screen.
 			n.eyes.position = cam.global_basis.z * 0.05
-			n.bar.position = cam.global_basis.y * (HEIGHT_PX + BAR_LIFT_PX) * px
+			n.bar.position = CameraController.upright(cam) * (HEIGHT_PX + BAR_LIFT_PX) * px
 		if n.health < HEALTH and not angry(n):
 			n.health = minf(HEALTH, n.health + HEALTH / MEND_TIME * delta)
 		n.bar.visible = n.health < HEALTH
@@ -424,6 +424,8 @@ func _sprite(tex: Texture2D, shaded: bool) -> Sprite3D:
 	s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if shaded:
 		Villagers.lit(s)
+	else:
+		Villagers.flat(s)
 	return s
 
 

@@ -17,7 +17,7 @@ const WALLS := ["_cells", "_stone", "_leaving", "_to_set", "_closed", "_comp", "
 const FOLK := ["archery", "town_houses", "sawing", "work_end", "late_start", "start_people", "start_crafts",
 	"wait_by_bed", "sleep_spots", "crowded", "kept_in", "time_of_day", "night", "_staffed", "stopped", "broken",
 	"_craft_sites", "_apprentice_wanted", "_claims", "_workers", "boat_orders", "train_orders", "forges",
-	"ropewalks", "digs", "forages", "_herbs_due", "_heal_look", "pit_loads", "benches", "_free_beds", "_guards",
+	"ropewalks", "digs", "forages", "_herbs_due", "_heal_look", "pit_loads", "_fished", "benches", "_free_beds", "_guards",
 	"_open_jobs", "_arrival", "arrivals", "beds_kept", "never_learn", "kept_names", "spared", "_farm_check",
 	"_farm_harvests", "_field_cells", "_field_crops", "_farm_frac", "_drying", "_bundles", "_shunned", "_hire_t",
 	"_next_uid", "_by_uid", "_together", "_meet_t", "_last_tod", "_food_due", "_wood_due", "torches_lit",

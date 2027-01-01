@@ -98,6 +98,11 @@ var taken: Array[String] = []
 var _incoming := {}
 ## Icon stacks, reused on every refresh (extra ones hidden).
 var _sprites: Array[Sprite3D] = []
+## Poles sawn boards lean on (SawPlace), by where planks are set down for
+## them: the planks loose there show as its boards.
+var racks := {}
+## Planks set down this near a rack go on it.
+const RACK_NEAR := 1.3
 ## The loose piles' stacks as last drawn: [sprite index, Pile, resource]
 ## (pile_stack_at: the lord picks them up).
 var _pile_stacks: Array = []
@@ -351,7 +356,7 @@ func deposit(res: String, n: int, at: Vector2, into: PlacedBuilding = null, buil
 			n -= k
 			kinds = kinds.slice(k)
 	if n > 0:
-		_put_in(_pile_at(at), res, n, kinds)
+		_put_in(_pile_at(at, res), res, n, kinds)
 	_dirty = true
 
 
@@ -476,6 +481,7 @@ func item_sprite(res: String, kind := "") -> Sprite3D:
 	s.texture = _stack_texture(res, 1, [kind] if kind != "" else [])
 	s.offset = Vector2(-s.texture.get_width() * 0.5, 0)
 	s.set_meta("res", res)
+	Villagers.flat(s)
 	add_child(s)
 	return s
 
@@ -493,12 +499,24 @@ func pile_stack_at(screen: Vector2, cam: Camera3D, slack := 4.0) -> Array:
 		sprites.append(_sprites[int(e[0])])
 	var i := UnitPicking.nearest(screen, sprites, cam, slack)
 	if i < 0:
-		return []
+		return _rack_at(screen, cam)
 	var pile: Pile = _pile_stacks[i][1]
 	var res: String = _pile_stacks[i][2]
 	if not _piles.has(pile) or pile.available(res) <= 0:
 		return []
 	return [pile, res, (sprites[i] as Sprite3D).global_position, _pile_stacks[i][3]]
+
+
+## pile_stack_at for the boards on a rack: those have no icons.
+func _rack_at(screen: Vector2, cam: Camera3D) -> Array:
+	for pile in _piles:
+		var rack := _rack_of(pile)
+		if rack == null or pile.available("planks") <= 0:
+			continue
+		var box := rack.screen_box(cam)
+		if box.has_point(screen):
+			return [pile, "planks", Vector3(pile.pos.x, gen.surface_at(pile.pos) + 0.8, pile.pos.y), ""]
+	return []
 
 
 ## Whether `pile` still lies (a loose pile, not picked up or hauled away).
@@ -562,6 +580,15 @@ func lying(res: String, at: Vector2, reach: float) -> int:
 	return n
 
 
+## Planks on the rack at `spot`.
+func on_rack(spot: Vector2) -> int:
+	var n := 0
+	for pile in _piles:
+		if _same(pile.pos, spot):
+			n += int(pile.items.get("planks", 0))
+	return n
+
+
 ## The loose pile nearest to `from` with some `res` free (null: none).
 func nearest_pile(res: String, from: Vector2) -> Pile:
 	var best: Pile = null
@@ -600,7 +627,7 @@ func put_away(into: PlacedBuilding, res: String, n: int, at: Vector2, kinds: Arr
 	if k > 0:
 		_put_in(into, res, k, kinds)
 	if n - k > 0:
-		_put_in(_pile_at(at), res, n - k, kinds.slice(k))
+		_put_in(_pile_at(at, res), res, n - k, kinds.slice(k))
 	_dirty = true
 
 
@@ -622,6 +649,7 @@ func site_unit(res: String, at: Vector2) -> Node3D:
 	s.offset = Vector2(-s.texture.get_width() * 0.5, 0)
 	add_child(s)
 	s.position = Vector3(at.x, gen.surface_at(at) + 0.02, at.y)
+	Villagers.flat(s)
 	_site_sprites.append(s)
 	return s
 
@@ -653,7 +681,7 @@ func stow_loose(res := "") -> int:
 
 ## Goods a villager had in hand set down loose at `at` (still in the stock).
 func drop_loose(res: String, n: int, at: Vector2, kinds: Array[String] = []) -> void:
-	_put_in(_pile_at(at), res, n, kinds)
+	_put_in(_pile_at(at, res), res, n, kinds)
 	_dirty = true
 
 
@@ -669,11 +697,40 @@ func place_name(place: Variant) -> String:
 	return "the stock"
 
 
+## The rack planks set down at `at` go on: its place (INF: none near).
+func rack_near(at: Vector2) -> Vector2:
+	for spot: Vector2 in racks:
+		if is_instance_valid(racks[spot]) and spot.distance_to(at) <= RACK_NEAR:
+			return spot
+	return Vector2.INF
+
+
+## The rack `pile` leans on (null: it lies on the ground).
+func _rack_of(pile: Pile) -> SawPlace:
+	for spot: Vector2 in racks:
+		if is_instance_valid(racks[spot]) and _same(spot, pile.pos):
+			return racks[spot]
+	return null
+
+
+## (A saved game's rack stands a hair off.)
+static func _same(a: Vector2, b: Vector2) -> bool:
+	return a.distance_squared_to(b) < 0.01
+
+
 ## The pile within PILE_RADIUS of `at` (the nearest), or a new one there.
-func _pile_at(at: Vector2) -> Pile:
+## Planks by a rack are its own pile; nothing else goes on that.
+func _pile_at(at: Vector2, res: String) -> Pile:
 	var best: Pile = null
 	var best_d := PILE_RADIUS
+	var rack := rack_near(at) if res == "planks" else Vector2.INF
+	if rack.is_finite():
+		at = rack
 	for pile in _piles:
+		if _rack_of(pile) != null and (not rack.is_finite() or not _same(pile.pos, rack)):
+			continue
+		if rack.is_finite() and not _same(pile.pos, rack):
+			continue
 		var d := pile.pos.distance_to(at)
 		if d < best_d:
 			best_d = d
@@ -789,13 +846,15 @@ func _refresh() -> void:
 			var kinds: Array = FOOD.keys() if r == "food" else [""]
 			for kind: String in kinds: # (each food in stacks of its own)
 				var n: int = food_in(pile).count(kind) if kind != "" else int(pile.items.get(r, 0))
+				if r == "planks" and _rack_of(pile) != null:
+					n -= SawPlace.HOLDS # (those stand there as boards)
 				var icons := ceili(float(n) / PER_ICON)
 				while icons > 0:
 					stacks.append([r, mini(icons, MAX_STACK), kind])
 					icons -= MAX_STACK
 		for j in stacks.size():
 			var p := pile.pos + _pile_offset(j, pile.pos)
-			_place_stack(used, stacks[j][0], stacks[j][1], Vector3(p.x, gen.surface_at(p), p.y), [stacks[j][2]])
+			_place_stack(used, stacks[j][0], stacks[j][1], Vector3(p.x, gen.surface_at(p), p.y), [stacks[j][2]], true)
 			_pile_stacks.append([used, pile, stacks[j][0], stacks[j][2]])
 			used += 1
 	for i in range(used, _sprites.size()):
@@ -803,7 +862,9 @@ func _refresh() -> void:
 
 
 ## Stack `i` of the pool, showing `count` icons of `res` at `at` (world).
-func _place_stack(i: int, res: String, count: int, at: Vector3, kinds: Array = []) -> void:
+## `open`: out in the open, layered as if upright like the people about it
+## (under a roof a stack leans back, or it would stick out through it).
+func _place_stack(i: int, res: String, count: int, at: Vector3, kinds: Array = [], open := false) -> void:
 	while _sprites.size() <= i:
 		var s := _sprite()
 		add_child(s)
@@ -811,6 +872,7 @@ func _place_stack(i: int, res: String, count: int, at: Vector3, kinds: Array = [
 	var s := _sprites[i]
 	s.visible = true
 	s.texture = _stack_texture(res, count, kinds)
+	s.material_override = Villagers.flat_material(s.texture) if open else null
 	s.offset = Vector2(-s.texture.get_width() * 0.5, 0)
 	s.position = at
 
@@ -928,7 +990,7 @@ static func _layers_texture(layers: Array[String], step := STEP) -> Texture2D:
 static func _icon(res: String) -> Image:
 	if _icons.has(res):
 		return _icons[res]
-	var path: String = ICON % ICON_FILE.get(res, res)
+	var path: String = ICON % ("planks_out" if res == "planks" else ICON_FILE.get(res, res)) # (calmer than in the UI)
 	if res.begins_with("food"):
 		path = FOOD[res.trim_prefix("food:") if res != "food" else PLAIN_FOOD]
 	var src: Image

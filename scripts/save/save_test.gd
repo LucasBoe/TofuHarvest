@@ -221,7 +221,7 @@ func a_hour() -> float:
 ## A village with a bit of everything going on.
 func _setup_village(level: Chapter1) -> void:
 	var map := level.map
-	for r: String in ["wood", "reed", "mud", "stone", "food", "tools", "ore", "coal", "herbs", "planks", "rope"]:
+	for r: String in ["wood", "reed", "mud", "stone", "food", "tools", "ore", "coal", "herbs", "planks", "rope", "nets"]:
 		level.storage.deposit(r, 40, map.player_paths.walkable_position(map.village().spawn_pos + Vector2(randf() * 4.0, 2.0)))
 	for i in 8:
 		map.villagers().dev_spawn(map.village().spawn_pos)
@@ -281,7 +281,7 @@ func _setup_siege(level: Chapter1) -> void:
 	for b in map.village().buildings:
 		if b.def_id == "carpenter" and b.upgrade != "":
 			map.folk_at(b).set_bench(b, "trebuchets")
-			map.folk_at(b)._bench(b).got = {"planks": 16, "ore": 4}
+			map.folk_at(b)._bench(b).got = {"planks": 16, "ore": 4, "rope": 3}
 			map.folk_at(b)._bench(b).item = "trebuchets"
 	var e := level.trebuchets.add(map.player_paths.walkable_position(level.player.map_position() + Vector2(3, 3)))
 	printerr("SAVETEST crew ", level.trebuchets.take(e, range(sp.count())), " of ", sp.count())
@@ -305,11 +305,31 @@ func _setup_siege(level: Chapter1) -> void:
 
 
 func _engines(level: Chapter1, when: String) -> void:
+	for b in level.map.village().buildings:
+		var saw := SawPlace.of(b)
+		if saw != null:
+			printerr("SAVETEST %s saw at %s, %d planks, %d boards, %d things round the camp" % [when, saw.spot, level.storage.on_rack(saw.spot), saw._shown, b.node.get_meta("deco", []).size()])
 	for f in level.map.folks():
 		for b: PlacedBuilding in f.benches:
 			printerr("SAVETEST %s bench %s %s" % [when, b.upgrade, f.benches[b]])
 	for e in level.trebuchets.all:
 		printerr("SAVETEST %s trebuchet state %d doing %d men %d wound %.2f at %s, stones in the air %d, aims %s" % [when, e.state, e.doing, e.men.size(), e.wound, e.pos, level.trebuchets._air.size(), e.aims()])
+
+
+## A sawing woodcamp with planks on its pole.
+func _setup_saw(level: Chapter1) -> void:
+	var map := level.map
+	for c: Cell in map.generator.cells:
+		if c.playable and not c.rim and c.buildings.is_empty() and c.centroid.distance_to(map.village().fire_pos) < 40.0 \
+				and c.terrain in [Cell.Terrain.FOREST, Cell.Terrain.LUSH_FOREST] \
+				and not map.village()._site_spot(c.id, "woodcamp").is_empty() and level.construction.start(c.id, "woodcamp"):
+			level.construction.finish_now(c.id)
+			break
+	for b in map.village().buildings:
+		if b.def_id == "woodcamp":
+			map.folk_at(b).saw_camp(b)
+			await get_tree().create_timer(0.5).timeout
+			level.storage.deposit("planks", 7, SawPlace.of(b).spot, null, true)
 
 
 ## Bandits and his soldiers at it (with --time=0.9: by night, beasts too).
@@ -322,7 +342,7 @@ func _setup_war(level: Chapter1) -> void:
 func _setup_every(level: Chapter1) -> void:
 	var map := level.map
 	var home := map.village().fire_pos
-	for r: String in ["wood", "reed", "mud", "stone", "food", "tools", "ore", "coal", "herbs", "planks", "rope", "peat"]:
+	for r: String in ["wood", "reed", "mud", "stone", "food", "tools", "ore", "coal", "herbs", "planks", "rope", "nets", "peat"]:
 		level.storage.deposit(r, 60, map.player_paths.walkable_position(home + Vector2(randf() * 5.0, 3.0)))
 	for i in map.village().places.size():
 		level.join_place(i)

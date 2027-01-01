@@ -840,7 +840,7 @@ func _update_marks() -> void:
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
 		return
-	var up := cam.global_basis.y * CameraController.SPRITE_PIXEL
+	var up := CameraController.upright(cam) * CameraController.SPRITE_PIXEL
 	for f in foes:
 		if not f.fig.visible:
 			continue

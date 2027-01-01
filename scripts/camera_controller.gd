@@ -172,6 +172,18 @@ func _screen_height() -> float:
 	return screen_size(get_viewport()).y
 
 
+## Up a figure's picture as `cam` sees it, a unit on screen, with the depth of
+## someone standing upright: where to put what belongs to a figure (bars,
+## flames, packs) - the pictures themselves are layered so in their shaders
+## (upright.gdshaderinc).
+static func upright(cam: Camera3D) -> Vector3:
+	var b := cam.global_basis
+	return b.y + b.z * clampf(b.z.y / maxf(b.y.y, 0.01), 0.0, UPRIGHT_MAX)
+
+
+const UPRIGHT_MAX := 3.0
+
+
 ## `vp`'s size in real screen pixels: the window's, where its view (the UI's
 ## pixels, get_visible_rect) is stretched to it.
 static func screen_size(vp: Viewport) -> Vector2:

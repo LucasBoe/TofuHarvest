@@ -62,6 +62,11 @@ uniform float town_shingle_mean = 0.8;
 uniform vec3 town_slate = vec3(1.1, 1.3, 1.28);
 // Deck boards and ropes there (vertex tints stop at 1: no lightening timber).
 uniform vec2 town_gap = vec2(0.06, 0.55); // between deck boards: width, brightness
+// Plank walls, decks and doors, and round logs: calm (the user, 2026-12-31: "too
+// much inner contrast"). Width of a plank (world units), brightness of the joint
+// between two, how unlike each other they are; how strong a log's rounding is.
+uniform vec3 town_plank = vec3(0.36, 0.82, 0.1);
+uniform float town_log = 0.45;
 uniform vec3 town_board : source_color = vec3(0.58, 0.435, 0.32);
 
 varying float scale;
@@ -127,6 +132,12 @@ void fragment() {
 		col = planks * (0.84 + h21(vec2(id, 1.0)) * 0.24);
 		col *= 0.93 + h21(vec2(id, floor(U.y / 0.35))) * 0.08;
 		if (mod(U.x, pw) < PIXEL) col *= 0.55;
+		if (town) {
+			// (As dark as those on the whole, where every other texel was a joint.)
+			id = floor(U.x / town_plank.x);
+			col = planks * 0.75 * (1.0 + (h21(vec2(id, 1.0)) - 0.5) * town_plank.z);
+			if (mod(U.x, town_plank.x) < PIXEL) col *= town_plank.y;
+		}
 		if (mat == 10) {
 			col *= 0.62;
 			if (U.x < PIXEL * 1.5 || U.x > S.x - PIXEL * 1.5 || U.y > S.y - PIXEL * 1.5) col = timber * 0.8;
@@ -140,6 +151,10 @@ void fragment() {
 		float t = mod(across, lw) / lw;
 		col = logs * (0.9 + h21(vec2(id, 4.0)) * 0.16) * (0.7 + 0.36 * sin(t * PI));
 		if (h21(vec2(id, floor(along / 0.12))) > 0.88) col *= 0.84;
+		if (town) {
+			vec3 plain = logs * 0.9;
+			col = plain * pow(col / plain, vec3(town_log));
+		}
 	} else if (town && (mat == 3 || mat == 4)) {
 		vec2 piece;
 		vec3 plain = mat == 3 ? thatch * town_thatch_mean : shingles * town_shingle_mean;

@@ -23,6 +23,8 @@ var _light: OmniLight3D
 var _embers: CPUParticles3D
 var _sparks: CPUParticles3D
 var _smoke: CPUParticles3D
+## The smoke of its other fires (a weapon smithy has a second furnace).
+var _others: Array[CPUParticles3D] = []
 ## The thick smoke the bellows drive out of the chimney, while they are worked.
 var _billow: CPUParticles3D
 var _pumped := 0.0
@@ -32,8 +34,10 @@ var _t := 0.0
 var _blow := 0.0
 
 
-## Lays the fire on the coals at `hearth` (its smoke out at `chimney`).
-func build(hearth: Vector3, chimney: Vector3, seed_of: int) -> void:
+## Lays the fire on the coals at `hearth` (its smoke out at `chimney`); `more`:
+## other fires of the same smithy, [hearth, chimney] each.
+func build(hearth: Vector3, chimney: Vector3, seed_of: int, more: Array = []) -> void:
+	_others.clear()
 	for c in get_children():
 		c.queue_free()
 	position = hearth
@@ -60,6 +64,14 @@ func build(hearth: Vector3, chimney: Vector3, seed_of: int) -> void:
 	_billow.initial_velocity_min *= 1.5
 	_billow.initial_velocity_max *= 1.5
 	add_child(_billow)
+	for m: Array in more:
+		var e := _make_embers()
+		e.position = (m[0] as Vector3) - hearth
+		add_child(e)
+		var s := smoke_column(0.8, 16)
+		s.position = (m[1] as Vector3) - hearth
+		add_child(s)
+		_others.append(s)
 	_sparks = _make_sparks()
 	add_child(_sparks)
 
@@ -88,6 +100,8 @@ func _process(delta: float) -> void:
 	_light.light_energy = lerpf(LIGHT_DAY, LIGHT_NIGHT, night) * f * (1.0 + BLOW_LIFT * _blow)
 	_embers.speed_scale = 1.0 + _blow * 1.5
 	_smoke.color = smoke_tint(night)
+	for s in _others:
+		s.color = _smoke.color
 	_pumped = maxf(_pumped - delta, 0.0)
 	if _billow.emitting != (_pumped > 0.0):
 		_billow.emitting = _pumped > 0.0

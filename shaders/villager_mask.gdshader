@@ -7,6 +7,8 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, skip_vertex_transform, shadows_disabled, fog_disabled;
 stencil_mode write, compare_always, 1;
 
+#include "res://shaders/upright.gdshaderinc"
+
 uniform sampler2D sheet : filter_nearest;
 // Pulled toward the camera like the silhouette, so the villager's own sprite
 // passes the depth test.
@@ -18,8 +20,9 @@ void vertex() {
 		vec4(0.0, length(MODEL_MATRIX[1].xyz), 0.0, 0.0),
 		vec4(0.0, 0.0, length(MODEL_MATRIX[2].xyz), 0.0),
 		vec4(0.0, 0.0, 0.0, 1.0));
+	float up = VERTEX.y * length(MODEL_MATRIX[1].xyz);
 	VERTEX = (mv * vec4(VERTEX, 1.0)).xyz;
-	VERTEX.z += bias;
+	VERTEX.z += bias + upright(up, INV_VIEW_MATRIX);
 	NORMAL = vec3(0.0, 0.0, 1.0);
 }
 

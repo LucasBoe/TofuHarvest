@@ -660,6 +660,18 @@ func site_progress(b: PlacedBuilding, progress: float) -> void:
 	_fader.progress(b, progress)
 
 
+## A pit is begun, or filled up again: the ground over it, the bare rock there.
+func _on_holes_changed(b: PlacedBuilding, open: bool) -> void:
+	if _terrain_mat != null:
+		_terrain_mat.set_shader_parameter("holes", _village.terrain_holes())
+	if b == null:
+		return
+	if open:
+		stone_ground.building_added(b)
+	else:
+		stone_ground.building_removed(b)
+
+
 ## A site was cancelled: what is cleared stays cleared.
 func site_cancelled(b: PlacedBuilding) -> void:
 	_slips.fill(b)
@@ -1263,6 +1275,7 @@ func _ensure_nodes() -> void:
 	_village.field_changed.connect(_on_field_changed)
 	_village.field_ended.connect(_on_field_ended)
 	_village.fence_moved.connect(_refresh_paths)
+	_village.holes_changed.connect(_on_holes_changed)
 
 	_fences = FieldFences.new()
 	_fences.name = "FieldFences"

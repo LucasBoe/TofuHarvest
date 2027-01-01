@@ -16,7 +16,7 @@ signal goods_changed
 ## the smith makes them at the forge from bog ore ("ore", dug at a bog pit).
 ## Coal comes from the charburner's clamp (Villagers' BURNER); a weapon smithy
 ## needs it. Rope is made of reed at the ropewalk (Villagers' ROPEMAKER); the
-## big boats need it. Turf is peat (good_name): part of what every bog pit yields
+## big boats need it, and nets, which the fishing boats need. Turf is peat (good_name): part of what every bog pit yields
 ## (Villagers.PEAT_EVERY); the fires burn it, the forge needs it.
 ## Bows and shields (a carpenter's workshop switched over to them,
 ## Villagers.set_bench) arm the archers and shield-bearers.
@@ -24,7 +24,7 @@ signal goods_changed
 ## No stone (the user, 2026-12-30: "remove starter stones"): the first comes from
 ## the gatherers, a quarry or trade, and shows in the bar from then on.
 const START := {
-	"reed": 15, "food": 50, "stone": 0, "wood": 60, "planks": 0, "turf": 12, "mud": 12, "ore": 0, "coal": 0, "herbs": 0, "rope": 0, "tools": 8, "bows": 0, "shields": 0, "battle_axes": 0,
+	"reed": 15, "food": 50, "stone": 0, "wood": 60, "planks": 0, "turf": 12, "mud": 12, "ore": 0, "coal": 0, "herbs": 0, "rope": 0, "nets": 0, "tools": 8, "bows": 0, "shields": 0, "battle_axes": 0,
 }
 
 ## Peat's key among the goods.

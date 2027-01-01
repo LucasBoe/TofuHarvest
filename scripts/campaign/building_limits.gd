@@ -44,4 +44,4 @@ const LIMITS := {
 	},
 }
 ## Goods only one building makes: out of play while it is held back.
-const GOODS := {"quarry": "stone", "charcoal": "coal", "ropewalk": "rope"}
+const GOODS := {"quarry": ["stone"], "charcoal": ["coal"], "ropewalk": ["rope", "nets"]}

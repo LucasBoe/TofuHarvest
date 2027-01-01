@@ -7,6 +7,8 @@ shader_type spatial;
 // The tops lean one texel in the wind now and then.
 render_mode cull_disabled, skip_vertex_transform;
 
+#include "res://shaders/upright.gdshaderinc"
+
 uniform sampler2D atlas : source_color, filter_nearest;
 uniform float cells = 6.0;
 uniform float cell_px = 16.0;
@@ -28,6 +30,7 @@ void vertex() {
 	v.x += round(s * 0.7) * texel * top * wind;
 	mat4 mv = VIEW_MATRIX * mat4(INV_VIEW_MATRIX[0], INV_VIEW_MATRIX[1], INV_VIEW_MATRIX[2], MODEL_MATRIX[3]);
 	VERTEX = (mv * vec4(v, 1.0)).xyz;
+	POSITION = PROJECTION_MATRIX * vec4(VERTEX + vec3(0.0, 0.0, IN_SHADOW_PASS ? 0.0 : upright(v.y, INV_VIEW_MATRIX)), 1.0);
 }
 
 void fragment() {

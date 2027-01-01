@@ -1562,7 +1562,7 @@ func _carry(s: Spearman, resource: String) -> void:
 		s.load.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
 		s.load.shaded = true
 		s.load.double_sided = true
-		Villagers.lit(s.load)
+		Villagers.lit(s.load).set_shader_parameter("ahead", 0.06)
 		s.load.position = Vector3(0, LOAD_PX * CameraController.SPRITE_PIXEL, 0)
 		s.sprite.add_child(s.load)
 	s.load.texture = _load_icon(resource)
@@ -3257,7 +3257,7 @@ func _update_bar(s: Spearman, cam: Camera3D) -> void:
 		return
 	s.bar.texture = Villagers.health_bar_texture(s.health, s.max_health)
 	var lift := _lie_h + 2.0 if _asleep(s) or s.down else BAR_LIFT_PX
-	s.bar.position = s.sprite.position + cam.global_basis.y * lift * CameraController.SPRITE_PIXEL
+	s.bar.position = s.sprite.position + CameraController.upright(cam) * lift * CameraController.SPRITE_PIXEL
 
 
 ## Torches burn: dark enough, and the village has wood to spare for them
@@ -3285,7 +3285,7 @@ func _update_torch(s: Spearman, cam: Camera3D) -> void:
 	var y := float(_fh - _feet - tip.y) - 0.5
 	var b := cam.global_basis
 	var p := s.sprite.position + b.x * x * px + b.y * y * px + b.z * 0.08
-	s.flame.position = p
+	s.flame.position = p + (CameraController.upright(cam) - b.y) * y * px
 	s.light.position = p + Vector3(0, 0.2, 0)
 	s.light.light_energy = lerpf(0.6, 1.6, clampf((night - Villagers.TORCH_ON) / 0.5, 0.0, 1.0))
 
@@ -3402,7 +3402,7 @@ func _update_marker(cam: Camera3D) -> void:
 		var s: Spearman = picked[k]
 		var lift := BAR_LIFT_PX + Villagers.BAR_H + 2.0 if s.bar.visible else CELL.y + 4.0
 		_markers[k].visible = true
-		_markers[k].position = s.sprite.position + cam.global_basis.y * (lift + bob) * CameraController.SPRITE_PIXEL
+		_markers[k].position = s.sprite.position + CameraController.upright(cam) * (lift + bob) * CameraController.SPRITE_PIXEL
 
 
 static var _badges: Array[ImageTexture] = []

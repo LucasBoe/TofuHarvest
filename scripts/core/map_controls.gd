@@ -1828,7 +1828,7 @@ func _show_yield(t: Array) -> void:
 
 const YIELD_LIFT := 2.6
 ## Good -> its icon, where they differ.
-const YIELD_ICON := {"reed": "grain"}
+const YIELD_ICON := {"reed": "grain", "ore": "bog_ore"}
 
 
 var _shown_try := []

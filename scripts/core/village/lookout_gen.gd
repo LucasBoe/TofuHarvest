@@ -44,13 +44,11 @@ static func build(b: G._B) -> void:
 			var p := i if k % 2 == 0 else j
 			var q := j if k % 2 == 0 else i
 			b.beam(feet[p].lerp(tops[p], lo + 0.04), feet[q].lerp(tops[q], hi - 0.02), 0.017, 4, M.TIMBER)
-	# The platform: two bearers, boards of uneven length over them.
+	# The platform: two bearers, a floor of boards over them (one piece: single
+	# boards would each get their own dark outline).
 	for z: float in [-HALF + 0.08, HALF - 0.08]:
 		b.beam(Vector3(-HALF - 0.12, DECK - 0.02, z), Vector3(HALF + 0.12, DECK - 0.02, z), 0.028, 4, M.TIMBER)
-	for k in 6:
-		var x := lerpf(-HALF, HALF, (k + 0.5) / 6.0)
-		var long := HALF * 2.0 + b.rng.randf_range(0.06, 0.16)
-		b.box(Vector3(x, DECK + 0.01, b.rng.randf_range(-0.02, 0.02)), Vector3(0.112, 0.03 + 0.004 * (k % 2), long), M.PLANKS)
+	b.box(Vector3(0, DECK + 0.01, 0), Vector3(HALF * 2.0, 0.032, HALF * 2.0 + 0.11), M.PLANKS)
 	# The railing, open where the ladder comes up.
 	for i in 4:
 		var p := tops[i]

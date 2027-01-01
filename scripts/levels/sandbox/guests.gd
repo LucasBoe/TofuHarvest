@@ -917,12 +917,12 @@ func _place(f: Figure) -> void:
 	if f.load != null:
 		f.load.visible = not lying
 		if cam:
-			f.load.position = cam.global_basis.y * (LevelTalk.head_height(f.sprite) - 0.16) + cam.global_basis.z * 0.05
+			f.load.position = CameraController.upright(cam) * (LevelTalk.head_height(f.sprite) - 0.16) + cam.global_basis.z * 0.05
 	Villagers.place_sleep_mark(f.zz, lying, Vector2(4.0, f.kit.get("lie_h", 5.0)), f.sprite.flip_h, float(absi(f.name.hash()) % 100) * 0.01, cam)
 	f.bar.visible = cam != null and f.health < HEALTH and f.sprite.visible
 	if f.bar.visible:
 		f.bar.texture = Villagers.health_bar_texture(f.health, HEALTH)
-		f.bar.position = f.sprite.position + cam.global_basis.y * LevelTalk.head_height(f.sprite)
+		f.bar.position = f.sprite.position + CameraController.upright(cam) * LevelTalk.head_height(f.sprite)
 
 
 func _drop(f: Figure) -> void:

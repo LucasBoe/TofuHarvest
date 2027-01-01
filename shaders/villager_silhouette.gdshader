@@ -13,6 +13,8 @@ render_mode unshaded, cull_disabled, depth_draw_never, depth_test_inverted, skip
 	shadows_disabled, fog_disabled;
 stencil_mode read, compare_not_equal, 1;
 
+#include "res://shaders/upright.gdshaderinc"
+
 // The sprite's current sheet (Sprite3D does not hand its texture to an
 // override material).
 uniform sampler2D sheet : filter_nearest;
@@ -49,7 +51,7 @@ mat4 billboard(mat4 view, mat4 inv_view, mat4 model) {
 void vertex() {
 	local = VERTEX.xy;
 	VERTEX = (billboard(VIEW_MATRIX, INV_VIEW_MATRIX, MODEL_MATRIX) * vec4(VERTEX, 1.0)).xyz;
-	VERTEX.z += bias;
+	VERTEX.z += bias + upright(local.y * length(MODEL_MATRIX[1].xyz), INV_VIEW_MATRIX);
 	NORMAL = vec3(0.0, 0.0, 1.0);
 }
 
@@ -80,7 +82,7 @@ void fragment() {
 			float d = texture(depth_tex, suv).r;
 			vec3 ndc = CURRENT_RENDERER == RENDERER_COMPATIBILITY ? vec3(suv, d) * 2.0 - 1.0 : vec3(suv * 2.0 - 1.0, d);
 			vec4 s = INV_PROJECTION_MATRIX * vec4(ndc, 1.0);
-			if (s.z / s.w > v.z + bias) {
+			if (s.z / s.w > v.z + bias + upright(p.y * length(MODEL_MATRIX[1].xyz), INV_VIEW_MATRIX)) {
 				covered++;
 			}
 		}

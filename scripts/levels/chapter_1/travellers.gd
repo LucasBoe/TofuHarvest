@@ -564,7 +564,7 @@ func _place(t: Traveller) -> void:
 	t.bar.visible = cam != null and (bars or t.health < HEALTH)
 	if t.bar.visible:
 		t.bar.texture = Villagers.health_bar_texture(t.health, HEALTH)
-		t.bar.position = t.sprite.position + cam.global_basis.y * t.bar_lift * CameraController.SPRITE_PIXEL
+		t.bar.position = t.sprite.position + CameraController.upright(cam) * t.bar_lift * CameraController.SPRITE_PIXEL
 
 
 func _sprite(tex: Texture2D, frames: int, rows := 1) -> Sprite3D:

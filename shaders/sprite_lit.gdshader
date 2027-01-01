@@ -9,6 +9,8 @@ shader_type spatial;
 // step); frames and flips are in the sprite's UVs, modulate in COLOR.
 render_mode cull_disabled, skip_vertex_transform;
 
+#include "res://shaders/upright.gdshaderinc"
+
 uniform sampler2D sheet : source_color, filter_nearest;
 // Lit up as he is hit (0..1: toward white; FightMotion).
 uniform float flash = 0.0;
@@ -32,6 +34,8 @@ uniform float decay = 0.0;
 uniform vec4 body = vec4(0.0, 0.0, 1.0, 1.0);
 uniform float body_foot = 0.0;
 uniform float body_seed = 0.0;
+// Drawn so far before its place (world units): what someone carries.
+uniform float ahead = 0.0;
 
 void vertex() {
 	// Billboard (as SpriteBase3D's own material), keeping the node's scale.
@@ -40,7 +44,11 @@ void vertex() {
 		vec4(0.0, length(MODEL_MATRIX[1].xyz), 0.0, 0.0),
 		vec4(0.0, 0.0, length(MODEL_MATRIX[2].xyz), 0.0),
 		vec4(0.0, 0.0, 0.0, 1.0));
+	float up = VERTEX.y * length(MODEL_MATRIX[1].xyz);
 	VERTEX = (mv * vec4(VERTEX, 1.0)).xyz;
+	// Layered as if upright (only the depth: lit and shaded where it is).
+	float nearer = IN_SHADOW_PASS ? 0.0 : upright(up, INV_VIEW_MATRIX) + ahead;
+	POSITION = PROJECTION_MATRIX * vec4(VERTEX + vec3(0.0, 0.0, nearer), 1.0);
 }
 
 vec3 to_linear(vec3 c) {

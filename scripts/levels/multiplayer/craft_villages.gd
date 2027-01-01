@@ -35,7 +35,7 @@ const DAWN := 0.28
 ## They set out for home before this (time of day), else the next morning.
 const SET_OUT := 0.5
 ## What each master does, all day (Villagers.WORK_KINDS).
-const WORK := {"smith": "pickaxe", "mason": "pickaxe", "boatwright": "axe", "charburner": "spade"}
+const WORK := {"smith": "pickaxe", "mason": "pickaxe", "boatwright": "axe", "charburner": "spade", "ropemaker": "tie"}
 const BEAT := 6.0 # (strokes in a bout, s, then a breath)
 const BREATH := 2.2
 const WOOD := Color("6b4a30")
@@ -79,6 +79,7 @@ var opens := {
 	"mason": "Quarries stone, builds walls",
 	"boatwright": "Builds boats",
 	"charburner": "Burns wood to coal",
+	"ropemaker": "Makes rope and nets",
 }
 var level: Chapter1
 ## The players' places at the table, and ours.
@@ -208,7 +209,7 @@ func _lay(id: int) -> void:
 	var side := Vector2(to_cam.y, -to_cam.x)
 	_lay_gate(p)
 	# (Those at a building first: the others keep clear of them.)
-	for craft: String in ["smith", "charburner", "mason", "boatwright"]:
+	for craft: String in ["smith", "charburner", "mason", "boatwright", "ropemaker"]:
 		if not crafts.has(craft):
 			continue
 		var stand := Vector2.INF
@@ -223,9 +224,13 @@ func _lay(id: int) -> void:
 				stand = face + (p.town.gate + p.town.out * 1.5 - face).normalized() * (_size(b) + 0.5)
 		if not stand.is_finite():
 			var s := -1.0 if craft == "mason" else 1.0
-			face = _open(p, p.town.center + side * s * 1.9 + to_cam * 0.7)
+			face = _outside(p, side, to_cam) if craft == "ropemaker" else Vector2.INF
+			if not face.is_finite():
+				face = _open(p, p.town.center + side * s * 1.9 + to_cam * 0.7)
 			stand = face - side * s * (0.75 if craft == "mason" else 0.85)
-			add_child(_block(face) if craft == "mason" else _hull(face, atan2(to_cam.x, to_cam.y)) if craft == "boatwright" else _logs(face))
+			if craft == "ropemaker": # (before the posts, not behind them)
+				stand += to_cam * 0.45 + side * 0.1
+			add_child(_net_rack(face, yaw) if craft == "ropemaker" else _block(face) if craft == "mason" else _hull(face, atan2(to_cam.x, to_cam.y)) if craft == "boatwright" else _logs(face))
 		stand = _reach(p, stand)
 		var off := (stand - face).normalized().rotated(2.2) if stand.distance_to(face) > 0.1 else side
 		p.spots[craft] = [stand, face, _reach(p, face + off * maxf(stand.distance_to(face), 0.7) * 1.15)]
@@ -274,6 +279,43 @@ func _open(p: Place, near: Vector2) -> Vector2:
 	return near
 
 
+## Room for the ropemaker's rack before the wall, not far from the gate, off the
+## way in and clear of the clamp (the square is full with the others); INF: none.
+func _outside(p: Place, side: Vector2, to_cam: Vector2) -> Vector2:
+	var clear: Array[Vector2] = []
+	var yard := 0.0
+	for b: PlacedBuilding in p.buildings:
+		if b.def_id == "charcoal":
+			clear.append(_flat(b.node.position))
+			yard = _size(b)
+	var best := Vector2.INF
+	var least := INF
+	for ring in range(4, 17):
+		for k in 24:
+			var q: Vector2 = p.town.gate + Vector2.from_angle(TAU * k / 24.0) * ring * 0.5
+			var s := ring * 0.5 - (q - (p.town.mid as Vector2)).normalized().dot(to_cam) * 3.0 # (rather on the side one sees)
+			if s >= least or clear.any(func(c: Vector2) -> bool: return c.distance_to(q) < yard + 1.8):
+				continue
+			var ok := true
+			for x: float in [-1.5, -0.8, 0.0, 0.8, 1.5]:
+				var at := q + side * x
+				ok = ok and map.player_paths.walkable_position(at).distance_to(at) < 0.35 and not map.generator.is_water(at) \
+					and absf(map.generator.walk_at(at) - map.generator.walk_at(q)) < 0.3 and not Geometry2D.is_point_in_polygon(at, p.town.region) \
+					and Geometry2D.get_closest_point_to_segment(at, p.town.gate, p.town.gate + p.town.out * 3.0).distance_to(at) > 1.0
+				for i in (p.town.way as PackedVector2Array).size() - 1:
+					ok = ok and Geometry2D.get_closest_point_to_segment(at, p.town.way[i], p.town.way[i + 1]).distance_to(at) > 1.0
+				if not ok:
+					break
+			if ok:
+				for i in (p.town.region as PackedVector2Array).size():
+					var r: PackedVector2Array = p.town.region
+					ok = ok and Geometry2D.get_closest_point_to_segment(q, r[i], r[(i + 1) % r.size()]).distance_to(q) > 1.4
+			if ok:
+				best = q
+				least = s
+	return best
+
+
 static func _flat(p: Vector3) -> Vector2:
 	return Vector2(p.x, p.z)
 
@@ -320,6 +362,41 @@ func _logs(at: Vector2) -> Node3D:
 	n.rotation.y = 0.4
 	for k in 6:
 		n.add_child(_box(Vector3(0.95, 0.17, 0.17), Vector3(0.03 * (k % 2), 0.09 + 0.17 * (k / 3), (k % 3 - 1) * 0.2), WOOD if k % 2 else WOOD_DARK))
+	return n
+
+
+## The ropemaker's: a net hung up between two posts to knot on at.
+func _net_rack(at: Vector2, yaw: float) -> Node3D:
+	var n := Node3D.new()
+	n.position = _ground(at, 0.0)
+	n.rotation.y = yaw
+	for x: float in [-0.7, 0.7]:
+		n.add_child(_box(Vector3(0.12, 1.15, 0.12), Vector3(x, 0.57, 0), WOOD_DARK))
+	n.add_child(_box(Vector3(1.6, 0.1, 0.1), Vector3(0, 1.1, 0), WOOD))
+	# (Meshes of a few texels: finer ones fall apart into specks. Flat strips
+	# lit as the ground is, for the same reason.)
+	const HALF := Vector2(0.2, 0.24)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3.UP)
+	for row in 4:
+		for i in 7:
+			var up := (i + row) % 2 == 0
+			var a := Vector3(-0.7 + i * HALF.x, 1.0 - (row + (0 if up else 1)) * HALF.y, 0.08)
+			var z := Vector3(a.x + HALF.x, 1.0 - (row + (1 if up else 0)) * HALF.y, 0.08)
+			var w := (z - a).cross(Vector3.BACK).normalized() * 0.05
+			for v: Vector3 in [a - w, z + w, a + w, a - w, z - w, z + w]:
+				st.add_vertex(v)
+	var net := MeshInstance3D.new()
+	net.mesh = st.commit()
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = ClimbRopes.HEMP
+	mat.roughness = 1.0
+	mat.metallic_specular = 0.0
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	net.material_override = mat
+	net.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	n.add_child(net)
 	return n
 
 

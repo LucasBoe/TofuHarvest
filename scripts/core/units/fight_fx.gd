@@ -108,7 +108,7 @@ func jab(man: Sprite3D, angle: float) -> void:
 	if cam == null or not man.is_visible_in_tree():
 		return
 	var n := _flick([_jab(roundi(angle), 0), _jab(roundi(angle), 1)], JAB_TIME * FightMotion.power,
-		man.global_position + cam.global_basis.y * (BODY_PX + 1.0) * CameraController.SPRITE_PIXEL)
+		man.global_position + CameraController.upright(cam) * (BODY_PX + 1.0) * CameraController.SPRITE_PIXEL)
 	n.flip_h = man.flip_h
 
 
